@@ -2,6 +2,48 @@
 
 Each pattern below corresponds to a scenario you confirmed during probing. Only use a pattern if the corresponding behavior was actually observed.
 
+## Test code rules (non-negotiable)
+
+A visreg test exists to **fail loudly** when the UI changes. Control flow that hides "the element wasn't there" or "the action didn't happen" defeats the whole point — a green test that silently did nothing is worse than no test. So:
+
+1. **No error swallowing.** Never wrap an action in `try/catch` to keep going, and never `.catch(() => {})` a promise. A failed click, fill, or wait *is* the finding — let it throw so the report shows "Failed while \<annotation\>". "It might not be there" is a reason to assert it (rule 3), not to guard it.
+
+2. **No loops.** No `for` / `while` / `forEach` / `for await` in a test body. Steps stay explicit and linear, so a failure points at one action and the run is reproducible.
+   - Don't loop to "click through" N items — that's N separate tests, or one snapshot of the container. Split it.
+   - Never write a `while (!atBottom)` scroll loop — it hangs in this harness (`window.scrollY` doesn't update in the Playwright context). Use `scrollIntoViewIfNeeded()` on a known bottom element (see the lazy-load pattern).
+
+3. **No `if` — assert the expectation instead.** Don't branch on page state (`if (await locator.isVisible())`, `if (await locator.count())`, `if (el) …`). A branch means the test quietly takes the "do nothing" path *exactly when* the thing you're testing has regressed. State what you expect and let Playwright's auto-waiting throw when it's wrong — these are your assertions:
+   - `await page.waitForSelector(sel, { state: 'visible' })` — the element must appear.
+   - `await page.waitForURL('**/path')` — navigation must happen.
+   - Need different behaviour per viewport? Don't branch on `viewport.label` — write a separate `abTest` scoped to that viewport via `viewports` (see "Viewport-conditional selectors"). Each test stays linear.
+
+4. **Wait for conditions, not the clock.** Use `waitUntilPageSettled(page)` and `waitForSelector(sel, { state })` to wait. `page.waitForTimeout(ms)` is a guess — flaky when short, slow when long. A short fixed delay (≤500ms) is acceptable *only* to let a confirmed animation/transition finish where there's no event to wait on, never to "hope" content loads.
+
+5. **Prefer user-facing locators.** `getByRole`, `getByLabel`, `getByText` express intent and survive refactors better than brittle CSS/XPath; fall back to a stable selector (`[data-cy=…]`, a semantic class) when there's no accessible handle. (Section *captures* still use CSS selectors — see Selectors strategy.)
+
+6. **Deterministic inputs *and* content.** Fill fixed values — a fixed date, name, count — never `Date.now()`, randomness, or "today". When the *page itself* renders nondeterministic content (timestamps, "2 minutes ago", live counters, randomized ordering, today's date, ads), **alter the page to force it deterministic** rather than raising `misMatchThreshold` to hide it — a raised threshold isn't determinism, it just blinds the test to real diffs. In order of preference:
+   - **Freeze it at the source** in `onBefore`, before the page loads, so it renders identically every run and on both sides:
+     ```typescript
+     onBefore: async ({ page }) => {
+       await page.addInitScript(() => {
+         const FIXED = new Date('2026-01-01T00:00:00Z').getTime();
+         Date.now = () => FIXED;            // also stub the Date constructor if the app uses `new Date()`
+         Math.random = () => 0.42;          // pin shuffles / randomized order
+       });
+     },
+     ```
+   - **Overwrite the rendered text** in `testFn` before capture (it runs before the screenshot). Annotate it, and don't guard it — if the element is gone, let it throw:
+     ```typescript
+     annotate('pinning the relative timestamp');
+     await page.locator('.posted-at').evaluate((el) => { el.textContent = 'Jan 1, 2026'; });
+     ```
+   - **Drop it from the capture** with `removeSelectors` / `hideSelectors` when the dynamic element isn't what this test is about (e.g. an ad slot inside a section you're snapshotting).
+   - **Stub images** with `interceptImages(page)` (call before `page.goto`) and freeze animations/background images with `overrideCSS(page)`.
+
+7. **Each test stands alone.** It starts from its `startingPath` and assumes nothing from any other test — no shared state, no ordering. One behaviour (one section, one interaction) per `abTest`, so a failure pinpoints what broke.
+
+And keep annotating: an `annotate(...)` immediately before each non-trivial step is what turns a thrown assertion into a readable "Failed while \<doing X\>".
+
 ## Selectors strategy
 
 ### How to choose selectors
@@ -145,9 +187,9 @@ If there's no footer, use the last visible section or `page.locator('body > *:la
 
 Use when a selector only exists on certain viewports (e.g. `display: none` on mobile). The `viewport` labels come from `visreg.config.ts` (e.g. `'mobile'`, `'tablet'`, `'desktop'`).
 
-### Preferred: split into separate tests with `viewports` override
+### Split into separate tests with `viewports` override
 
-Write separate `abTest()` calls scoped to specific viewports via the `viewports` option, so each test only runs where its selector exists. This is the cleanest approach — no branching logic, clear test names, and failures are easy to trace.
+Write separate `abTest()` calls scoped to specific viewports via the `viewports` option, so each test only runs where its selector exists. No branching logic, clear test names, failures easy to trace.
 
 ```typescript
 import { abTest } from 'shaka-shared';
@@ -187,24 +229,41 @@ abTest('Homepage Mobile Featured', {
 });
 ```
 
-### Alternative: branch inside the test callback
+### Different *logic* per viewport? Still split — don't branch
 
-When the viewport difference involves test logic (not just which selector to capture) — e.g. different waits, clicks, or scroll behavior — use the `viewport` parameter to branch within a single test.
+When the viewport difference is test logic (different waits, clicks, or scroll behaviour), not just which selector to capture, it's tempting to branch on `viewport.label` inside one callback. Don't — that violates the "no `if`" rule and hides which path actually ran. Write one test per viewport, each with its own linear body and a `viewports` override:
 
 ```typescript
-abTest('Search Results', {
+// mobile — results render as a list
+abTest('Search Results (mobile)', {
   startingPath: '/search',
   options: {
-    visreg: { misMatchThreshold: 0.05, delay: 100 },
+    visreg: {
+      misMatchThreshold: 0.05,
+      delay: 100,
+      viewports: [{ label: 'mobile', width: 375, height: 667 }],
+    },
   },
-}, async ({ page, viewport, annotate }) => {
-  if (viewport.label === 'mobile') {
-    annotate('waiting for mobile results list');
-    await page.waitForSelector('.mobile-results', { state: 'visible' });
-  } else {
-    annotate('waiting for split-panel search layout');
-    await page.waitForSelector('.search-split-panel', { state: 'visible' });
-  }
+}, async ({ page, annotate }) => {
+  annotate('waiting for mobile results list');
+  await page.waitForSelector('.mobile-results', { state: 'visible' });
+  annotate('waiting for page to settle');
+  await waitUntilPageSettled(page);
+});
+
+// desktop/tablet — results render in a split panel
+abTest('Search Results (desktop)', {
+  startingPath: '/search',
+  options: {
+    visreg: {
+      misMatchThreshold: 0.05,
+      delay: 100,
+      viewports: [{ label: 'desktop', width: 1280, height: 800 }],
+    },
+  },
+}, async ({ page, annotate }) => {
+  annotate('waiting for split-panel search layout');
+  await page.waitForSelector('.search-split-panel', { state: 'visible' });
   annotate('waiting for page to settle');
   await waitUntilPageSettled(page);
 });
