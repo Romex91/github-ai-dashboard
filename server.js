@@ -134,6 +134,9 @@ function handlePost(req, res, handler) {
 // === Version Check ===
 
 async function checkForUpdates() {
+  // Under twin-servers the image has no .git and no upstream to compare
+  // against, so this would throw and fatal the whole status stream. Skip it.
+  if (process.env.TWIN_SERVERS === 'true') return null;
   const R = 'check for app updates';
   await runCmd('git', ['fetch', 'origin', '--quiet'], { reason: R });
   const local = await runCmd('git', ['rev-parse', 'HEAD'], { reason: R });
