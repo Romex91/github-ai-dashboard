@@ -1,6 +1,7 @@
 node_modules/
 data/
-twin-servers/checkouts/
+compare-results/
+visreg_data/
 .vscode/
 .playwright-mcp/
 *.png

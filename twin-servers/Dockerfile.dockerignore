@@ -8,9 +8,6 @@
 
 /.git
 /node_modules
-# Staged local checkouts are bind-mounted at runtime, NOT copied into the image.
-# Keep them out of the build context — ~30k files would make every build crawl.
-/twin-servers/checkouts
 # Host runtime state — must NOT ship, or the two sides would start from
 # different archive/period JSON. Both sides create an empty data/ at runtime.
 /data

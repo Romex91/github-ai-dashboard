@@ -7,18 +7,24 @@
 // (possibly dirty) content, skipping untracked/ignored cruft like node_modules,
 // and stop once the cumulative size would exceed the budget (default 3 GB).
 //
-// Run this before `shaka-perf servers build`, once per build dir. The Dockerfile
-// then COPYs twin-servers/checkouts/ into /home/$USER/checkouts/.
+// Run this before `shaka-perf servers start-containers`. docker-compose.yml
+// bind-mounts the staged dir read-only into both containers at
+// /home/$USER/checkouts. The dir lives OUTSIDE the project tree (~/.cache/…) on
+// purpose: `shaka-perf compare` discovers .abtest.ts files by scanning cwd, and
+// the staged repos contain their own .abtest.ts files that would crash that
+// scan if they sat under the project.
 //
 //   node twin-servers/stage-checkouts.mjs [destDir] [budgetBytes]
 import { execFileSync } from 'node:child_process';
 import { readdirSync, existsSync, statSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join, relative, dirname, basename } from 'node:path';
+import { join, relative, dirname, basename, isAbsolute } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 
 const HOME = homedir();
 const PROJECT = process.cwd();
-const DEST = process.argv[2] ? join(PROJECT, process.argv[2]) : join(PROJECT, 'twin-servers', 'checkouts');
+const DEST = process.argv[2]
+  ? (isAbsolute(process.argv[2]) ? process.argv[2] : join(PROJECT, process.argv[2]))
+  : join(HOME, '.cache', 'github-status-twin-checkouts');
 const BUDGET = Number(process.argv[3] || 3 * 1024 * 1024 * 1024);
 // Match the app's scan, plus the sibling control clone (an artifact, not a real
 // user checkout) and the staging dir itself (avoid recursing into our output).
