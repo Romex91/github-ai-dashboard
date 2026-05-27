@@ -1,16 +1,20 @@
 # Paths are relative to the build context (dockerBuildDir = project root).
 # Keep the context tight and stable: ignore anything the container never reads,
 # so host-only edits don't needlessly flip twin-servers' rebuild signal.
+#
+# These are ROOT-ANCHORED (leading /) on purpose: the staged local checkouts
+# under twin-servers/checkouts/ keep their own nested .git (and any tracked
+# logs/images), so we must not strip those with unanchored globs.
 
-.git
-node_modules
+/.git
+/node_modules
 # Host runtime state — must NOT ship, or the two sides would start from
 # different archive/period JSON. Both sides create an empty data/ at runtime.
-data
+/data
 # Host/editor/tooling cruft the container doesn't consume.
-.claude
-.vscode
-.playwright-mcp
-abtests.config.ts
-*.log
-*.png
+/.claude
+/.vscode
+/.playwright-mcp
+/abtests.config.ts
+/*.log
+/*.png

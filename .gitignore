@@ -1,5 +1,6 @@
 node_modules/
 data/
+twin-servers/checkouts/
 .vscode/
 .playwright-mcp/
 *.png

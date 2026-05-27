@@ -56,6 +56,12 @@ USER ${NON_ROOT_USER}
 # App source. No deps to install — copy it in and we're done.
 COPY --chown=${NON_ROOT_USER}:${NON_ROOT_USER} . .
 
+# Local git checkouts, staged on the host by twin-servers/stage-checkouts.mjs
+# (.git + tracked files, dirty state preserved, capped ~3GB). They live OUTSIDE
+# the bind-mounted app dir, so they're baked in and identical on both sides.
+# buildCloneIndex scans /home/$USER and discovers them for the Checkouts tab.
+COPY --chown=${NON_ROOT_USER}:${NON_ROOT_USER} twin-servers/checkouts/ /home/${NON_ROOT_USER}/checkouts/
+
 EXPOSE 3000
 
 # For twin-servers A/B testing: CMD and ENTRYPOINT are removed.
