@@ -1,0 +1,40 @@
+services:
+  control-server:
+    image: ${CONTROL_IMAGE_NAME}
+    ports:
+      - "${CONTROL_PORT}:3000"
+    environment:
+      PERF_EXPERIMENT: "false"
+    volumes:
+      - control_volume:/home/${USER}/app
+      # Local git checkouts staged by twin-servers/stage-checkouts.mjs, mounted
+      # read-only and identically into BOTH sides (A/B-fair test fixtures) so
+      # the dashboard's Checkouts tab discovers them. Read-only = the app can't
+      # mutate them, so the two sides can safely share one host copy.
+      - ./checkouts:/home/${USER}/checkouts:ro
+    command: sleep infinity
+
+  experiment-server:
+    image: ${EXPERIMENT_IMAGE_NAME}
+    ports:
+      - "${EXPERIMENT_PORT}:3000"
+    environment:
+      PERF_EXPERIMENT: "true"
+    volumes:
+      - experiment_volume:/home/${USER}/app
+      - ./checkouts:/home/${USER}/checkouts:ro
+    command: sleep infinity
+
+volumes:
+  control_volume:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${CONTROL_VOLUME_DIR}
+  experiment_volume:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${EXPERIMENT_VOLUME_DIR}

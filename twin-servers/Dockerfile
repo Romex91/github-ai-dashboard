@@ -56,11 +56,12 @@ USER ${NON_ROOT_USER}
 # App source. No deps to install — copy it in and we're done.
 COPY --chown=${NON_ROOT_USER}:${NON_ROOT_USER} . .
 
-# Local git checkouts, staged on the host by twin-servers/stage-checkouts.mjs
-# (.git + tracked files, dirty state preserved, capped ~3GB). They live OUTSIDE
-# the bind-mounted app dir, so they're baked in and identical on both sides.
-# buildCloneIndex scans /home/$USER and discovers them for the Checkouts tab.
-COPY --chown=${NON_ROOT_USER}:${NON_ROOT_USER} twin-servers/checkouts/ /home/${NON_ROOT_USER}/checkouts/
+# NOTE: local git checkouts are NOT baked in. They're staged on the host by
+# twin-servers/stage-checkouts.mjs and bind-mounted read-only into both
+# containers at /home/$USER/checkouts via docker-compose.yml — baking ~2.9GB
+# into two images is slow (many small files over Docker Desktop file sharing)
+# and doesn't fit a small host disk. buildCloneIndex scans /home/$USER and
+# discovers the mounted checkouts the same way.
 
 EXPOSE 3000
 
