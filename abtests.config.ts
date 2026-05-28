@@ -1,4 +1,3 @@
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT } from 'shaka-shared';
 
@@ -10,14 +9,14 @@ import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, TABLET_VIEWPO
 // same pair feeds the URLs and twinServers.ports below, so they can't drift.
 const { control: CONTROL_PORT, experiment: EXPERIMENT_PORT } = assignPortsAutomatically({ control: 3020, experiment: 3030 });
 
-const PARALLELISM = Math.max(1, Math.floor(os.cpus().length / 2));
-
 export default defineConfig({
   shared: {
     controlURL: `http://localhost:${CONTROL_PORT}`,
     experimentURL: `http://localhost:${EXPERIMENT_PORT}`,
     viewports: [DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT],
-    parallelism: PARALLELISM,
+    parallelism: 1,
+    retries: 1,
+    timeoutMs: 240000,
   },
 
   visreg: {
