@@ -40,7 +40,7 @@ abTest('Repo picker dialog (read-only open)', {
   startingPath: '/',
   options: {
     visreg: {
-      selectors: ['.dlg-modal'],
+      selectors: ['.dlg-modal', 'body'],
       misMatchThreshold: 0.05,
       hideSelectors: ['#_err'],
       viewports: [{ label: 'desktop', width: 1280, height: 800 }],
