@@ -134,6 +134,8 @@ const server = http.createServer((req, res) => {
     if (cache.has(key)) {
       cacheHits++;
       result = cache.get(key);
+      // Deliberately delay cache hits by 1s before replying.
+      await new Promise((r) => setTimeout(r, 1000));
     } else if (pending.has(key)) {
       dedupedCalls++;
       result = await pending.get(key);
