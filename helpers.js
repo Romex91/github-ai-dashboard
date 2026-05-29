@@ -1,17 +1,15 @@
 import { spawn } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 // Emperor protects! :pray:
 export const CHAOS = false;
 
 export const CMD_TIMEOUT = 60000;
 
-const commandLog = [];
-export function getCommandLog() { return commandLog; }
-export function resetCommandLog() { commandLog.length = 0; }
-let cmdLogHook = null;
-export function setCmdLogHook(fn) { cmdLogHook = fn; }
+const cmdLogStorage = new AsyncLocalStorage();
+export function runWithCmdLog(onLog, fn) { return cmdLogStorage.run({ onLog }, fn); }
 
-export function runCmd(bin, args, { stdin, env: cmdEnv, signal, cwd, reason } = {}) {
+export function runCmd(bin, args, { stdin, env: cmdEnv, signal, cwd, reason, timeout = CMD_TIMEOUT } = {}) {
   const cmd = `${bin} ${args.join(' ')}`;
   console.log(`runCmd > ${cmd}`);
   const startTime = Date.now();
@@ -25,7 +23,7 @@ export function runCmd(bin, args, { stdin, env: cmdEnv, signal, cwd, reason } = 
     if (signal?.aborted) { reject(new Error(`Aborted before start: ${cmd}`)); return; }
     const child = spawn(shellBin, shellArgs, { cwd, env: cmdEnv, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     const kill = () => { child.kill('SIGTERM'); setTimeout(() => { child.kill('SIGKILL'); }, 2000); };
-    const timer = setTimeout(kill, CMD_TIMEOUT);
+    const timer = setTimeout(kill, timeout);
     const onAbort = () => { kill(); };
     signal?.addEventListener('abort', onAbort, { once: true });
     if (stdin) { child.stdin.write(stdin); child.stdin.end(); }
@@ -38,26 +36,26 @@ export function runCmd(bin, args, { stdin, env: cmdEnv, signal, cwd, reason } = 
       const duration = Date.now() - startTime;
       const entry = { cmd, duration, startTime, ok: code === 0, pwd: cwd || process.cwd(), reason: reason || null };
       if (code !== 0) entry.error = stderr || `Exit code ${code}`;
-      commandLog.push(entry);
-      if (cmdLogHook) cmdLogHook(entry);
+      cmdLogStorage.getStore()?.onLog?.(entry);
       if (signal?.aborted) reject(new Error(`Aborted: ${cmd}`));
       else if (code === 0) resolve(stdout.trim());
-      else reject(new Error(code === null ? `Command timed out after ${CMD_TIMEOUT / 1000}s: ${cmd}` : `Command failed: ${cmd}\n${stderr || `Exit code ${code}`}`));
+      else reject(new Error(code === null ? `Command timed out after ${timeout / 1000}s: ${cmd}` : `Command failed: ${cmd}\n${stderr || `Exit code ${code}`}`));
     });
     child.on('error', (err) => {
       clearTimeout(timer); signal?.removeEventListener('abort', onAbort);
       const entry = { cmd, duration: Date.now() - startTime, startTime, ok: false, pwd: cwd || process.cwd(), reason: reason || null, error: err.message };
-      commandLog.push(entry);
-      if (cmdLogHook) cmdLogHook(entry);
+      cmdLogStorage.getStore()?.onLog?.(entry);
       reject(new Error(`Command failed: ${cmd}\n${err.message}`));
     });
   });
 }
 
-export async function gh(...args) {
-  const signal = args.length && args[args.length - 1] instanceof AbortSignal ? args.pop() : undefined;
-  const opts = args.length && typeof args[args.length - 1] === 'object' && args[args.length - 1] !== null && '__reason' in args[args.length - 1] ? args.pop() : {};
-  return runCmd('gh', args, { signal, reason: opts.__reason });
+export async function gh(args, { reason, signal } = {}) {
+  // Under twin-servers `gh` is proxied to a host that caps concurrency, so a
+  // call can sit in the queue before running — give it the same longer budget
+  // claude gets there. Local runs hit gh directly and keep the 60s default.
+  const timeout = process.env.TWIN_SERVERS === 'true' ? 180000 : CMD_TIMEOUT;
+  return runCmd('gh', args, { signal, reason, timeout });
 }
 
 export function escapeHtml(str) {

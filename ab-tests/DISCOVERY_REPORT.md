@@ -7,28 +7,33 @@ pristine **server-rendered** state.
 
 ## Tests
 
-| File                       | Tests | Status | Notes                                                        |
-| -------------------------- | ----- | ------ | ------------------------------------------------------------ |
-| `ab-tests/dashboard.abtest.ts` | 6 | PASS  | 18 viewport-units (desktop/tablet/phone), all 0-diff. Repo-picker is desktop-scoped. |
+| File                                  | Tests | Status | Notes                                                        |
+| ------------------------------------- | ----- | ------ | ------------------------------------------------------------ |
+| `ab-tests/pull-requests.abtest.ts`    | 3     | PASS   | PRs tab, Fold all, Repo picker dialog. Repo-picker is desktop-scoped. |
+| `ab-tests/issues.abtest.ts`           | 1     | PASS   | Issues tab. |
+| `ab-tests/correspondence.abtest.ts`   | 1     | PASS   | Correspondence tab. |
+| `ab-tests/checkouts.abtest.ts`        | 1     | PASS   | Checkouts tab. |
+
+Shared helpers live in `ab-tests/_shared.ts` (not a test file).
 
 Tests:
-1. **Pull Requests tab** — `My Open PRs`, `PRs Waiting for My Review`, repo/title/days, action buttons.
+1. **PRs tab** — `My Open PRs`, `PRs Waiting for My Review`, repo/title/days, action buttons.
 2. **Issues tab** — `Issues Assigned to Me`, `Issues I Created`.
 3. **Correspondence tab** — period `<select>`, mentioned/commented PR & Issue sections, (disabled) ARCHIVE buttons.
 4. **Checkouts tab** — the 23 discovered local clones with their `~/checkouts/…` paths, branches, and clean/dirty/diverge chips.
-5. **Fold all sections (PRs tab)** — safe client-side interaction: clicks "Fold all", asserts sections collapse (`▶`).
-6. **Repo picker dialog (read-only open)** — clicks a PR's "checkout" button, which only runs a **read-only** `/api/repo-scan`, and snapshots the resulting modal. Inner Checkout/Pull/Clone buttons are **never** clicked.
+5. **Fold all sections** (PRs file) — safe client-side interaction: clicks "Fold all", asserts sections collapse (`▶`).
+6. **Repo picker dialog (read-only open)** (PRs file) — clicks a PR's "checkout" button, which only runs a **read-only** `/api/repo-scan`, and snapshots the resulting modal. Inner Checkout/Pull/Clone buttons are **never** clicked.
 
 Statuses:
 - **PASS** — control and experiment identical (0 diff). Both sides run the same branch, so every test is a clean 0-diff baseline.
 
-Total: 1 file, 6 tests (6 passing, 0 A/B diffs, 0 needs-review).
+Total: 4 files, 6 tests (6 passing, 0 A/B diffs, 0 needs-review).
 Output: `./ab-tests/`
-Run: `shaka-perf compare --categories visreg --testPathPattern 'ab-tests/dashboard\.abtest'`
+Run: `shaka-perf compare --categories visreg`
 
 ## How determinism + safety are achieved
 
-The dashboard renders server-side via `/api/status`, then an **AI stream**
+The page renders server-side via `/api/status`, then an **AI stream**
 (`/api/ai-stream`) and **repo scans** asynchronously rewrite the status/branch/CI
 cells with non-deterministic `claude` output and per-second "Running for Ns"
 timers. Each test's `onBefore` intercepts every `/api/*` endpoint except

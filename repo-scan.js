@@ -87,6 +87,10 @@ function findGitRepos(dir, skipDirs, gitDirs) {
   }
 }
 
+// Top-level dirs under $HOME that never contain user git checkouts. Shared with
+// twin-servers/stage-checkouts.mjs so both repo scanners skip the same dirs.
+export const SKIP_HOME_DIRS = new Set(['Downloads', 'Documents', 'Desktop', 'Library', 'Music', 'Movies', 'Pictures', 'Public', 'Applications', 'node_modules', '.Trash']);
+
 /**
  * Scan all git repos in ~ (unlimited depth) once. For each clone, read origin repo,
  * current branch, local/remote refs, and dirty status.
@@ -97,9 +101,8 @@ export async function buildCloneIndex(log) {
   if (log) log('Scanning local git repos...', 'info');
   if (!existsSync(home)) return new Map();
 
-  const skipDirs = new Set(['Downloads', 'Documents', 'Desktop', 'Library', 'Music', 'Movies', 'Pictures', 'Public', 'Applications', 'node_modules', '.Trash']);
   const gitDirs = [];
-  findGitRepos(home, skipDirs, gitDirs);
+  findGitRepos(home, SKIP_HOME_DIRS, gitDirs);
 
   const repos = [];
   for (const dir of gitDirs) {

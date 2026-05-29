@@ -1,4 +1,4 @@
-import { runCmd, gh, daysSince, CHAOS, CMD_TIMEOUT, setCmdLogHook } from './helpers.js';
+import { runCmd, gh, daysSince, CHAOS, CMD_TIMEOUT, runWithCmdLog } from './helpers.js';
 import { homedir } from 'node:os';
 import { readCacheEntry, writeCacheEntry, hashPrompt, cleanAiCache } from './ai-cache.js';
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData, fetchRecentComments } from './github-api.js';
@@ -286,10 +286,10 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
   });
 
   let closed = false;
-  req.on('close', () => { closed = true; setCmdLogHook(null); onEnqueueReady(null); cleanAiCache(); cleanChatPrompts(); });
+  req.on('close', () => { closed = true; onEnqueueReady(null); cleanAiCache(); cleanChatPrompts(); });
 
   const home = homedir();
-  setCmdLogHook((entry) => {
+  const onSyscall = (entry) => {
     if (closed) return;
     const dur = entry.duration < 1000 ? `${entry.duration}ms` : `${(entry.duration / 1000).toFixed(1)}s`;
     res.write(`event: syscall\ndata: ${JSON.stringify({
@@ -297,7 +297,7 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
       pwd: entry.pwd ? entry.pwd.replace(home, '~') : null,
       reason: entry.reason || null,
     })}\n\n`);
-  });
+  };
 
   // Badges were already rendered in the HTML; clear the list so they don't persist next reload
   if (clearAutoUnarchived) clearAutoUnarchived();
@@ -317,7 +317,13 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
   const env = { ...process.env };
   delete env.CLAUDECODE;
 
-  const CONCURRENCY = 19;
+  // Under twin-servers every gh/claude call is funnelled to one host proxy that
+  // both A/B containers share, and an A/B visreg run drives several tabs at
+  // once. A high per-stream fan-out there would pile far more distinct work on
+  // the host than its concurrency cap can run, so each call waits longer in the
+  // proxy queue. Keep the fan-out modest under twin-servers; full speed locally.
+  const TWIN = process.env.TWIN_SERVERS === 'true';
+  const CONCURRENCY = TWIN ? 8 : 19;
 
   function applyOverrides(pr, statusText, statusClass) {
     if (pr.iResponded && !statusText.startsWith('RESPONDED.')) {
@@ -326,10 +332,14 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
     return { statusText, statusClass };
   }
 
-  const RUN_ONE_TIMEOUT = CMD_TIMEOUT * 3;
+  // Under twin-servers a claude call can sit in the host proxy's concurrency
+  // queue before it even starts, so it needs a longer wall budget than the
+  // local 60s default — and the per-item timeout must comfortably exceed it.
+  const CLAUDE_TIMEOUT = TWIN ? 180000 : CMD_TIMEOUT;
+  const RUN_ONE_TIMEOUT = TWIN ? 300000 : CMD_TIMEOUT * 3;
 
   function spawnClaude(prompt, signal) {
-    return runCmd('claude', ['-p', '--model', 'haiku'], { stdin: prompt, env, signal });
+    return runCmd('claude', ['-p', '--model', 'haiku'], { stdin: prompt, env, signal, timeout: CLAUDE_TIMEOUT });
   }
 
   const itemPhase = {};
@@ -349,8 +359,8 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
     if (pr.section === 'checkout') {
       if (pr._checkoutSkipAI) return; // default branch, no PR possible
       // Refine diverge status with real remote HEAD from GitHub API
-      const remoteHeadSha = await gh('api', `repos/${pr.repo}/branches/${pr._checkoutBranch}`, '--jq', '.commit.sha',
-        { __reason: `remote HEAD: ${pr.repo}#${pr._checkoutBranch}` }, signal).then(s => s.trim() || null, () => null);
+      const remoteHeadSha = await gh(['api', `repos/${pr.repo}/branches/${pr._checkoutBranch}`, '--jq', '.commit.sha'],
+        { reason: `remote HEAD: ${pr.repo}#${pr._checkoutBranch}`, signal }).then(s => s.trim() || null, () => null);
       if (remoteHeadSha) {
         const localHead = (await runCmd('git', ['rev-parse', 'HEAD'], { cwd: pr._checkoutPath, reason: 'local HEAD' }).catch(() => '')).trim();
         if (localHead === remoteHeadSha) {
@@ -362,7 +372,7 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
       // Discover PR for this branch
       itemPhase[index] = `gh pr list --head ${pr._checkoutBranch}`;
       sendIfActive(index, 'ai-phase', { index, phase: itemPhase[index] });
-      const raw = await gh('pr', 'list', '--repo', pr.repo, '--head', pr._checkoutBranch, '--state', 'all', '--json', 'number,title,url,state,headRefName,updatedAt', '--limit', '1', { __reason: `checkout PR: ${pr.repo}#${pr._checkoutBranch}` }, signal).catch(() => '[]');
+      const raw = await gh(['pr', 'list', '--repo', pr.repo, '--head', pr._checkoutBranch, '--state', 'all', '--json', 'number,title,url,state,headRefName,updatedAt', '--limit', '1'], { reason: `checkout PR: ${pr.repo}#${pr._checkoutBranch}`, signal }).catch(() => '[]');
       const prs = JSON.parse(raw);
       if (!prs.length) {
         sendIfActive(index, 'pr-details', { index, branch: pr._checkoutBranch, repoShort: pr.repo.split('/').pop(), failing: [], divergeStatus: pr._checkoutDivergeStatus, dirty: pr._checkoutDirty, changedCount: pr._checkoutChangedFiles });
@@ -519,21 +529,21 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
     }
   }
 
-  onEnqueueReady(indices => {
+  onEnqueueReady(indices => runWithCmdLog(onSyscall, () => {
     for (const idx of indices) {
       if (queued.has(idx) || idx < 0 || idx >= allPRs.length) continue;
       queued.add(idx);
       waiting.push(idx);
     }
     drain();
-  });
+  }));
 
   // Fire-and-forget: check archived and unimportant items for new comments
   if (archivedUrls && onAutoUnarchive && Object.keys(archivedUrls).length) {
-    checkNewComments(archivedUrls, send, 'auto-unarchive', onAutoUnarchive, () => closed);
+    runWithCmdLog(onSyscall, () => checkNewComments(archivedUrls, send, 'auto-unarchive', onAutoUnarchive, () => closed));
   }
   if (unimportantUrls && onResetUnimportant && Object.keys(unimportantUrls).length) {
-    checkNewComments(unimportantUrls, send, 'reset-unimportant', onResetUnimportant, () => closed);
+    runWithCmdLog(onSyscall, () => checkNewComments(unimportantUrls, send, 'reset-unimportant', onResetUnimportant, () => closed));
   }
 }
 

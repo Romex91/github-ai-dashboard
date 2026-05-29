@@ -14,9 +14,16 @@ export default defineConfig({
     controlURL: `http://localhost:${CONTROL_PORT}`,
     experimentURL: `http://localhost:${EXPERIMENT_PORT}`,
     viewports: [DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT],
-    parallelism: 1,
+    parallelism: 4,
+    // One retry: under load the heaviest tab's real AI stream can miss the
+    // settle window on a cold proxy cache; the first attempt warms the shared
+    // gh/claude cache so the retry settles fast.
     retries: 1,
-    timeoutMs: 240000,
+    // Per-test budget — settleAi drives the REAL claude stream to completion on
+    // every visible row. Warm (cached) runs finish in seconds; this covers a
+    // cold run sharing the host proxy's capped concurrency. Exceeds settleAi's
+    // own 240s wait.
+    timeoutMs: 300000,
   },
 
   visreg: {

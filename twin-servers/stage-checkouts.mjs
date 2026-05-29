@@ -18,7 +18,8 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, existsSync, statSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, relative, dirname, basename, isAbsolute } from 'node:path';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
+import { SKIP_HOME_DIRS } from '../repo-scan.js';
 
 const HOME = homedir();
 const PROJECT = process.cwd();
@@ -26,9 +27,10 @@ const DEST = process.argv[2]
   ? (isAbsolute(process.argv[2]) ? process.argv[2] : join(PROJECT, process.argv[2]))
   : join(HOME, '.cache', 'github-status-twin-checkouts');
 const BUDGET = Number(process.argv[3] || 3 * 1024 * 1024 * 1024);
-// Match the app's scan, plus the sibling control clone (an artifact, not a real
-// user checkout) and the staging dir itself (avoid recursing into our output).
-const SKIP_NAMES = new Set(['Downloads', 'Documents', 'Desktop', 'Library', 'Music', 'Movies', 'Pictures', 'Public', 'Applications', 'node_modules', '.Trash']);
+// Skip the sibling control clone (an artifact, not a real user checkout) and
+// the staging dir itself (avoid recursing into our output). The HOME dirs
+// excluded for both this scan and the app's runtime scan come from
+// SKIP_HOME_DIRS in repo-scan.js.
 const SKIP_PATHS = new Set([DEST, join(dirname(PROJECT), `${basename(PROJECT)}-control`)]);
 
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 30 });
@@ -38,7 +40,7 @@ function findRepos(dir, out) {
   let entries;
   try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
   for (const e of entries) {
-    if (!e.isDirectory() || e.name.startsWith('.') || SKIP_NAMES.has(e.name)) continue;
+    if (!e.isDirectory() || e.name.startsWith('.') || SKIP_HOME_DIRS.has(e.name)) continue;
     const full = join(dir, e.name);
     if (SKIP_PATHS.has(full)) continue;
     const dotGit = join(full, '.git');
@@ -71,7 +73,6 @@ rmSync(DEST, { recursive: true, force: true });
 mkdirSync(DEST, { recursive: true });
 writeFileSync(join(DEST, '.keep'), '');   // ensure the dir exists even if nothing fits
 
-const listFile = join(tmpdir(), `twin-stage-${process.pid}.list`);
 let used = 0, staged = 0, skipped = 0;
 for (const r of sized) {
   if (used + r.total > BUDGET) { skipped++; continue; }
@@ -79,14 +80,13 @@ for (const r of sized) {
   const dest = join(DEST, rel);
   mkdirSync(dest, { recursive: true });
   // Tracked files at their current (dirty) content, preserving structure.
-  writeFileSync(listFile, sh('git', ['-C', r.repo, 'ls-files', '-z']));
-  sh('rsync', ['-a', '--from0', `--files-from=${listFile}`, `${r.repo}/`, `${dest}/`]);
+  const fileList = sh('git', ['-C', r.repo, 'ls-files', '-z']);
+  execFileSync('rsync', ['-a', '--from0', '--files-from=-', `${r.repo}/`, `${dest}/`], { input: fileList, maxBuffer: 1 << 30 });
   // Full .git for accurate branch / ref / divergence detection.
   sh('rsync', ['-a', join(r.repo, '.git'), `${dest}/`]);
   used += r.total; staged++;
   console.log(`  + ${rel}  (${fmt(r.total)}, ${r.fileCount} files)`);
 }
-try { rmSync(listFile); } catch { /* best effort */ }
 
 console.log(`\nStaged ${staged} repos into ${relative(PROJECT, DEST)} — ${fmt(used)} / ${fmt(BUDGET)} budget.`);
 if (skipped) console.log(`Skipped ${skipped} repos that didn't fit the budget.`);

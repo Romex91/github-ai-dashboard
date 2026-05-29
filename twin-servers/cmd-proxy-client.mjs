@@ -38,7 +38,17 @@ process.stdin.on('end', () => {
 
 function replay(body) {
   if (body.error) { process.stderr.write(`cmd-proxy: ${body.error}\n`); process.exit(127); }
-  if (body.stdout) process.stdout.write(Buffer.from(body.stdout, 'base64'));
-  if (body.stderr) process.stderr.write(Buffer.from(body.stderr, 'base64'));
-  process.exit(body.code ?? 0);
+  const code = body.code ?? 0;
+  // Flush stdout/stderr BEFORE exiting. process.exit() does not wait for pipe
+  // writes to drain, so a payload larger than the OS pipe buffer (64 KB on
+  // Linux) would be silently truncated mid-write — corrupting large gh outputs
+  // (big PR JSON, diffs, review threads) and breaking the app's JSON.parse.
+  // Exit only once every write's drain callback has fired.
+  const outBuf = body.stdout ? Buffer.from(body.stdout, 'base64') : null;
+  const errBuf = body.stderr ? Buffer.from(body.stderr, 'base64') : null;
+  let pending = (outBuf ? 1 : 0) + (errBuf ? 1 : 0);
+  if (pending === 0) { process.exit(code); return; }
+  const done = () => { if (--pending === 0) process.exit(code); };
+  if (outBuf) process.stdout.write(outBuf, done);
+  if (errBuf) process.stderr.write(errBuf, done);
 }

@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { runCmd, gh, daysSince, todayStr, resetCommandLog, getCommandLog, setCmdLogHook } from './helpers.js';
+import { runCmd, gh, daysSince, todayStr, runWithCmdLog } from './helpers.js';
 import { loadRepoColors, updateRepoColors } from './repo-colors.js';
 import { fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues } from './github-api.js';
 import { handleAIStream } from './ai-status.js';
@@ -168,7 +168,7 @@ async function handleStatusStream(req, res) {
   });
 
   let closed = false;
-  req.on('close', () => { closed = true; setCmdLogHook(null); });
+  req.on('close', () => { closed = true; });
 
   const wallStart = Date.now();
   const elapsed = () => ((Date.now() - wallStart) / 1000).toFixed(1);
@@ -179,7 +179,9 @@ async function handleStatusStream(req, res) {
   }
 
   const home = homedir();
-  setCmdLogHook((entry) => {
+  let syscallCount = 0;
+  const onSyscall = (entry) => {
+    syscallCount++;
     if (closed) return;
     const dur = entry.duration < 1000 ? `${entry.duration}ms` : `${(entry.duration / 1000).toFixed(1)}s`;
     res.write(`event: syscall\ndata: ${JSON.stringify({
@@ -188,11 +190,11 @@ async function handleStatusStream(req, res) {
       reason: entry.reason || null,
       t: elapsed(),
     })}\n\n`);
-  });
+  };
 
   // eslint-disable-next-line no-restricted-syntax -- top-level SSE handler: catches all errors and sends fatal SSE event to FE
   try {
-    resetCommandLog();
+    await runWithCmdLog(onSyscall, async () => {
     const period = readPeriod();
     const since = periodToSince(period);
     const sinceQuery = since || '2000-01-01';
@@ -201,7 +203,7 @@ async function handleStatusStream(req, res) {
       fetchMyPRs(log),
       fetchReviewPRs(log),
       fetchMentionedPRs(log, sinceQuery),
-      gh('api', 'user', '--jq', '.login', { __reason: 'get GitHub username' }).then(login => login.trim()),
+      gh(['api', 'user', '--jq', '.login'], { reason: 'get GitHub username' }).then(login => login.trim()),
       fetchAssignedIssues(log),
       fetchMentionedIssues(log, sinceQuery),
       fetchCreatedIssues(log),
@@ -308,9 +310,7 @@ async function handleStatusStream(req, res) {
     const checkoutItems = allItems.filter(item => item.section === 'checkout');
     const html = buildDashboardHtml(myPRsForHtml, reviewPRsForHtml, assignedIssuesForHtml, createdIssuesForHtml, mentionedPRsForHtml, commentedPRsForHtml, mentionedIssuesForHtml, commentedIssuesForHtml, date, updateInfo, { repoColorMap, installedIDEs, period, ghUsername, archivedUrls, autoUnarchivedUrls, unimportantUrls, markedImportantUrls, checkoutItems });
 
-    setCmdLogHook(null);
-    const cmdLog = getCommandLog();
-    log(`Done: ${cmdLog.length} system calls`, 'success');
+    log(`Done: ${syscallCount} system calls`, 'success');
 
     if (!closed) {
       if (logsOnly) {
@@ -320,8 +320,8 @@ async function handleStatusStream(req, res) {
       }
       res.end();
     }
+    });
   } catch (err) {
-    setCmdLogHook(null);
     console.error('Fatal status stream error:', err);
     const errDetail = `${err.stack || err.message}\n\n[gh ${ghVersion}]`;
     log(`Error: ${errDetail}`, 'error');
@@ -390,11 +390,11 @@ const server = http.createServer((req, res) => {
       if (pr.section === 'checkout') {
         const checkoutPath = clonePath || pr._checkoutPath;
         const branch = (await runCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: checkoutPath })).trim();
-        let defaultBranch = null;
-        for (const name of DEFAULT_BRANCHES) {
-          const exists = await runCmd('git', ['rev-parse', '--verify', `refs/heads/${name}`], { cwd: checkoutPath }).then(() => true).catch(() => false);
-          if (exists) { defaultBranch = name; break; }
-        }
+        const existingRefs = new Set(
+          (await runCmd('git', ['for-each-ref', '--format=%(refname:short)', ...DEFAULT_BRANCHES.map(n => `refs/heads/${n}`)], { cwd: checkoutPath }))
+            .split('\n').filter(Boolean)
+        );
+        const defaultBranch = DEFAULT_BRANCHES.find(name => existingRefs.has(name)) || null;
         let diff = '';
         if (defaultBranch && branch !== defaultBranch) {
           const mergeBase = (await runCmd('git', ['merge-base', defaultBranch, 'HEAD'], { cwd: checkoutPath })).trim();

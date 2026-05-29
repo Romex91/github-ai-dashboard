@@ -24,13 +24,40 @@ import { createHash } from 'node:crypto';
 const PORT = process.env.TWIN_CMD_PROXY_PORT || 7799;
 const ALLOWED = new Set(['gh', 'claude']);
 
-// Counter of currently-executing host child processes. Tests poll
-// GET /inflight (added below) to know when both A/B containers' app
-// servers have drained all their gh/claude work, so a screenshot
-// can be taken with no pending CLI in either side. With multiplexing,
-// N simultaneous identical calls still count as 1 child — which is the
-// right signal (the host is doing one piece of CLI work).
-let inFlight = 0;
+// Cap concurrent `claude` children only. Without this, an A/B visreg run with
+// parallelism>1 — each side driving CONCURRENCY-many claude calls across
+// several tabs at once — asks the host to spawn dozens of `claude` processes
+// simultaneously. Each is a heavyweight node process; enough of them exhaust
+// host RAM and wedge Docker Desktop. We run at most MAX_CLAUDE at a time and
+// queue the rest; multiplexing still collapses identical calls onto one child,
+// so the cap throttles only DISTINCT claude work.
+//
+// `gh` is deliberately NOT capped: it's a light, fast Go binary, and the page's
+// initial /api/status render fires a burst of gh calls. Queuing those behind
+// long-running claude jobs (head-of-line blocking) starved the render and timed
+// it out. gh runs immediately; only the heavy binary is throttled.
+const MAX_CLAUDE = Number(process.env.TWIN_CMD_PROXY_MAX_CONCURRENCY || 16);
+let claudeRunning = 0;  // claude children currently executing
+let claudeQueued = 0;   // claude calls waiting for a free slot
+const waiters = [];     // resolve fns for queued claude calls, FIFO
+
+function acquireClaudeSlot() {
+  if (claudeRunning < MAX_CLAUDE) { claudeRunning++; return Promise.resolve(); }
+  claudeQueued++;
+  return new Promise((resolve) => waiters.push(resolve));
+}
+function releaseClaudeSlot() {
+  claudeRunning--;
+  if (waiters.length) { claudeQueued--; claudeRunning++; waiters.shift()(); }
+}
+
+// Tests poll GET /inflight to know when both A/B containers have drained all
+// their gh/claude work, so a screenshot can be taken with nothing pending on
+// either side. `childrenRunning` counts ALL host children (gh + claude) so a
+// short gh call still registers; `claudeQueued` adds claude calls parked for a
+// slot (a brief gap between waves must NOT read as idle). With multiplexing, N
+// identical calls count as 1 — the right signal.
+let childrenRunning = 0;
 let totalServed = 0;
 let dedupedCalls = 0;
 let cacheHits = 0;
@@ -60,7 +87,7 @@ function runHost(bin, args, stdinB64) {
     delete env.GH_FORCE_TTY;
     delete env.FORCE_COLOR;
     const child = spawn(bin, args || [], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-    inFlight++;
+    childrenRunning++;
     const out = [], err = [];
     let settled = false;
     // Safety net: strip any SGR colour codes that slip through, so callers
@@ -69,7 +96,7 @@ function runHost(bin, args, stdinB64) {
     const settle = (obj) => {
       if (settled) return;
       settled = true;
-      inFlight--;
+      childrenRunning--;
       totalServed++;
       resolve(obj);
     };
@@ -89,7 +116,7 @@ function runHost(bin, args, stdinB64) {
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/inflight') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ inFlight, totalServed, cacheHits, dedupedCalls, cached: cache.size }));
+    res.end(JSON.stringify({ inFlight: childrenRunning + claudeQueued, running: childrenRunning, claudeRunning, queued: claudeQueued, totalServed, cacheHits, dedupedCalls, cached: cache.size }));
     return;
   }
   if (req.method !== 'POST' || req.url !== '/run') { res.writeHead(404); res.end(); return; }
@@ -111,11 +138,23 @@ const server = http.createServer((req, res) => {
       dedupedCalls++;
       result = await pending.get(key);
     } else {
-      const p = runHost(bin, args, stdin);
+      // Gate only claude through the concurrency cap (gh runs immediately). The
+      // promise is parked in `pending` immediately so concurrent identical calls
+      // still dedupe onto it while it waits for a slot — they don't each take one.
+      const gated = bin === 'claude';
+      const p = (async () => {
+        if (gated) await acquireClaudeSlot();
+        try { return await runHost(bin, args, stdin); }
+        finally { if (gated) releaseClaudeSlot(); }
+      })();
       pending.set(key, p);
       result = await p;
       pending.delete(key);
-      cache.set(key, result);
+      // Only cache successes. A transient failure (rate limit, killed child,
+      // timeout) must NOT be memoised — otherwise both A/B sides and every
+      // retry get served the same poisoned error forever. Failed calls fall
+      // through and re-run next time.
+      if (result.code === 0) cache.set(key, result);
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(result));
