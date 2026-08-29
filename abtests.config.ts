@@ -108,6 +108,7 @@ export default defineConfig({
     dockerfile: 'twin-servers/Dockerfile',
     // Procfile/composeFile are resolved relative to this local project dir.
     procfile: 'twin-servers/Procfile',
+    composeFile: 'twin-servers/docker-compose.yml',
     ports: {
       control: CONTROL_PORT,
       experiment: EXPERIMENT_PORT,

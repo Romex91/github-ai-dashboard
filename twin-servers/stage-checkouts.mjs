@@ -80,7 +80,16 @@ for (const r of sized) {
   const dest = join(DEST, rel);
   mkdirSync(dest, { recursive: true });
   // Tracked files at their current (dirty) content, preserving structure.
-  const fileList = sh('git', ['-C', r.repo, 'ls-files', '-z']);
+  // `git ls-files` also lists deleted-but-tracked paths (removed from the
+  // working tree, not yet staged). rsync cannot stat those and fails the whole
+  // repo with exit 23, which aborts the entire staging run on the first one —
+  // `sizeOf` above already tolerates the same case. Drop them here rather than
+  // with rsync's --ignore-missing-args: macOS ships openrsync/rsync 2.6.9,
+  // which does not have that flag.
+  const fileList = sh('git', ['-C', r.repo, 'ls-files', '-z'])
+    .split('\0')
+    .filter((f) => f && existsSync(join(r.repo, f)))
+    .join('\0') + '\0';
   execFileSync('rsync', ['-a', '--from0', '--files-from=-', `${r.repo}/`, `${dest}/`], { input: fileList, maxBuffer: 1 << 30 });
   // Full .git for accurate branch / ref / divergence detection.
   sh('rsync', ['-a', join(r.repo, '.git'), `${dest}/`]);
