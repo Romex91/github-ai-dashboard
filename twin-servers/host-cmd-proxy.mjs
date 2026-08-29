@@ -24,6 +24,124 @@ import { createHash } from 'node:crypto';
 const PORT = process.env.TWIN_CMD_PROXY_PORT || 7799;
 const ALLOWED = new Set(['gh', 'claude']);
 
+// ─── Read-only guard ────────────────────────────────────────────────────────
+// This proxy runs the host user's REAL, logged-in `gh`. An A/B run drives the
+// dashboard hundreds of times with nobody watching, so a single mutating
+// command that slips through writes to a real GitHub account — closes a PR,
+// posts a comment, deletes a release. Every call is therefore checked against
+// an ALLOWLIST before anything is spawned, and refused calls never reach the
+// cache: a refusal must be loud every single time, not memoised into silence.
+//
+// Allowlist, not blocklist, on purpose. `gh` grows new subcommands with every
+// release; a blocklist is a promise to keep up with them and we would lose.
+// Anything not named here is refused, which fails closed — a read the app
+// legitimately needs will break loudly and get added, rather than a write
+// slipping by quietly.
+//
+// There is deliberately NO off switch. An env-var disarm would be inherited:
+// twin-servers spreads `...process.env` into the compose/Overmind environment,
+// so one stale export in a shell profile would silently unarm this for every
+// future run — the exact failure this exists to prevent. To let a write
+// through, edit the allowlist below and mean it.
+
+// `gh <group> <verb>` pairs that only ever print. Anything that creates, edits,
+// closes, merges, deletes, comments or clones is absent on purpose — including
+// `gh repo clone`, which writes to the host disk and which the AB tests already
+// mock out at /api/chat.
+const READ_ONLY_VERBS = {
+  pr: new Set(['view', 'diff', 'list', 'status', 'checks']),
+  issue: new Set(['view', 'list', 'status']),
+  repo: new Set(['view', 'list']),
+  release: new Set(['view', 'list']),
+  run: new Set(['view', 'list']),
+  search: new Set(['prs', 'issues', 'repos', 'commits', 'code']),
+  label: new Set(['list']),
+};
+
+// Flags that make `gh api` write. `-X/--method` sets the verb outright;
+// `--input` sends a request body; the field flags make gh default to POST.
+const API_METHOD_FLAGS = new Set(['-X', '--method']);
+const API_FIELD_FLAGS = new Set(['-f', '-F', '--field', '--raw-field']);
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+// Flags that would let `claude` act instead of answer. The app only ever asks
+// it to summarise text on stdin (`claude -p --model haiku`), and a claude with
+// tools could reach GitHub on its own — right past every check above.
+const CLAUDE_BANNED_FLAGS = new Set([
+  '--dangerously-skip-permissions',
+  '--allowedTools', '--allowed-tools',
+  '--permission-mode',
+  '--mcp-config',
+  '--add-dir',
+]);
+
+// `gh api graphql` is ALWAYS an HTTP POST, and the app depends on it for issue
+// and PR detail reads, so it cannot be refused wholesale. Read the query
+// instead. GraphQL cannot express a write without the `mutation` keyword — the
+// anonymous `{ … }` shorthand is query-only per spec — so that keyword is the
+// bomb. A query merely containing the word in a string is refused too; that is
+// the failure direction we want.
+function guardGraphql(args) {
+  const fields = [];
+  for (let i = 0; i < args.length; i++) {
+    if (API_FIELD_FLAGS.has(args[i])) fields.push(args[i + 1] || '');
+  }
+  if (!fields.length) return '`gh api graphql` with no query field';
+  const queries = fields.filter((f) => f.startsWith('query='));
+  if (queries.length !== fields.length) return '`gh api graphql` with fields other than `query=`';
+  for (const q of queries) {
+    if (/\bmutation\b/i.test(q)) return '`gh api graphql` query contains a mutation';
+  }
+  return null;
+}
+
+function guardGhApi(args) {
+  const endpoint = args.find((a) => !a.startsWith('-'));
+  if (!endpoint) return '`gh api` with no endpoint';
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--input') return '`gh api --input` sends a request body';
+    // Both `-X POST` and `--method=POST` spellings.
+    if (API_METHOD_FLAGS.has(a) && WRITE_METHODS.has((args[i + 1] || '').toUpperCase())) {
+      return `\`gh api ${a} ${args[i + 1]}\` is a write`;
+    }
+    const eq = a.indexOf('=');
+    if (eq > 0 && API_METHOD_FLAGS.has(a.slice(0, eq)) && WRITE_METHODS.has(a.slice(eq + 1).toUpperCase())) {
+      return `\`gh api ${a}\` is a write`;
+    }
+  }
+  if (endpoint === 'graphql') return guardGraphql(args);
+  // On a REST endpoint the field flags alone flip gh to POST.
+  if (args.some((a) => API_FIELD_FLAGS.has(a))) return '`gh api` with -f/-F fields defaults to POST';
+  return null;
+}
+
+function guardGh(args) {
+  if (!args.length) return '`gh` with no subcommand';
+  // Flags-only invocations (`gh --version`) never dispatch a subcommand.
+  if (args[0].startsWith('-')) {
+    const informational = args.every((a) => a === '--version' || a === '--help');
+    return informational ? null : `\`gh ${args.join(' ')}\` is not an allowed flag-only call`;
+  }
+  const [group, ...rest] = args;
+  if (group === 'api') return guardGhApi(rest);
+  const verbs = READ_ONLY_VERBS[group];
+  if (!verbs) return `\`gh ${group}\` is not on the read-only allowlist`;
+  const verb = rest.find((a) => !a.startsWith('-'));
+  if (!verb || !verbs.has(verb)) return `\`gh ${group} ${verb || '<none>'}\` is not a read-only verb`;
+  return null;
+}
+
+function guardClaude(args) {
+  const banned = args.find((a) => CLAUDE_BANNED_FLAGS.has(a.split('=')[0]));
+  return banned ? `\`claude ${banned}\` can act on its own` : null;
+}
+
+// Returns a refusal reason, or null when the call may run.
+function refuse(bin, args) {
+  return bin === 'gh' ? guardGh(args) : guardClaude(args);
+}
+
 // Cap concurrent `claude` children only. Without this, an A/B visreg run with
 // parallelism>1 — each side driving CONCURRENCY-many claude calls across
 // several tabs at once — asks the host to spawn dozens of `claude` processes
@@ -61,7 +179,19 @@ let childrenRunning = 0;
 let totalServed = 0;
 let dedupedCalls = 0;
 let cacheHits = 0;
+let refusedCalls = 0;
 
+// A completed call is cached whatever its exit code — success and failure get
+// exactly the same treatment. The point of this proxy is that identical input
+// yields identical output on BOTH A/B sides, and any rule that re-runs some
+// results but not others makes the answer depend on WHEN a side asked: control
+// gets the cached error, experiment re-executes later against moved state, and
+// the two screenshots disagree. Caching everything also stops a deterministic
+// failure — `gh pr diff` on a >300-file PR (HTTP 406), `gh api
+// repos/<repo>/branches/<branch>` for a branch never pushed (404) — from
+// spending real API quota on every page load of an A/B run.
+// The cost: a transient failure (rate limit, network blip) sticks for the
+// proxy's lifetime. Clear it with `overmind restart cmd-proxy`.
 const cache = new Map();   // key -> { code, stdout, stderr }
 const pending = new Map(); // key -> Promise<{ code, stdout, stderr }>
 
@@ -116,7 +246,7 @@ function runHost(bin, args, stdinB64) {
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/inflight') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ inFlight: childrenRunning + claudeQueued, running: childrenRunning, claudeRunning, queued: claudeQueued, totalServed, cacheHits, dedupedCalls, cached: cache.size }));
+    res.end(JSON.stringify({ inFlight: childrenRunning + claudeQueued, running: childrenRunning, claudeRunning, queued: claudeQueued, totalServed, cacheHits, dedupedCalls, cached: cache.size, refusedCalls }));
     return;
   }
   if (req.method !== 'POST' || req.url !== '/run') { res.writeHead(404); res.end(); return; }
@@ -127,6 +257,16 @@ const server = http.createServer((req, res) => {
     if (!ALLOWED.has(bin)) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: `bin not allowed: ${bin}` }));
+      return;
+    }
+    // The bomb. Checked before the cache so a refusal is loud every time, and
+    // before any spawn so a write never actually happens.
+    const reason = refuse(bin, args);
+    if (reason) {
+      refusedCalls++;
+      console.error(`REFUSED (${reason}): ${bin} ${(args || []).join(' ')}`);
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: `refused, this proxy is read-only: ${reason}` }));
       return;
     }
     const key = cacheKey(bin, args, stdin);
@@ -152,15 +292,14 @@ const server = http.createServer((req, res) => {
       pending.set(key, p);
       result = await p;
       pending.delete(key);
-      // Only cache successes. A transient failure (rate limit, killed child,
-      // timeout) must NOT be memoised — otherwise both A/B sides and every
-      // retry get served the same poisoned error forever. Failed calls fall
-      // through and re-run next time.
-      if (result.code === 0) cache.set(key, result);
+      cache.set(key, result);
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(result));
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => console.log(`twin-servers cmd proxy listening on :${PORT} (proxying gh, claude to host, multiplexed + cached)`));
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`twin-servers cmd proxy listening on :${PORT} (proxying gh, claude to host, multiplexed + cached)`);
+  console.log('write guard armed: read-only gh allowlist, refusals logged as REFUSED');
+});
