@@ -1,11 +1,12 @@
 import { abTest } from 'shaka-shared';
-import { DOCUMENT_CAPTURE, settleDashboard, settleAi, switchTab } from './_shared';
+import { DOCUMENT_CAPTURE, perfTestSuite, settleAi, settleDashboard, switchTab } from './shared';
 
 abTest('Correspondence tab', {
   startingPath: '/',
+  testTypes: perfTestSuite('all'),
   visregSelectors: DOCUMENT_CAPTURE,
 }, async ({ page, annotate }) => {
-  await settleDashboard(page, annotate);
+  await settleDashboard(page);
   await switchTab(page, annotate, 'correspondence');
-  await settleAi(page, annotate);
+  await settleAi(page);
 });

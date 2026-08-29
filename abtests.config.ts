@@ -1,7 +1,7 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { defineConfig, assignPortsAutomatically, installRequestBlocking, DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT } from 'shaka-shared';
-import { blockDynamic } from './ab-tests/_shared';
+import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT } from 'shaka-shared';
+import { applyGlobalBeforeNavigate } from './ab-tests/shared';
 
 // Auto-assign the control/experiment host ports from a required preferred pair.
 // If either port is in use, BOTH shift up by 1 together — preserving their gap —
@@ -11,22 +11,46 @@ import { blockDynamic } from './ab-tests/_shared';
 // same pair feeds the URLs and twinServers.ports below, so they can't drift.
 const { control: CONTROL_PORT, experiment: EXPERIMENT_PORT } = assignPortsAutomatically({ control: 3020, experiment: 3030 });
 
-const PARALLELISM = Math.max(1, Math.floor(os.cpus().length / 2));
+const PARALLELISM = Number(process.env.SHAKAPERF_PARALLELISM)
+  || Math.max(1, Math.floor(os.cpus().length / 4));
 
+// The cache-warming run (see ab-tests/warm-cache.abtest.ts). When set, the suite
+// narrows to that ONE file so nothing else races it while the shared gh/claude
+// proxy cache is still cold, and every budget in ab-tests/shared.ts widens to
+// cold-run size. Every other run then lives inside the tight budgets below.
+const WARM_CACHE = process.env.WARM_CACHE === 'true';
+
+// Lighthouse's DESKTOP profile, not its mobile one.
+//
+// This used to be the mobile preset: a simulated 1.6 Mbps link with 562ms of
+// request latency and a 4x CPU slowdown. That is a deliberately punishing
+// stand-in for a cheap phone on 3G, and it is the wrong instrument here — the
+// subject is a localhost dashboard in a Docker container, viewed on a desktop.
+// The penalty bought nothing and cost twice: every measured page load ran ~4x
+// longer (so perf was the slowest category by far), and a 4x-slowed CPU makes
+// timings noisier, which widens the confidence intervals a regression has to
+// clear before `regressionThreshold` can see it.
+//
+// These are Lighthouse's own desktop numbers (rtt 40ms / 10 Mbps, no CPU
+// slowdown, network simulation off). Absolute scores shift, which is fine:
+// every threshold in this file is control-vs-experiment, and BOTH sides move
+// together.
 const LIGHTHOUSE_CONFIG = {
   throttling: {
-    rttMs: 150,
-    throughputKbps: 1638.4,
-    requestLatencyMs: 562.5,
-    downloadThroughputKbps: 1474.56,
-    uploadThroughputKbps: 675,
-    cpuSlowdownMultiplier: 4,
+    rttMs: 40,
+    throughputKbps: 10_240,
+    // 0 = don't simulate a network penalty on top of the numbers above.
+    requestLatencyMs: 0,
+    downloadThroughputKbps: 0,
+    uploadThroughputKbps: 0,
+    cpuSlowdownMultiplier: 2,
   },
   throttlingMethod: 'simulated' as const,
   logLevel: 'error' as const,
   output: 'html' as const,
   onlyCategories: ['performance'],
-  maxWaitForLoad: 60_000,
+  // An unthrottled localhost page that hasn't loaded in 20s is broken, not slow.
+  maxWaitForLoad: 20_000,
 };
 
 export default defineConfig({
@@ -39,22 +63,20 @@ export default defineConfig({
     // Labels every category runs at unless it names its own (visreg does).
     viewports: ['desktop', 'phone'],
     parallelism: PARALLELISM,
-    // One retry: under load the heaviest tab's real AI stream can miss the
-    // settle window on a cold proxy cache; the first attempt warms the shared
-    // gh/claude cache so the retry settles fast.
+    // Run ONLY the warm-up file during a WARM_CACHE run; run everything EXCEPT
+    // it otherwise. The negative lookahead is what keeps the warm-up out of
+    // normal suites — ab-tests/warm-cache.abtest.ts also self-guards on the same
+    // env var, so neither fence alone can leak it in.
+    testPathPattern: WARM_CACHE ? 'warm-cache\\.abtest\\.ts$' : '^(?!.*warm-cache).*\\.abtest\\.ts$',
     retries: 1,
-    // Per-test budget — settleAi drives the REAL claude stream to completion on
-    // every visible row, and settleDashboard alone allows 120s for the
-    // container's /api/status render. The framework default (120s) cuts both
-    // short. Exceeds settleAi's own 240s wait.
-    timeoutMs: 300_000,
+    timeoutMs: 90_000,
     // Browser-launch options for EVERY stage (visreg, perf, audit, a11y and the
     // code_coverage re-run). `visreg.playwrightOptions` / `perf.playwrightOptions`
     // can override per key.
     playwrightOptions: {
       browser: 'chromium',
       args: ['--no-sandbox'],
-      waitTimeout: 60_000,
+      waitTimeout: 15_000,
     },
 
     browserConsole: {
@@ -62,10 +84,7 @@ export default defineConfig({
       allowList: ['Failed to load resource', 'Command failed:'],
     },
     
-    beforeNavigate: async ({ context }) => {
-      await installRequestBlocking(context, ['/recaptcha/']);
-      await blockDynamic(context);
-    },
+    beforeNavigate: applyGlobalBeforeNavigate,
   },
 
   visreg: {

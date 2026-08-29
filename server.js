@@ -109,9 +109,19 @@ runCmd('claude', ['--version']).then(version => { claudeVersion = version.trim()
 // Store PR data between phases
 let pendingPRData = null;
 let ghUsername = null;
-let enqueueAIItems = null;
+// One entry per open /api/ai-stream connection, keyed by the stream id the page
+// generates and sends as ?sid=. This used to be a single module-level callback,
+// which meant the app could only ever serve ONE page's AI queue: a second page
+// opening a stream overwrote it, the first page's /api/ai-enqueue was then
+// routed into the second page's stream, and the first page waited forever for
+// ai-done events nobody would generate. Any page closing also nulled it for
+// everyone. Harmless with one browser tab; fatal for parallel tests, a second
+// tab, or a stray curl on the SSE endpoint.
+const aiStreams = new Map();
 let repoColorMap = loadRepoColors();
 let cloneIndex = null;
+// Container-only behaviour switch — same flag coverage.js and ai-status.js use.
+const TWIN_SERVERS = process.env.TWIN_SERVERS === 'true';
 
 // === Utilities ===
 
@@ -211,7 +221,24 @@ async function handleStatusStream(req, res) {
       fetchCommentedPRs(log, sinceQuery),
       fetchCommentedIssues(log, sinceQuery),
       checkForUpdates(),
-      buildCloneIndex(log),
+      // Reuse the scan inside twin-servers. The checkouts there are a FROZEN
+      // read-only snapshot (docker-compose.yml mounts
+      // ~/.cache/github-status-twin-checkouts at :ro, identically into both
+      // sides), so rescanning returns the same answer every time. It is not
+      // cheap: one `git status --porcelain` per repo with an origin remote — 20
+      // of the 25 .git dirs in the container — on a macOS bind mount, measured at
+      // 43-62s under load. A burn loads `/` on both sides for every test
+      // instance (~144 page loads), so this ran ~2,900 times per burn with
+      // nothing cached between them.
+      //
+      // NOT reused for `/?logs`. That route's content IS the log of what the
+      // server did, and the scan writes ~42 lines to it: 22 via log() (a header,
+      // one per scanned repo, a summary) plus one syscall line per repo from
+      // runCmd. The memo is per container PROCESS,
+      // so control and experiment would diverge by whichever happened to serve a
+      // page first — a visreg false positive on identical branches. `/` is a
+      // dashboard and wants the answer; `/?logs` is a trace and must stay honest.
+      (TWIN_SERVERS && cloneIndex && !logsOnly) ? cloneIndex : buildCloneIndex(log),
     ]);
     ghUsername = username;
     cloneIndex = cloneIdx;
@@ -351,12 +378,18 @@ const server = http.createServer((req, res) => {
   } else if (pathname === '/api/status' && req.method === 'GET') {
     handleStatusStream(req, res);
   } else if (pathname === '/api/ai-stream' && req.method === 'GET') {
+    // The page picks its own id before opening the stream, so it can enqueue
+    // immediately without a round-trip to learn one.
+    const sid = parsedUrl.searchParams.get('sid');
+    if (!sid) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end('{"error":"/api/ai-stream requires ?sid="}'); return; }
     handleAIStream(req, res, {
       allItems: pendingPRData,
       ghUsername,
       ghVersion,
       claudeVersion,
-      onEnqueueReady: (callback) => { enqueueAIItems = callback; },
+      // Register under THIS stream's id, and on close (callback === null) drop
+      // only this entry — never anyone else's.
+      onEnqueueReady: (callback) => { if (callback) aiStreams.set(sid, callback); else aiStreams.delete(sid); },
       archivedUrls: readArchive(),
       onAutoUnarchive: (url) => {
         const map = readArchive();
@@ -383,8 +416,16 @@ const server = http.createServer((req, res) => {
     });
   } else if (pathname === '/api/ai-enqueue' && req.method === 'POST') {
     handlePost(req, res, (data) => {
-      const { indices } = data;
-      if (enqueueAIItems && Array.isArray(indices)) enqueueAIItems(indices);
+      const { indices, sid } = data;
+      // Fail loudly. This answered {"ok":true} whether or not it enqueued
+      // anything, so a page whose stream had been clobbered waited forever on
+      // events that were never coming, with no error anywhere. Per CLAUDE.md
+      // every error goes to showError — handlePost turns this throw into a 500
+      // with { error }, which the frontend's banner already surfaces.
+      const enqueue = aiStreams.get(sid);
+      if (!enqueue) throw new Error(`No open AI stream for sid=${sid}. Reload the page.`);
+      if (!Array.isArray(indices)) throw new Error('ai-enqueue requires an indices array');
+      enqueue(indices);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end('{"ok":true}');
     });

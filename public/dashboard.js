@@ -312,7 +312,12 @@
 
 
         // Connect to AI status stream
-        const eventSource = new EventSource('/api/ai-stream');
+        // This page's own AI-stream id. The server keys its enqueue callback on
+        // it, so two pages against one server no longer clobber each other —
+        // see the aiStreams map in server.js. Generated here rather than handed
+        // out by the server so the first enqueue needs no round-trip.
+        const AI_STREAM_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        const eventSource = new EventSource('/api/ai-stream?sid=' + AI_STREAM_ID);
         const phaseTimers = {};
 
         const onSSE = (source, eventName, handler) => {
@@ -582,7 +587,7 @@
             fetch('/api/ai-enqueue', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ indices })
+                body: JSON.stringify({ indices, sid: AI_STREAM_ID })
             }).then(resp => { if (!resp.ok) return resp.json().then(data => { throw new Error(data.error || 'HTTP ' + resp.status); }); });
         }
 

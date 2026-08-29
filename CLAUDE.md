@@ -20,3 +20,10 @@ EXTREMELY IMPORTANT: no try-catch-swallow blocks!!!
 Commit messages will be shown to users in the auto-update feature.
 So make them small and relevant to changes in behavior and not in code base.
 People should quiclky understand what changed without all the internal kitchen.
+
+## AB tests (shaka-perf)
+
+**Warm the cache before running any suite:** `WARM_CACHE=true shaka-perf compare --categories=visreg`,
+then run what you actually wanted. Every other test's time budget assumes a warm
+gh/claude proxy cache. Full procedure and failure triage:
+`.claude/skills/run-abtests/SKILL.md`.
