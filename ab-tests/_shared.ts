@@ -32,18 +32,23 @@ export const FREEZE_CSS = '*,*::before,*::after{animation:none!important;transit
   + '#_err{visibility:hidden!important}';
 
 // Endpoints that mutate state (local files, working trees, spawned procs). We
-// intercept ONLY these with a benign mock so no test can change anything by
-// accident. Everything else — the page, /api/status, the real AI stream
+// intercept ONLY these — and only their NON-GET methods — with a benign mock so
+// no test can change anything by accident. Everything else — the page, /api/status, the real AI stream
 // (/api/ai-stream + /api/ai-enqueue) and the read-only /api/repo-scan — hits
 // the real server, so screenshots capture genuine claude output.
 const MUTATING_ENDPOINTS = new Set([
-  '/api/chat',                       // git checkout/pull/clone, write prompt files, launch IDE
-  '/api/open-ide',                   // launch a terminal/IDE
-  '/api/repo-sync',                  // mutate a local clone's working tree/branch
-  '/api/correspondence-archive',     // write archive JSON under data/
-  '/api/correspondence-unimportant', // write unimportant JSON under data/
-  '/api/period',                     // write data/period.json and reload
+  '/api/chat',                       // POST: git checkout/pull/clone, write prompt files, launch IDE
+  '/api/open-ide',                   // POST: launch a terminal/IDE
+  '/api/repo-sync',                  // POST: mutate a local clone's working tree/branch
+  '/api/correspondence-archive',     // POST: write archive JSON under data/
+  '/api/correspondence-unimportant', // POST: write unimportant JSON under data/
+  '/api/period',                     // POST: write data/period.json and reload
 ]);
+
+// Two of those paths ALSO answer GET, and that GET is the read-only list the
+// archived / unimportant popups render (server.js routes them separately by
+// method). Mocking the GET fed those popups `{}` and they threw on the missing
+// array — so the mock is keyed on the method that actually writes.
 
 // Block the mutating endpoints (above) with a mock response; let the read-only
 // + AI endpoints reach the real server so the dashboard fills with live claude
@@ -67,7 +72,8 @@ export async function blockDynamic(context, allow: string[] = []) {
   });
   await context.route('**/*', (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (MUTATING_ENDPOINTS.has(path) && !allow.includes(path)) {
+    const mutates = route.request().method() !== 'GET';
+    if (mutates && MUTATING_ENDPOINTS.has(path) && !allow.includes(path)) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     }
     return route.continue();

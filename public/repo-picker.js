@@ -237,7 +237,7 @@ function updateInlineActions(index, clonePath) {
   const inlineEl = document.getElementById('inline-actions-' + index);
   if (!inlineEl) return;
   let html = '<span class="inline-action" onclick="inlineChat(' + index + ')">chat</span>';
-  const ides = (typeof INSTALLED_IDES !== 'undefined') ? INSTALLED_IDES : [];
+  const ides = window.__DASH.INSTALLED_IDES;
   for (const ide of ides) {
     const cmd = ide.cmd.replaceAll('&','&amp;').replaceAll('"','&quot;');
     html += '<span class="inline-action" onclick="inlineIDE(&quot;' + cmd + '&quot;,' + index + ')">' + ide.name.replaceAll('&','&amp;').replaceAll('<','&lt;') + '</span>';

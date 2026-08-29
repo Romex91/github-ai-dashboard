@@ -3,7 +3,11 @@ data/
 compare-results/
 visreg_data/
 audit-results/
+.coverage-src/
+coverage/
+.nyc_output/
 .vscode/
 .playwright-mcp/
 *.png
 *.log
+.DS_Store

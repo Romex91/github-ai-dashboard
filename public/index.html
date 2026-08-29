@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GitHub Status</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'JetBrains Mono', monospace;
+            background: #0d1117;
+            color: #c9d1d9;
+            padding: 10px;
+            font-size: 12px;
+        }
+        h1 { font-size: 16px; margin-bottom: 12px; color: #c9d1d9; }
+        #logs { line-height: 1.8; }
+        .log-line { white-space: pre-wrap; }
+        .log-info { color: #8b949e; }
+        .log-success { color: #3fb950; }
+        .log-error { color: #f85149; }
+    </style>
+</head>
+<body>
+    <script src="/public/error-banner.js"></script>
+    <h1>
+        GitHub Status
+        <span id="_err" style="display:none;font-size:14px;margin-left:12px;color:#f85149">
+            There are errors in dev console!!!
+        </span>
+    </h1>
+    <div id="logs"></div>
+    <script src="/public/shell.js"></script>
+</body>
+</html>

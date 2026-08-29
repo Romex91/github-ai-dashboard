@@ -7,10 +7,11 @@ import { runCmd, gh, daysSince, todayStr, runWithCmdLog } from './helpers.js';
 import { loadRepoColors, updateRepoColors } from './repo-colors.js';
 import { fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues } from './github-api.js';
 import { handleAIStream } from './ai-status.js';
-import { INDEX_HTML, buildDashboardHtml } from './dashboard-html.js';
+import { buildDashboardHtml } from './dashboard-html.js';
 import { launchChat } from './launch-chat.js';
 import { buildCloneIndex, scanForClones, checkDivergence } from './repo-scan.js';
 import { detectIDEs } from './ide-detect.js';
+import { COVERAGE, instrumentJs, assertNoInlineScripts } from './coverage.js';
 
 const PROJECT_DIR = new URL('.', import.meta.url).pathname;
 const PORT = process.env.PORT || 7777;
@@ -316,6 +317,10 @@ async function handleStatusStream(req, res) {
       if (logsOnly) {
         res.write(`event: logs-done\ndata: {}\n\n`);
       } else {
+        // Every line of this page's JS must come from /public/*.js, which the
+        // static handler instruments. An inline <script> here would be code no
+        // coverage report can attribute to a file — fail the run instead.
+        if (COVERAGE) assertNoInlineScripts(html);
         res.write(`event: done\ndata: ${JSON.stringify({ html })}\n\n`);
       }
       res.end();
@@ -339,8 +344,10 @@ const server = http.createServer((req, res) => {
   const pathname = parsedUrl.pathname;
 
   if (pathname === '/' && req.method === 'GET') {
+    // Read per request, like /public/* below: an edit to the shell shows up on
+    // reload without a server restart.
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(INDEX_HTML);
+    res.end(readFileSync(join(PROJECT_DIR, 'public/index.html'), 'utf8'));
   } else if (pathname === '/api/status' && req.method === 'GET') {
     handleStatusStream(req, res);
   } else if (pathname === '/api/ai-stream' && req.method === 'GET') {
@@ -561,8 +568,12 @@ const server = http.createServer((req, res) => {
     if (!existsSync(filePath)) {
       res.writeHead(404); res.end('Not found'); return;
     }
-    const content = readFileSync(filePath, 'utf8');
+    const raw = readFileSync(filePath, 'utf8');
     const ext = filePath.split('.').pop();
+    // Instrument served JS for browser coverage under `shaka-perf audit`.
+    // Key by the repo-relative path (e.g. `public/repo-picker.js`) so host-side
+    // nyc counts it — see coverage.js header.
+    const content = COVERAGE && ext === 'js' ? instrumentJs(raw, pathname.replace(/^\//, '')) : raw;
     const mimeTypes = { js: 'application/javascript', css: 'text/css', html: 'text/html' };
     res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'text/plain' });
     res.end(content);

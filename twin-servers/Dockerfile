@@ -53,7 +53,19 @@ RUN mkdir -p $APP_PATH && chown -R ${NON_ROOT_USER}:${NON_ROOT_USER} /home/${NON
 WORKDIR $APP_PATH
 USER ${NON_ROOT_USER}
 
-# App source. No deps to install — copy it in and we're done.
+# Serve-time code-coverage instrumenter. The app has no production deps, but
+# under TWIN_SERVERS the server instruments its browser JS with istanbul (see
+# coverage.js) so `shaka-perf audit` can drain window.__coverage__. Installed
+# BEFORE the source COPY so it caches across app edits, and lands in the image's
+# /app/node_modules — which Docker copies into the (empty) named app-volume on
+# first `up`, and twin-servers' auto-sync then preserves (it never touches
+# node_modules). --no-save: the node_modules dir is all the runtime needs; we
+# don't keep a manifest (the app package.json copied in below references a
+# host-only file: dep we must not resolve here).
+RUN npm install --no-save --no-fund --no-audit istanbul-lib-instrument@^6.0.0
+
+# App source. node_modules is .dockerignored, so the COPY won't clobber the
+# instrumenter installed above.
 COPY --chown=${NON_ROOT_USER}:${NON_ROOT_USER} . .
 
 # NOTE: local git checkouts are NOT baked in. They're staged on the host by
