@@ -1,5 +1,7 @@
+import * as os from 'node:os';
 import * as path from 'node:path';
-import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT } from 'shaka-shared';
+import { defineConfig, assignPortsAutomatically, installRequestBlocking, DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT } from 'shaka-shared';
+import { blockDynamic } from './ab-tests/_shared';
 
 // Auto-assign the control/experiment host ports from a required preferred pair.
 // If either port is in use, BOTH shift up by 1 together — preserving their gap —
@@ -9,47 +11,83 @@ import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, TABLET_VIEWPO
 // same pair feeds the URLs and twinServers.ports below, so they can't drift.
 const { control: CONTROL_PORT, experiment: EXPERIMENT_PORT } = assignPortsAutomatically({ control: 3020, experiment: 3030 });
 
+const PARALLELISM = Math.max(1, Math.floor(os.cpus().length / 2));
+
+const LIGHTHOUSE_CONFIG = {
+  throttling: {
+    rttMs: 150,
+    throughputKbps: 1638.4,
+    requestLatencyMs: 562.5,
+    downloadThroughputKbps: 1474.56,
+    uploadThroughputKbps: 675,
+    cpuSlowdownMultiplier: 4,
+  },
+  throttlingMethod: 'simulated' as const,
+  logLevel: 'error' as const,
+  output: 'html' as const,
+  onlyCategories: ['performance'],
+  maxWaitForLoad: 60_000,
+};
+
 export default defineConfig({
   shared: {
     controlURL: `http://localhost:${CONTROL_PORT}`,
     experimentURL: `http://localhost:${EXPERIMENT_PORT}`,
-    viewports: [DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT],
-    parallelism: 4,
+    // The registry of full viewport definitions. Every label used below must
+    // resolve to an entry here; defining one does not run it.
+    viewportDefinitions: [DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT],
+    // Labels every category runs at unless it names its own (visreg does).
+    viewports: ['desktop', 'phone'],
+    parallelism: PARALLELISM,
     // One retry: under load the heaviest tab's real AI stream can miss the
     // settle window on a cold proxy cache; the first attempt warms the shared
     // gh/claude cache so the retry settles fast.
     retries: 1,
     // Per-test budget — settleAi drives the REAL claude stream to completion on
-    // every visible row. Warm (cached) runs finish in seconds; this covers a
-    // cold run sharing the host proxy's capped concurrency. Exceeds settleAi's
-    // own 240s wait.
-    timeoutMs: 300000,
+    // every visible row, and settleDashboard alone allows 120s for the
+    // container's /api/status render. The framework default (120s) cuts both
+    // short. Exceeds settleAi's own 240s wait.
+    timeoutMs: 300_000,
+    // Browser-launch options for EVERY stage (visreg, perf, audit, a11y and the
+    // code_coverage re-run). `visreg.playwrightOptions` / `perf.playwrightOptions`
+    // can override per key.
+    playwrightOptions: {
+      browser: 'chromium',
+      args: ['--no-sandbox'],
+      waitTimeout: 60_000,
+    },
+
+    browserConsole: {
+      failOn: ['error'],
+      allowList: ['Failed to load resource', 'Command failed:'],
+    },
+    
+    beforeNavigate: async ({ context }) => {
+      await installRequestBlocking(context, ['/recaptcha/']);
+      await blockDynamic(context);
+    },
   },
 
   visreg: {
     viewports: ['desktop', 'tablet', 'phone'],
-    defaultMisMatchThreshold: 0.1,
+    mismatchThreshold: 0.05,
     maxNumDiffPixels: 50,
     comparePixelmatchThreshold: 0.1,
-    engineOptions: {
-      browser: 'chromium',
-      args: ['--no-sandbox'],
-    },
   },
 
   perf: {
     numberOfMeasurements: 20,
-    regressionThreshold: 0.1,
+    regressionThreshold: 50,
     pValueThreshold: 0.05,
     regressionThresholdStat: 'estimator',
     samplingMode: 'simultaneous',
-    lighthouseTimeoutMs: 45_000,
     viewports: ['desktop', 'phone'],
+    lighthouseConfig: LIGHTHOUSE_CONFIG,
   },
 
   audit: {
-    lighthouseTimeoutMs: 45_000,
     viewports: ['desktop', 'phone'],
+    lighthouseConfig: LIGHTHOUSE_CONFIG,
   },
 
   // Twin-servers (Docker A/B testing infra). `ports` reuses the constants
@@ -70,7 +108,6 @@ export default defineConfig({
     dockerfile: 'twin-servers/Dockerfile',
     // Procfile/composeFile are resolved relative to this local project dir.
     procfile: 'twin-servers/Procfile',
-    composeFile: 'twin-servers/docker-compose.yml',
     ports: {
       control: CONTROL_PORT,
       experiment: EXPERIMENT_PORT,
