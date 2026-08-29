@@ -3,7 +3,7 @@
 ## `abTest(name, config, testFn)`
 
 ```typescript
-import { abTest, TestType } from 'shaka-shared';
+import { abTest } from 'shaka-shared';
 
 abTest(name: string, {
   startingPath: string,
@@ -45,7 +45,7 @@ abTest(name: string, {
     }
   }
 }, async ({ page, testType, isReference, viewport, browserContext, annotate }) => {
-  // testType: TestType.VisualRegression | TestType.Performance
+  // testType: 'visreg' | 'perf' | 'accessibility' | 'audit'
   // isReference: true for control server, false for experiment
   // viewport: { label, width, height } — current viewport being tested
 })

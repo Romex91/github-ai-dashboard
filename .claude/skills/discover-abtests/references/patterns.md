@@ -103,7 +103,7 @@ abTest('Page Name', {
 Only use if you clicked the element during probing and saw a visible effect.
 
 ```typescript
-import { abTest, TestType } from 'shaka-shared';
+import { abTest } from 'shaka-shared';
 import { waitUntilPageSettled } from 'shaka-perf/visreg/helpers';
 
 abTest('Click [Button] on [Page]', {
@@ -474,7 +474,7 @@ abTest('Open Filters and Apply on [Page]', {
 Click a CTA or link that navigates to another page, then capture the destination. Use `{ waitUntil: 'commit' }` for pages with slow server responses (>30s).
 
 ```typescript
-import { abTest, TestType } from 'shaka-shared';
+import { abTest } from 'shaka-shared';
 import { waitUntilPageSettled } from 'shaka-perf/visreg/helpers';
 
 abTest('Click [CTA] on [Page]', {

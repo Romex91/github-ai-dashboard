@@ -25,7 +25,11 @@
 // /api/repo-scan) and snapshot it, without touching its inner action buttons.
 // ───────────────────────────────────────────────────────────────────────────
 
-export const FREEZE_CSS = '*,*::before,*::after{animation:none!important;transition:none!important}';
+export const FREEZE_CSS = '*,*::before,*::after{animation:none!important;transition:none!important}'
+  // Replaces the removed `hideSelectors: ['#_err']`: the dashboard's error
+  // banner must never diff a snapshot. As CSS it also covers a banner that
+  // appears after this stylesheet is added.
+  + '#_err{visibility:hidden!important}';
 
 // Endpoints that mutate state (local files, working trees, spawned procs). We
 // intercept ONLY these with a benign mock so no test can change anything by
@@ -45,22 +49,23 @@ const MUTATING_ENDPOINTS = new Set([
 // + AI endpoints reach the real server so the dashboard fills with live claude
 // statuses. `allow` un-blocks specific paths if a test ever needs one of the
 // mutating endpoints to pass through (none currently do).
-export async function blockDynamic(page, allow: string[] = []) {
+export async function blockDynamic(context, allow: string[] = []) {
   // The audit engine reuses chromium's user-data-dir across tests, so a prior
   // test's `activeTab` / `foldState-<tab>` can leak in and ride through
   // restoreFoldState() on render. Clear it BEFORE any page script runs, so the
   // page renders with no .folded classes and no surprising active-tab — and
   // settleDashboard doesn't have to loop through stale DOM to undo it.
-  await page.addInitScript(() => {
-    localStorage.clear();
-    sessionStorage.clear();
-    // Mark this as a visreg run (mutating endpoints blocked). settleAi reads
-    // this to decide whether to drive the AI stream to completion: in visreg we
-    // wait for every visible status cell to land its real claude result before
-    // capturing; in audit (no blockDynamic) the harness measures the page as-is.
-    (window as any).__blockDynamicActive = true;
+  await context.addInitScript(() => {
+    // Context-level init scripts also run on about:blank and other opaque-origin
+    // documents, where ANY storage access throws SecurityError — which now
+    // counts as an uncaught page error and fails the test. Storage only means
+    // anything on the app's own http(s) document.
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      localStorage.clear();
+      sessionStorage.clear();
+    }
   });
-  await page.route('**/*', (route) => {
+  await context.route('**/*', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (MUTATING_ENDPOINTS.has(path) && !allow.includes(path)) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
@@ -76,18 +81,25 @@ export async function settleDashboard(page, annotate) {
   // and renders the page via document.write only on success, so give it
   // generous time; a transient gh failure leaves the loading screen up, which
   // the engine retries (its timing-dependent logs differ between the two sides).
-  annotate('waiting for shell to render (/api/status runs gh calls)');
+  annotate('waiting for shell render (/api/status gh calls)');
   await page.waitForSelector('.nav-tabs', { state: 'visible', timeout: 120_000 });
   annotate('waiting for full render (footer present)');
   await page.waitForSelector('p.footer', { state: 'attached', timeout: 120_000 });
-  annotate('freezing animations site-wide (kills the `.loading` pulse too)');
+  // /api/status renders the page with document.write, which reopens the
+  // document — so `p.footer` is attached while /public/dashboard.js and
+  // /public/repo-picker.js (emitted AFTER it) are still pending. Wait for the
+  // reopened document to finish loading, or the body can end before the app's
+  // JS has run at all: code_coverage then drains only the inline scripts.
+  annotate('waiting for rewritten document to load');
+  await page.waitForFunction(() => document.readyState === 'complete', null, { timeout: 120_000 });
+  annotate('freezing animations site-wide (.loading too)');
   await page.addStyleTag({ content: FREEZE_CSS });
   // The page renders "today's date" down to the minute in the h1 and footer.
   // Control and experiment capture a few seconds apart, so if the minute rolls
   // over between them those strings diff. Pin them to a fixed value here (per
   // the rules: "overwrite the rendered text in testFn before capture" — don't
   // guard it; if the element is gone, let it throw).
-  annotate('pinning the date strings in the title h1 and the footer');
+  annotate('pinning date strings in title h1 and footer');
   const DATE_RE = /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/;
   const FIXED_DATE = '2026-01-01 00:00';
   await page.locator('h1').first().evaluate((el, [re, fixed]) => {
@@ -117,7 +129,7 @@ export async function settleAi(page, annotate) {
   // shows a real status on each one. Hidden rows (archived / auto-unimportant)
   // are skipped — they're not in the shot and would never clear their loading
   // marker.
-  annotate('enqueuing every visible row in the active tab for real AI processing');
+  annotate('enqueuing visible rows for real AI processing');
   await page.evaluate(() => {
     const active = document.querySelector('[id^="tab-"].active') || document;
     const idxs = [...active.querySelectorAll('tr[data-idx]')]
@@ -135,7 +147,7 @@ export async function settleAi(page, annotate) {
   // ai-done replaces the "queued..." text and drops the .loading / .status-loading
   // classes per row. Wait until no VISIBLE row in the active tab is still
   // loading — i.e. every shown status/branch/CI cell holds its real result.
-  annotate('waiting for real claude statuses to replace every "queued..." placeholder');
+  annotate('waiting for real statuses to replace "queued..."');
   await page.waitForFunction(
     () => {
       const active = document.querySelector('[id^="tab-"].active') || document;
@@ -168,4 +180,7 @@ export async function switchTab(page, annotate, tab: string) {
   await page.waitForSelector(`#tab-${tab}.active`, { state: 'visible', timeout: 10_000 });
 }
 
-export const baseVisreg = { selectors: ['document'], misMatchThreshold: 0.05, hideSelectors: ['#_err'] };
+// The capture directive every tab test shares: one full-document screenshot.
+// (Was `baseVisreg` — `misMatchThreshold` now lives in abtests.config.ts as
+// `visreg.mismatchThreshold`, `hideSelectors` in FREEZE_CSS.)
+export const DOCUMENT_CAPTURE = ['document'];

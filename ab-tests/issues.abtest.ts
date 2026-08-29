@@ -1,9 +1,9 @@
 import { abTest } from 'shaka-shared';
-import { baseVisreg, blockDynamic, settleDashboard, settleAi, switchTab } from './_shared';
+import { DOCUMENT_CAPTURE, settleDashboard, settleAi, switchTab } from './_shared';
 
 abTest('Issues tab', {
   startingPath: '/',
-  options: { visreg: { ...baseVisreg, onBefore: async ({ page }) => { await blockDynamic(page); } } },
+  visregSelectors: DOCUMENT_CAPTURE,
 }, async ({ page, annotate }) => {
   await settleDashboard(page, annotate);
   await switchTab(page, annotate, 'issues');

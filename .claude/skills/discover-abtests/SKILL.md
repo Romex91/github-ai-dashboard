@@ -188,7 +188,7 @@ Read `references/patterns.md` (per-scenario code patterns) **and** `../assess-ab
 Create/open the `.abtest.ts` file for this page (e.g., `homepage.abtest.ts`). Write `abTest()` stubs with `// TODO:` comments describing each planned test. Document ALL findings from probing so nothing is lost:
 
 ```typescript
-import { abTest, TestType } from 'shaka-shared';
+import { abTest } from 'shaka-shared';
 import { waitUntilPageSettled } from 'shaka-perf/visreg/helpers';
 
 // TODO: Hero section snapshot
