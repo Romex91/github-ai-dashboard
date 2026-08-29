@@ -16,7 +16,7 @@
 //
 //   node twin-servers/stage-checkouts.mjs [destDir] [budgetBytes]
 import { execFileSync } from 'node:child_process';
-import { readdirSync, existsSync, statSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readdirSync, existsSync, statSync, rmSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join, relative, dirname, basename, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { SKIP_HOME_DIRS } from '../repo-scan.js';
@@ -60,6 +60,105 @@ function sizeOf(repo) {
   return { gitBytes, trackedBytes, total: gitBytes + trackedBytes, fileCount: files.length };
 }
 
+// ── Checkout teleportation ───────────────────────────────────────────────────
+//
+// renderCloneRow() (public/repo-picker.js) has four mutually exclusive endings,
+// and a normal machine produces exactly one of them: every checkout sits on some
+// branch, clean, matching its remote. So `ready`, `dirty` and `diverged` had
+// never appeared in any screenshot.
+//
+// Fix that here rather than in a test. The mount is read-only by design — that
+// read-only-ness is what makes the two twins comparable — so only staging can
+// arrange git state, and a test that stubbed the scan response would render four
+// rows of data the app never computed.
+//
+// We teleport COPIES, never the user's real checkout. Each copy is a full clone
+// of an already-staged repo, moved to one specific state:
+//
+//   -ready      on the PR branch, clean, local ref == the PR's head OID
+//   -dirty      on the PR branch, with an uncommitted change
+//   -diverged   branched from the PR head's PARENT plus a local commit, so
+//               neither ref is an ancestor of the other
+//   -checkout   clean, on a non-PR branch -> the "Checkout branch" button
+//
+// The states are defined against the PR's head OID, not against master:
+// scanForClones passes `headRefOid` as remoteHead, and checkDivergence compares
+// refs/heads/<branch> to THAT. Which is why this needs live PR data, and why it
+// runs here — on the host, where gh is authenticated — rather than in a test.
+const TELEPORT_REPO = process.env.TELEPORT_REPO || basename(PROJECT);
+
+function ghJson(args) {
+  const out = sh('gh', args);
+  return JSON.parse(out);
+}
+
+function teleport(stagedRel) {
+  const src = join(DEST, stagedRel);
+  if (!existsSync(src)) {
+    console.log(`  teleport: ${stagedRel} was not staged — skipping`);
+    return;
+  }
+  const remote = sh('git', ['-C', src, 'remote', 'get-url', 'origin']).trim();
+  const slug = remote.replace(/^.*github\.com[:/]/, '').replace(/\.git$/, '');
+
+  const prs = ghJson(['pr', 'list', '--repo', slug, '--state', 'open',
+    '--json', 'number,headRefName,headRefOid', '--limit', '1']);
+  if (prs.length === 0) {
+    console.log(`  teleport: ${slug} has no open PR — the repo-picker states cannot be built.`);
+    console.log('            "Repo picker every clone state" will report SETUP REQUIRED, correctly.');
+    return;
+  }
+  const { number, headRefName: branch, headRefOid: head } = prs[0];
+  console.log(`  teleport: targeting ${slug}#${number} (${branch} @ ${head.slice(0, 7)})`);
+
+  const make = (suffix) => {
+    const dest = `${src}-${suffix}`;
+    rmSync(dest, { recursive: true, force: true });
+    sh('cp', ['-R', src, dest]);
+    // The PR head must exist locally or checkDivergence bails to null and every
+    // state collapses to "behind" (repo-scan.js:165).
+    sh('git', ['-C', dest, 'fetch', 'origin', branch, '--quiet']);
+    // Staging copies tracked files at their CURRENT (dirty) content, so every copy
+    // arrives modified. These are disposable fixtures — discard that, then set the
+    // one state we want. Without this, `checkout` refuses and staging aborts.
+    sh('git', ['-C', dest, 'reset', '--hard', '--quiet', 'HEAD']);
+    return dest;
+  };
+
+  // ready: exactly the PR head, clean.
+  const ready = make('ready');
+  sh('git', ['-C', ready, 'checkout', '-f', '-B', branch, head, '--quiet']);
+
+  // dirty: BEHIND the PR head, plus an uncommitted edit. It has to be behind (or
+  // off-branch): renderCloneRow only reaches "dirty — commit or stash first" via
+  // `dirty && (divergeStatus === 'behind' || !onPRBranch)`. Sitting ON the head
+  // while dirty falls through to the `ready` chip instead.
+  const dirty = make('dirty');
+  sh('git', ['-C', dirty, 'checkout', '-f', '-B', branch, `${head}^`, '--quiet']);
+  const tracked = sh('git', ['-C', dirty, 'ls-files']).split('\n').filter(Boolean)[0];
+  appendFileSync(join(dirty, tracked), '\n// teleported: uncommitted change for the repo-picker dirty state\n');
+
+  // diverged: branch from the PR head's PARENT and add a local commit, so
+  // neither ref is an ancestor of the other.
+  const diverged = make('diverged');
+  sh('git', ['-C', diverged, 'checkout', '-f', '-B', branch, `${head}^`, '--quiet']);
+  writeFileSync(join(diverged, 'TELEPORTED.md'), 'Local-only commit, so this clone diverges from the PR head.\n');
+  sh('git', ['-C', diverged, 'add', 'TELEPORTED.md']);
+  sh('git', ['-C', diverged, '-c', 'user.email=teleport@local', '-c', 'user.name=teleport',
+    'commit', '-m', 'teleported: local-only commit', '--quiet']);
+
+  // checkout-needed: clean, and NOT on the PR branch -> the "Checkout branch"
+  // button. The plain staged copy is already off-branch, but staging preserves
+  // the user's uncommitted changes, so it is dirty — and `dirty && !onPRBranch`
+  // wins the branch above it. A clean off-branch copy is the only way to reach
+  // this ending while the user's own checkout has local edits.
+  const checkout = make('checkout');
+  const base = sh('git', ['-C', checkout, 'rev-parse', 'HEAD']).trim();
+  sh('git', ['-C', checkout, 'checkout', '-f', '-B', 'teleport/not-the-pr-branch', base, '--quiet']);
+
+  console.log(`  teleport: built ${basename(ready)}, ${basename(dirty)}, ${basename(diverged)}, ${basename(checkout)}`);
+}
+
 console.log(`Scanning ${HOME} for git checkouts…`);
 const repos = [];
 findRepos(HOME, repos);
@@ -98,4 +197,7 @@ for (const r of sized) {
 }
 
 console.log(`\nStaged ${staged} repos into ${relative(PROJECT, DEST)} — ${fmt(used)} / ${fmt(BUDGET)} budget.`);
+
+console.log(`\nTeleporting copies of ${TELEPORT_REPO} into repo-picker states…`);
+teleport(relative(HOME, join(HOME, TELEPORT_REPO)));
 if (skipped) console.log(`Skipped ${skipped} repos that didn't fit the budget.`);

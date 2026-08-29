@@ -11,6 +11,7 @@ import {
   settleAi,
   settleDashboard,
   switchTab,
+  requireScenario,
 } from './shared';
 
 // The repo-picker modal. Opening it runs a READ-ONLY /api/repo-scan, so it is
@@ -197,4 +198,149 @@ abTest('Repo picker scanning state', {
   // The spinner is a 0.6s infinite rotation; FREEZE_CSS pins it at 0deg so the
   // two sides do not capture it at different angles.
   await page.addStyleTag({ content: FREEZE_CSS });
+});
+
+// ── Every clone state the dialog can render ──────────────────────────────────
+
+// renderCloneRow() (repo-picker.js:172) has four mutually exclusive endings:
+//   diverged            "Local and remote branches are diverged"
+//   dirty-blocked       "dirty — commit or stash first" + the changed-file list
+//   needs-checkout      the "Checkout branch" / "Pull latest" button
+//   ready               the green `ready` chip
+//
+// The staged checkouts currently produce ONLY the third. This test asserts the
+// other three exist and FAILS while they do not — deliberately.
+//
+// It is not stubbed, and must not be. A synthetic scan response would render all
+// four rows and produce a green screenshot of data that never came from a repo:
+// the shot would assert nothing about the app's behaviour against real git state,
+// and the staging gap it is meant to expose would stay invisible. A failing test
+// naming the missing states is worth more than a passing one showing fixtures.
+//
+// TO MAKE IT PASS: twin-servers/stage-checkouts.mjs must stage, for a repo that
+// appears in the Pull Requests tab, one clone on the PR branch and clean, one
+// dirty, and one diverged from its remote. The mount is read-only by design, so
+// only staging can arrange this — no test can.
+// The repo twin-servers/stage-checkouts.mjs teleports into the four states. Kept
+// in sync with TELEPORT_REPO there, which defaults to this project's own name.
+const TELEPORTED_REPO = 'github-status';
+
+abTest('Repo picker every clone state', {
+  startingPath: '/',
+  testTypes: perfTestSuite('all', ['visreg', 'accessibility']),
+  visregSelectors: [REPO_PICKER_DIALOG],
+  config: desktopOnlyViewports(),
+}, async ({ page, annotate }) => {
+  await settleDashboard(page);
+  await switchTab(page, annotate, 'prs');
+
+  // Open the picker on the PR for the TELEPORTED repo, not on whichever PR
+  // happens to be first. buildCloneIndex matches clones to a PR by repo, so a
+  // dialog opened on any other row lists that repo's clones and never sees these
+  // fixtures — which is exactly why this test failed after the states existed.
+  const row = page.locator(`#tab-prs tr:has(.repo-col:text-is("${TELEPORTED_REPO}"))`).first();
+  if (await row.count() === 0) {
+    requireScenario({
+      missing: [`an open PR for ${TELEPORTED_REPO} in the Pull Requests tab`],
+      because:
+        'the clone fixtures are staged for that repo, and buildCloneIndex matches '
+        + 'clones to a PR by repo — a dialog opened on any other PR cannot show them',
+      setup:
+        `open (or reopen) a PR on ${TELEPORTED_REPO}, then re-run twin-servers/`
+        + 'stage-checkouts.mjs so the fixtures are rebuilt against its head commit.',
+    });
+  }
+
+  await annotate('opening the repo picker from a PR row');
+  await row.locator('.action-btn-accent').first().click();
+  const dialog = page.locator(REPO_PICKER_DIALOG);
+  await dialog.locator('.dlg-footer').waitFor({ state: 'visible', timeout: SCAN_TIMEOUT_MS });
+
+  // Read what the real scan produced and name precisely which endings are
+  // missing, so the failure says what to stage rather than just "not found".
+  const text = (await dialog.innerText()) ?? '';
+  const missing = [
+    ['diverged', 'Local and remote branches are diverged'],
+    ['dirty-blocked', 'commit or stash first'],
+    ['ready', 'ready'],
+  ].filter(([, marker]) => !text.includes(marker)).map(([name]) => name);
+
+  if (missing.length > 0) {
+    requireScenario({
+      missing: missing.map((name) => `a clone in the "${name}" state`),
+      because:
+        'the staged checkouts are mounted read-only and all sit in the same git '
+        + 'state, so renderCloneRow() only ever reaches its "Checkout branch" ending',
+      setup:
+        'twin-servers/stage-checkouts.mjs — for a repo that appears in the Pull '
+        + 'Requests tab, stage one clone on the PR branch and clean, one dirty, and '
+        + 'one diverged from its remote. No test can arrange this itself.',
+    });
+  }
+
+  await page.addStyleTag({ content: FREEZE_CSS });
+  await waitForStableElementSize(dialog);
+  await page.mouse.move(0, 0);
+});
+
+// ── A row decorated by the BACKGROUND scan ───────────────────────────────────
+
+// drainScanQueue()'s success path (dashboard.js:361+) appends the clone-path
+// badge, the diverge chips and the chat/IDE buttons to a PR row — but only for a
+// row whose PR branch is checked out in a mounted clone that is neither behind
+// nor diverged. The teleported `-ready` fixture is exactly that, and the scan
+// confirms it: scanForClones returns MATCH=true for it.
+//
+// Assert that SOME row gets decorated, not that a NAMED repo's row does. Which
+// rows qualify depends on live GitHub data — whose PRs are open today, and
+// whether the server had fetched that row's `details` (and therefore its branch)
+// when the scan ran. Pinning the assertion to one repo made this fail while the
+// mechanism was working, which is a test defect, not a finding.
+//
+// Distinct from 'Repo picker checkout result', which reaches the same
+// decorations through an explicit checkout in the dialog. Here nobody clicks
+// anything — they arrive from the queue on their own.
+abTest('Background scan decorates a PR row', {
+  startingPath: '/',
+  testTypes: perfTestSuite('all', ['visreg', 'accessibility']),
+  visregSelectors: [CAPTURED_PR_ROW],
+  config: desktopOnlyViewports(),
+}, async ({ page, annotate }) => {
+  await settleDashboard(page);
+  await switchTab(page, annotate, 'prs');
+  // settleAi waits for #scan-status to clear, so the queue has drained by the
+  // time it returns — no timing guess needed here.
+  await settleAi(page);
+
+  const badges = page.locator('#tab-prs .clone-badge');
+  if (await badges.count() === 0) {
+    // 'Pull requests tab' has captured 3 visible .clone-badge in the same run
+    // while this counted 0, so report what THIS page actually holds rather than
+    // asserting a cause. Everything below is read off the live DOM.
+    const seen = await page.evaluate(() => ({
+      anywhere: document.querySelectorAll('.clone-badge').length,
+      inPrs: document.querySelectorAll('#tab-prs .clone-badge').length,
+      activePanel: document.querySelector('.tab-panel.active')?.id ?? '(none)',
+      prRows: document.querySelectorAll('#tab-prs tbody tr').length,
+      scanStatus: getComputedStyle(document.getElementById('scan-status')).display,
+    }));
+    requireScenario({
+      missing: [
+        'a PR whose branch is checked out in one of the mounted clones',
+        `[observed: ${seen.anywhere} .clone-badge in the document, ${seen.inPrs} in #tab-prs, `
+        + `active panel ${seen.activePanel}, ${seen.prRows} PR rows, scan-status display=${seen.scanStatus}]`,
+      ],
+      because:
+        "drainScanQueue only decorates a row when scanForClones returns a clone "
+        + 'that is onPRBranch and neither behind nor diverged — no staged clone '
+        + 'matches any PR currently in the tab',
+      setup:
+        'run twin-servers/stage-checkouts.mjs, which teleports copies onto an open '
+        + "PR's branch. If it reports no open PR, open one and re-stage.",
+    });
+  }
+
+  await page.addStyleTag({ content: FREEZE_CSS });
+  await waitForStableElementSize(page.locator(CAPTURED_PR_ROW).first());
+  await page.mouse.move(0, 0);
 });

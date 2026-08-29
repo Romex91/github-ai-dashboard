@@ -16,6 +16,27 @@ import { COVERAGE, instrumentJs, assertNoInlineScripts } from './coverage.js';
 const PROJECT_DIR = new URL('.', import.meta.url).pathname;
 const PORT = process.env.PORT || 7777;
 const DATA_DIR = join(PROJECT_DIR, 'data');
+// The four correspondence-state files, resolved against a directory so a test
+// run can be given its own. See runDataDir().
+const ARCHIVE_FILE = dir => join(dir, 'correspondence-archive.json');
+const UNIMPORTANT_FILE = dir => join(dir, 'correspondence-unimportant.json');
+const MARKED_IMPORTANT_FILE = dir => join(dir, 'correspondence-important.json');
+const AUTO_UNARCHIVED_FILE = dir => join(dir, 'auto-unarchived.json');
+
+// TWIN_SERVERS-only. `?test_run_id=<id>` puts this request's correspondence
+// writes in data/test-runs/<id>/ instead of data/. An A/B test can then click
+// ARCHIVE and "important" for real — building its own fixture instead of
+// depending on what the container happened to accumulate — and a RETRY, which
+// passes a fresh id, starts from an empty directory rather than from the failed
+// attempt's leftovers. Nothing outside the run can observe those writes, which
+// is the property writing-good-ab-tests.md is actually asking for.
+// Rejected ids fall back to data/, so a malformed value can never escape it.
+function runDataDir(req) {
+  if (process.env.TWIN_SERVERS !== 'true') return DATA_DIR;
+  const id = new URL(req.url, 'http://localhost').searchParams.get('test_run_id');
+  if (!id || !/^[a-f0-9]{8}$/.test(id)) return DATA_DIR;
+  return join(DATA_DIR, 'test-runs', id);
+}
 const PERIOD_FILE = join(DATA_DIR, 'period.json');
 const VALID_PERIODS = ['7d', '30d', '90d', 'all'];
 const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
@@ -30,15 +51,14 @@ function readPeriod() {
 
 function writePeriod(val) {
   if (!VALID_PERIODS.includes(val)) return false;
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   writeFileSync(PERIOD_FILE, JSON.stringify({ period: val }));
   return true;
 }
 
-const ARCHIVE_FILE = join(DATA_DIR, 'correspondence-archive.json');
-function readArchive() {
-  if (!existsSync(ARCHIVE_FILE)) return {};
-  const data = JSON.parse(readFileSync(ARCHIVE_FILE, 'utf8'));
+function readArchive(dir = DATA_DIR) {
+  if (!existsSync(ARCHIVE_FILE(dir))) return {};
+  const data = JSON.parse(readFileSync(ARCHIVE_FILE(dir), 'utf8'));
   // Migrate from old array format
   if (Array.isArray(data.archived)) {
     const map = {};
@@ -52,40 +72,45 @@ function readArchive() {
   }
   return raw;
 }
-function writeArchive(map) {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(ARCHIVE_FILE, JSON.stringify({ archived: map }));
+function writeArchive(map, dir = DATA_DIR) {
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  writeFileSync(ARCHIVE_FILE(dir), JSON.stringify({ archived: map }));
 }
 
-const UNIMPORTANT_FILE = join(DATA_DIR, 'correspondence-unimportant.json');
-function readUnimportant() {
-  if (!existsSync(UNIMPORTANT_FILE)) return {};
-  const data = JSON.parse(readFileSync(UNIMPORTANT_FILE, 'utf8'));
+function readUnimportant(dir = DATA_DIR) {
+  if (!existsSync(UNIMPORTANT_FILE(dir))) return {};
+  const data = JSON.parse(readFileSync(UNIMPORTANT_FILE(dir), 'utf8'));
   return data.items || {};
 }
-function writeUnimportant(map) {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(UNIMPORTANT_FILE, JSON.stringify({ items: map }));
+// The rule for marking an item unimportant, as a pure function so the AI stream
+// and the TWIN_SERVERS test hook exercise the SAME logic. Returns a new map; the
+// caller decides whether to persist it. Pinning an item important wins.
+function markUnimportantIn(map, markedImportant, url, title, lastCommentAt, updatedAt) {
+  if (markedImportant.includes(url)) return map;
+  return { ...map, [url]: { title: title || url, lastCommentAt: lastCommentAt || null, updatedAt: updatedAt || null } };
 }
 
-const MARKED_IMPORTANT_FILE = join(DATA_DIR, 'correspondence-important.json');
-function readMarkedImportant() {
-  if (!existsSync(MARKED_IMPORTANT_FILE)) return [];
-  return JSON.parse(readFileSync(MARKED_IMPORTANT_FILE, 'utf8')).urls || [];
-}
-function writeMarkedImportant(urls) {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(MARKED_IMPORTANT_FILE, JSON.stringify({ urls }));
+function writeUnimportant(map, dir = DATA_DIR) {
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  writeFileSync(UNIMPORTANT_FILE(dir), JSON.stringify({ items: map }));
 }
 
-const AUTO_UNARCHIVED_FILE = join(DATA_DIR, 'auto-unarchived.json');
-function readAutoUnarchived() {
-  if (!existsSync(AUTO_UNARCHIVED_FILE)) return [];
-  return JSON.parse(readFileSync(AUTO_UNARCHIVED_FILE, 'utf8')).urls || [];
+function readMarkedImportant(dir = DATA_DIR) {
+  if (!existsSync(MARKED_IMPORTANT_FILE(dir))) return [];
+  return JSON.parse(readFileSync(MARKED_IMPORTANT_FILE(dir), 'utf8')).urls || [];
 }
-function writeAutoUnarchived(urls) {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(AUTO_UNARCHIVED_FILE, JSON.stringify({ urls }));
+function writeMarkedImportant(urls, dir = DATA_DIR) {
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  writeFileSync(MARKED_IMPORTANT_FILE(dir), JSON.stringify({ urls }));
+}
+
+function readAutoUnarchived(dir = DATA_DIR) {
+  if (!existsSync(AUTO_UNARCHIVED_FILE(dir))) return [];
+  return JSON.parse(readFileSync(AUTO_UNARCHIVED_FILE(dir), 'utf8')).urls || [];
+}
+function writeAutoUnarchived(urls, dir = DATA_DIR) {
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  writeFileSync(AUTO_UNARCHIVED_FILE(dir), JSON.stringify({ urls }));
 }
 
 function periodToSince(period) {
@@ -107,7 +132,42 @@ runCmd('gh', ['--version']).then(version => { ghVersion = version.match(/\d+\.\d
 runCmd('claude', ['--version']).then(version => { claudeVersion = version.trim(); });
 
 // Store PR data between phases
-let pendingPRData = null;
+// One entry per page load, keyed by the page id the shell generates and sends
+// as ?sid=. This used to be a single module-level array, which meant /api/repo-scan
+// and /api/repo-sync resolved `index` against WHOEVER LOADED LAST: with two pages
+// open, one page's scan looked up the other page's PR — a different repo — so the
+// clone match silently failed, and /api/repo-sync could act on the wrong PR
+// entirely. Same defect, and the same fix, as aiStreams above.
+const itemsBySid = new Map();
+// Keep the map from growing without bound. A page load replaces its own entry;
+// this only evicts the oldest when many distinct pages have loaded.
+const MAX_TRACKED_PAGES = 32;
+function rememberItems(sid, items) {
+  if (!sid) return;
+  itemsBySid.delete(sid);
+  itemsBySid.set(sid, items);
+  while (itemsBySid.size > MAX_TRACKED_PAGES) {
+    itemsBySid.delete(itemsBySid.keys().next().value);
+  }
+}
+// Throws rather than returning a wrong row: a scan against another page's data
+// is exactly the bug this replaced, and it fails silently by design.
+function itemsForRequest(req) {
+  const sid = new URL(req.url, 'http://localhost').searchParams.get('sid');
+  return (sid ? itemsBySid.get(sid) : null) ?? null;
+}
+// For the POST endpoints, which run inside handlePost and so turn a throw into a
+// 500 with { error } that the frontend banner already surfaces. The SSE path
+// must NOT use this: it runs outside handlePost, so a throw there is uncaught
+// and takes the whole server down.
+function requireItems(req) {
+  const items = itemsForRequest(req);
+  if (!items) {
+    const sid = new URL(req.url, 'http://localhost').searchParams.get('sid');
+    throw new Error(`No PR data for sid=${sid ?? '(none)'}. Reload the page.`);
+  }
+  return items;
+}
 let ghUsername = null;
 // One entry per open /api/ai-stream connection, keyed by the stream id the page
 // generates and sends as ?sid=. This used to be a single module-level callback,
@@ -144,6 +204,32 @@ function handlePost(req, res, handler) {
 
 // === Version Check ===
 
+// TWIN_SERVERS-only. `?test_update=behind|ahead` makes the version check return a
+// FIXED synthetic result, so a test can capture the update overlay, the update
+// popup, the UPDATE AVAILABLE button and the unpushed-commits button. None of
+// those can otherwise render in a container: its ~/app has no .git and no
+// upstream, so checkForUpdates() short-circuits to null (see below).
+//
+// Every value is a constant — no clock, no repo state — so both twins render
+// identical pixels. Two commits, one with a body and one without, because the
+// popup renders those two shapes differently (dashboard-html.js:87-96).
+const TEST_UPDATE_INFO = {
+  behind: {
+    behind: 2,
+    local: 'a1b2c3d',
+    remote: 'e4f5a6b',
+    commits: [
+      'a1b2c3d Add correspondence triage popups\nArchive an item, or put one back from the manage list.',
+      'e4f5a6b Speed up the Checkouts tab',
+    ],
+  },
+  ahead: { ahead: 3, local: 'a1b2c3d', remote: 'e4f5a6b' },
+};
+function testUpdateInfo(req) {
+  if (!TWIN_SERVERS) return undefined;
+  return TEST_UPDATE_INFO[new URL(req.url, 'http://localhost').searchParams.get('test_update')];
+}
+
 async function checkForUpdates() {
   // Under twin-servers the image has no .git and no upstream to compare
   // against, so this would throw and fatal the whole status stream. Skip it.
@@ -171,6 +257,9 @@ async function checkForUpdates() {
 
 async function handleStatusStream(req, res) {
   const logsOnly = new URL(req.url, 'http://localhost').searchParams.has('logs');
+  const dataDir = runDataDir(req);
+  const pageSid = new URL(req.url, 'http://localhost').searchParams.get('sid');
+  const forcedUpdateInfo = testUpdateInfo(req);
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -220,7 +309,7 @@ async function handleStatusStream(req, res) {
       fetchCreatedIssues(log),
       fetchCommentedPRs(log, sinceQuery),
       fetchCommentedIssues(log, sinceQuery),
-      checkForUpdates(),
+      forcedUpdateInfo !== undefined ? forcedUpdateInfo : checkForUpdates(),
       // Reuse the scan inside twin-servers. The checkouts there are a FROZEN
       // read-only snapshot (docker-compose.yml mounts
       // ~/.cache/github-status-twin-checkouts at :ro, identically into both
@@ -261,7 +350,7 @@ async function handleStatusStream(req, res) {
     const mentionedIssueUrls = new Set(mentionedIssues.map(issue => issue.html_url));
     const commentedIssues = rawCommentedIssues.filter(issue => !assignedIssueUrls.has(issue.html_url) && !mentionedIssueUrls.has(issue.html_url));
 
-    const archivedUrls = readArchive();
+    const archivedUrls = readArchive(dataDir);
 
     const allPRs = [
       ...myPRs.map(pr => ({ ...pr, section: 'mine' })),
@@ -288,7 +377,7 @@ async function handleStatusStream(req, res) {
 
     // Store all items for phase 2 (AI streaming)
     const allItems = [...allPRs, ...allIssues, ...allCorrespondence];
-    pendingPRData = allItems;
+    rememberItems(pageSid, allItems);
 
     // Add all local checkouts to allItems for async PR discovery in Phase 2
     const defaultBranchSet = new Set(DEFAULT_BRANCHES);
@@ -332,11 +421,11 @@ async function handleStatusStream(req, res) {
     const commentedPRsForHtml = allCorrespondence.filter(item => item.section === 'commented-pr');
     const mentionedIssuesForHtml = allCorrespondence.filter(item => item.section === 'mentioned-issue');
     const commentedIssuesForHtml = allCorrespondence.filter(item => item.section === 'commented-issue');
-    const autoUnarchivedUrls = readAutoUnarchived();
-    const unimportantUrls = readUnimportant();
-    const markedImportantUrls = readMarkedImportant();
+    const autoUnarchivedUrls = readAutoUnarchived(dataDir);
+    const markedImportantUrls = readMarkedImportant(dataDir);
+    const unimportantUrls = readUnimportant(dataDir);
     const checkoutItems = allItems.filter(item => item.section === 'checkout');
-    const html = buildDashboardHtml(myPRsForHtml, reviewPRsForHtml, assignedIssuesForHtml, createdIssuesForHtml, mentionedPRsForHtml, commentedPRsForHtml, mentionedIssuesForHtml, commentedIssuesForHtml, date, updateInfo, { repoColorMap, installedIDEs, period, ghUsername, archivedUrls, autoUnarchivedUrls, unimportantUrls, markedImportantUrls, checkoutItems });
+    const html = buildDashboardHtml(myPRsForHtml, reviewPRsForHtml, assignedIssuesForHtml, createdIssuesForHtml, mentionedPRsForHtml, commentedPRsForHtml, mentionedIssuesForHtml, commentedIssuesForHtml, date, updateInfo, { repoColorMap, installedIDEs, period, ghUsername, archivedUrls, autoUnarchivedUrls, unimportantUrls, markedImportantUrls, checkoutItems, pageSid });
 
     log(`Done: ${syscallCount} system calls`, 'success');
 
@@ -382,36 +471,40 @@ const server = http.createServer((req, res) => {
     // immediately without a round-trip to learn one.
     const sid = parsedUrl.searchParams.get('sid');
     if (!sid) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end('{"error":"/api/ai-stream requires ?sid="}'); return; }
+    const streamDir = runDataDir(req);
+    const streamItems = itemsForRequest(req);
+    if (!streamItems) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: `No PR data for sid=${sid}. Reload the page.` }));
+      return;
+    }
     handleAIStream(req, res, {
-      allItems: pendingPRData,
+      allItems: streamItems,
       ghUsername,
       ghVersion,
       claudeVersion,
       // Register under THIS stream's id, and on close (callback === null) drop
       // only this entry — never anyone else's.
       onEnqueueReady: (callback) => { if (callback) aiStreams.set(sid, callback); else aiStreams.delete(sid); },
-      archivedUrls: readArchive(),
+      archivedUrls: readArchive(streamDir),
       onAutoUnarchive: (url) => {
-        const map = readArchive();
+        const map = readArchive(streamDir);
         delete map[url];
-        writeArchive(map);
-        const autoUnarchived = readAutoUnarchived();
-        if (!autoUnarchived.includes(url)) { autoUnarchived.push(url); writeAutoUnarchived(autoUnarchived); }
+        writeArchive(map, streamDir);
+        const autoUnarchived = readAutoUnarchived(streamDir);
+        if (!autoUnarchived.includes(url)) { autoUnarchived.push(url); writeAutoUnarchived(autoUnarchived, streamDir); }
       },
-      clearAutoUnarchived: () => writeAutoUnarchived([]),
-      onMarkUnimportant: (url, title, lastCommentAt) => {
-        if (readMarkedImportant().includes(url)) return;
-        const map = readUnimportant();
-        map[url] = { title: title || url, lastCommentAt: lastCommentAt || null };
-        writeUnimportant(map);
+      clearAutoUnarchived: () => writeAutoUnarchived([], streamDir),
+      onMarkUnimportant: (url, title, lastCommentAt, updatedAt) => {
+        writeUnimportant(markUnimportantIn(readUnimportant(streamDir), readMarkedImportant(streamDir), url, title, lastCommentAt, updatedAt), streamDir);
       },
-      unimportantUrls: readUnimportant(),
+      unimportantUrls: readUnimportant(streamDir),
       onResetUnimportant: (url) => {
-        const map = readUnimportant();
+        const map = readUnimportant(streamDir);
         delete map[url];
-        writeUnimportant(map);
-        const markedImportant = readMarkedImportant().filter(itemUrl => itemUrl !== url);
-        writeMarkedImportant(markedImportant);
+        writeUnimportant(map, streamDir);
+        const markedImportant = readMarkedImportant(streamDir).filter(itemUrl => itemUrl !== url);
+        writeMarkedImportant(markedImportant, streamDir);
       },
     });
   } else if (pathname === '/api/ai-enqueue' && req.method === 'POST') {
@@ -432,7 +525,7 @@ const server = http.createServer((req, res) => {
   } else if (pathname === '/api/chat' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
       const { index, action, clonePath } = data;
-      const pr = pendingPRData && pendingPRData[index];
+      const pr = requireItems(req)[index];
       if (!pr) { res.writeHead(404); res.end(JSON.stringify({ error: 'Item not found. Reload the page.' })); return; }
 
       if (pr.section === 'checkout') {
@@ -485,7 +578,7 @@ const server = http.createServer((req, res) => {
   } else if (pathname === '/api/repo-scan' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
       const { index, rescan } = data;
-      const pr = pendingPRData && pendingPRData[index];
+      const pr = requireItems(req)[index];
       if (!pr) { res.writeHead(404); res.end(JSON.stringify({ error: 'Item not found. Reload the page.' })); return; }
 
       if (rescan) cloneIndex = await buildCloneIndex();
@@ -545,10 +638,12 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ ok: true }));
     });
   } else if (pathname === '/api/correspondence-archive' && req.method === 'GET') {
-    const archived = readArchive();
+    const postDir = runDataDir(req);
+    const archived = readArchive(postDir);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ archived }));
   } else if (pathname === '/api/correspondence-archive' && req.method === 'POST') {
+    const postDir = runDataDir(req);
     handlePost(req, res, (data) => {
       const { url, action, title, lastCommentAt } = data;
       if (!url || !['archive', 'unarchive'].includes(action)) {
@@ -556,23 +651,25 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify({ error: 'Invalid url or action' }));
         return;
       }
-      const map = readArchive();
+      const map = readArchive(postDir);
       if (action === 'archive') {
         map[url] = { title: title || url, lastCommentAt: lastCommentAt || null };
-        const autoUnarchived = readAutoUnarchived().filter(itemUrl => itemUrl !== url);
-        writeAutoUnarchived(autoUnarchived);
+        const autoUnarchived = readAutoUnarchived(postDir).filter(itemUrl => itemUrl !== url);
+        writeAutoUnarchived(autoUnarchived, postDir);
       } else {
         delete map[url];
       }
-      writeArchive(map);
+      writeArchive(map, postDir);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, archivedCount: Object.keys(map).length }));
     });
   } else if (pathname === '/api/correspondence-unimportant' && req.method === 'GET') {
-    const items = readUnimportant();
+    const postDir = runDataDir(req);
+    const items = readUnimportant(postDir);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ items }));
   } else if (pathname === '/api/correspondence-unimportant' && req.method === 'POST') {
+    const postDir = runDataDir(req);
     handlePost(req, res, (data) => {
       const { url, action } = data;
       if (!url || action !== 'mark-important') {
@@ -580,11 +677,11 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify({ error: 'Invalid url or action' }));
         return;
       }
-      const map = readUnimportant();
+      const map = readUnimportant(postDir);
       delete map[url];
-      writeUnimportant(map);
-      const markedImportant = readMarkedImportant();
-      if (!markedImportant.includes(url)) { markedImportant.push(url); writeMarkedImportant(markedImportant); }
+      writeUnimportant(map, postDir);
+      const markedImportant = readMarkedImportant(postDir);
+      if (!markedImportant.includes(url)) { markedImportant.push(url); writeMarkedImportant(markedImportant, postDir); }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, unimportantCount: Object.keys(map).length }));
     });

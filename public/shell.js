@@ -5,8 +5,24 @@
 // <div id="logs"> in public/index.html.
 {
     const logsEl = document.getElementById('logs');
-    const logsOnly = new URLSearchParams(window.location.search).has('logs');
-    const sseUrl = logsOnly ? '/api/status?logs' : '/api/status';
+    const search = new URLSearchParams(window.location.search);
+    const logsOnly = search.has('logs');
+    // Forward the TWIN_SERVERS test hook too: the page URL is what an A/B test
+    // controls (startingPath), but the render happens on /api/status, so the
+    // param has to travel with the stream request.
+    // One id for this page load. The shell mints it because it makes the
+    // /api/status request; the server stores that page's rows under it and
+    // echoes it back in __DASH, so every later call (ai-stream, repo-scan,
+    // repo-sync) resolves against THIS page's data and not another tab's.
+    const PAGE_SID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const sseParams = ['sid=' + PAGE_SID];
+    if (logsOnly) sseParams.push('logs');
+    // Forward every test_* param rather than naming them one at a time: the page
+    // URL is what a test controls, but the render happens on /api/status.
+    for (const [key, value] of search) {
+        if (key.startsWith('test_')) sseParams.push(key + '=' + encodeURIComponent(value));
+    }
+    const sseUrl = sseParams.length ? '/api/status?' + sseParams.join('&') : '/api/status';
     const eventSource = new EventSource(sseUrl);
 
     const addLog = (msg, type, t) => {

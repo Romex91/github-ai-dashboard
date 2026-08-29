@@ -1,5 +1,6 @@
 // ─── Styles (injected once) ────────────────────────────────────────────
 
+
 let _dialogStylesInjected = false;
 function ensureStyles() {
   if (_dialogStylesInjected) return;
@@ -59,7 +60,7 @@ function showRepoSelectionDialog(index) {
   dlg.modal.innerHTML = '<div class="dlg-title">Scanning local repositories\u2026</div>' +
     '<div style="padding:12px 0"><span class="dlg-spinner"></span> Looking for matching clones</div>';
 
-  fetch('/api/repo-scan', {
+  fetch('/api/repo-scan?sid=' + (window.__DASH?.SID ?? ''), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ index, rescan: true })
@@ -136,7 +137,7 @@ function renderRepoSelectionDialog(dlg, data, index) {
       const branchName = btn.getAttribute('data-branch');
       btn.disabled = true;
       btn.textContent = action === 'pull' ? 'Pulling\u2026' : 'Checking out\u2026';
-      fetch('/api/repo-sync', {
+      fetch('/api/repo-sync?sid=' + (window.__DASH?.SID ?? ''), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, clonePath, branch: branchName })
@@ -252,7 +253,7 @@ function launchClone(dlg, index, clonePath) {
   statusDiv.innerHTML = '<span class="dlg-spinner"></span> Cloning\u2026';
   dlg.modal.querySelector('.dlg-footer').before(statusDiv);
 
-  fetch('/api/chat', {
+  fetch('/api/chat?sid=' + (window.__DASH?.SID ?? ''), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ index, action: 'clone', clonePath })

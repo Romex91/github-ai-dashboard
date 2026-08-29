@@ -453,7 +453,7 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
       const { statusText, statusClass } = applyOverrides(pr, cached.statusText, cached.statusClass);
       pr.aiStatus = statusText;
       const cachedAutoArchive = cached.autoArchive || false;
-      if (cachedAutoArchive) onMarkUnimportant(pr.html_url, pr.title, lastCommentAt);
+      if (cachedAutoArchive) onMarkUnimportant(pr.html_url, pr.title, lastCommentAt, pr.updated_at);
       sendIfActive(index, 'ai-done', { index, statusText, statusClass, ciUrl: cached.ciUrl || null, correspondence: cached.correspondence || null, autoArchive: cachedAutoArchive, lastCommentAt });
       return;
     }
@@ -480,7 +480,7 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
     });
     const { statusText, statusClass } = applyOverrides(pr, rawStatusText, rawStatusClass);
     pr.aiStatus = statusText;
-    if (rawAutoArchive) onMarkUnimportant(pr.html_url, pr.title, lastCommentAt);
+    if (rawAutoArchive) onMarkUnimportant(pr.html_url, pr.title, lastCommentAt, pr.updated_at);
     sendIfActive(index, 'ai-done', { index, statusText, statusClass, ciUrl: rawCiUrl, correspondence: rawCorrespondence, autoArchive: rawAutoArchive, lastCommentAt });
   }
 

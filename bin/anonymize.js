@@ -45,11 +45,6 @@
   });
 
   // Checkout commands
-  document.querySelectorAll('.checkout-cmd').forEach(el => {
-    if (el.getAttribute('data-cmd')) {
-      el.setAttribute('data-cmd', 'cd ~/project && git fetch origin branch && git checkout branch');
-    }
-  });
 
   // Replace @mentions and known usernames/repos in any text
   const anonymizeText = text => {

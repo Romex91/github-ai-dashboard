@@ -127,6 +127,12 @@ export const SCAN_TIMEOUT_MS = WARM_CACHE ? 120_000 : 30_000;
 export const UI_TIMEOUT_MS = 10_000;
 
 /** Cap for driving one tab's AI stream to completion. */
+// The background scan queue drains one row at a time, each walking the clones
+// that match that row's repo. It is the slowest thing on the page and starts
+// only after the AI settles, so it gets its own budget rather than eating
+// AI_SETTLE_TIMEOUT_MS.
+const SCAN_DRAIN_TIMEOUT_MS = WARM_CACHE ? 300_000 : 120_000;
+
 const AI_SETTLE_TIMEOUT_MS = WARM_CACHE ? 600_000 : 30_000;
 
 /**
@@ -504,6 +510,22 @@ export async function settleAi(page): Promise<void> {
   // the sibling side starts satisfies it without proving anything. What makes the
   // two sides agree is the proxy cache — identical prompt, identical text.
   //
+  // The BACKGROUND SCAN outlives settleAi. drainScanQueue is fed from the
+  // 'ai-done' handler, so it only starts as rows finish, and it then appends a
+  // clone badge, diverge chips and the chat/IDE buttons to rows one at a time.
+  // None of that has a loading placeholder — a row whose scan has not run yet
+  // looks identical to a row with no clone — so "no loading markers left" is
+  // satisfied while the page is still being decorated.
+  //
+  // That is measurable: 'Pull requests tab' captured 1 clone badge at desktop and
+  // 3 at tablet/phone in the same run, with identical row counts. The shot was
+  // taken mid-decoration.
+  //
+  // #scan-status is the page's own answer — shown while the queue is draining,
+  // hidden when it is empty. Waiting for it here means every test inherits a
+  // fully-decorated page instead of racing the queue.
+  await page.locator('#scan-status').waitFor({ state: 'hidden', timeout: SCAN_DRAIN_TIMEOUT_MS });
+
   // ai-phase ran a per-second "Running for Ns" timer and ai-done may have
   // re-shown rows; re-freeze so nothing animates during the capture.
   await page.addStyleTag({ content: FREEZE_CSS });
@@ -535,4 +557,68 @@ export async function waitForFoldedSections(page, tab: string, expected: number)
     { timeout: 10_000 },
   );
   await waitForStableElementSize(page.locator(`#tab-${tab}`));
+}
+
+/**
+ * Let the two correspondence write endpoints reach the real server, for tests
+ * that build their own fixture by clicking.
+ *
+ * Safe ONLY with a `?test_run_id=<8 hex>` on the page URL: server.js `runDataDir()`
+ * then routes those writes into `data/test-runs/<id>/`, so they cannot be seen by
+ * another run, by the other twin, or by a retry (which passes a fresh id). Without
+ * the id the server writes to the real `data/` — so this refuses to install.
+ *
+ * Registered AFTER `stubMutatingEndpoints`, and Playwright matches the most
+ * recently added route first, so this wins for these two paths only. The other
+ * four mutating endpoints stay stubbed.
+ */
+export async function allowCorrespondenceWrites(ctx: BeforeNavigateContext, runId: string): Promise<void> {
+  if (!/^[a-f0-9]{8}$/.test(runId)) {
+    throw new Error(`allowCorrespondenceWrites needs an 8-hex run id, got ${JSON.stringify(runId)}`);
+  }
+  await ctx.context.route(/\/api\/correspondence-(archive|unimportant)/, (route) => {
+    if (!route.request().url().includes(`test_run_id=${runId}`)) {
+      throw new Error(`correspondence write without test_run_id=${runId}: ${route.request().url()}`);
+    }
+    return route.continue();
+  });
+}
+
+/** 8 hex chars from the clock — a run id for `allowCorrespondenceWrites`. */
+export function newTestRunId(): string {
+  return Date.now().toString(16).slice(-8);
+}
+
+/**
+ * Fail a test because the ENVIRONMENT does not provide a scenario it needs.
+ *
+ * Use this instead of stubbing the data. A stub renders the missing state and
+ * produces a green screenshot of something that never came from the app, so the
+ * shot asserts nothing and the setup gap stays invisible. A failure that names
+ * the missing scenario and says how to create it is worth more than a pass.
+ *
+ * The message is addressed to the human who owns the environment, because these
+ * gaps are things no test can arrange for itself — read-only mounts, git state,
+ * live GitHub data.
+ */
+export function requireScenario(opts: {
+  /** What the test looked for and did not find. */
+  missing: string[];
+  /** Why it is absent — the mechanism, not the symptom. */
+  because: string;
+  /** The concrete change that would make this pass, and where to make it. */
+  setup: string;
+}): never {
+  throw new Error(
+    [
+      `SETUP REQUIRED — this test cannot pass until the environment provides it.`,
+      ``,
+      `  missing: ${opts.missing.join(', ')}`,
+      `  because: ${opts.because}`,
+      `  to fix:  ${opts.setup}`,
+      ``,
+      `This is deliberately not stubbed: fabricated data would turn this into a`,
+      `green screenshot of something the app never produced.`,
+    ].join('\n'),
+  );
 }

@@ -1,7 +1,7 @@
 import { escapeHtml, daysClass } from './helpers.js';
 
 
-export function buildDashboardHtml(myPRs, reviewPRs, assignedIssues, createdIssues, mentionedPRs, commentedPRs, mentionedIssues, commentedIssues, date, updateInfo, { repoColorMap, installedIDEs, period, ghUsername, archivedUrls, autoUnarchivedUrls, unimportantUrls, markedImportantUrls, checkoutItems }) {
+export function buildDashboardHtml(myPRs, reviewPRs, assignedIssues, createdIssues, mentionedPRs, commentedPRs, mentionedIssues, commentedIssues, date, updateInfo, { repoColorMap, installedIDEs, period, ghUsername, archivedUrls, autoUnarchivedUrls, unimportantUrls, markedImportantUrls, checkoutItems, pageSid }) {
   const archivedSet = new Set(Object.keys(archivedUrls || {}));
   const autoUnarchivedSet = new Set(autoUnarchivedUrls || []);
   const unimportantSet = new Set(Object.keys(unimportantUrls || {}));
@@ -214,6 +214,9 @@ export function buildDashboardHtml(myPRs, reviewPRs, assignedIssues, createdIssu
     DIVERGE_LABELS: divergeLabels,
     CHECKOUT_CLONE_DATA: checkoutClones,
     INSTALLED_IDES: installedIDEs,
+    // The page id the shell minted. Reused for the AI stream and every scan
+    // call, so all of them resolve against the rows this page was rendered from.
+    SID: pageSid || null,
   }).replace(/</g, '\\u003c');
 
   const hiddenSet = new Set([...archivedSet, ...unimportantSet]);
@@ -269,10 +272,6 @@ export function buildDashboardHtml(myPRs, reviewPRs, assignedIssues, createdIssu
         .status-col { font-size: 11px; width: 37%; }
         .branch-col { font-size: 11px; width: 24%; }
         .branch-name { cursor: pointer; color: #8b949e; }
-        .checkout-cmd { cursor: pointer; color: #484f58; font-size: 10px; position: relative; }
-        .checkout-cmd:hover { color: #58a6ff; }
-        .checkout-cmd.copied { color: #3fb950; }
-        .checkout-cmd:hover::before { content: attr(data-cmd); position: absolute; left: 0; bottom: 100%; background: #2d1b1b; border: 1px solid #5c3030; border-radius: 4px; padding: 4px 8px; color: #c9d1d9; font-size: 11px; width: max-content; max-width: 500px; z-index: 10; margin-bottom: 4px; }
         .branch-name:hover { color: #58a6ff; }
         .copy-toast { position: absolute; bottom: 100%; left: 0; background: #1a3a1a; border: 1px solid #3fb950; border-radius: 4px; padding: 2px 8px; color: #3fb950; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
         .branch-name.copied { color: #3fb950; }
@@ -321,6 +320,8 @@ export function buildDashboardHtml(myPRs, reviewPRs, assignedIssues, createdIssu
         .update-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 199; }
         .period-select { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 3px; padding: 2px 6px; font-family: inherit; font-size: 12px; margin-left: 8px; cursor: pointer; }
         .period-select:hover { border-color: #58a6ff; }
+        .scan-spinner { display: inline-block; width: 8px; height: 8px; border: 1px solid #8b949e; border-right-color: transparent; border-radius: 50%; animation: scan-spin 0.7s linear infinite; vertical-align: middle; }
+        @keyframes scan-spin { to { transform: rotate(360deg); } }
         .sticky-header { position: sticky; top: 0; z-index: 100; background: #0d1117; padding-bottom: 0; }
         .nav-tabs { display: flex; gap: 0; margin-bottom: 16px; border-bottom: 1px solid #21262d; }
         .nav-tab { color: #8b949e; text-decoration: none; padding: 8px 16px; font-size: 13px; border-bottom: 2px solid transparent; cursor: pointer; }
@@ -359,6 +360,9 @@ export function buildDashboardHtml(myPRs, reviewPRs, assignedIssues, createdIssu
         <span class="header-links">
             <a href="https://github.com/Romex91/github-status/issues/new?template=bug_report.md" target="_blank">file an issue</a>
             · <a href="https://github.com/Romex91/github-status/issues/new?template=feature_request.md" target="_blank">request a feature</a>
+            <span id="scan-status" style="display:none">
+                · <span class="scan-spinner"></span> <span style="color:#8b949e">scanning local repos…</span>
+            </span>
             <span id="_err" style="display:none">
                 · <span style="color:#f85149;cursor:pointer" onclick="explainErrorBanner()" title="Check dev console for details">There are errors in dev console!!!</span>
             </span>

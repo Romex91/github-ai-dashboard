@@ -78,7 +78,7 @@
             return '<span class="chip' + (extraClass ? ' ' + extraClass : '') + '" style="color:' + p.color + ';background:' + p.bg + ';border-color:' + p.border + '">' + label + '</span>';
         }
         function inlineChat(index) {
-            fetch('/api/chat', {
+            fetch('/api/chat?sid=' + (window.__DASH?.SID ?? ''), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ index, action: 'chat-here', clonePath: _clonePaths[index] || '' })
@@ -127,16 +127,6 @@
             if (!text) return;
             const btn = log.parentNode.querySelector('.copy-prompt');
             navigator.clipboard.writeText(text).then(() => showCopyToast(btn));
-        }
-
-        function copyCmd(el) {
-            const cmd = el.getAttribute('data-cmd');
-            if (!cmd) return;
-            navigator.clipboard.writeText(cmd).then(() => {
-                showCopyToast(el);
-                el.classList.add('copied');
-                setTimeout(() => el.classList.remove('copied'), 1000);
-            });
         }
 
         function showCopyToast(el, msg) {
@@ -189,8 +179,20 @@
             document.getElementById('archive-popup')?.remove();
         }
 
+        // TWIN_SERVERS test isolation: an A/B test puts ?test_run_id=<8 hex> on the
+        // page URL so its correspondence writes land in data/test-runs/<id>/ and a
+        // retry (fresh id) starts clean. Every call that reads or writes that state
+        // has to carry the id, or the write and the read land in different dirs.
+        const TEST_PARAMS = [...new URLSearchParams(window.location.search)]
+            .filter(([k]) => k.startsWith('test_'))
+            .map(([k, v]) => k + '=' + encodeURIComponent(v))
+            .join('&');
+        const withTestParams = (url) => TEST_PARAMS
+            ? url + (url.includes('?') ? '&' : '?') + TEST_PARAMS
+            : url;
+
         function showManagedPopup(opts) {
-            fetch(opts.apiUrl).then(resp => resp.json()).then(data => {
+            fetch(withTestParams(opts.apiUrl)).then(resp => resp.json()).then(data => {
                 if (data.error) throw new Error(data.error);
                 closeManagedPopup();
 
@@ -201,7 +203,18 @@
                 overlay.onclick = () => { overlay.remove(); popup.remove(); };
 
                 const items = data[opts.dataKey];
-                const urls = Object.keys(items);
+                // Sort, don't render in insertion order. Insertion order is the order
+                // this server's AI stream happened to judge each row, which differs
+                // between the A/B twins (CONCURRENCY 8, independent data/ai-cache), so
+                // an unsorted list makes two identical dashboards diff on pixels.
+                // updatedAt is GitHub's own timestamp — same value on both sides.
+                // Fall back to lastCommentAt for entries written before updatedAt was
+                // stored, then to the URL: ties would otherwise keep insertion order,
+                // because Array.sort is stable.
+                const sortKey = url => items[url].updatedAt || items[url].lastCommentAt || '';
+                const urls = Object.keys(items).sort(
+                    (a, b) => sortKey(b).localeCompare(sortKey(a)) || a.localeCompare(b),
+                );
                 let html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'
                     + '<span style="color:#c9d1d9;font-size:14px;font-weight:600">' + opts.title + ' (' + urls.length + ')</span>'
                     + '<span style="cursor:pointer;color:#8b949e;font-size:18px" onclick="closeManagedPopup()">×</span>'
@@ -228,7 +241,7 @@
         function restoreItem(url, opts) {
             closeManagedPopup();
 
-            fetch(opts.apiUrl, {
+            fetch(withTestParams(opts.apiUrl), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(opts.postBody(url))
@@ -300,7 +313,7 @@
             updateHeadingCount(row, -1);
             updateCorrespondenceTab();
             updateInfoCount('archive', 1);
-            fetch('/api/correspondence-archive', {
+            fetch(withTestParams('/api/correspondence-archive'), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ url, action: 'archive', title, lastCommentAt })
@@ -316,8 +329,12 @@
         // it, so two pages against one server no longer clobber each other —
         // see the aiStreams map in server.js. Generated here rather than handed
         // out by the server so the first enqueue needs no round-trip.
-        const AI_STREAM_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
-        const eventSource = new EventSource('/api/ai-stream?sid=' + AI_STREAM_ID);
+        // Reuse the id the shell minted and the server stored this page's rows
+        // under (echoed back in __DASH). Minting a fresh one here would point the
+        // AI stream at a different key than /api/repo-scan uses.
+        const AI_STREAM_ID = window.__DASH.SID
+            || (Math.random().toString(36).slice(2) + Date.now().toString(36));
+        const eventSource = new EventSource(withTestParams('/api/ai-stream?sid=' + AI_STREAM_ID));
         const phaseTimers = {};
 
         const onSSE = (source, eventName, handler) => {
@@ -334,11 +351,21 @@
 
         const pendingScanQueue = [];
         let scanRunning = false;
+        // The background scan appends a clone badge, chips and the chat/IDE buttons
+        // to rows seconds after the page already looks finished. Without an
+        // indicator that is just buttons appearing on their own; with one, the page
+        // says it is still working — and a test can wait for it to clear instead of
+        // guessing a timeout.
+        function setScanStatus() {
+            const el = document.getElementById('scan-status');
+            if (el) el.style.display = (scanRunning || pendingScanQueue.length) ? '' : 'none';
+        }
         function drainScanQueue() {
-            if (scanRunning || !pendingScanQueue.length) return;
+            if (scanRunning || !pendingScanQueue.length) { setScanStatus(); return; }
             scanRunning = true;
+            setScanStatus();
             const scanIdx = pendingScanQueue.shift();
-            fetch('/api/repo-scan', {
+            fetch(withTestParams('/api/repo-scan?sid=' + AI_STREAM_ID), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ index: scanIdx })
@@ -371,6 +398,7 @@
             }).finally(() => {
                 scanRunning = false;
                 drainScanQueue();
+                setScanStatus();
             });
         }
 
@@ -579,9 +607,28 @@
         const pendingEnqueue = [];
         let enqueueTimer = null;
 
+        // The stream must be REGISTERED server-side before we enqueue against it.
+        // new EventSource() returns immediately but the connection is async, and
+        // the server only records the sid when it handles that request — so a
+        // fixed 50ms wait was a bet on the server being quick. Under load it lost,
+        // and /api/ai-enqueue answered 500 "No open AI stream for sid=…", leaving
+        // every row stuck on "queued…". Wait for the actual 'open' event instead
+        // of guessing a delay.
+        // Seed from readyState, do not rely on the event alone: the EventSource is
+        // created ~280 lines earlier, so on a fast local connection 'open' can
+        // fire before this listener is attached — and then nothing would ever
+        // flush the queue. Checking both covers either order.
+        let streamOpen = eventSource.readyState === EventSource.OPEN;
+        eventSource.addEventListener('open', () => {
+            streamOpen = true;
+            if (pendingEnqueue.length) flushEnqueue();
+        });
+
         function flushEnqueue() {
             enqueueTimer = null;
             if (pendingEnqueue.length === 0) return;
+            // Not open yet: the 'open' handler above will call back.
+            if (!streamOpen) return;
             const indices = pendingEnqueue.slice();
             pendingEnqueue.length = 0;
             fetch('/api/ai-enqueue', {
