@@ -3,13 +3,15 @@
 // dashboard whose "pages" are client-side tabs (Pull Requests / Issues /
 // Correspondence / Checkouts), so each test file covers one tab.
 //
-// DETERMINISM + SAFETY: the page renders server-side via /api/status, then
-// an AI stream (/api/ai-stream) and repo scans (/api/repo-scan) asynchronously
-// rewrite the status/branch/CI cells with NON-deterministic claude output and
-// per-second "Running for Ns" timers. We block those endpoints in onBefore so
-// the page stays in its pristine, server-rendered state — identical on both
-// sides and stable to screenshot. Blocking also guarantees no test can fire a
-// state-mutating call. Only /api/status (which builds the page) is allowed.
+// DETERMINISM + SAFETY: the page renders server-side via /api/status, then an
+// AI stream (/api/ai-stream) and repo scans (/api/repo-scan) asynchronously
+// rewrite the status/branch/CI cells with real claude output and per-second
+// "Running for Ns" timers. We do NOT block those — a snapshot of the
+// placeholder state shows none of the UI under test. Instead every test drives
+// them to completion (settleAi) and captures the finished page; both sides come
+// out identical because the twin containers share one caching cmd-proxy.
+// Only the state-MUTATING endpoints are mocked (blockDynamic), so no test can
+// alter local files. Same treatment in every category — see settleAi.
 //
 // Buttons we deliberately DO NOT click (they alter local files / spawn procs):
 //   • "chat" / IDE buttons (inlineChat/inlineIDE → /api/chat, /api/open-ide):
@@ -105,11 +107,11 @@ export async function settleDashboard(page, annotate) {
 // sides issue identical prompts (same GitHub data), so whichever runs a prompt
 // first caches it and the other side gets the identical text — the two
 // screenshots match. Call this AFTER switching to the tab you're capturing.
+// Runs in EVERY category, like the rest of the body: visreg, audit, perf and
+// code_coverage all wait for the same finished page. Nothing here branches on
+// which pipeline is driving — a test that behaves differently per category is
+// measuring a different scenario in each.
 export async function settleAi(page, annotate) {
-  // Only meaningful in visreg, where blockDynamic ran and the mutating
-  // endpoints are mocked. In audit the harness measures the live page as-is.
-  const isVisreg = await page.evaluate(() => (window as any).__blockDynamicActive === true);
-  if (!isVisreg) return;
   // The lazy-loader only enqueues rows near the viewport. Force every VISIBLE
   // row in the active tab into the AI queue so the full-document screenshot
   // shows a real status on each one. Hidden rows (archived / auto-unimportant)
@@ -148,43 +150,16 @@ export async function settleAi(page, annotate) {
     // retry covers a cold first attempt that warms the cache.
     { timeout: 240_000 },
   );
-  // No CLI work in flight on either side → safe to capture (kills "done on one
-  // container, still running on the other" diffs).
-  await waitForCmdProxyIdle(annotate);
+  // Deliberately NO cross-side barrier here. /inflight is one global counter for
+  // the whole proxy (both containers, every test in the run), so at parallelism > 1
+  // it waits on unrelated tests and fails on their work, while a quiet gap before
+  // the sibling side starts satisfies it without proving anything. What makes the
+  // two sides agree is the proxy cache — identical prompt, identical text.
+  //
   // ai-phase ran a per-second "Running for Ns" timer and ai-done may have
   // re-shown rows; re-freeze so nothing animates during the capture.
   annotate('re-freezing animations after the AI render');
   await page.addStyleTag({ content: FREEZE_CSS });
-}
-
-// Poll the host-cmd-proxy (twin-servers) until no gh/claude child is running.
-// The visreg config targets the twin-servers ports, so the proxy is always
-// expected to be up — if it isn't, we WANT the test to fail loudly rather
-// than silently skip and capture a half-loaded screenshot.
-async function waitForCmdProxyIdle(annotate, timeoutMs = 30_000) {
-  const url = process.env.TWIN_CMD_PROXY_URL
-    || `http://localhost:${process.env.TWIN_CMD_PROXY_PORT || 7799}/inflight`;
-  let last = await fetchJson(url, 1000);
-  annotate(`waiting for host cmd-proxy to drain (inFlight=${last.inFlight})`);
-  const deadline = Date.now() + timeoutMs;
-  while (last.inFlight > 0) {
-    if (Date.now() > deadline) {
-      throw new Error(`cmd-proxy still has ${last.inFlight} in-flight call(s) after ${timeoutMs}ms`);
-    }
-    await new Promise((r) => setTimeout(r, 100));
-    last = await fetchJson(url, 1000);
-  }
-}
-
-// Plain fetch+JSON with a timeout. No error swallowing — connect/parse failures
-// throw and bubble up, which is what rule 1 wants.
-async function fetchJson(url: string, timeoutMs: number) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  const r = await fetch(url, { signal: ctrl.signal });
-  clearTimeout(timer);
-  if (!r.ok) throw new Error(`fetchJson ${url}: HTTP ${r.status}`);
-  return await r.json();
 }
 
 export async function switchTab(page, annotate, tab: string) {
