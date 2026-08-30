@@ -41,6 +41,28 @@ RUN printf '#!/bin/sh\nexec node /usr/local/lib/cmd-proxy-client.mjs gh "$@"\n' 
     printf '#!/bin/sh\nexec node /usr/local/lib/cmd-proxy-client.mjs claude "$@"\n' > /usr/local/bin/claude && \
     chmod +x /usr/local/bin/gh /usr/local/bin/claude
 
+# An inert `code` on PATH, so ide-detect.js finds one IDE.
+#
+# detectIDEs() decides what is installed by running `which <cmd>` and, on macOS,
+# listing /Applications. A Linux container has neither, so it reported "none",
+# window.__DASH.INSTALLED_IDES came through empty, and the two loops that draw
+# the per-IDE buttons (public/dashboard.js:392 after a background scan,
+# public/repo-picker.js:241 after a checkout) drew nothing. inlineIDE() was
+# executed by no test at all — 0 hits across every unit of the coverage audit.
+#
+# Give the environment an IDE rather than the app a test-only branch: the server
+# still decides by really looking at PATH, exactly as it does on a laptop, and
+# no `TWIN_SERVERS` special case is added to production code for it. Same reason
+# twin-servers/stage-checkouts.mjs arranges real git states instead of stubbing
+# the scan response.
+#
+# Inert on purpose. Nothing should ever run it: the button's click POSTs
+# /api/open-ide, which ab-tests/shared.ts stubs in the browser before it leaves
+# the page. `true` keeps it honest if something does — it succeeds and does
+# nothing, rather than pretending to open an editor that is not there.
+RUN printf '#!/bin/sh\nexec true\n' > /usr/local/bin/code && \
+    chmod +x /usr/local/bin/code
+
 # Non-root user whose UID/GID match the host user, so bind-mounted files don't
 # end up root-owned. servers build injects UID/GID/NON_ROOT_USER from the host.
 # The official node image already uses uid/gid 1000 (the `node` user/group);
