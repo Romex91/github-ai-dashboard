@@ -20,9 +20,15 @@
 //     /api/chat): mutate a local clone's working tree/branch.
 //   • "ARCHIVE" / unarchive / mark-important (→ /api/correspondence-*): write
 //     JSON under data/.
-//   • Period <select> (→ /api/period): writes data/period.json and reloads.
+//   • Period <select> (→ /api/period): writes period.json and reloads.
 // We DO open the repo-picker dialog (its checkout button only runs a READ-ONLY
 // /api/repo-scan) and snapshot it, without touching its inner action buttons.
+//
+// Three of those four writes have an OPT-IN escape hatch — allowCorrespondence
+// Writes / allowPeriodWrites — for tests that want the real handler instead of
+// the stub. Both refuse to install without a `?test_run_id=<8 hex>` on the URL,
+// which server.js runDataDir() turns into data/test-runs/<id>/. See
+// startOwnRunDirectory.
 //
 // ANNOTATIONS: only `switchTab` annotates, because clicking a tab is the one
 // thing in this file a *user* does. Everything else here is test mechanics
@@ -249,7 +255,7 @@ const MUTATING_ENDPOINTS = [
   '/api/repo-sync',                  // POST: mutate a local clone's working tree/branch
   '/api/correspondence-archive',     // POST: write archive JSON under data/
   '/api/correspondence-unimportant', // POST: write unimportant JSON under data/
-  '/api/period',                     // POST: write data/period.json and reload
+  '/api/period',                     // POST: write period.json and reload
 ];
 
 // One route matching exactly those six paths (and nothing else), so the stub
@@ -658,6 +664,33 @@ export async function allowCorrespondenceWrites(ctx: BeforeNavigateContext): Pro
     // mints a different one per test instance and nothing here could know it.
     if (!/[?&]test_run_id=[a-f0-9]{8}(?:[&#]|$)/.test(url)) {
       throw new Error(`correspondence write without an 8-hex test_run_id: ${url}`);
+    }
+    return route.continue();
+  });
+}
+
+/**
+ * Let the period <select> reach the real server, for the one test whose subject
+ * is the period round trip.
+ *
+ * Same contract as allowCorrespondenceWrites above, and same reason for the
+ * guard: `?test_run_id=<8 hex>` routes the write to `data/test-runs/<id>/period
+ * .json`, so it cannot repoint the real dashboard's time window, the other
+ * twin's, or a later run's. Without the id the server writes the real
+ * data/period.json — so this refuses to install.
+ *
+ * Registered AFTER `stubMutatingEndpoints`; Playwright matches the most
+ * recently added route first, so this wins for /api/period only.
+ *
+ * The rest of the suite keeps the stub. Changing the period re-runs the five gh
+ * searches that take a `since` (server.js `periodToSince`), so every test that
+ * did this would be paying for a second, differently-keyed set of gh answers.
+ */
+export async function allowPeriodWrites(ctx: BeforeNavigateContext): Promise<void> {
+  await ctx.context.route(/\/api\/period(?:[?#]|$)/, (route) => {
+    const url = route.request().url();
+    if (!/[?&]test_run_id=[a-f0-9]{8}(?:[&#]|$)/.test(url)) {
+      throw new Error(`period write without an 8-hex test_run_id: ${url}`);
     }
     return route.continue();
   });

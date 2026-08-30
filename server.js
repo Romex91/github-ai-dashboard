@@ -16,8 +16,8 @@ import { COVERAGE, instrumentJs, assertNoInlineScripts } from './coverage.js';
 const PROJECT_DIR = new URL('.', import.meta.url).pathname;
 const PORT = process.env.PORT || 7777;
 const DATA_DIR = join(PROJECT_DIR, 'data');
-// The four correspondence-state files, resolved against a directory so a test
-// run can be given its own. See runDataDir().
+// The per-request state files, resolved against a directory so a test run can be
+// given its own. See runDataDir().
 const ARCHIVE_FILE = dir => join(dir, 'correspondence-archive.json');
 const UNIMPORTANT_FILE = dir => join(dir, 'correspondence-unimportant.json');
 const MARKED_IMPORTANT_FILE = dir => join(dir, 'correspondence-important.json');
@@ -37,22 +37,25 @@ function runDataDir(req) {
   if (!id || !/^[a-f0-9]{8}$/.test(id)) return DATA_DIR;
   return join(DATA_DIR, 'test-runs', id);
 }
-const PERIOD_FILE = join(DATA_DIR, 'period.json');
+// Same shape as the four above, and for the same reason: the period is the one
+// other thing the dashboard persists, so an A/B test that changes it needs its
+// own copy or it would repoint the real dashboard's time window.
+const PERIOD_FILE = dir => join(dir, 'period.json');
 const VALID_PERIODS = ['7d', '30d', '90d', 'all'];
 const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
 
-function readPeriod() {
-  if (existsSync(PERIOD_FILE)) {
-    const val = JSON.parse(readFileSync(PERIOD_FILE, 'utf8')).period;
+function readPeriod(dir = DATA_DIR) {
+  if (existsSync(PERIOD_FILE(dir))) {
+    const val = JSON.parse(readFileSync(PERIOD_FILE(dir), 'utf8')).period;
     if (VALID_PERIODS.includes(val)) return val;
   }
   return '30d';
 }
 
-function writePeriod(val) {
+function writePeriod(val, dir = DATA_DIR) {
   if (!VALID_PERIODS.includes(val)) return false;
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(PERIOD_FILE, JSON.stringify({ period: val }));
+  writeFileSync(PERIOD_FILE(dir), JSON.stringify({ period: val }));
   return true;
 }
 
@@ -295,7 +298,7 @@ async function handleStatusStream(req, res) {
   // eslint-disable-next-line no-restricted-syntax -- top-level SSE handler: catches all errors and sends fatal SSE event to FE
   try {
     await runWithCmdLog(onSyscall, async () => {
-    const period = readPeriod();
+    const period = readPeriod(dataDir);
     const since = periodToSince(period);
     const sinceQuery = since || '2000-01-01';
 
@@ -687,10 +690,11 @@ const server = http.createServer((req, res) => {
     });
   } else if (pathname === '/api/period' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ period: readPeriod() }));
+    res.end(JSON.stringify({ period: readPeriod(runDataDir(req)) }));
   } else if (pathname === '/api/period' && req.method === 'POST') {
+    const periodDir = runDataDir(req);
     handlePost(req, res, (data) => {
-      if (!writePeriod(data.period)) {
+      if (!writePeriod(data.period, periodDir)) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Invalid period' }));
         return;

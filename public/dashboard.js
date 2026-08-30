@@ -53,7 +53,12 @@
             document.getElementById('update-popup').style.display = display;
         }
         function changePeriod(period) {
-            fetch('/api/period', {
+            // withTestParams, like every other call that touches server state:
+            // without the run id the write lands in the real data/period.json
+            // instead of the run's own directory. Defined below at the top level
+            // of this classic script, so it is initialised long before an
+            // onchange can fire.
+            fetch(withTestParams('/api/period'), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ period }),

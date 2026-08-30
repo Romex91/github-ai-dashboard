@@ -1,6 +1,6 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT } from 'shaka-shared';
+import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, DESKTOP_TALL_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT } from 'shaka-shared';
 import { applyGlobalBeforeNavigate } from './ab-tests/shared';
 
 // Auto-assign the control/experiment host ports from a required preferred pair.
@@ -81,7 +81,15 @@ export default defineConfig({
     experimentURL: `http://localhost:${EXPERIMENT_PORT}`,
     // The registry of full viewport definitions. Every label used below must
     // resolve to an entry here; defining one does not run it.
-    viewportDefinitions: [DESKTOP_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT],
+    //
+    // 'desktop-tall' (1280x3000) is registered but is in no default list. One
+    // test asks for it by name: period-select.abtest.ts, whose subject sits at
+    // the very top of a panel taller than an 800px viewport. At that height
+    // shaka-perf scrolls the panel to y=0 to capture it, and .sticky-header
+    // (position:sticky, z-index 100) then paints over its first 82px — exactly
+    // where the subject is. A viewport the panel fits in means no scroll, so
+    // the header stays above it in normal flow.
+    viewportDefinitions: [DESKTOP_VIEWPORT, DESKTOP_TALL_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT],
     // Labels every category runs at unless it names its own (visreg does).
     viewports: ['desktop', 'phone'],
     parallelism: PARALLELISM,
