@@ -79,6 +79,8 @@ function sizeOf(repo) {
 //   -dirty      on the PR branch, with an uncommitted change
 //   -diverged   branched from the PR head's PARENT plus a local commit, so
 //               neither ref is an ancestor of the other
+//   -ahead      exactly the PR head plus a local commit on top, so the PR head
+//               IS an ancestor of the local ref
 //   -checkout   clean, on a non-PR branch -> the "Checkout branch" button
 //
 // The states are defined against the PR's head OID, not against master:
@@ -147,6 +149,22 @@ function teleport(stagedRel) {
   sh('git', ['-C', diverged, '-c', 'user.email=teleport@local', '-c', 'user.name=teleport',
     'commit', '-m', 'teleported: local-only commit', '--quiet']);
 
+  // ahead: the PR head plus a local commit on top, so `merge-base --is-ancestor
+  // <remote> <local>` succeeds and checkDivergence returns 'ahead'
+  // (repo-scan.js:67). Note this state does NOT change the dialog's action row —
+  // renderCloneRow has no branch for 'ahead', so it falls through to the same
+  // green `ready` chip the -ready copy gets. What it does produce is the blue
+  // "ahead of remote" chip from renderCloneChips, and that was the one
+  // DIVERGE_LABELS entry (dashboard-html.js:25) no fixture had ever rendered —
+  // in either the dialog or a decorated PR row.
+  const ahead = make('ahead');
+  sh('git', ['-C', ahead, 'checkout', '-f', '-B', branch, head, '--quiet']);
+  writeFileSync(join(ahead, 'TELEPORTED-AHEAD.md'),
+    'Local commit on top of the PR head, so this clone is ahead of its remote.\n');
+  sh('git', ['-C', ahead, 'add', 'TELEPORTED-AHEAD.md']);
+  sh('git', ['-C', ahead, '-c', 'user.email=teleport@local', '-c', 'user.name=teleport',
+    'commit', '-m', 'teleported: commit on top of the PR head', '--quiet']);
+
   // checkout-needed: clean, and NOT on the PR branch -> the "Checkout branch"
   // button. The plain staged copy is already off-branch, but staging preserves
   // the user's uncommitted changes, so it is dirty — and `dirty && !onPRBranch`
@@ -156,7 +174,7 @@ function teleport(stagedRel) {
   const base = sh('git', ['-C', checkout, 'rev-parse', 'HEAD']).trim();
   sh('git', ['-C', checkout, 'checkout', '-f', '-B', 'teleport/not-the-pr-branch', base, '--quiet']);
 
-  console.log(`  teleport: built ${basename(ready)}, ${basename(dirty)}, ${basename(diverged)}, ${basename(checkout)}`);
+  console.log(`  teleport: built ${basename(ready)}, ${basename(dirty)}, ${basename(diverged)}, ${basename(ahead)}, ${basename(checkout)}`);
 }
 
 console.log(`Scanning ${HOME} for git checkouts…`);

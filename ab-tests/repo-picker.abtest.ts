@@ -32,6 +32,16 @@ const REPO_PICKER_DIALOG = '.dlg-modal';
 // that keep decorating OTHER rows while the test runs.
 const CAPTURED_PR_ROW = '#tab-prs tbody tr';
 
+// The first PR row the background scan actually DECORATED, resolved at capture
+// time. 'Background scan decorates a PR row' asserts that SOME row in the tab
+// carries a .clone-badge — deliberately, because which PRs are open and which
+// clones match is live data — but it used to capture CAPTURED_PR_ROW, the first
+// row decorated or not. A badge on row 3 therefore satisfied the assertion while
+// the screenshot showed row 0 with nothing on it: a pass whose evidence is
+// blank. Pointing the capture at the same condition the assertion tests keeps
+// the two from drifting apart.
+const DECORATED_PR_ROW = '#tab-prs tbody tr:has(.clone-badge)';
+
 // The header bar: title, header links and the background-scan light. Same box
 // app-update.abtest.ts captures, in a different state — that file shows the
 // update / push buttons, this one shows the scan indicator.
@@ -211,8 +221,16 @@ abTest('Repo picker scanning state', {
 //   needs-checkout      the "Checkout branch" / "Pull latest" button
 //   ready               the green `ready` chip
 //
-// The staged checkouts currently produce ONLY the third. This test asserts the
-// other three exist and FAILS while they do not — deliberately.
+// Plus one thing that is NOT an ending: the diverge CHIP each row carries above
+// its action line, from renderCloneChips -> DIVERGE_LABELS (dashboard-html.js:25).
+// "ahead of remote" is the only label there that no fixture used to produce, and
+// it never will via the endings above — 'ahead' matches none of the three
+// conditions, so such a clone falls through to the same green `ready` ending.
+// The chip is the only place it is visible, which is why it is asserted here
+// separately from the endings rather than as a fifth one.
+//
+// The staged checkouts once produced ONLY the third. This test asserts the rest
+// exist and FAILS while they do not — deliberately.
 //
 // It is not stubbed, and must not be. A synthetic scan response would render all
 // four rows and produce a green screenshot of data that never came from a repo:
@@ -222,9 +240,9 @@ abTest('Repo picker scanning state', {
 //
 // TO MAKE IT PASS: twin-servers/stage-checkouts.mjs must stage, for a repo that
 // appears in the Pull Requests tab, one clone on the PR branch and clean, one
-// dirty, and one diverged from its remote. The mount is read-only by design, so
-// only staging can arrange this — no test can.
-// The repo twin-servers/stage-checkouts.mjs teleports into the four states. Kept
+// dirty, one diverged from its remote, and one a commit AHEAD of it. The mount is
+// read-only by design, so only staging can arrange this — no test can.
+// The repo twin-servers/stage-checkouts.mjs teleports into those states. Kept
 // in sync with TELEPORT_REPO there, which defaults to this project's own name.
 const TELEPORTED_REPO = 'github-status';
 
@@ -266,6 +284,8 @@ abTest('Repo picker every clone state', {
     ['diverged', 'Local and remote branches are diverged'],
     ['dirty-blocked', 'commit or stash first'],
     ['ready', 'ready'],
+    // The chip, not an ending — see the note above renderCloneRow's four endings.
+    ['ahead of remote', 'ahead of remote'],
   ].filter(([, marker]) => !text.includes(marker)).map(([name]) => name);
 
   if (missing.length > 0) {
@@ -276,8 +296,9 @@ abTest('Repo picker every clone state', {
         + 'state, so renderCloneRow() only ever reaches its "Checkout branch" ending',
       setup:
         'twin-servers/stage-checkouts.mjs — for a repo that appears in the Pull '
-        + 'Requests tab, stage one clone on the PR branch and clean, one dirty, and '
-        + 'one diverged from its remote. No test can arrange this itself.',
+        + 'Requests tab, stage one clone on the PR branch and clean, one dirty, one '
+        + 'diverged from its remote, and one a commit ahead of it. No test can '
+        + 'arrange this itself.',
     });
   }
 
@@ -306,7 +327,7 @@ abTest('Repo picker every clone state', {
 abTest('Background scan decorates a PR row', {
   startingPath: '/',
   testTypes: perfTestSuite('all', ['visreg', 'accessibility']),
-  visregSelectors: [CAPTURED_PR_ROW],
+  visregSelectors: [DECORATED_PR_ROW],
   config: desktopOnlyViewports(),
 }, async ({ page, annotate }) => {
   await settleDashboard(page);
@@ -347,7 +368,7 @@ abTest('Background scan decorates a PR row', {
   }
 
   await page.addStyleTag({ content: FREEZE_CSS });
-  await waitForStableElementSize(page.locator(CAPTURED_PR_ROW).first());
+  await waitForStableElementSize(page.locator(DECORATED_PR_ROW).first());
   await page.mouse.move(0, 0);
 });
 

@@ -27,7 +27,22 @@ const MANAGED_POPUP = '#archive-popup';
 // The first correspondence section's table. `.archive-tooltip` is
 // `position:absolute; bottom:100%`, so it floats ABOVE its button and out of
 // a row-sized box — the table is the smallest capture that contains it.
-const CORRESPONDENCE_TABLE = `${CORRESPONDENCE_PANEL} table`;
+// The row whose ARCHIVE button is under the cursor, resolved at CAPTURE time.
+//
+// This has to be the capture region, and `#tab-correspondence table` must not be
+// — which is what it used to be. The tab renders one table PER SECTION — four of them in a recent audit map, at
+// heights 712, 3055, 23 and 364 — and `visregSelectors` shoots the FIRST match.
+// The hover, meanwhile, picks the first enabled ARCHIVE anywhere in the tab. The
+// two coincide only when the first section happens to own that button; when it
+// does not, the tooltip opens in a table nobody photographs, the `.first()`
+// waitFor below is satisfied by it anyway, and BOTH twins capture the same
+// tooltip-free first section — so the run reports "no difference" and goes
+// green over a screenshot that proves nothing. Seen exactly that way on desktop.
+//
+// `:has()` and `:hover` are both plain CSS the browser evaluates when the shot
+// is taken, and this test deliberately never parks the pointer, so the cursor is
+// still on the button at that moment.
+const HOVERED_ARCHIVE_ROW = `${CORRESPONDENCE_PANEL} tr:has(.action-btn-archive:hover)`;
 // The row markImportant() puts back: it is the only one carrying the blue
 // "marked as important" chip.
 const RESTORED_ROW = `${CORRESPONDENCE_PANEL} tr:has(.important-badge)`;
@@ -322,7 +337,7 @@ abTest('Restore an unimportant item', {
 abTest('Archive button warning tooltip', {
   startingPath: '/',
   testTypes: TRIAGE_TEST_TYPES,
-  visregSelectors: [CORRESPONDENCE_TABLE],
+  visregSelectors: [HOVERED_ARCHIVE_ROW],
   // Desktop and phone, not all three. Desktop is the ordinary rendering; phone
   // is the one that can go wrong, because the tooltip is `white-space: nowrap;
   // left: 0` and a 375px viewport is where a nowrap box runs off the edge.
@@ -335,10 +350,17 @@ abTest('Archive button warning tooltip', {
   await settleAi(page);
 
   await annotate('hovering ARCHIVE to read its warning');
-  await page.locator(`${CORRESPONDENCE_TABLE} .action-btn-archive:not(.action-btn-disabled)`)
+  // `tr:visible` for the same reason archiveFirstRow() needs it: a row the AI
+  // judged unimportant is display:none but still matches the button selector,
+  // and hovering one waits out its actionability timeout.
+  await page.locator(`${CORRESPONDENCE_PANEL} tr:visible .action-btn-archive:not(.action-btn-disabled)`)
     .first()
     .hover();
-  await page.locator(`${CORRESPONDENCE_TABLE} .archive-tooltip`).first().waitFor({
+  // Scoped to the hovered row, not to the tab. A tab-wide `.first()` would be
+  // satisfied by a tooltip in a section this shot does not contain — which is
+  // how this test used to pass while photographing no tooltip at all.
+  const hoveredRow = page.locator(HOVERED_ARCHIVE_ROW);
+  await hoveredRow.locator('.archive-tooltip').waitFor({
     state: 'visible',
     timeout: UI_TIMEOUT_MS,
   });
@@ -346,7 +368,7 @@ abTest('Archive button warning tooltip', {
   // Every interaction test in this suite ends by waiting for its own capture
   // region to stop moving. Uniform ending, so the next person who copies one of
   // these as a template copies the whole shape.
-  await waitForStableElementSize(page.locator(CORRESPONDENCE_TABLE).first());
+  await waitForStableElementSize(hoveredRow);
   // No parkPointer here: the hover IS the test.
 });
 
