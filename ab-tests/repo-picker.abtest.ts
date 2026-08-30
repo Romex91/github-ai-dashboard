@@ -3,9 +3,11 @@ import type { BeforeNavigateContext } from 'shaka-shared';
 import { waitForStableElementSize } from 'shaka-shared';
 import {
   FREEZE_CSS,
+  FREEZE_CSS_SHOWING_SCAN_INDICATOR,
   SCAN_TIMEOUT_MS,
   UI_TIMEOUT_MS,
   applyGlobalBeforeNavigate,
+  holdRepoScanOpen,
   desktopOnlyViewports,
   perfTestSuite,
   settleAi,
@@ -29,6 +31,11 @@ const REPO_PICKER_DIALOG = '.dlg-modal';
 // and a row-sized capture is immune to the background /api/repo-scan calls
 // that keep decorating OTHER rows while the test runs.
 const CAPTURED_PR_ROW = '#tab-prs tbody tr';
+
+// The header bar: title, header links and the background-scan light. Same box
+// app-update.abtest.ts captures, in a different state — that file shows the
+// update / push buttons, this one shows the scan indicator.
+const DASHBOARD_HEADER = '.sticky-header';
 
 abTest('Repo picker dialog', {
   startingPath: '/',
@@ -177,11 +184,7 @@ abTest('Repo picker scanning state', {
     shared: {
       beforeNavigate: async (ctx: BeforeNavigateContext) => {
         await applyGlobalBeforeNavigate(ctx);
-        await ctx.context.route('**/api/repo-scan', () => {
-          // Deliberately never continue/fulfill/abort. Aborting would reject the
-          // fetch, and an unhandled rejection is a console error, which
-          // browserConsole.failOn turns into a failure.
-        });
+        await holdRepoScanOpen(ctx);
       },
     },
   },
@@ -322,7 +325,10 @@ abTest('Background scan decorates a PR row', {
       inPrs: document.querySelectorAll('#tab-prs .clone-badge').length,
       activePanel: document.querySelector('.tab-panel.active')?.id ?? '(none)',
       prRows: document.querySelectorAll('#tab-prs tbody tr').length,
-      scanStatus: getComputedStyle(document.getElementById('scan-status')).display,
+      // The INLINE style, for the same reason settleAi reads it: FREEZE_CSS
+      // hides this element for the capture, so the COMPUTED display would read
+      // 'none' whatever the scan queue is doing and this diagnostic would lie.
+      scanStatus: document.getElementById('scan-status')?.style.display || '(shown)',
     }));
     requireScenario({
       missing: [
@@ -343,4 +349,63 @@ abTest('Background scan decorates a PR row', {
   await page.addStyleTag({ content: FREEZE_CSS });
   await waitForStableElementSize(page.locator(CAPTURED_PR_ROW).first());
   await page.mouse.move(0, 0);
+});
+
+// ── The header's background-scan indicator ───────────────────────────────────
+
+// #scan-status is the "⟳ scanning local repos…" light in the header. It is the
+// one piece of UI FREEZE_CSS hides from every other shot (see shared.ts for the
+// race that forces that), so without this test it would appear in no screenshot
+// at all — covered code drawing nothing, the exact hole the coverage skill is
+// about.
+//
+// Hold the scan open rather than racing it. drainScanQueue() flips the light on
+// before it issues /api/repo-scan and off again in the fetch's .finally(), so a
+// request that never comes back leaves the page in the state a user watches for
+// the several seconds a real scan takes. Nothing is stubbed and no response is
+// invented — same technique, and same reasoning, as 'Repo picker scanning state'
+// above.
+abTest('Background scan indicator', {
+  startingPath: '/',
+  testTypes: perfTestSuite('all', ['visreg', 'accessibility']),
+  visregSelectors: [DASHBOARD_HEADER],
+  config: {
+    ...desktopOnlyViewports(),
+    shared: {
+      beforeNavigate: async (ctx: BeforeNavigateContext) => {
+        await applyGlobalBeforeNavigate(ctx);
+        await holdRepoScanOpen(ctx);
+      },
+    },
+  },
+}, async ({ page, annotate }) => {
+  // The ONE caller that keeps the indicator paintable; every other test freezes
+  // it out of the shot.
+  await settleDashboard(page, FREEZE_CSS_SHOWING_SCAN_INDICATOR);
+  await switchTab(page, annotate, 'prs');
+
+  // The light comes on when the first row's 'pr-details' pushes a scan job, so
+  // wait for the app's own inline style rather than guessing at the AI stream's
+  // pace. Once lit it STAYS lit: the request it is waiting on never returns.
+  await page.waitForFunction(
+    () => document.getElementById('scan-status')?.style.display === '',
+    null,
+    { timeout: SCAN_TIMEOUT_MS },
+  );
+  await waitForStableElementSize(page.locator(DASHBOARD_HEADER));
+
+  // The light must still be on at capture time, and it is worth asserting rather
+  // than trusting: if the hold above ever stops matching, the scan completes, the
+  // light goes dark, and the only symptom is a 219-pixel diff against whichever
+  // side was slower — a stub failure wearing a flake's clothes. Say so instead.
+  const stillScanning = await page.evaluate(
+    () => document.getElementById('scan-status')?.style.display === '',
+  );
+  if (!stillScanning) {
+    throw new Error(
+      'the background-scan indicator went dark before capture: the /api/repo-scan '
+      + 'hold did not hold, so this shot would race the real scan. Check that '
+      + 'holdRepoScanOpen still matches the URL public/dashboard.js requests.',
+    );
+  }
 });

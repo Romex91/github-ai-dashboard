@@ -30,10 +30,19 @@
 // timeline.
 // ───────────────────────────────────────────────────────────────────────────
 
+import { randomBytes } from 'node:crypto';
 import type { BeforeNavigateContext, TestType } from 'shaka-shared';
 import { installRequestBlocking, waitForStableElementSize } from 'shaka-shared';
 
-export const FREEZE_CSS = '*,*::before,*::after{animation:none!important;transition:none!important}'
+/**
+ * The freeze every test shares, WITHOUT the scan-indicator rule below.
+ *
+ * Split out for exactly one caller: the test whose subject IS that indicator
+ * (`Background scan indicator`, repo-picker.abtest.ts). Everything else wants
+ * FREEZE_CSS.
+ */
+export const FREEZE_CSS_SHOWING_SCAN_INDICATOR =
+  '*,*::before,*::after{animation:none!important;transition:none!important}'
   // The dashboard's error banner must never diff a snapshot. As CSS this also
   // covers a banner that appears after the stylesheet is added.
   + '#_err{visibility:hidden!important}'
@@ -42,6 +51,28 @@ export const FREEZE_CSS = '*,*::before,*::after{animation:none!important;transit
   // on a CSS animation — so freezing animations does not stop it and the two
   // sides can capture it in opposite phases.
   + '*{caret-color:transparent!important}';
+
+export const FREEZE_CSS = FREEZE_CSS_SHOWING_SCAN_INDICATOR
+  // The background-scan indicator is a GLOBAL light, not a per-tab one: the scan
+  // queue is fed from every `pr-details` event on the page, and the page's own
+  // lazy loader enqueues the default (PRS) tab's rows at load. So a test that
+  // switches to Issues/Correspondence/Checkouts leaves PRS rows streaming behind
+  // it, and each one that lands re-lights #scan-status seconds after settleAi
+  // proved the ACTIVE tab was finished. Whether it happens to be lit when the
+  // shot is taken is a race between the two containers, and it is not a subtle
+  // one: at tablet/phone width the text wraps the header to a second line and
+  // shifts the whole document, turning a 219-pixel diff into a 1.5-million one.
+  // Every visreg failure in the 2026-08-29 burn run that switched tabs was this.
+  //
+  // `display:none` (not `visibility:hidden`) so both sides lay out exactly as
+  // they do when the queue is idle. This does NOT weaken the drain wait in
+  // settleAi: that reads the app's own inline `style.display`, which this rule
+  // cannot touch — so a scanner that never finishes still fails, as a timeout.
+  //
+  // Hiding it here would ordinarily cost the element its screenshot coverage, so
+  // it gets a deliberate home instead of an accidental one: 'Background scan
+  // indicator' holds /api/repo-scan open and captures the lit header on purpose.
+  + '#scan-status{display:none!important}';
 
 // The capture directive every tab test shares: one full-document screenshot.
 export const DOCUMENT_CAPTURE = ['document'];
@@ -94,7 +125,13 @@ export const WARM_CACHE = process.env.WARM_CACHE === 'true';
  * the filesystem cache is warm, 20-36s on the first touch after an idle period.
  * The warm-up suite absorbs that first touch, so 25s is the warm-run figure.
  */
-export const RENDER_TIMEOUT_MS = WARM_CACHE ? 180_000 : 30_000;
+// Sized for the WARM figure above times the contention headroom every cap in
+// this file now carries: the suite runs at parallelism > 1, so P test instances
+// x 2 containers all render /api/status at once and each one takes longer than
+// it does alone. A cap is not a sleep — a healthy page still returns in seconds
+// and pays none of this — but under `--burn` there are no retries, so a cap set
+// to the uncontended figure turns ordinary queueing into a hard failure.
+export const RENDER_TIMEOUT_MS = WARM_CACHE ? 180_000 : 60_000;
 
 /**
  * Cap for `/?logs`, the ONE route the server's clone-index memo deliberately
@@ -126,6 +163,24 @@ export const SCAN_TIMEOUT_MS = WARM_CACHE ? 120_000 : 30_000;
  */
 export const UI_TIMEOUT_MS = 10_000;
 
+/**
+ * Cap for a UI transition that waits on ONE server round trip — the archived /
+ * unimportant popups filling from their GET, `#archive-info` appearing after the
+ * archive POST comes back, a row returning after an unarchive.
+ *
+ * Distinct from UI_TIMEOUT_MS on purpose. That one is for a class flip that
+ * never leaves the browser, so 10s means "the page is broken". These leave the
+ * browser, and the server they reach is shared with every other test instance in
+ * the run: at parallelism 4 it is answering eight pages at once. A bare
+ * `timeout: 15_000` on the popup wait was the single remaining flake at p=4 —
+ * it fired in two of three runs, always as `.archive-item` never appearing,
+ * never as anything wrong with the UI.
+ *
+ * Nothing healthy pays this; the popup fills in well under a second when the
+ * server is idle.
+ */
+export const UI_ROUNDTRIP_TIMEOUT_MS = 45_000;
+
 /** Cap for driving one tab's AI stream to completion. */
 // The background scan queue drains one row at a time, each walking the clones
 // that match that row's repo. It is the slowest thing on the page and starts
@@ -133,7 +188,12 @@ export const UI_TIMEOUT_MS = 10_000;
 // AI_SETTLE_TIMEOUT_MS.
 const SCAN_DRAIN_TIMEOUT_MS = WARM_CACHE ? 300_000 : 120_000;
 
-const AI_SETTLE_TIMEOUT_MS = WARM_CACHE ? 600_000 : 30_000;
+// 30s here cost three units in the 2026-08-29 p=2 burn run — all three reported
+// rows still ARRIVING ("25 finished and 25 changed text while waiting"), i.e. a
+// page that was working, not stuck. See RENDER_TIMEOUT_MS for why the caps carry
+// contention headroom; the stuck-row diagnostic below is what distinguishes a
+// slow page from a wedged one, so widening this does not hide a wedged one.
+const AI_SETTLE_TIMEOUT_MS = WARM_CACHE ? 600_000 : 75_000;
 
 /**
  * Tag a test with the perf suite it belongs to.
@@ -263,7 +323,12 @@ export async function applyGlobalBeforeNavigate(ctx: BeforeNavigateContext): Pro
  * Wait for the server-rendered page, then freeze it and pin its clock-derived
  * text. Call this first in every test.
  */
-export async function settleDashboard(page): Promise<void> {
+/**
+ * @param freezeCss the stylesheet pinned onto the page once it has rendered.
+ *   Defaults to FREEZE_CSS; only the test whose subject is the background-scan
+ *   indicator passes FREEZE_CSS_SHOWING_SCAN_INDICATOR instead.
+ */
+export async function settleDashboard(page, freezeCss: string = FREEZE_CSS): Promise<void> {
   // /api/status is heavy (many gh calls + a git scan of every mounted checkout)
   // and renders the page via document.write only on success. On a warm proxy
   // cache that is seconds; RENDER_TIMEOUT_MS is sized for that, and the
@@ -276,7 +341,7 @@ export async function settleDashboard(page): Promise<void> {
   // reopened document to finish loading, or the body can end before the app's
   // JS has run at all: code_coverage then drains only the inline scripts.
   await page.waitForFunction(() => document.readyState === 'complete', null, { timeout: RENDER_TIMEOUT_MS });
-  await page.addStyleTag({ content: FREEZE_CSS });
+  await page.addStyleTag({ content: freezeCss });
   // The page renders "today's date" down to the minute in the h1 and footer.
   // Control and experiment capture a few seconds apart, so if the minute rolls
   // over between them those strings diff. Pin them to a fixed value — don't
@@ -524,7 +589,18 @@ export async function settleAi(page): Promise<void> {
   // #scan-status is the page's own answer — shown while the queue is draining,
   // hidden when it is empty. Waiting for it here means every test inherits a
   // fully-decorated page instead of racing the queue.
-  await page.locator('#scan-status').waitFor({ state: 'hidden', timeout: SCAN_DRAIN_TIMEOUT_MS });
+  //
+  // Read the INLINE style, not the computed one: FREEZE_CSS hides this element
+  // for the capture (see there for why), so `waitFor({ state: 'hidden' })` would
+  // pass instantly and this wait would silently stop waiting for anything.
+  // `setScanStatus()` in public/dashboard.js writes el.style.display directly,
+  // and no stylesheet can overwrite that attribute — so it stays a true readout
+  // of the queue whatever we paint on top.
+  await page.waitForFunction(
+    () => document.getElementById('scan-status')?.style.display === 'none',
+    null,
+    { timeout: SCAN_DRAIN_TIMEOUT_MS },
+  );
 
   // ai-phase ran a per-second "Running for Ns" timer and ai-done may have
   // re-shown rows; re-freeze so nothing animates during the capture.
@@ -572,21 +648,69 @@ export async function waitForFoldedSections(page, tab: string, expected: number)
  * recently added route first, so this wins for these two paths only. The other
  * four mutating endpoints stay stubbed.
  */
-export async function allowCorrespondenceWrites(ctx: BeforeNavigateContext, runId: string): Promise<void> {
-  if (!/^[a-f0-9]{8}$/.test(runId)) {
-    throw new Error(`allowCorrespondenceWrites needs an 8-hex run id, got ${JSON.stringify(runId)}`);
-  }
+export async function allowCorrespondenceWrites(ctx: BeforeNavigateContext): Promise<void> {
   await ctx.context.route(/\/api\/correspondence-(archive|unimportant)/, (route) => {
-    if (!route.request().url().includes(`test_run_id=${runId}`)) {
-      throw new Error(`correspondence write without test_run_id=${runId}: ${route.request().url()}`);
+    const url = route.request().url();
+    // The safety property is "this write cannot land in the real data/", and
+    // server.js runDataDir() decides that purely on the shape of the id: an
+    // 8-hex value routes to data/test-runs/<id>/, anything else falls back to
+    // data/. So assert the shape, not a particular value — startOwnRunDirectory
+    // mints a different one per test instance and nothing here could know it.
+    if (!/[?&]test_run_id=[a-f0-9]{8}(?:[&#]|$)/.test(url)) {
+      throw new Error(`correspondence write without an 8-hex test_run_id: ${url}`);
     }
     return route.continue();
   });
 }
 
-/** 8 hex chars from the clock — a run id for `allowCorrespondenceWrites`. */
-export function newTestRunId(): string {
-  return Date.now().toString(16).slice(-8);
+/**
+ * Hold every /api/repo-scan open for this side, so the page stays visibly
+ * "scanning" instead of racing the six seconds a real scan takes.
+ *
+ * The handler deliberately never continues, fulfills or aborts. Aborting would
+ * reject the page's fetch, and an unhandled rejection is a console error, which
+ * browserConsole.failOn turns into a failure.
+ *
+ * A REGEX, not the glob `**\/api\/repo-scan` this used to be. Both callers of
+ * this endpoint append a query string — `/api/repo-scan?sid=…`
+ * (public/dashboard.js:368, public/repo-picker.js:63) — and a glob that ends at
+ * the path does not reliably match a URL that continues into `?sid=`. The
+ * effect of missing is silent and looks like flake, not like a broken stub: the
+ * scan simply completes as usual, the indicator goes dark a few seconds later,
+ * and whether the screenshot caught it lit comes down to which container was
+ * busier. That is exactly how 'Background scan indicator' failed — 219 diff
+ * pixels, lit on one side only, in a suite where it had passed in isolation.
+ */
+export async function holdRepoScanOpen(ctx: BeforeNavigateContext): Promise<void> {
+  await ctx.context.route(/\/api\/repo-scan(?:[?#]|$)/, () => {});
+}
+
+/**
+ * Put THIS test instance on its own server-side correspondence directory.
+ *
+ * Call it first in the body of any test that archives for real. It re-navigates
+ * the page with a fresh `?test_run_id=<8 hex>`, which server.js runDataDir()
+ * turns into `data/test-runs/<id>/` for the document GET, the writes, and the
+ * popup's list alike.
+ *
+ * Per INSTANCE, not per file, and that distinction is the whole point. The id
+ * used to be one module-level constant, so all ten archive-path units (three
+ * tests x their viewports x --burn) shared one directory and each one archived
+ * another row into it. Sequentially that still matched, because both twins
+ * replayed the same order; at parallelism > 1 the interleaving differs per side
+ * and it stops matching — observed directly as 'Archived items popup' capturing
+ * "Archived items (6)" against "Archived items (7)" on identical code.
+ *
+ * A fresh directory is also EMPTY, so each of these tests now captures exactly
+ * the rows it archived itself rather than those plus whatever ran before it.
+ *
+ * Cost is one extra dashboard render (~2s warm): the id has to be on the
+ * document request, and `startingPath` is a static string decided at import.
+ */
+export async function startOwnRunDirectory(page): Promise<void> {
+  const url = new URL(page.url());
+  url.searchParams.set('test_run_id', randomBytes(4).toString('hex'));
+  await page.goto(url.toString());
 }
 
 /**

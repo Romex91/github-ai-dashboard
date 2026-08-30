@@ -11,8 +11,30 @@ import { applyGlobalBeforeNavigate } from './ab-tests/shared';
 // same pair feeds the URLs and twinServers.ports below, so they can't drift.
 const { control: CONTROL_PORT, experiment: EXPERIMENT_PORT } = assignPortsAutomatically({ control: 3020, experiment: 3030 });
 
+// Measured, not guessed. `compare --categories=visreg --burn 2` (90 units) on
+// this 8-core box, warm proxy cache, on mains power:
+//
+//   P   wall     clean
+//   2   15.5m    90/90
+//   3   15.6m    90/90
+//   4    9.9m    90/90   <- here
+//   5    9.9m    88/90
+//   6   10.0m    82/90
+//   8    9.2m    82/90
+//
+// Two things that curve says. Speed stops improving at 4: from there on the
+// limit is not the worker pool but the two containers, which already burn ~700%
+// CPU of the 8 available at P=4 — P=8 buys 7% and P=5/6 buy nothing at all.
+// And stability falls off a cliff just past it: at 6 and 8 the same 8 units
+// break every time, all of them repo-picker tests whose real ~20-repo git scan
+// stops fitting in SCAN_TIMEOUT_MS once 12-16 pages are hitting the servers.
+//
+// So 4 is the last point that is both fastest and clean, and cores/2 is the
+// shape of it — one worker per two cores, since each worker drives two pages
+// (control + experiment) against containers that are themselves the bottleneck.
+// SHAKAPERF_PARALLELISM still overrides for a one-off.
 const PARALLELISM = Number(process.env.SHAKAPERF_PARALLELISM)
-  || Math.max(1, Math.floor(os.cpus().length / 4));
+  || Math.max(1, Math.floor(os.cpus().length / 2));
 
 // The cache-warming run (see ab-tests/warm-cache.abtest.ts). When set, the suite
 // narrows to that ONE file so nothing else races it while the shared gh/claude

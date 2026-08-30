@@ -1,7 +1,7 @@
 import { abTest } from 'shaka-shared';
 import type { TestType } from 'shaka-shared';
 import { waitForStableElementSize } from 'shaka-shared';
-import { FREEZE_CSS, allowCorrespondenceWrites, applyGlobalBeforeNavigate, desktopOnlyViewports, narrowViewports, newTestRunId, requireScenario, settleAi, settleDashboard, switchTab } from './shared';
+import { FREEZE_CSS, UI_ROUNDTRIP_TIMEOUT_MS, UI_TIMEOUT_MS, allowCorrespondenceWrites, applyGlobalBeforeNavigate, desktopOnlyViewports, narrowViewports, requireScenario, settleAi, settleDashboard, startOwnRunDirectory, switchTab } from './shared';
 
 // The Correspondence tab's triage UI — the ARCHIVE button on a row, the
 // "N unimportant — manage" line, and the popup behind it — is a third of
@@ -50,16 +50,13 @@ const RESTORED_ROW_SETTLE_MS = 120_000;
 // clickable. They keep reading the accumulated data/ — a known limitation, not an
 // oversight.
 // That is only safe because every request carries ?test_run_id=<id>, which
-// server.js runDataDir() turns into data/test-runs/<id>/. Consequences:
-//   - a RETRY re-imports this file, so RUN_ID changes and the retry starts from an
-//     empty directory rather than from the failed attempt's leftovers;
-//   - the two twins share the id but write into their own volumes, so neither can
-//     see the other's writes;
-//   - nothing lands in the real data/, so no later run observes any of it.
-// That is what writing-good-ab-tests.md's "never alter persistent state" is
-// protecting, achieved by isolating the writes rather than forbidding them.
-const RUN_ID = newTestRunId();
-const RUN_PATH = `/?test_run_id=${RUN_ID}`;
+// server.js runDataDir() turns into data/test-runs/<id>/. Nothing lands in the
+// real data/, so no later run observes any of it — which is how this file meets
+// writing-good-ab-tests.md's "never alter persistent state": by isolating the
+// writes rather than forbidding them.
+//
+// The id is minted PER TEST INSTANCE, by startOwnRunDirectory() at the top of
+// each body — not once per file. See that function for what one shared id cost.
 // The server-rendered "N unimportant — manage" line.
 const UNIMPORTANT_INFO = '#unimportant-info';
 
@@ -68,7 +65,7 @@ const UNIMPORTANT_INFO = '#unimportant-info';
 const writableRun = {
   beforeNavigate: async (ctx) => {
     await applyGlobalBeforeNavigate(ctx);
-    await allowCorrespondenceWrites(ctx, RUN_ID);
+    await allowCorrespondenceWrites(ctx);
   },
 };
 
@@ -107,31 +104,66 @@ async function openCorrespondence(page, annotate): Promise<void> {
   await switchTab(page, annotate, 'correspondence');
 }
 
+/**
+ * Click ARCHIVE on the first clickable row and wait for the write to COMMIT.
+ *
+ * Two traps, both of which have cost a run here.
+ *
+ * `tr:visible`: archiveItem() hides the row it acted on but leaves it in the
+ * DOM, and 'ai-done' hides every row the AI judged unimportant
+ * (public/dashboard.js:533). Both still match a plain button selector, so
+ * `.first()` can resolve to a display:none button and the click sits out its
+ * actionability timeout instead of acting on a real row.
+ *
+ * Waiting on the RESPONSE, not the DOM: archiveItem() hides the row and bumps
+ * #archive-count optimistically (public/dashboard.js:311-315) and never waits
+ * for its own fetch, so `#archive-info` becoming visible proves only that the
+ * click was handled in the browser. Any dependent READ — the archived-items
+ * popup's GET, a second archive — can and does overtake the uncommitted write.
+ * The server writes before it responds, so the response is the first moment the
+ * row really is archived.
+ */
+async function archiveFirstRow(page, annotate): Promise<void> {
+  await annotate('clicking ARCHIVE on the first row');
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.url().includes('/api/correspondence-archive') && r.request().method() === 'POST',
+      { timeout: UI_ROUNDTRIP_TIMEOUT_MS },
+    ),
+    page.locator(`${CORRESPONDENCE_PANEL} tr:visible .action-btn-archive:not(.action-btn-disabled)`)
+      .first()
+      .click(),
+  ]);
+  if (!response.ok()) {
+    throw new Error(`archive POST failed: ${response.status()} ${await response.text()}`);
+  }
+  await page.locator('#archive-info').waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
+}
+
 // ── ARCHIVE a row ────────────────────────────────────────────────────────────
 
 abTest('Archive a correspondence row', {
-  startingPath: RUN_PATH,
+  startingPath: '/',
   testTypes: TRIAGE_TEST_TYPES,
   visregSelectors: [CORRESPONDENCE_PANEL],
   // The click now reaches the real endpoint instead of a stubbed {}. It writes
-  // into data/test-runs/<RUN_ID>/, so the row really is archived server-side —
-  // which is what lets the popup test below have something to show.
+  // into this instance's own data/test-runs/<id>/, so the row really is archived
+  // server-side — which is what lets the popup test below have something to show.
   config: { shared: writableRun },
 }, async ({ page, annotate }) => {
+  // First: this instance's OWN run directory, so what it archives below is the
+  // only thing in it. Must precede settleDashboard — it re-navigates.
+  await startOwnRunDirectory(page);
   await openCorrespondence(page, annotate);
   // The ARCHIVE button is inert (.action-btn-disabled, no onclick) until
   // 'ai-done' wires it up per row, so the whole tab has to finish first.
   await settleAi(page);
 
-  await annotate('clicking ARCHIVE on the first row');
-  await page.locator(`${CORRESPONDENCE_PANEL} .action-btn-archive:not(.action-btn-disabled)`)
-    .first()
-    .click();
   // archiveItem() hides the row, decrements its section heading and the tab
   // label, and reveals the "N archived — manage" line. That line is the new UI
   // this shot is evidence for; the panel reflows around it, so wait for the
   // reflow to stop before capturing.
-  await page.locator('#archive-info').waitFor({ state: 'visible', timeout: 10_000 });
+  await archiveFirstRow(page, annotate);
   await waitForStableElementSize(page.locator(CORRESPONDENCE_PANEL));
   await parkPointer(page);
 });
@@ -165,12 +197,14 @@ abTest('Archive a correspondence row', {
 // differently. Seeded fixtures would let that sort be deleted.
 
 abTest('Unimportant items popup', {
-  // ?test_mark_unimportant=N marks the first N correspondence rows through the
-  // same markUnimportantIn() rule the AI stream uses (server.js), for this
-  // render only — nothing is written to data/. Before this, the test depended on
-  // whatever the container had accumulated, so it failed on a freshly built one
-  // and passed on a used one. The N rows are taken from the CURRENT list, so
-  // they are guaranteed to exist in the DOM.
+  // NOTE: this test still depends on what the container accumulated — see the
+  // warm-up precondition above and requireUnimportantItems() below, which fails
+  // with a named scenario rather than timing out when the set is empty.
+  //
+  // An earlier comment here described a `?test_mark_unimportant=N` render-only
+  // hook that would have removed that dependency. No such hook exists: grep
+  // server.js and the string appears nowhere. It was a plan, written as though
+  // it had shipped, and it hid the fact that this test reads shared state.
   startingPath: '/',
   testTypes: TRIAGE_TEST_TYPES,
   visregSelectors: [MANAGED_POPUP],
@@ -184,7 +218,7 @@ abTest('Unimportant items popup', {
   await page.locator('#unimportant-info a').click();
 
   const popup = page.locator(MANAGED_POPUP);
-  await popup.locator('.archive-item').first().waitFor({ state: 'visible', timeout: 15_000 });
+  await popup.locator('.archive-item').first().waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
   // No sort here any more. showManagedPopup() sorts by updatedAt (GitHub's own
   // timestamp, so both sides read the same value) with the URL as tiebreaker, so
   // the list order is deterministic before it reaches the browser.
@@ -242,7 +276,7 @@ abTest('Restore an unimportant item', {
   await annotate('opening the unimportant-items popup via "manage"');
   await page.locator('#unimportant-info a').click();
   const firstItem = page.locator(`${MANAGED_POPUP} .archive-item`).first();
-  await firstItem.waitFor({ state: 'visible', timeout: 15_000 });
+  await firstItem.waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
   // The popup is still filling; clicking a row while the list is being appended
   // can hit a different item than the one that was measured.
   await waitForStableElementSize(page.locator(MANAGED_POPUP));
@@ -251,7 +285,7 @@ abTest('Restore an unimportant item', {
   await firstItem.locator('.unarchive-btn').click();
   // markImportant() closes the popup, re-shows the row and tags it with a blue
   // "marked as important" chip — the chip is what this screenshot is for.
-  await page.locator(RESTORED_ROW).first().waitFor({ state: 'visible', timeout: 10_000 });
+  await page.locator(RESTORED_ROW).first().waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
   // The restored row goes back into the AI queue, so it returns as "queued..."
   // and must reach a real status before the capture.
   //
@@ -306,7 +340,7 @@ abTest('Archive button warning tooltip', {
     .hover();
   await page.locator(`${CORRESPONDENCE_TABLE} .archive-tooltip`).first().waitFor({
     state: 'visible',
-    timeout: 10_000,
+    timeout: UI_TIMEOUT_MS,
   });
   await page.addStyleTag({ content: FREEZE_CSS });
   // Every interaction test in this suite ends by waiting for its own capture
@@ -328,26 +362,25 @@ abTest('Archive button warning tooltip', {
 // from showManagedPopup) but a different list, a different title, and a
 // different restore button.
 abTest('Archived items popup', {
-  startingPath: RUN_PATH,
+  startingPath: '/',
   testTypes: TRIAGE_TEST_TYPES,
   visregSelectors: [MANAGED_POPUP],
   config: { ...desktopOnlyViewports(), shared: writableRun },
 }, async ({ page, annotate }) => {
+  // First: this instance's OWN run directory, so what it archives below is the
+  // only thing in it. Must precede settleDashboard — it re-navigates.
+  await startOwnRunDirectory(page);
   await openCorrespondence(page, annotate);
   await settleAi(page);
 
-  await annotate('clicking ARCHIVE on the first row');
-  await page.locator(`${CORRESPONDENCE_PANEL} .action-btn-archive:not(.action-btn-disabled)`)
-    .first()
-    .click();
-  // Wait for the count line: it proves the POST came back and the server holds
-  // the row, so the popup's GET has something to return.
-  await page.locator('#archive-info').waitFor({ state: 'visible', timeout: 10_000 });
+  // archiveFirstRow waits for the POST's response, which is what makes the
+  // popup's GET below safe: the row is committed before anything reads it.
+  await archiveFirstRow(page, annotate);
 
   await annotate('opening the archived-items popup via "manage"');
   await page.locator('#archive-info a').click();
   const popup = page.locator(MANAGED_POPUP);
-  await popup.locator('.archive-item').first().waitFor({ state: 'visible', timeout: 15_000 });
+  await popup.locator('.archive-item').first().waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
   await page.addStyleTag({ content: FREEZE_CSS });
   await waitForStableElementSize(popup);
   await parkPointer(page);
@@ -361,7 +394,7 @@ abTest('Archived items popup', {
 // then puts it back through the popup, exercising the whole restore path
 // (row un-hidden, heading count incremented, the item re-queued for the AI).
 abTest('Unarchive an item from the popup', {
-  startingPath: RUN_PATH,
+  startingPath: '/',
   testTypes: TRIAGE_TEST_TYPES,
   visregSelectors: [CORRESPONDENCE_PANEL],
   config: {
@@ -371,19 +404,58 @@ abTest('Unarchive an item from the popup', {
     shared: { timeoutMs: 240_000, beforeNavigate: writableRun.beforeNavigate },
   },
 }, async ({ page, annotate }) => {
+  // First: this instance's OWN run directory, so what it archives below is the
+  // only thing in it. Must precede settleDashboard — it re-navigates.
+  await startOwnRunDirectory(page);
   await openCorrespondence(page, annotate);
   await settleAi(page);
 
-  await annotate('clicking ARCHIVE on the first row');
-  await page.locator(`${CORRESPONDENCE_PANEL} .action-btn-archive:not(.action-btn-disabled)`)
-    .first()
-    .click();
-  await page.locator('#archive-info').waitFor({ state: 'visible', timeout: 10_000 });
+  // TWO rows, and the second one is load-bearing. showManagedPopup()'s restore
+  // handler ends `if (data[opts.remainingKey] > 0) opts.reopenFn()`
+  // (public/dashboard.js:265) — the popup reopens onto what is LEFT. Archive one
+  // row and unarchiving it empties the list, that branch never runs, and the
+  // behaviour a user sees when they restore one of several is covered by
+  // nothing. It used to run only because every archive test shared one server
+  // directory and this popup happened to inherit their rows; per-instance
+  // isolation removed that accident, and this restores it on purpose.
+  // The same locator archiveFirstRow() clicks through, used here only to COUNT
+  // what is available before committing to a two-row fixture. `tr:visible` is
+  // load-bearing in that count too: rows the AI hid as unimportant still match
+  // the button selector and would inflate it.
+  const archiveButtons = page.locator(
+    `${CORRESPONDENCE_PANEL} tr:visible .action-btn-archive:not(.action-btn-disabled)`,
+  );
+  // Two archivable rows are the fixture. How many survive depends on how many
+  // the AI auto-hid as unimportant, which no test can arrange — so say that,
+  // rather than time out on a click with nothing to click.
+  const archivable = await archiveButtons.count();
+  if (archivable < 2) {
+    requireScenario({
+      missing: [`two archivable correspondence rows (found ${archivable})`],
+      because:
+        "'ai-done' hides every row the AI judged unimportant, so how many rows "
+        + 'stay visible with an enabled ARCHIVE button depends on live GitHub '
+        + 'data and on what claude said about it',
+      setup:
+        'this needs a period with at least two correspondence items the AI keeps '
+        + 'as important — widen the period, or wait for more open threads.',
+    });
+  }
+  // Always the first row: archiving hides it, so the next one takes its place.
+  // Each call waits for its own POST to commit before the next click goes out —
+  // the guide's "settle one mutation before starting a dependent mutation".
+  await archiveFirstRow(page, annotate);
+  await archiveFirstRow(page, annotate);
 
   await annotate('opening the archived-items popup via "manage"');
   await page.locator('#archive-info a').click();
   const popup = page.locator(MANAGED_POPUP);
-  await popup.locator('.archive-item').first().waitFor({ state: 'visible', timeout: 15_000 });
+  // The SECOND item, not the first: the popup renders from a GET of the run's
+  // directory, so two rows in it is the proof that both archive POSTs committed
+  // server-side. Waiting for the first would pass with only one of them stored,
+  // and then the restore below would empty the list and quietly skip the reopen
+  // branch this test exists to cover.
+  await popup.locator('.archive-item').nth(1).waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
 
   await annotate('clicking "unarchive" on the first item');
   await popup.locator('.unarchive-btn').first().click();
