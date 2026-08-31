@@ -4,6 +4,7 @@ import { waitForStableElementSize } from 'shaka-shared';
 import {
   FREEZE_CSS,
   applyGlobalBeforeNavigate,
+  narrowViewports,
   perfTestSuite,
   settleAi,
   settleDashboard,
@@ -23,11 +24,35 @@ import {
 // capture would clip off the thing being captured.
 const MY_PRS_TABLE = '#tab-prs table';
 
+// The PANEL, not the table — and a viewport the panel fits in.
+//
+// The table box loses BOTH of this test's subjects, confirmed from the desktop
+// visibility map:
+//   .copy-toast    => 628,260,64,20   0% visible
+//   .prompt-tooltip => 835,338,618,654 70% visible (outside capture)
+// The toast is `bottom:100%` on its <td> (public/dashboard.js showCopyToast), so
+// for the FIRST row it renders ABOVE the table's top edge and falls outside a
+// table-box clip. The tooltip is wider than the table and spills past its right
+// edge. The desktop artifact was verified to contain no green toast at all.
+//
+// The panel is the smallest box containing both, and at desktop it measures
+// ~2737px — under desktop-tall's 3000px, so the capture is not clipped at all
+// and nothing depends on where in the table the acted-on row happens to sit.
+const PRS_PANEL = '#tab-prs';
+
+// Deliberately one viewport. At tablet and phone this panel is 5717px and
+// 7009px, so it cannot fit any registered viewport and the clip would come back
+// — with it, the same silent loss. 'Pull requests tab' still captures this
+// panel's responsive rendering at all three sizes; what narrows here is only the
+// tooltip/toast state, which is what this test is for.
+const TALL = ['desktop-tall'] satisfies [string, ...string[]];
+
 abTest('Copy prompt tooltip and toast', {
   startingPath: '/',
   testTypes: perfTestSuite('all'),
-  visregSelectors: [MY_PRS_TABLE],
+  visregSelectors: [PRS_PANEL],
   config: {
+    ...narrowViewports(TALL),
     shared: {
       // A per-test beforeNavigate REPLACES the file-level one, so compose it.
       beforeNavigate: async (ctx: BeforeNavigateContext) => {
@@ -64,10 +89,15 @@ abTest('Copy prompt tooltip and toast', {
     };
   });
 
-  const copyPrompt = page.locator(`${MY_PRS_TABLE} .copy-prompt`).first();
+  // The SECOND row's prompt, not the first. showCopyToast places the toast at
+  // `bottom:100%` of its <td>, so for the first row it lands on the table's
+  // header boundary — the coverage map scored it `0% visible (obscured)` there
+  // even once the capture region contained its coordinates. One row down, the
+  // toast renders over ordinary body rows and is fully in the shot.
+  const copyPrompt = page.locator(`${MY_PRS_TABLE} .copy-prompt`).nth(1);
   await annotate('hovering the prompt to read its tooltip');
   await copyPrompt.hover();
-  await page.locator(`${MY_PRS_TABLE} .prompt-tooltip`).first().waitFor({
+  await page.locator(`${MY_PRS_TABLE} .prompt-tooltip`).nth(1).waitFor({
     state: 'visible',
     timeout: 10_000,
   });
@@ -95,7 +125,20 @@ abTest('Copy prompt tooltip and toast', {
   await page.addStyleTag({ content: FREEZE_CSS });
   // The tooltip is a scrollable panel sized to its text; the toast changes the
   // table's height above it. Let both settle before the shot.
-  // `#tab-prs table` matches both PR tables; visreg captures the first, so
-  // measure the first. A bare locator here is a strict-mode violation.
-  await waitForStableElementSize(page.locator(MY_PRS_TABLE).first());
+  await waitForStableElementSize(page.locator(PRS_PANEL));
+
+  // The assumption TALL rests on, checked rather than trusted: if the panel ever
+  // outgrows the viewport, shaka-perf clips the capture and the toast and part
+  // of the tooltip silently drop out again — a green test with no evidence.
+  const panelFits = await page.locator(PRS_PANEL).evaluate(
+    (el) => el.getBoundingClientRect().height <= window.innerHeight,
+  );
+  if (!panelFits) {
+    throw new Error(
+      'The PRs panel is taller than the desktop-tall viewport, so the capture '
+      + 'will be clipped and .copy-toast / .prompt-tooltip will fall outside it. '
+      + 'Raise DESKTOP_TALL_VIEWPORT, or capture a smaller box that still '
+      + 'contains both.',
+    );
+  }
 });

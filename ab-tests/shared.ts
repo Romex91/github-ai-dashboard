@@ -13,6 +13,15 @@
 // Only the state-MUTATING endpoints are stubbed (stubMutatingEndpoints), so no
 // test can alter local files. Same treatment in every category — see settleAi.
 //
+// That stub list covers the POST endpoints and nothing else, so one writer sits
+// outside it: the AI stream itself persists claude's verdicts (an item judged
+// unimportant, an archived item auto-unarchived) into the container's data/.
+// That is deliberate and unchanged — a warm-up run is a documented prerequisite
+// here, and it is what seeds that state. A test that wants those writes ISOLATED
+// asks for its own directory with ?test_run_id, which runDataDir() routes to
+// data/test-runs/<id>/ (see buildUnimportantFixture in
+// correspondence-manage.abtest.ts).
+//
 // Buttons we deliberately DO NOT click (they alter local files / spawn procs):
 //   • "chat" / IDE buttons (inlineChat/inlineIDE → /api/chat, /api/open-ide):
 //     git checkout/pull/clone, write prompt files, launch a terminal/IDE.
@@ -56,7 +65,34 @@ export const FREEZE_CSS_SHOWING_SCAN_INDICATOR =
   // and .select()) paints a caret that blinks on the browser's own clock, not
   // on a CSS animation — so freezing animations does not stop it and the two
   // sides can capture it in opposite phases.
-  + '*{caret-color:transparent!important}';
+  + '*{caret-color:transparent!important}'
+  // Un-stick the page header so it cannot paint over an ELEMENT capture.
+  //
+  // shaka-perf captures a selector by scrolling it into view and clipping to its
+  // box (runCompareScenario.ts): `scrollIntoViewIfNeeded()` then
+  // `screenshot({clip: box})`. For an element taller than the viewport that puts
+  // the element's TOP at y=0 — directly under `.sticky-header`
+  // (dashboard-html.js: position:sticky, top:0, z-index:100, 82px tall), which
+  // stays where it is and paints over the element's first 82px.
+  //
+  // Measured on a live container via `shaka-perf troubleshoot`, capturing
+  // #tab-correspondence at desktop: the header's bottom edge is y=81 and it
+  // covers h1.section-heading @y0, select.period-select @y13, #archive-info @y61
+  // and #archive-count @y61. #archive-info is the stated subject of 'Archive a
+  // correspondence row', so that test was passing on a screenshot with its own
+  // subject painted over.
+  //
+  // `position:static`, not `display:none`: a sticky element already occupies its
+  // normal-flow space, so this only stops it PAINTING over the capture — nothing
+  // reflows, and the tests whose subject IS the header ('Update available
+  // button', 'Unpushed commits button', 'Background scan indicator') still
+  // capture it unchanged, because at scrollY=0 a static header renders exactly
+  // where a sticky one does.
+  //
+  // This does not rescue content below the viewport cut — an element taller than
+  // the viewport still loses everything past that. It only guarantees that what
+  // IS captured starts at the element's real top edge.
+  + '.sticky-header{position:static!important}';
 
 export const FREEZE_CSS = FREEZE_CSS_SHOWING_SCAN_INDICATOR
   // The background-scan indicator is a GLOBAL light, not a per-tab one: the scan

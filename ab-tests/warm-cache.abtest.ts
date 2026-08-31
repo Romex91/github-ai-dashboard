@@ -96,7 +96,7 @@ if (WARM_CACHE) {
     //    user-triggered rescan must stay live. Opening the dialog is READ-ONLY;
     //    no inner Checkout/Pull/Clone button is touched.
     await switchTab(page, annotate, 'prs');
-    await annotate('warming the repo scan');
+    await annotate('opening the repo picker from a PR row');
     await page.locator('#tab-prs .action-btn-accent').first().click();
     await page.locator('.dlg-modal .dlg-footer').waitFor({ state: 'visible', timeout: SCAN_TIMEOUT_MS });
 
@@ -104,7 +104,7 @@ if (WARM_CACHE) {
     //    the server did, so serving it from cache would drop ~42 lines and, since
     //    the memo is per container PROCESS, make the two sides differ by whichever
     //    served a page first. It therefore pays the full scan every time.
-    await annotate('warming the logs view');
+    await annotate('opening the logs view');
     const dashboardUrl = page.url();
     await page.goto(dashboardUrl.replace(/\/?(\?.*)?$/, '/?logs'));
     await page.getByText('logs-only mode: page render skipped')

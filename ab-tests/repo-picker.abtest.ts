@@ -8,6 +8,7 @@ import {
   UI_TIMEOUT_MS,
   applyGlobalBeforeNavigate,
   holdRepoScanOpen,
+  narrowViewports,
   desktopOnlyViewports,
   perfTestSuite,
   settleAi,
@@ -31,6 +32,18 @@ const REPO_PICKER_DIALOG = '.dlg-modal';
 // and a row-sized capture is immune to the background /api/repo-scan calls
 // that keep decorating OTHER rows while the test runs.
 const CAPTURED_PR_ROW = '#tab-prs tbody tr';
+
+// The row 'Repo picker checkout result' acts on, tagged by that test at the
+// moment it picks one — see the comment there for why the row cannot be named
+// up front. `visregSelectors` is a static string decided at import, so the test
+// marks its chosen row instead of the selector guessing which one it will be.
+// The attribute carries no styling, so it changes nothing in the shot.
+const CHECKOUT_TARGET_ROW = '#tab-prs tbody tr[data-checkout-target]';
+
+// A PR row the background scan did NOT decorate. After settleAi the scan queue
+// has drained, so this set is stable: any badge that appears on one of these
+// rows afterwards can only have come from an explicit checkout.
+const UNDECORATED_PR_ROW = '#tab-prs tbody tr:not(:has(.clone-badge))';
 
 // The first PR row the background scan actually DECORATED, resolved at capture
 // time. 'Background scan decorates a PR row' asserts that SOME row in the tab
@@ -61,6 +74,15 @@ abTest('Repo picker dialog', {
   // The action button lives inside #tab-prs, so the PRs tab has to be the
   // active one for it to be visible and clickable.
   await switchTab(page, annotate, 'prs');
+  // settleAi BEFORE opening the picker. /api/repo-scan answers with
+  // `aiStatus: pr.aiStatus` and `branch: pr.details?.headRefName` (server.js),
+  // both of which are a function of how far THIS container's AI stream has got.
+  // Open the dialog early and the scan matches clones against a branch the
+  // server does not know yet: the dialog renders thin — no subtitle, a footer
+  // with only Cancel and no "New clone…" — and the two sides can disagree.
+  // Observed exactly that way as a red `#dlg-new-clone-btn` timeout.
+  await settleAi(page);
+
 
   await annotate('opening the repo picker from a PR row');
   await page.locator('#tab-prs .action-btn-accent').first().click();
@@ -92,6 +114,15 @@ abTest('Repo picker new clone field', {
 }, async ({ page, annotate }) => {
   await settleDashboard(page);
   await switchTab(page, annotate, 'prs');
+  // settleAi BEFORE opening the picker. /api/repo-scan answers with
+  // `aiStatus: pr.aiStatus` and `branch: pr.details?.headRefName` (server.js),
+  // both of which are a function of how far THIS container's AI stream has got.
+  // Open the dialog early and the scan matches clones against a branch the
+  // server does not know yet: the dialog renders thin — no subtitle, a footer
+  // with only Cancel and no "New clone…" — and the two sides can disagree.
+  // Observed exactly that way as a red `#dlg-new-clone-btn` timeout.
+  await settleAi(page);
+
 
   await annotate('opening the repo picker from a PR row');
   await page.locator('#tab-prs .action-btn-accent').first().click();
@@ -127,20 +158,36 @@ abTest('Repo picker new clone field', {
 abTest('Repo picker checkout result', {
   startingPath: '/',
   testTypes: perfTestSuite('all'),
-  visregSelectors: [CAPTURED_PR_ROW],
+  // The row this test tags below, not the tab's first row.
+  //
+  // It used to capture CAPTURED_PR_ROW and wait for `.inline-action` to appear
+  // on it. Both were already true before the click: the background scan
+  // decorates rows on its own (drainScanQueue, public/dashboard.js), and
+  // updateInlineActions is a NO-OP on a row that already has a .clone-badge and
+  // chips (public/repo-picker.js guards on exactly that). So the wait was
+  // satisfied by the scan, and the test PASSED whether or not the checkout did
+  // anything — and its screenshot came out byte-identical to 'Background scan
+  // decorates a PR row' (same SHA-1, same 1260x98 box, same run), two tests
+  // photographing one state.
+  //
+  // Acting on an UNdecorated row fixes both: the badge can then only come from
+  // the checkout, and the row is necessarily a different PR than the scan test's.
+  visregSelectors: [CHECKOUT_TARGET_ROW],
   config: desktopOnlyViewports(),
 }, async ({ page, annotate }) => {
   await settleDashboard(page);
   await switchTab(page, annotate, 'prs');
   // The row has to hold its real claude status before we add anything to it.
+  // settleAi also waits for #scan-status to clear, so the background scan has
+  // finished deciding which rows it decorates before the next line reads them.
   await settleAi(page);
 
-  // visreg screenshots `page.$(selector)` — the FIRST match — so the captured
-  // row is this one. Take the checkout button from INSIDE it rather than the
-  // first one on the tab: if the two ever disagree (an empty "My Open PRs"
-  // section would do it) the test must fail, not quietly capture a row it did
-  // not act on.
-  const capturedRow = page.locator(CAPTURED_PR_ROW).first();
+  // Pick a row the scan left alone, and tag it so the capture selector resolves
+  // to this exact row after the checkout decorates it — at which point it no
+  // longer matches UNDECORATED_PR_ROW.
+  const capturedRow = page.locator(UNDECORATED_PR_ROW).first();
+  await capturedRow.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+  await capturedRow.evaluate((el) => el.setAttribute('data-checkout-target', ''));
   const checkoutButton = capturedRow.locator('.action-btn-accent');
   // showRepoSelectionDialog(N) is spelled out in the button's onclick; N is the
   // row's global index, which every id on the row is suffixed with.
@@ -157,18 +204,26 @@ abTest('Repo picker checkout result', {
 
   await annotate('clicking the checkout button for a clone');
   await page.locator(`${REPO_PICKER_DIALOG} [data-sync]`).first().click();
-  // Success closes the dialog. The chat button is what updateInlineActions
-  // leaves behind, so wait for it rather than for the dialog to vanish.
-  await page.locator(`#inline-actions-${rowIndex} .inline-action`).first().waitFor({
+  // Success closes the dialog. Wait for the CLONE BADGE on this row: the scan
+  // queue drained before we chose the row, so the badge can only have been
+  // drawn by updateInlineActions off the checkout. `.inline-action` alone was
+  // the old wait and it is too weak — see the visregSelectors comment.
+  await page.locator(`${CHECKOUT_TARGET_ROW} .clone-badge`).first().waitFor({
     state: 'visible',
     // The POST that precedes this is stubbed in the browser, so this is a
     // client-side re-render with nothing to wait on but the DOM.
     timeout: UI_TIMEOUT_MS,
   });
+  await page.locator(`#inline-actions-${rowIndex} .inline-action`).first().waitFor({
+    state: 'visible',
+    timeout: UI_TIMEOUT_MS,
+  });
   await page.addStyleTag({ content: FREEZE_CSS });
-  await waitForStableElementSize(capturedRow);
-  // The click leaves the cursor over the row; .archive-tooltip / .checkout-cmd
-  // hover styles must not fire in one side's shot only.
+  // By the tag, not by `capturedRow`: that locator is UNDECORATED_PR_ROW, which
+  // this row stopped matching the moment the checkout drew its badge.
+  await waitForStableElementSize(page.locator(CHECKOUT_TARGET_ROW).first());
+  // The click leaves the cursor over the row; .archive-tooltip hover styles must
+  // not fire in one side's shot only.
   await page.mouse.move(0, 0);
 });
 
@@ -250,10 +305,25 @@ abTest('Repo picker every clone state', {
   startingPath: '/',
   testTypes: perfTestSuite('all', ['visreg', 'accessibility']),
   visregSelectors: [REPO_PICKER_DIALOG],
-  config: desktopOnlyViewports(),
+  // desktop-TALL, because this is the one picker test whose dialog lists every
+  // clone state at once. `.dlg-modal` is `max-height:80vh; overflow-y:auto`
+  // (dashboard-html.js), i.e. 640px at desktop — and six clone rows already run
+  // to ~600px. The moment the staged fixtures all render, the list scrolls, and
+  // a capture clipped to the visible box would silently drop the very endings
+  // this test enumerates. 80vh of 3000px is 2400px, which the list fits inside.
+  config: narrowViewports(['desktop-tall']),
 }, async ({ page, annotate }) => {
   await settleDashboard(page);
   await switchTab(page, annotate, 'prs');
+  // settleAi BEFORE opening the picker. /api/repo-scan answers with
+  // `aiStatus: pr.aiStatus` and `branch: pr.details?.headRefName` (server.js),
+  // both of which are a function of how far THIS container's AI stream has got.
+  // Open the dialog early and the scan matches clones against a branch the
+  // server does not know yet: the dialog renders thin — no subtitle, a footer
+  // with only Cancel and no "New clone…" — and the two sides can disagree.
+  // Observed exactly that way as a red `#dlg-new-clone-btn` timeout.
+  await settleAi(page);
+
 
   // Open the picker on the PR for the TELEPORTED repo, not on whichever PR
   // happens to be first. buildCloneIndex matches clones to a PR by repo, so a
@@ -280,13 +350,26 @@ abTest('Repo picker every clone state', {
   // Read what the real scan produced and name precisely which endings are
   // missing, so the failure says what to stage rather than just "not found".
   const text = (await dialog.innerText()) ?? '';
-  const missing = [
-    ['diverged', 'Local and remote branches are diverged'],
-    ['dirty-blocked', 'commit or stash first'],
-    ['ready', 'ready'],
+  // `ready` is asserted on the rendered CHIP, never as a substring of the
+  // dialog's text. The fixture directory is named `<src>-ready`
+  // (twin-servers/stage-checkouts.mjs), and repo-picker.js renders that path
+  // into `.dlg-clone-path` — so `text.includes('ready')` is satisfied by
+  // `~/checkouts/github-status-ready` whether or not renderCloneRow ever
+  // reaches `makeChip('ready', 'green')`. That made this one marker vacuous:
+  // the ready ending could regress, or the fixture could stage into some other
+  // state, and the test would still pass with no ready chip in the shot —
+  // exactly the staging gap it exists to catch. The other three markers are
+  // phrases that appear nowhere but their own ending, so they stay as text.
+  const chipTexts = (await dialog.locator('.dlg-actions .chip').allTextContents())
+    .map((chip) => chip.trim());
+  const checks: Array<[string, boolean]> = [
+    ['diverged', text.includes('Local and remote branches are diverged')],
+    ['dirty-blocked', text.includes('commit or stash first')],
+    ['ready', chipTexts.includes('ready')],
     // The chip, not an ending — see the note above renderCloneRow's four endings.
-    ['ahead of remote', 'ahead of remote'],
-  ].filter(([, marker]) => !text.includes(marker)).map(([name]) => name);
+    ['ahead of remote', text.includes('ahead of remote')],
+  ];
+  const missing = checks.filter(([, present]) => !present).map(([name]) => name);
 
   if (missing.length > 0) {
     requireScenario({
@@ -304,6 +387,23 @@ abTest('Repo picker every clone state', {
 
   await page.addStyleTag({ content: FREEZE_CSS });
   await waitForStableElementSize(dialog);
+
+  // The dialog must not be SCROLLING. `.dlg-modal` is max-height:80vh with
+  // overflow-y:auto, and shaka-perf clips the capture to the visible box — so a
+  // list that overflows loses its lower rows from the shot while every assertion
+  // above still passes, because innerText() reads scrolled-out text too. That is
+  // the failure mode this whole test exists to avoid, one level up.
+  const dialogFits = await dialog.evaluate(
+    (el) => el.scrollHeight <= el.clientHeight,
+  );
+  if (!dialogFits) {
+    throw new Error(
+      'The repo-picker dialog is scrolling, so the capture is clipped to its '
+      + 'visible box and the clone states below the fold are not in the '
+      + 'screenshot — even though innerText() can still see them. Run at a '
+      + 'taller viewport, or raise .dlg-modal max-height.',
+    );
+  }
   await page.mouse.move(0, 0);
 });
 

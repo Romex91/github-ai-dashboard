@@ -1,6 +1,6 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, DESKTOP_TALL_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT } from 'shaka-shared';
+import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, DESKTOP_TALL_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT, PHONE_TALL_VIEWPORT } from 'shaka-shared';
 import { applyGlobalBeforeNavigate } from './ab-tests/shared';
 
 // Auto-assign the control/experiment host ports from a required preferred pair.
@@ -89,7 +89,12 @@ export default defineConfig({
     // (position:sticky, z-index 100) then paints over its first 82px — exactly
     // where the subject is. A viewport the panel fits in means no scroll, so
     // the header stays above it in normal flow.
-    viewportDefinitions: [DESKTOP_VIEWPORT, DESKTOP_TALL_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT],
+    // 'phone-tall' (375x3000) is here for the same reason as desktop-tall: one
+    // test captures an element taller than the ordinary phone viewport. The
+    // ARCHIVE row measures ~793px against phone's 667px, and its
+    // `.archive-tooltip` sits ~712px down — 45px past the cut, so the test went
+    // green with its own subject missing.
+    viewportDefinitions: [DESKTOP_VIEWPORT, DESKTOP_TALL_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT, PHONE_TALL_VIEWPORT],
     // Labels every category runs at unless it names its own (visreg does).
     viewports: ['desktop', 'phone'],
     parallelism: PARALLELISM,

@@ -46,6 +46,11 @@ const HOVERED_ARCHIVE_ROW = `${CORRESPONDENCE_PANEL} tr:has(.action-btn-archive:
 // The row markImportant() puts back: it is the only one carrying the blue
 // "marked as important" chip.
 const RESTORED_ROW = `${CORRESPONDENCE_PANEL} tr:has(.important-badge)`;
+// The row 'Unarchive an item from the popup' put back, tagged by that test once
+// it knows which url it restored. `visregSelectors` is static at import, and
+// nothing in the restored row's own markup distinguishes it from a row that was
+// never archived, so the test marks it. The attribute carries no styling.
+const RESTORED_POPUP_ROW = `${CORRESPONDENCE_PANEL} tr[data-restored]`;
 // Headroom for one claude call for one row. Deliberately larger than the
 // tab-wide warm settle cap: naming a single row makes the failure legible, and
 // the extra budget costs nothing when the row settles in seconds.
@@ -74,6 +79,9 @@ const RESTORED_ROW_SETTLE_MS = 120_000;
 // each body — not once per file. See that function for what one shared id cost.
 // The server-rendered "N unimportant — manage" line.
 const UNIMPORTANT_INFO = '#unimportant-info';
+// The server-rendered "N archived — manage" line: the subject of 'Archive a
+// correspondence row'.
+const ARCHIVE_INFO = '#archive-info';
 
 // Per-test hook: global setup first (the guide's "compose explicitly" rule), then
 // let the two correspondence writes through to the run's own directory.
@@ -109,8 +117,9 @@ async function requireUnimportantItems(page): Promise<void> {
       + 'only from the AI stream — so a container that has not yet served a run has '
       + 'an empty unimportant map, and #unimportant-info renders display:none',
     setup:
-      'run any suite against these containers once (the warm-up suite is enough) so '
-      + 'the AI stream judges some correspondence rows, then re-run this test.',
+      'run the warm-up suite against these containers once (WARM_CACHE=true '
+      + 'shaka-perf compare --categories=visreg) so the AI stream judges some '
+      + 'correspondence rows, then re-run this test.',
   });
 }
 
@@ -118,6 +127,7 @@ async function openCorrespondence(page, annotate): Promise<void> {
   await settleDashboard(page);
   await switchTab(page, annotate, 'correspondence');
 }
+
 
 /**
  * Click ARCHIVE on the first clickable row and wait for the write to COMMIT.
@@ -152,7 +162,7 @@ async function archiveFirstRow(page, annotate): Promise<void> {
   if (!response.ok()) {
     throw new Error(`archive POST failed: ${response.status()} ${await response.text()}`);
   }
-  await page.locator('#archive-info').waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
+  await page.locator(ARCHIVE_INFO).waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
 }
 
 // ── ARCHIVE a row ────────────────────────────────────────────────────────────
@@ -180,6 +190,30 @@ abTest('Archive a correspondence row', {
   // reflow to stop before capturing.
   await archiveFirstRow(page, annotate);
   await waitForStableElementSize(page.locator(CORRESPONDENCE_PANEL));
+
+  // The SUBJECT must be inside the clip — not the whole panel.
+  //
+  // This panel is 3657px at desktop (4419 tablet, 5768 phone), so it cannot fit
+  // any registered viewport and a `height <= innerHeight` guard like the ones in
+  // row-actions / period-select / every-clone-state would fail a healthy test.
+  // The property that actually matters here is narrower: shaka-perf scrolls the
+  // panel's top to y=0 and clips to viewport height, so #archive-info — which
+  // sits ~61px below that top — has to fall inside the cut. It does today at all
+  // three viewports, but that is a function of how much markup the server puts
+  // above it, so assert it rather than assume it.
+  const subjectInShot = await page.locator(ARCHIVE_INFO).evaluate((el, panelSel) => {
+    const panel = document.querySelector(panelSel);
+    const offset = el.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    return offset >= 0 && offset + el.getBoundingClientRect().height <= window.innerHeight;
+  }, CORRESPONDENCE_PANEL);
+  if (!subjectInShot) {
+    throw new Error(
+      'The "N archived — manage" line has moved below the viewport cut of the '
+      + 'correspondence-panel capture, so the screenshot no longer contains the '
+      + 'thing this test is evidence for. Capture a smaller box around '
+      + '#archive-info, or run this test at a taller viewport.',
+    );
+  }
   await parkPointer(page);
 });
 
@@ -191,30 +225,28 @@ abTest('Archive a correspondence row', {
 // nothing, so this test needs no interception at all.
 // FIXTURE DEPENDENCY — read this before moving or reordering these two tests.
 //
-// Both read `#unimportant-info`, which the server renders HIDDEN when
-// data/correspondence-unimportant.json is absent (dashboard-html.js:466). That
-// file is NOT seeded: the app writes it from inside the AI stream as claude
-// judges rows unimportant (server.js onMarkUnimportant). So it exists only on a
-// container that has already served a run — these two tests FAIL on a freshly
-// built container, on an unclickable link, and PASS afterwards. That happened
-// for real after the 12:33 rebuild.
+// Both read `#unimportant-info`, which the server renders HIDDEN when the
+// unimportant map is empty (dashboard-html.js). That file is not seeded: the app
+// writes it from inside the AI stream as claude judges rows unimportant
+// (server.js onMarkUnimportant). So it exists only on a container that has
+// already served a run — these two tests FAIL on a freshly built container, on
+// an unclickable link, and PASS afterwards.
 //
-// So a warm-up run is a PRECONDITION here, not just a speed optimisation.
+// That is deliberate, not an oversight. The warm-up suite is a mandatory
+// prerequisite for every run here (see the run-abtests procedure), and it is
+// what produces this fixture as a side effect. requireUnimportantItems() below
+// turns the freshly-built case into a named SETUP REQUIRED failure that says to
+// run the warm-up, rather than a mystifying timeout on a hidden element.
 //
-// It is an order dependency across runs and it is not acceptable as a permanent
-// state; COVERAGE_TODO.md items 1 and 8 are the fix — seed both files
-// identically, AND stop the AI stream persisting to them under TWIN_SERVERS.
-// Item 8 is what makes item 1 hold beyond the first run: seed without it and
-// these writes mutate the fixture again immediately.
-//
-// The `.archive-item` sort below exists for the same root cause: each container
-// accumulates its own order, so the two sides can list the same items
-// differently. Seeded fixtures would let that sort be deleted.
+// The `.archive-item` sort below exists because each container accumulates its
+// own order — the order that container's stream happened to judge each row,
+// which differs between the two sides at CONCURRENCY 8. The sort is what makes
+// the two lists comparable.
 
 abTest('Unimportant items popup', {
-  // NOTE: this test still depends on what the container accumulated — see the
-  // warm-up precondition above and requireUnimportantItems() below, which fails
-  // with a named scenario rather than timing out when the set is empty.
+  // NOTE: this test depends on what the container accumulated — see the warm-up
+  // precondition above and requireUnimportantItems() below, which fails with a
+  // named scenario rather than timing out when the set is empty.
   //
   // An earlier comment here described a `?test_mark_unimportant=N` render-only
   // hook that would have removed that dependency. No such hook exists: grep
@@ -249,7 +281,15 @@ abTest('Unimportant items popup', {
 abTest('Restore an unimportant item', {
   startingPath: '/',
   testTypes: TRIAGE_TEST_TYPES,
-  visregSelectors: [CORRESPONDENCE_PANEL],
+  // The ROW, not the panel. The panel is ~4150px tall and shaka-perf captures a
+  // selector by scrolling it into view and clipping to its box, so a panel
+  // capture keeps only the top ~800px — and the restored row, the one carrying
+  // the blue chip this test exists to photograph, sits well below that cut. The
+  // desktop artifact was verified to contain no blue chip at all: only the
+  // purple "merged" and red "closed" pills from rows that happened to be near
+  // the top. Capturing RESTORED_ROW makes the subject the whole shot and drops
+  // the tall-element problem entirely.
+  visregSelectors: [RESTORED_ROW],
   // Desktop only, and NOT for cost: narrower viewports cannot reliably perform
   // this interaction at all. `#archive-popup .archive-item` is a flex row whose
   // <a> has `word-break: break-all`, so a long PR title grows across the
@@ -322,7 +362,8 @@ abTest('Restore an unimportant item', {
   });
   // ai-done re-rendered the row; re-freeze what settleAi would have re-frozen.
   await page.addStyleTag({ content: FREEZE_CSS });
-  await waitForStableElementSize(page.locator(CORRESPONDENCE_PANEL));
+  // Settle the ROW that is now the capture, not the panel around it.
+  await waitForStableElementSize(page.locator(RESTORED_ROW).first());
   await parkPointer(page);
 });
 
@@ -338,11 +379,18 @@ abTest('Archive button warning tooltip', {
   startingPath: '/',
   testTypes: TRIAGE_TEST_TYPES,
   visregSelectors: [HOVERED_ARCHIVE_ROW],
-  // Desktop and phone, not all three. Desktop is the ordinary rendering; phone
-  // is the one that can go wrong, because the tooltip is `white-space: nowrap;
-  // left: 0` and a 375px viewport is where a nowrap box runs off the edge.
-  // Tablet would buy a third settleAi and nothing else.
-  config: narrowViewports(['desktop', 'phone']),
+  // Desktop and phone-TALL, not all three. Desktop is the ordinary rendering;
+  // the narrow viewport is the one that can go wrong, because the tooltip is
+  // `white-space: nowrap; left: 0` and a 375px viewport is where a nowrap box
+  // runs off the edge. Tablet would buy a third settleAi and nothing else.
+  //
+  // phone-tall rather than phone: the capture is one `tr`, and at 375px wide a
+  // triaged correspondence row wraps to ~793px — taller than phone's 667px
+  // viewport, which shaka-perf clips to. `.archive-tooltip` hangs ~712px down
+  // the row, 45px past that cut, so the shot came out green with the warning
+  // this test exists to photograph missing from it. The `waitFor` still passed,
+  // because the element was visible in the DOM; only the screenshot lost it.
+  config: narrowViewports(['desktop', 'phone-tall']),
 }, async ({ page, annotate }) => {
   await openCorrespondence(page, annotate);
   // The tooltip does not exist until 'ai-done' rewrites the button's innerHTML,
@@ -369,6 +417,23 @@ abTest('Archive button warning tooltip', {
   // region to stop moving. Uniform ending, so the next person who copies one of
   // these as a template copies the whole shape.
   await waitForStableElementSize(hoveredRow);
+
+  // The row must FIT the viewport, because shaka-perf clips an element capture
+  // to it. This row is data-sized — it grows with the length of the claude
+  // status in it — so "it fits today" is not a property the test can assume.
+  // Assert it: a row that outgrows the viewport takes `.archive-tooltip` below
+  // the cut and the shot silently loses its subject, which is exactly how this
+  // test passed at plain `phone`.
+  const rowFits = await hoveredRow.evaluate(
+    (el) => el.getBoundingClientRect().height <= window.innerHeight,
+  );
+  if (!rowFits) {
+    throw new Error(
+      'The hovered ARCHIVE row is taller than the viewport, so the capture is '
+      + 'clipped and .archive-tooltip — the warning this test exists to '
+      + 'photograph — falls outside it. Run this viewport at a *-tall size.',
+    );
+  }
   // No parkPointer here: the hover IS the test.
 });
 
@@ -418,7 +483,18 @@ abTest('Archived items popup', {
 abTest('Unarchive an item from the popup', {
   startingPath: '/',
   testTypes: TRIAGE_TEST_TYPES,
-  visregSelectors: [CORRESPONDENCE_PANEL],
+  // The restored ROW, tagged below — not the panel.
+  //
+  // Two defects in capturing the panel here. restoreItem() REOPENS the popup
+  // when items remain (public/dashboard.js), and this test leaves it open, so
+  // the panel shot was taken through #archive-overlay (fixed, rgba(0,0,0,0.5),
+  // z-199) with #archive-popup sitting on top of the very row that was just put
+  // back. And once that overlay is dismissed the panel shot is near-identical
+  // to 'Archive a correspondence row' — same box, same #archive-count of 1.
+  //
+  // The row that came back IS the subject, so capture that: no overlay over it,
+  // and a state no other test photographs.
+  visregSelectors: [RESTORED_POPUP_ROW],
   config: {
     ...desktopOnlyViewports(),
     // Archive + settle + restore + settle again. Same shape as 'Restore an
@@ -479,6 +555,13 @@ abTest('Unarchive an item from the popup', {
   // branch this test exists to cover.
   await popup.locator('.archive-item').nth(1).waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
 
+  // The url this restore acts on, read off the button before it is clicked, so
+  // the row it puts back can be identified afterwards. unarchiveItem(url) is
+  // spelled out in the button's own onclick.
+  const restoredUrl = await popup.locator('.unarchive-btn').first().evaluate(
+    (el) => (el.getAttribute('onclick') ?? '').replace(/^[^']*'/, '').replace(/'.*$/, ''),
+  );
+
   await annotate('clicking "unarchive" on the first item');
   await popup.locator('.unarchive-btn').first().click();
 
@@ -486,10 +569,31 @@ abTest('Unarchive an item from the popup', {
   // as "queued..." and then settles again. Wait for the row to hold a real
   // status, not for the popup to vanish — that is the first success signal, not
   // the durable one.
-  await page.locator(`${CORRESPONDENCE_PANEL} tr:not([data-archived]) .status-text:not(.loading)`)
+  // Scoped to the row this restore acted on. Unscoped, `tr:not([data-archived])
+  // .status-text:not(.loading)` is satisfied instantly by any of the ~50 sibling
+  // rows that settled during the opening settleAi — the wait then proves
+  // nothing, and the shot can show the restored row still on "queued…".
+  const restoredRow = `${CORRESPONDENCE_PANEL} tr[data-url="${restoredUrl.replace(/"/g, '\\"')}"]`;
+  await page.locator(`${restoredRow} .status-text:not(.loading)`)
     .first()
     .waitFor({ state: 'visible', timeout: RESTORED_ROW_SETTLE_MS });
+
+  // The reopen IS part of the behaviour under test, so assert it happened —
+  // then dismiss it, because leaving it up puts a half-opaque overlay and the
+  // popup itself between the camera and the row.
+  await popup.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+  // Via the popup's own × , not the overlay behind it. #archive-overlay is
+  // full-screen and the popup is centred ON it, so a click targeted at the
+  // overlay's centre — which is what Playwright aims at — lands on the popup and
+  // times out as an intercepted pointer event.
+  await annotate('closing the reopened popup');
+  await popup.locator('span[onclick="closeManagedPopup()"]').click();
+  await popup.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+
+  // Tag the row that came back, so the static capture selector resolves to it.
+  await page.locator(restoredRow).first().evaluate((el) => el.setAttribute('data-restored', ''));
+
   await page.addStyleTag({ content: FREEZE_CSS });
-  await waitForStableElementSize(page.locator(CORRESPONDENCE_PANEL));
+  await waitForStableElementSize(page.locator(RESTORED_POPUP_ROW).first());
   await parkPointer(page);
 });
