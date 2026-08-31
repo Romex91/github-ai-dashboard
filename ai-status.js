@@ -284,6 +284,22 @@ export function handleAIStream(req, res, { allItems, ghUsername, ghVersion, clau
     'Cache-Control': 'no-cache',
     'Connection': 'keep-alive',
   });
+  // Send the headers NOW, without waiting for the first event.
+  //
+  // Node holds a response's headers until the first body write, and this stream
+  // writes nothing until a row is enqueued — which deadlocks the page against
+  // itself: public/dashboard.js will not enqueue until `streamOpen` is true,
+  // `streamOpen` only flips on the EventSource's 'open' event, and 'open' only
+  // fires once the browser has the headers. Nothing enqueued, so nothing sent;
+  // nothing sent, so nothing opened.
+  //
+  // Observed directly with `shaka-perf troubleshoot eval`: readyState stuck at
+  // CONNECTING for 145s, 32 rows queued, 0 of 32 branch cells filled, no error
+  // anywhere. /api/status never showed it because it starts writing `log`
+  // events immediately, and the AB suite never showed it because settleAi POSTs
+  // /api/ai-enqueue directly, which side-steps the `streamOpen` gate and gives
+  // the server something to send.
+  res.flushHeaders();
 
   let closed = false;
   req.on('close', () => { closed = true; onEnqueueReady(null); cleanAiCache(); cleanChatPrompts(); });
