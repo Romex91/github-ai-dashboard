@@ -1,15 +1,10 @@
 import { abTest } from 'shaka-shared';
 import { DOCUMENT_CAPTURE, FREEZE_CSS, LOGS_RENDER_TIMEOUT_MS, perfTestSuite } from './shared';
 
-// `/?logs` is the dashboard's OTHER page, and the only one that ever shows
-// public/index.html to a human. With the query flag the server ends the status
-// stream with `logs-done` instead of `done` (server.js), so public/shell.js
-// never document.write()s the dashboard over itself and the loading shell —
-// its <h1>, its #logs panel, and the per-syscall lines it builds — stays on
+// `/?logs` is the only page that ever shows public/index.html to a human: the
+// server ends the stream with `logs-done` instead of `done`, so shell.js never
+// document.write()s the dashboard over itself and the loading shell stays on
 // screen. Every other test scrolls past this UI in under a second.
-//
-// Read-only: `?logs` runs the same gh/git status pipeline as `/` and then
-// throws the HTML away. It writes nothing.
 abTest('Status log stream view', {
   startingPath: '/?logs',
   testTypes: perfTestSuite('all'),
@@ -32,16 +27,12 @@ abTest('Status log stream view', {
     timeout: LOGS_RENDER_TIMEOUT_MS,
   });
   await page.addStyleTag({ content: FREEZE_CSS });
-  // Two things in this panel are wall-clock, not UI: the `[12.3s]` elapsed
-  // stamp on every line and the `[OK 431ms]` duration on a syscall line. Pin
-  // both, the same way settleDashboard pins the rendered date.
+  // The `[12.3s]` stamps and `[OK 431ms]` durations are wall-clock, not UI.
   //
-  // The ORDER is nondeterministic too, and for a reason no wait can fix: the
-  // syscall lines are appended as their commands resolve inside one
-  // `Promise.all` (server.js), so control and experiment interleave them
-  // differently every run. Sort by text so the two sides compare the SET of
-  // commands the dashboard ran — which is the deterministic part, and the part
-  // this screenshot is evidence for.
+  // The ORDER is nondeterministic too, and no wait fixes it: syscall lines are
+  // appended as their commands resolve inside one Promise.all, so the two sides
+  // interleave differently every run. Sorting makes the shot compare the SET of
+  // commands the dashboard ran, which is the deterministic part.
   await page.evaluate(() => {
     const logs = document.getElementById('logs')!;
     const lines = [...logs.children] as HTMLElement[];
@@ -50,13 +41,8 @@ abTest('Status log stream view', {
         .replace(/\[\d+(?:\.\d+)?s\]/g, '[0.0s]')
         .replace(/\[(OK|FAIL) [^\]]*\]/g, '[$1 0ms]');
     }
-    // Code-unit order, not localeCompare. Both sides only have to agree with
-    // EACH OTHER, and this runs in page.evaluate — i.e. in the measurement
-    // browser on the HOST, one per run, not in either container — so the two
-    // sides already share a collation and localeCompare would have been correct
-    // here. `<` is just one fewer unstated premise: it cannot be changed by a
-    // locale, and nothing reads this order for human consumption. Do not
-    // "restore" localeCompare on the grounds that it reads better.
+    // Code-unit order, not localeCompare: nothing reads this order for human
+    // consumption, and `<` cannot be changed by a locale.
     lines.sort((a, b) => {
       const x = a.textContent ?? '';
       const y = b.textContent ?? '';

@@ -3,23 +3,15 @@ import type { TestType } from 'shaka-shared';
 import { waitForStableElementSize } from 'shaka-shared';
 import { FREEZE_CSS, desktopOnlyViewports, settleDashboard } from './shared';
 
-// The app's self-update UI: the UPDATE AVAILABLE button, the popup listing the
-// incoming commits, and the "N unpushed commits — push!" button.
+// The app's self-update UI. None of it can render in a container:
+// checkForUpdates() compares HEAD against origin/main, and the image has no .git
+// and no upstream, so it short-circuits to null and every element is omitted.
 //
-// None of it can render in a container. checkForUpdates() (server.js) compares
-// HEAD against origin/main, and the image has no .git and no upstream — so it
-// short-circuits to null and every one of these elements is omitted from the
-// HTML. That is why COVERAGE_TODO listed this as unreachable without changing
-// data outside the repo.
-//
-// `?test_update=behind|ahead` makes the version check return a FIXED synthetic
-// result instead. Every field is a constant — no clock, no repo state — so both
-// twins render identical pixels. The two commit fixtures are deliberately
-// different shapes, because the popup renders title-only and title+body
-// differently (dashboard-html.js:87-96).
-//
-// Read-only: the query changes what the server REPORTS, never what it stores.
-// Nothing is written, so there is nothing for a retry or the other twin to see.
+// `?test_update=behind|ahead` returns a FIXED synthetic result instead — all
+// constants, no clock or repo state, so both twins render identical pixels. The
+// two commit fixtures are different shapes because the popup renders title-only
+// and title+body differently. Read-only: it changes what the server REPORTS,
+// never what it stores.
 const UPDATE_TEST_TYPES = ['visreg', 'accessibility'] satisfies TestType[];
 
 const HEADER = '.sticky-header';

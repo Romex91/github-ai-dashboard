@@ -3,60 +3,37 @@ import * as path from 'node:path';
 import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, DESKTOP_TALL_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT, PHONE_TALL_VIEWPORT } from 'shaka-shared';
 import { applyGlobalBeforeNavigate } from './ab-tests/shared';
 
-// Auto-assign the control/experiment host ports from a required preferred pair.
-// If either port is in use, BOTH shift up by 1 together — preserving their gap —
-// until the first free pair is found; the pair is then remembered per project
-// (in ~/.shaka-perf/ports.json) so it stays stable across runs. Set
-// SHAKAPERF_CONTROL_PORT / SHAKAPERF_EXPERIMENT_PORT to override entirely. The
-// same pair feeds the URLs and twinServers.ports below, so they can't drift.
+// If either port is taken, BOTH shift up together — preserving the gap — and the
+// pair is remembered per project so it stays stable across runs. The same pair
+// feeds the URLs and twinServers.ports below, so they cannot drift.
 const { control: CONTROL_PORT, experiment: EXPERIMENT_PORT } = assignPortsAutomatically({ control: 3020, experiment: 3030 });
 
-// Measured, not guessed. `compare --categories=visreg --burn 2` (90 units) on
-// this 8-core box, warm proxy cache, on mains power:
+// Measured on an 8-core box, warm cache, `--burn 2` (90 units):
 //
 //   P   wall     clean
-//   2   15.5m    90/90
-//   3   15.6m    90/90
 //   4    9.9m    90/90   <- here
 //   5    9.9m    88/90
 //   6   10.0m    82/90
 //   8    9.2m    82/90
 //
-// Two things that curve says. Speed stops improving at 4: from there on the
-// limit is not the worker pool but the two containers, which already burn ~700%
-// CPU of the 8 available at P=4 — P=8 buys 7% and P=5/6 buy nothing at all.
-// And stability falls off a cliff just past it: at 6 and 8 the same 8 units
-// break every time, all of them repo-picker tests whose real ~20-repo git scan
-// stops fitting in SCAN_TIMEOUT_MS once 12-16 pages are hitting the servers.
-//
-// So 4 is the last point that is both fastest and clean, and cores/2 is the
-// shape of it — one worker per two cores, since each worker drives two pages
-// (control + experiment) against containers that are themselves the bottleneck.
-// SHAKAPERF_PARALLELISM still overrides for a one-off.
+// Speed stops improving at 4 — past it the limit is the containers, not the
+// pool — and stability falls off a cliff, always the same repo-picker units
+// whose ~20-repo git scan stops fitting in SCAN_TIMEOUT_MS. cores/2 is the shape
+// of it: each worker drives two pages against containers that are the
+// bottleneck.
 const PARALLELISM = Number(process.env.SHAKAPERF_PARALLELISM)
   || Math.max(1, Math.floor(os.cpus().length / 2));
 
-// The cache-warming run (see ab-tests/warm-cache.abtest.ts). When set, the suite
-// narrows to that ONE file so nothing else races it while the shared gh/claude
-// proxy cache is still cold, and every budget in ab-tests/shared.ts widens to
-// cold-run size. Every other run then lives inside the tight budgets below.
+// Narrows the suite to warm-cache.abtest.ts and widens every budget in
+// shared.ts to cold-run size.
 const WARM_CACHE = process.env.WARM_CACHE === 'true';
 
-// Lighthouse's DESKTOP profile, not its mobile one.
-//
-// This used to be the mobile preset: a simulated 1.6 Mbps link with 562ms of
-// request latency and a 4x CPU slowdown. That is a deliberately punishing
-// stand-in for a cheap phone on 3G, and it is the wrong instrument here — the
-// subject is a localhost dashboard in a Docker container, viewed on a desktop.
-// The penalty bought nothing and cost twice: every measured page load ran ~4x
-// longer (so perf was the slowest category by far), and a 4x-slowed CPU makes
-// timings noisier, which widens the confidence intervals a regression has to
-// clear before `regressionThreshold` can see it.
-//
-// These are Lighthouse's own desktop numbers (rtt 40ms / 10 Mbps, no CPU
-// slowdown, network simulation off). Absolute scores shift, which is fine:
-// every threshold in this file is control-vs-experiment, and BOTH sides move
-// together.
+// Lighthouse's DESKTOP numbers, not its mobile preset. The subject is a
+// localhost dashboard in a container viewed on a desktop, so the mobile
+// penalty bought nothing and cost twice: ~4x slower page loads, and a slowed
+// CPU makes timings noisier, widening the interval a regression must clear.
+// Absolute scores shift, which is fine — every threshold here is
+// control-vs-experiment and both sides move together.
 const LIGHTHOUSE_CONFIG = {
   throttling: {
     rttMs: 40,
@@ -105,9 +82,7 @@ export default defineConfig({
     testPathPattern: WARM_CACHE ? 'warm-cache\\.abtest\\.ts$' : '^(?!.*warm-cache).*\\.abtest\\.ts$',
     retries: 1,
     timeoutMs: 90_000,
-    // Browser-launch options for EVERY stage (visreg, perf, audit, a11y and the
-    // code_coverage re-run). `visreg.playwrightOptions` / `perf.playwrightOptions`
-    // can override per key.
+    // Applies to EVERY stage; per-category playwrightOptions can override.
     playwrightOptions: {
       browser: 'chromium',
       args: ['--no-sandbox'],
@@ -144,20 +119,15 @@ export default defineConfig({
     lighthouseConfig: LIGHTHOUSE_CONFIG,
   },
 
-  // Twin-servers (Docker A/B testing infra). `ports` reuses the constants
-  // above so the host-port mapping, the URLs visreg/perf hit, and
-  // `servers notify-server-started` all stay in sync. Run `shaka-perf servers`
-  // to build + start both sides. If you don't use twin-servers, delete this.
+  // Twin-servers (Docker A/B infra). `ports` reuses the constants above so the
+  // host-port mapping and the URLs visreg/perf hit cannot drift apart.
   twinServers: {
-    // This checkout is the experiment side. Use `process.cwd()` when running
-    // twin-servers from inside the experiment repo (the common case).
+    // This checkout is the experiment side.
     experimentDir: process.cwd(),
-    // Baseline (control) checkout: a sibling dir named after this one with
-    // `-control` appended, so it adapts to whatever the repo is called rather
-    // than a hardcoded name. `servers build` offers to clone it here if missing.
+    // Baseline: a sibling dir with `-control` appended, so it adapts to whatever
+    // the repo is called. `servers build` offers to clone it if missing.
     controlDir: `../${path.basename(process.cwd())}-control`,
-    // Local build context. The same relative offset is applied under
-    // experimentDir/controlDir when building those images.
+    // Local build context; the same relative offset applies under each side.
     dockerBuildDir: '.',
     dockerfile: 'twin-servers/Dockerfile',
     // Procfile/composeFile are resolved relative to this local project dir.
@@ -167,9 +137,7 @@ export default defineConfig({
       control: CONTROL_PORT,
       experiment: EXPERIMENT_PORT,
     },
-    // No `setupCommands` by default: do all setup (install, build, migrate,
-    // seed) in the Dockerfile so the image is self-contained. They're a last
-    // resort for what can't be baked into an image — chiefly starting an
-    // embedded service daemon — and run in both containers at start.
+    // No `setupCommands`: all setup belongs in the Dockerfile so the image is
+    // self-contained. They are a last resort for what cannot be baked in.
   },
 });
