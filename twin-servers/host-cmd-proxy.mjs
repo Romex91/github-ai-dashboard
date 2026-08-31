@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Host-side proxy for the twin-servers containers. Started as a host process by
-// the Procfile (a bare line, so Overmind runs it on the host rather than in a
-// container). It listens on a local port that both containers reach via
-// host.docker.internal, executes the real `gh`/`claude` with the host user's
-// credentials, and returns the result. This is why neither container needs to
-// authenticate. Both sides hit the same proxy, so the A/B comparison stays
-// apples-to-apples.
+// Host-side proxy for the twin-servers containers. Run it yourself and leave it
+// running — it is deliberately NOT in the Procfile, so its cache outlives server
+// restarts.
+//
+// It executes the real `gh`/`claude` with the host user's credentials, which is
+// why neither container needs to authenticate. Both sides hit the same proxy, so
+// the A/B comparison stays apples-to-apples.
 //
 // The proxy also multiplexes + caches. Both A/B containers issue largely
 // identical gh/claude calls, often at the same moment. We:
@@ -20,6 +20,12 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+
+// Colour only when attached to a terminal, so a redirected log stays clean.
+const COLOR = process.stdout.isTTY;
+const green = (t) => (COLOR ? `\x1b[32m${t}\x1b[0m` : t);
+const red = (t) => (COLOR ? `\x1b[31m${t}\x1b[0m` : t);
+const dim = (t) => (COLOR ? `\x1b[2m${t}\x1b[0m` : t);
 
 const PORT = process.env.TWIN_CMD_PROXY_PORT || 7799;
 const ALLOWED = new Set(['gh', 'claude']);
@@ -243,6 +249,20 @@ function runHost(bin, args, stdinB64) {
   });
 }
 
+// One line per call. Green when the command succeeded, red when it did not —
+// with the last line of its stderr, because a bare "Command failed: claude" in
+// the container's log says nothing about why.
+function logOutcome(source, bin, args, result) {
+  const label = `${bin} ${(args || []).join(' ')}`.replace(/\s+/g, ' ').slice(0, 140);
+  if (result.code === 0) {
+    console.log(`${green('OK')} ${dim(source)} ${label}`);
+    return;
+  }
+  const stderr = Buffer.from(result.stderr || '', 'base64').toString().trim();
+  const why = stderr.split('\n').filter(Boolean).pop() || `exit ${result.code}`;
+  console.error(`${red('FAIL')} ${dim(source)} ${label} ${red('->')} ${why.slice(0, 300)}`);
+}
+
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/inflight') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -264,20 +284,23 @@ const server = http.createServer((req, res) => {
     const reason = refuse(bin, args);
     if (reason) {
       refusedCalls++;
-      console.error(`REFUSED (${reason}): ${bin} ${(args || []).join(' ')}`);
+      console.error(`${red(`REFUSED (${reason})`)}: ${bin} ${(args || []).join(' ')}`);
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: `refused, this proxy is read-only: ${reason}` }));
       return;
     }
     const key = cacheKey(bin, args, stdin);
     let result;
+    let source = 'ran';
     if (cache.has(key)) {
       cacheHits++;
+      source = 'cached';
       result = cache.get(key);
       // Deliberately delay cache hits by 1s before replying.
       await new Promise((r) => setTimeout(r, 1000));
     } else if (pending.has(key)) {
       dedupedCalls++;
+      source = 'deduped';
       result = await pending.get(key);
     } else {
       // Gate only claude through the concurrency cap (gh runs immediately). The
@@ -294,6 +317,7 @@ const server = http.createServer((req, res) => {
       pending.delete(key);
       cache.set(key, result);
     }
+    logOutcome(source, bin, args, result);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(result));
   });
@@ -301,5 +325,5 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`twin-servers cmd proxy listening on :${PORT} (proxying gh, claude to host, multiplexed + cached)`);
-  console.log('write guard armed: read-only gh allowlist, refusals logged as REFUSED');
+  console.log(`write guard armed: read-only gh allowlist. ${green('OK')} = command succeeded, ${red('FAIL')} = non-zero exit, ${red('REFUSED')} = blocked by the guard`);
 });

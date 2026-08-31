@@ -1,7 +1,10 @@
-# cmd-proxy is a bare line, so Overmind runs it on the HOST (not in a
-# container). It executes the host's authenticated gh/claude on behalf of both
-# containers — see twin-servers/host-cmd-proxy.mjs.
-cmd-proxy: node twin-servers/host-cmd-proxy.mjs
+# The host cmd-proxy is NOT started here — run it yourself and leave it running,
+# so its in-memory gh/claude cache survives server restarts:
+#
+#     node twin-servers/host-cmd-proxy.mjs
+#
+# proxy-check refuses to start without it, which takes the whole session down.
+proxy-check: sh twin-servers/require-proxy.sh
 
 # One web process per side. run-overmind-command execs `node server.js` inside
 # that side's container (PORT=3000 is baked into the image). NOTE: bare

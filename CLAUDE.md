@@ -28,6 +28,12 @@ then run what you actually wanted. Every other test's time budget assumes a warm
 gh/claude proxy cache. Full procedure and failure triage:
 `.claude/skills/run-abtests/SKILL.md`.
 
+### Start the host cmd-proxy yourself, once
+
+```
+node twin-servers/host-cmd-proxy.mjs
+```
+
 ### NEVER restart the twin-servers app — rebuild instead
 
 **Prohibited:** `shaka-perf servers start-servers`, `start-containers`, or anything
@@ -55,6 +61,3 @@ Two reasons, both cost real time when ignored:
    and a restart carries that forward forever. A rebuild wipes both, so both
    sides start byte-identical.
 
-**After any rebuild the proxy cache is cold** (it is in-memory and dies with the
-`shaka-perf servers` session — observed going 357 → 2 entries). Run the warm-up
-suite before drawing any conclusion from timings.
