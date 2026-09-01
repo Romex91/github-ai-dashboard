@@ -1,44 +1,34 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { runCmd } from './helpers.js';
+import { runCmd } from '../lib/helpers.ts';
+import type { Clone, CloneIndex, DivergeStatus } from '../../shared/types.ts';
 
-/**
- * Extract "org/repo" from a git remote URL.
- * Handles https://github.com/org/repo.git, git@github.com:org/repo.git, etc.
- */
-function extractRepoFromRemote(remote) {
+// Handles https://github.com/org/repo.git, git@github.com:org/repo.git, etc.
+function extractRepoFromRemote(remote: string): string | null {
   const match = remote.match(/[:\/]([^/]+\/[^/]+?)(?:\.git)?$/);
-  return match ? match[1] : null;
+  return match?.[1] ?? null;
 }
 
-/**
- * Read origin URL from .git/config without spawning a process.
- */
-function readOriginUrl(gitDir) {
+// Read straight out of .git/config rather than spawning `git config`.
+function readOriginUrl(gitDir: string): string | null {
   const configPath = join(gitDir, 'config');
   if (!existsSync(configPath)) return null;
   const config = readFileSync(configPath, 'utf8');
   const match = config.match(/\[remote "origin"\][^\[]*?url\s*=\s*(.+)/);
-  return match ? match[1].trim() : null;
+  return match?.[1]?.trim() ?? null;
 }
 
-/**
- * Read current branch from .git/HEAD without spawning a process.
- * Returns branch name or null (detached HEAD).
- */
-function readCurrentBranch(gitDir) {
+// Reads .git/HEAD directly; null means detached HEAD.
+function readCurrentBranch(gitDir: string): string | null {
   const headPath = join(gitDir, 'HEAD');
   if (!existsSync(headPath)) return null;
   const head = readFileSync(headPath, 'utf8').trim();
   const match = head.match(/^ref: refs\/heads\/(.+)$/);
-  return match ? match[1] : null;
+  return match?.[1] ?? null;
 }
 
-/**
- * Read a ref's commit hash. Checks loose refs first, then packed-refs.
- */
-function readRef(gitDir, ref) {
+function readRef(gitDir: string, ref: string): string | null {
   const loosePath = join(gitDir, ref);
   if (existsSync(loosePath)) {
     return readFileSync(loosePath, 'utf8').trim();
@@ -48,17 +38,18 @@ function readRef(gitDir, ref) {
   if (existsSync(packedPath)) {
     const packed = readFileSync(packedPath, 'utf8');
     const match = packed.match(new RegExp(`^([0-9a-f]{40})\\s+${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'm'));
-    return match ? match[1] : null;
+    return match?.[1] ?? null;
   }
 
   return null;
 }
 
-/**
- * Check if local and remote refs have diverged.
- * Returns 'ahead' | 'behind' | 'diverged' | null (same or missing refs).
- */
-export async function checkDivergence(cwd, localHead, remoteHead) {
+// null means the heads match or one of them is missing.
+export async function checkDivergence(
+  cwd: string,
+  localHead: string | null,
+  remoteHead: string | null,
+): Promise<DivergeStatus | null> {
   if (!localHead || !remoteHead || localHead === remoteHead) return null;
   // If the remote commit doesn't exist locally, we can't determine the relationship
   const remoteExists = await runCmd('git', ['cat-file', '-t', remoteHead], { cwd, reason: 'check branch divergence' }).then(() => true, () => false);
@@ -69,12 +60,14 @@ export async function checkDivergence(cwd, localHead, remoteHead) {
   return localIsAncestor ? 'behind' : 'diverged';
 }
 
-/**
- * Recursively find all git repos under a directory (no depth limit).
- * Stops descending into a directory once a .git folder is found there.
- */
-function findGitRepos(dir, skipDirs, gitDirs) {
+// No depth limit, but stops descending once a directory has a .git — nested
+// repos inside a checkout are not reported.
+function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): void {
   let entries;
+  // Walking all of $HOME hits dirs the user cannot read (permissions, dead
+  // symlinks, sockets). That is a normal condition of the walk, not an app
+  // error: skip the dir and keep going.
+  // eslint-disable-next-line no-restricted-syntax -- see above
   try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
   for (const e of entries) {
     if (!e.isDirectory() || e.name.startsWith('.') || skipDirs.has(e.name)) continue;
@@ -91,20 +84,16 @@ function findGitRepos(dir, skipDirs, gitDirs) {
 // twin-servers/stage-checkouts.mjs so both repo scanners skip the same dirs.
 export const SKIP_HOME_DIRS = new Set(['Downloads', 'Documents', 'Desktop', 'Library', 'Music', 'Movies', 'Pictures', 'Public', 'Applications', 'node_modules', '.Trash']);
 
-/**
- * Scan all git repos in ~ (unlimited depth) once. For each clone, read origin repo,
- * current branch, local/remote refs, and dirty status.
- * Returns a Map<repoNameLower, CloneInfo[]> for instant lookup.
- */
-export async function buildCloneIndex(log) {
+// Keyed by the "org/repo" remote lowercased, so lookups must lowercase too.
+export async function buildCloneIndex(log: (msg: string, type?: string) => void = () => {}) {
   const home = homedir();
   if (log) log('Scanning local git repos...', 'info');
-  if (!existsSync(home)) return new Map();
+  if (!existsSync(home)) return new Map() as CloneIndex;
 
-  const gitDirs = [];
+  const gitDirs: string[] = [];
   findGitRepos(home, SKIP_HOME_DIRS, gitDirs);
 
-  const repos = [];
+  const repos: { dir: string; gitDir: string; remoteRepo: string }[] = [];
   for (const dir of gitDirs) {
     const gitDir = join(dir, '.git');
     const originUrl = readOriginUrl(gitDir);
@@ -120,20 +109,25 @@ export async function buildCloneIndex(log) {
     const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
     const dirty = !!status;
     const changedFiles = status ? status.split('\n') : [];
-    // Store raw refs for lazy divergence check later (no git commands here)
-    let localHead = null, trackingHead = null;
+    let localHead: string | null = null;
+    let trackingHead: string | null = null;
     if (currentBranch) {
       localHead = readRef(gitDir, `refs/heads/${currentBranch}`);
       trackingHead = readRef(gitDir, `refs/remotes/origin/${currentBranch}`);
     }
-    return { remoteRepo, dir, currentBranch, dirty, changedFiles, localHead, trackingHead };
+    // Two `git merge-base` calls, here in the background pass rather than
+    // deferred to scanForClones. The Checkouts tab is rendered server-side on
+    // first paint and cannot await anything, so a status computed later simply
+    // never appears — the row lost its "ahead of remote" chip.
+    const divergeStatus = await checkDivergence(dir, localHead, trackingHead);
+    return { remoteRepo, dir, currentBranch, dirty, changedFiles, localHead, trackingHead, divergeStatus };
   }));
 
-  const index = new Map();
-  for (const { remoteRepo, dir, currentBranch, dirty, changedFiles, localHead, trackingHead } of results) {
+  const index: CloneIndex = new Map();
+  for (const { remoteRepo, dir, currentBranch, dirty, changedFiles, localHead, trackingHead, divergeStatus } of results) {
     const key = remoteRepo.toLowerCase();
     if (!index.has(key)) index.set(key, []);
-    index.get(key).push({ path: dir, currentBranch, dirty, changedFiles, localHead, trackingHead });
+    index.get(key)!.push({ path: dir, currentBranch, dirty, changedFiles, localHead, trackingHead, divergeStatus });
   }
 
   const summary = `Clone index: ${gitDirs.length} repos scanned, ${index.size} unique remotes`;
@@ -142,15 +136,16 @@ export async function buildCloneIndex(log) {
   return index;
 }
 
-/**
- * Look up clones for a repo from the pre-built index.
- * Derives branch-specific fields (onPRBranch, divergeStatus, etc.) from stored refs.
- */
-export async function scanForClones(repo, branch, headSha, index) {
+export async function scanForClones(
+  repo: string,
+  branch: string | null,
+  headSha: string | null,
+  index: CloneIndex,
+) {
   const home = homedir();
   const matches = index.get(repo.toLowerCase()) || [];
 
-  const clones = await Promise.all(matches.map(async clone => {
+  const clones = await Promise.all(matches.map(async (clone: Clone) => {
     const gitDir = join(clone.path, '.git');
     const onPRBranch = branch ? clone.currentBranch === branch : false;
     const localHead = branch ? readRef(gitDir, `refs/heads/${branch}`) : null;
@@ -187,7 +182,7 @@ export async function scanForClones(repo, branch, headSha, index) {
   });
 
   // Compute next available clone path: ~/repo, ~/repo_2, ~/repo_3, ...
-  const repoShort = repo.split('/').pop();
+  const repoShort = repo.split('/').pop()!;
   let suggestedClonePath = join(home, repoShort);
   if (existsSync(suggestedClonePath)) {
     let i = 2;

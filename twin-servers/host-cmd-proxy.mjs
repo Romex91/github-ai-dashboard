@@ -14,9 +14,7 @@
 //     re-executing on the host; and
 //   - dedupe in-flight calls — if a second identical request arrives while the
 //     first is still running, it attaches to the same child instead of
-//     spawning a duplicate. The cache and the multiplexer compose: the first
-//     N simultaneous identical calls share one execution, then later calls
-//     hit the cache.
+//     spawning a duplicate.
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -30,7 +28,7 @@ const dim = (t) => (COLOR ? `\x1b[2m${t}\x1b[0m` : t);
 const PORT = process.env.TWIN_CMD_PROXY_PORT || 7799;
 const ALLOWED = new Set(['gh', 'claude']);
 
-// ─── Read-only guard ────────────────────────────────────────────────────────
+// Read-only guard.
 // This proxy runs the host user's REAL, logged-in `gh`. An A/B run drives the
 // dashboard hundreds of times with nobody watching, so a single mutating
 // command that slips through writes to a real GitHub account — closes a PR,
@@ -156,13 +154,13 @@ function refuse(bin, args) {
 // queue the rest; multiplexing still collapses identical calls onto one child,
 // so the cap throttles only DISTINCT claude work.
 //
-// `gh` is deliberately NOT capped: it's a light, fast Go binary, and the page's
-// initial /api/status render fires a burst of gh calls. Queuing those behind
+// `gh` is deliberately NOT capped: it's a light, fast Go binary, and a cold
+// service's first full pass fires a burst of gh calls. Queuing those behind
 // long-running claude jobs (head-of-line blocking) starved the render and timed
 // it out. gh runs immediately; only the heavy binary is throttled.
 const MAX_CLAUDE = Number(process.env.TWIN_CMD_PROXY_MAX_CONCURRENCY || 16);
-let claudeRunning = 0;  // claude children currently executing
-let claudeQueued = 0;   // claude calls waiting for a free slot
+let claudeRunning = 0;
+let claudeQueued = 0;
 const waiters = [];     // resolve fns for queued claude calls, FIFO
 
 function acquireClaudeSlot() {
@@ -175,12 +173,13 @@ function releaseClaudeSlot() {
   if (waiters.length) { claudeQueued--; claudeRunning++; waiters.shift()(); }
 }
 
-// Tests poll GET /inflight to know when both A/B containers have drained all
-// their gh/claude work, so a screenshot can be taken with nothing pending on
-// either side. `childrenRunning` counts ALL host children (gh + claude) so a
-// short gh call still registers; `claudeQueued` adds claude calls parked for a
-// slot (a brief gap between waves must NOT read as idle). With multiplexing, N
-// identical calls count as 1 — the right signal.
+// Backs GET /inflight, a curl-it-yourself view of whether either A/B side still
+// has gh/claude work outstanding. Nothing polls it — the tests settle on the
+// page instead (settleAi), so this is a debugging aid, not a test dependency.
+// `childrenRunning` counts ALL host children (gh + claude) so a short gh call
+// still registers; `claudeQueued` adds claude calls parked for a slot (a brief
+// gap between waves must NOT read as idle). With multiplexing, N identical
+// calls count as 1 — the right signal.
 let childrenRunning = 0;
 let totalServed = 0;
 let dedupedCalls = 0;
@@ -197,7 +196,8 @@ let refusedCalls = 0;
 // repos/<repo>/branches/<branch>` for a branch never pushed (404) — from
 // spending real API quota on every page load of an A/B run.
 // The cost: a transient failure (rate limit, network blip) sticks for the
-// proxy's lifetime. Clear it with `overmind restart cmd-proxy`.
+// proxy's lifetime. The cache is in memory only, so clearing it means restarting
+// this process by hand — Overmind does not manage it (see twin-servers/Procfile).
 const cache = new Map();   // key -> { code, stdout, stderr }
 const pending = new Map(); // key -> Promise<{ code, stdout, stderr }>
 
@@ -249,9 +249,8 @@ function runHost(bin, args, stdinB64) {
   });
 }
 
-// One line per call. Green when the command succeeded, red when it did not —
-// with the last line of its stderr, because a bare "Command failed: claude" in
-// the container's log says nothing about why.
+// A failure logs the last line of its stderr, because a bare "Command failed:
+// claude" in the container's log says nothing about why.
 function logOutcome(source, bin, args, result) {
   const label = `${bin} ${(args || []).join(' ')}`.replace(/\s+/g, ' ').slice(0, 140);
   if (result.code === 0) {
@@ -309,6 +308,10 @@ const server = http.createServer((req, res) => {
       const gated = bin === 'claude';
       const p = (async () => {
         if (gated) await acquireClaudeSlot();
+        // try/FINALLY, no catch: errors propagate untouched. The finally only
+        // returns the slot, which must happen on the failure path too or the
+        // concurrency cap leaks a permit.
+        // eslint-disable-next-line no-restricted-syntax -- try/finally has no catch; nothing is swallowed
         try { return await runHost(bin, args, stdin); }
         finally { if (gated) releaseClaudeSlot(); }
       })();

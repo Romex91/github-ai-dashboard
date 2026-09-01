@@ -16,13 +16,13 @@
     return userMap[name];
   };
 
-  // Collect all real usernames first so we can replace them everywhere
+  // Two passes over .author: the first fills userMap, so a name that only shows
+  // up later in the document still maps to the same alias everywhere.
   document.querySelectorAll('.author').forEach(el => {
     const name = el.textContent.replace(/^@/, '').trim();
     if (name) anonUser(name);
   });
 
-  // Repo names — collect originals, then replace
   const repoOriginals = [];
   document.querySelectorAll('.repo-col').forEach(el => {
     if (el.tagName === 'TH') return;
@@ -33,20 +33,15 @@
     }
   });
 
-  // Author spans
   document.querySelectorAll('.author').forEach(el => {
     const name = el.textContent.replace(/^@/, '').trim();
     el.textContent = '@' + anonUser(name);
   });
 
-  // Branch names
   document.querySelectorAll('.branch-name').forEach(el => {
     el.textContent = anonUser('dev') + '/feature-' + Math.floor(Math.random() * 900 + 100);
   });
 
-  // Checkout commands
-
-  // Replace @mentions and known usernames/repos in any text
   const anonymizeText = text => {
     text = text.replace(/@[\w-]+/g, mention => '@' + anonUser(mention.slice(1)));
     for (const name of repoOriginals) {
@@ -55,25 +50,21 @@
     return text;
   };
 
-  // Status text
   document.querySelectorAll('.status-text').forEach(el => {
     el.textContent = anonymizeText(el.textContent);
   });
 
-  // Neutralize URLs
   document.querySelectorAll('.title-col a').forEach(el => { el.href = '#'; });
 
-  // Clear prompt data
   document.querySelectorAll('.ai-log, .prompt-tooltip').forEach(el => { el.textContent = ''; });
   document.querySelectorAll('.copy-prompt').forEach(el => { el.style.display = 'none'; });
 
-  // Keep max 3 rows per category, remove the rest
   document.querySelectorAll('tbody').forEach(tbody => {
     const rows = tbody.querySelectorAll('tr');
     for (let i = 3; i < rows.length; i++) rows[i].remove();
   });
 
-  // Update section counts in headings
+  // The "(N)" in each section heading has to match the rows left after trimming.
   document.querySelectorAll('h2').forEach(heading => {
     let table = heading.nextElementSibling;
     while (table && table.tagName !== 'TABLE') table = table.nextElementSibling;
@@ -83,7 +74,6 @@
     }
   });
 
-  // Page title
   document.title = 'GitHub Status - Demo';
   const h1 = document.querySelector('h1');
   if (h1) h1.childNodes[0].textContent = 'GitHub Status - Demo ';

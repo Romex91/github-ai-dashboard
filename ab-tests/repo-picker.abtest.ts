@@ -6,6 +6,7 @@ import {
   FREEZE_CSS_SHOWING_SCAN_INDICATOR,
   SCAN_TIMEOUT_MS,
   UI_TIMEOUT_MS,
+  allowDryRunRepoSync,
   applyGlobalBeforeNavigate,
   holdRepoScanOpen,
   narrowViewports,
@@ -65,9 +66,13 @@ abTest('Repo picker dialog', {
   await page.locator('#tab-prs .action-btn-accent').first().click();
 
   const dialog = page.locator(REPO_PICKER_DIALOG);
-  // The dialog opens on a spinner and swaps in the clone list when the scan
-  // returns; the footer is the last thing it renders.
-  await page.locator(`${REPO_PICKER_DIALOG} .dlg-footer`).waitFor({
+  // A CLONE ROW, not the footer. The footer is part of the dialog's shell, and
+  // the servicified side renders that shell immediately and patches the scan
+  // result in afterwards — so waiting on the footer returns while the dialog
+  // still reads "Scanning local repositories…", and photographs the spinner
+  // against control's finished list. A clone row only exists once the scan has
+  // landed, which is the state both architectures agree on.
+  await page.locator(`${REPO_PICKER_DIALOG} .dlg-clone-row`).first().waitFor({
     state: 'visible',
     timeout: SCAN_TIMEOUT_MS,
   });
@@ -94,7 +99,8 @@ abTest('Repo picker new clone field', {
   await annotate('opening the repo picker from a PR row');
   await page.locator('#tab-prs .action-btn-accent').first().click();
   const dialog = page.locator(REPO_PICKER_DIALOG);
-  await page.locator(`${REPO_PICKER_DIALOG} .dlg-footer`).waitFor({
+  // A clone row, not the footer — see 'Repo picker dialog' above.
+  await page.locator(`${REPO_PICKER_DIALOG} .dlg-clone-row`).first().waitFor({
     state: 'visible',
     timeout: SCAN_TIMEOUT_MS,
   });
@@ -109,10 +115,12 @@ abTest('Repo picker new clone field', {
 
 // ── After a successful checkout ──────────────────────────────────────────────
 
-// /api/repo-sync is fulfilled with `{}` in the browser — no working tree is
-// touched — and `{}` is the success path: repo-picker.js closes the dialog and
-// calls updateInlineActions(), which rewrites the row with the clone path, a
-// green "clean" chip and the chat / IDE buttons.
+// No working tree is touched on either side — see allowDryRunRepoSync, which
+// answers the body-based write `{}` (the pre-Datastar client then draws the
+// decorated row itself) and lets the query-string write through with
+// `disable_git_checkout_mutations_for_tests=1` (the server skips git and renders the same success). Both end on
+// the row rewritten with the clone path, a green "clean" chip and the chat /
+// IDE buttons, which is what this shot is of.
 abTest('Repo picker checkout result', {
   startingPath: '/',
   testTypes: perfTestSuite('all'),
@@ -123,7 +131,15 @@ abTest('Repo picker checkout result', {
   // whether or not the checkout did anything, and its screenshot came out
   // byte-identical to 'Background scan decorates a PR row'.
   visregSelectors: [CHECKOUT_TARGET_ROW],
-  config: desktopOnlyViewports(),
+  config: {
+    ...desktopOnlyViewports(),
+    shared: {
+      beforeNavigate: async (ctx: BeforeNavigateContext) => {
+        await applyGlobalBeforeNavigate(ctx);
+        await allowDryRunRepoSync(ctx);
+      },
+    },
+  },
 }, async ({ page, annotate }) => {
   await settleDashboard(page);
   await switchTab(page, annotate, 'prs');
@@ -137,15 +153,19 @@ abTest('Repo picker checkout result', {
   await capturedRow.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
   await capturedRow.evaluate((el) => el.setAttribute('data-checkout-target', ''));
   const checkoutButton = capturedRow.locator('.action-btn-accent');
-  // showRepoSelectionDialog(N) is spelled out in the onclick; N is the row's
-  // global index, which every id on the row is suffixed with.
-  const rowIndex = await checkoutButton.evaluate(
-    (el) => (el.getAttribute('onclick') ?? '').replace(/\D+/g, ''),
+  // From the row's own `id="title-N"`, not from the button's onclick. The old
+  // dashboard spells showRepoSelectionDialog(N) into an inline onclick; the
+  // servicified page binds the click declaratively and has no onclick to read,
+  // so that parse returned '' and every `#inline-actions-` wait below was aimed
+  // at an element id that cannot exist.
+  const rowIndex = await capturedRow.evaluate(
+    (el) => el.querySelector('[id^="title-"]')?.id.replace(/\D+/g, '') ?? '',
   );
 
   await annotate('opening the repo picker from a PR row');
   await checkoutButton.click();
-  await page.locator(`${REPO_PICKER_DIALOG} .dlg-footer`).waitFor({
+  // A clone row, not the footer — see 'Repo picker dialog' above.
+  await page.locator(`${REPO_PICKER_DIALOG} .dlg-clone-row`).first().waitFor({
     state: 'visible',
     timeout: SCAN_TIMEOUT_MS,
   });
@@ -253,7 +273,8 @@ abTest('Repo picker every clone state', {
   await annotate('opening the repo picker from a PR row');
   await row.locator('.action-btn-accent').first().click();
   const dialog = page.locator(REPO_PICKER_DIALOG);
-  await dialog.locator('.dlg-footer').waitFor({ state: 'visible', timeout: SCAN_TIMEOUT_MS });
+  // A clone row, not the footer — see 'Repo picker dialog' above.
+  await dialog.locator('.dlg-clone-row').first().waitFor({ state: 'visible', timeout: SCAN_TIMEOUT_MS });
 
   const text = (await dialog.innerText()) ?? '';
   // `ready` is asserted on the CHIP, never as a substring: the fixture directory

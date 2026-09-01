@@ -1,15 +1,12 @@
 import { spawn } from 'node:child_process';
-import { runCmd } from './helpers.js';
+import { runCmd } from './helpers.ts';
 import { writeFileSync, mkdirSync, readdirSync, unlinkSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:os';
 
-const PROMPTS_DIR = new URL('./data/chat-prompts/', import.meta.url).pathname;
+const PROMPTS_DIR = new URL('../../data/chat-prompts/', import.meta.url).pathname;
 mkdirSync(PROMPTS_DIR, { recursive: true });
 
-/**
- * Remove chat prompt files older than maxAgeDays.
- */
 export function cleanChatPrompts(maxAgeDays = 1) {
   const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
   let removed = 0;
@@ -25,27 +22,26 @@ export function cleanChatPrompts(maxAgeDays = 1) {
   if (removed > 0) console.log(`Cleaned ${removed} stale chat prompt(s)`);
 }
 
-/**
- * Launch an interactive claude session in a new terminal window
- * with PR/issue context passed via --append-system-prompt flag.
- *
- * @param {object} opts
- * @param {string} opts.prompt - The full context (diff, comments, timeline, etc.)
- * @param {string} opts.url - The PR/issue URL
- * @param {string} opts.repo - Full repo name (e.g. "org/repo")
- * @param {number} opts.number - PR/issue number
- * @param {string} opts.title - PR/issue title
- * @param {boolean} [opts.isIssue] - Whether this is an issue (vs PR)
- * @param {string} [opts.branch] - PR head branch name
- * @param {string} [opts.aiStatus] - AI-generated status summary
- * @param {string} [opts.action] - "checkout", "pull", "clone", "chat-here"
- * @param {string} [opts.clonePath] - Path to local clone (for checkout/pull/chat-here)
- */
-export async function launchChat({ prompt, url, repo, number, title, isIssue, branch, aiStatus, action = 'chat-here', clonePath }) {
+// Opens a new terminal window running `claude`, with the PR/issue context handed
+// to it as a file under data/chat-prompts/.
+export interface LaunchChatOptions {
+  prompt: string;
+  url: string;
+  repo: string;
+  number: number;
+  title: string;
+  isIssue?: boolean;
+  branch?: string | null;
+  aiStatus?: string;
+  /** Every action needs `clonePath`; checkout and clone also need `branch`. */
+  action?: 'checkout' | 'pull' | 'clone' | 'chat-here';
+  clonePath?: string;
+}
+
+export async function launchChat({ prompt, url, repo, number, title, isIssue, branch, aiStatus, action = 'chat-here', clonePath }: LaunchChatOptions) {
   const itemType = isIssue ? 'issue' : 'PR';
   const repoShort = repo.split('/').pop();
 
-  // Execute git action if needed
   if (clonePath && action === 'checkout' && branch) {
     await runCmd('git', ['checkout', branch], { cwd: clonePath });
   } else if (clonePath && action === 'pull') {
@@ -55,7 +51,6 @@ export async function launchChat({ prompt, url, repo, number, title, isIssue, br
     await runCmd('git', ['checkout', branch], { cwd: clonePath });
   }
 
-  // Write prompt to data/chat-prompts/
   const promptFile = join(PROMPTS_DIR, `${repoShort}-${number}-${Date.now()}.md`);
   const promptContent = `# Context: ${itemType} #${number} — ${title}
 
@@ -82,7 +77,6 @@ ${prompt}
   }
   const workDir = clonePath;
 
-  // Launch terminal with claude reading the prompt file
   const claudeCmd = `claude --append-system-prompt-file ${JSON.stringify(promptFile)} "In short sentence, summarize the context"`;
 
   if (platform() === 'win32') {
@@ -104,7 +98,7 @@ ${prompt}
         ['xterm', ['-e', 'bash', scriptPath]],
       ];
       let launched = false;
-      for (const [bin, args] of terminals) {
+      for (const [bin, args] of terminals as [string, string[]][]) {
         const found = await runCmd('which', [bin]).then(() => true, () => false);
         if (found) {
           spawn(bin, args, { stdio: 'ignore', detached: true }).unref();

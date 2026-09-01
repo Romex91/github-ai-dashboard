@@ -73,6 +73,14 @@ abTest('Correspondence period switch to 7 days', {
   await page.locator(serverSelected('30d')).waitFor({ state: 'attached' });
 
   await switchTab(page, annotate, 'correspondence');
+  // Settle the 30-day view BEFORE narrowing it. What the panel shows depends on
+  // which rows the AI has judged unimportant, and the two sides arrive at that
+  // set differently: the servicified side has it before the page is served, the
+  // old dashboard marks rows one at a time as its stream reaches them. Switching
+  // the period first photographs a finished set against a half-built one — it is
+  // the "N unimportant — manage" line that gives it away, present on one side
+  // and absent on the other.
+  await settleAi(page);
 
   await annotate('choosing the 7-day window');
   await page.locator(PERIOD_SELECT).selectOption('7d');

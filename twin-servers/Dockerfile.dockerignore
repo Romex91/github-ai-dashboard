@@ -1,23 +1,27 @@
-# Paths are relative to the build context (dockerBuildDir = project root).
-# Keep the context tight and stable: ignore anything the container never reads,
-# so host-only edits don't needlessly flip twin-servers' rebuild signal.
-#
-# These are ROOT-ANCHORED (leading /) on purpose: the staged local checkouts
-# under twin-servers/checkouts/ keep their own nested .git (and any tracked
-# logs/images), so we must not strip those with unanchored globs.
+# Paths are relative to the build context (dockerBuildDir = project root), and
+# are ROOT-ANCHORED (leading /) so they only match at the project root.
+# Ignore anything the container never reads, so host-only edits don't
+# needlessly flip twin-servers' rebuild signal.
 
 /.git
 /node_modules
 # Host runtime state — must NOT ship, or the two sides would start from
 # different archive/period JSON. Both sides create an empty data/ at runtime.
 /data
-# Host/editor/tooling cruft the container doesn't consume.
 /.claude
 /.vscode
 /.playwright-mcp
+/.overmind.sock
 /abtests.config.ts
 /*.log
 /*.png
 
-compare-results
-audit-results
+# shaka-perf and coverage output. Every run rewrites these; without them here a
+# single compare/audit/troubleshoot run invalidates the image cache.
+/compare-results
+/audit-results
+/troubleshoot-results
+/coverage
+/.nyc_output
+/visreg_data
+.DS_Store

@@ -1,0 +1,42 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "nodenext",
+    "lib": [
+      "ES2023",
+      "DOM"
+    ],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    // Unused imports and locals are invisible to eslint here (parser-only +
+    // one try-catch rule), so nothing caught them: the reorg left 13, two of
+    // which a /usr/bin/grep audit still missed. The compiler is the only
+    // reliable oracle for this, so let it be one.
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
+    "skipLibCheck": true,
+    "types": [
+      "node"
+    ],
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": [
+    "shared/**/*.ts",
+    "server/**/*.ts",
+    "public/**/*.ts",
+    "bin/**/*.ts",
+    "*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "ab-tests",
+    "abtests.config.ts",
+    "public/vendor"
+  ]
+}

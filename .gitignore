@@ -1,13 +1,19 @@
 node_modules/
-data/
-compare-results/
-visreg_data/
-audit-results/
-.coverage-src/
-coverage/
-.nyc_output/
+# ANCHORED. Unanchored `data/` matches at ANY depth, and the server/ reorg
+# created server/data/ — which silently made the whole data layer
+# (github-service, ai-status, github-api, repo-scan, ai-cache) invisible to git.
+/data/
+# Anchored for the same reason as /data/ above: these are repo-ROOT build
+# artifacts, and unanchored they would match at any depth.
+/compare-results/
+/visreg_data/
+/audit-results/
+/troubleshoot-results/
+/coverage/
+/.nyc_output/
 .vscode/
-.playwright-mcp/
+/.playwright-mcp/
 *.png
 *.log
 .DS_Store
+/.overmind.sock

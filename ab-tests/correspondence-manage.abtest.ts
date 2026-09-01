@@ -164,8 +164,12 @@ abTest('Unimportant items popup', {
   visregSelectors: [MANAGED_POPUP],
 }, async ({ page, annotate }) => {
   await openCorrespondence(page, annotate);
-  // No settleAi: the link is server-rendered and the popup fills from a GET, so
-  // neither depends on the AI stream.
+  // settleAi even though the link and the popup are both server-rendered: what
+  // the popup LISTS is the unimportant map, and on control that map is written
+  // by the AI stream one row at a time. The servicified side has the whole set
+  // from its background pass before the page is served, so opening the popup
+  // early photographs control's partial list against experiment's complete one.
+  await settleAi(page);
   await requireUnimportantItems(page);
   await annotate('opening the unimportant-items popup via "manage"');
   await page.locator('#unimportant-info a').click();
@@ -198,9 +202,10 @@ abTest('Restore an unimportant item', {
     // the row it puts back. The pool cap must exceed the sum of its own waits
     // (~210s) or it fires first and replaces a precise error with a useless
     // "task timeout".
-    shared: { timeoutMs: 240_000 },
+    shared: { timeoutMs: 240_000, beforeNavigate: writableRun.beforeNavigate },
   },
 }, async ({ page, annotate }) => {
+  await startOwnRunDirectory(page);
   await openCorrespondence(page, annotate);
   // Settle first: restoreItem() un-hides a row into a list whose other rows
   // would otherwise still be mid-stream.
@@ -365,11 +370,14 @@ abTest('Unarchive an item from the popup', {
   // stored, and the restore would then empty the list and skip the reopen.
   await popup.locator('.archive-item').nth(1).waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });
 
-  // Read off the button before clicking, so the row it puts back can be
-  // identified afterwards. unarchiveItem(url) is spelled out in the onclick.
-  const restoredUrl = await popup.locator('.unarchive-btn').first().evaluate(
-    (el) => (el.getAttribute('onclick') ?? '').replace(/^[^']*'/, '').replace(/'.*$/, ''),
-  );
+  // Read off the ITEM before clicking, so the row it puts back can be identified
+  // afterwards. From the link's href, not the button's onclick: the old
+  // dashboard spells `unarchiveItem(url)` into an inline onclick, and the
+  // servicified page has no onclick at all — it binds the click declaratively.
+  // Parsing the missing attribute yielded '', and `tr[data-url=""]` then matched
+  // nothing for the full two-minute wait.
+  const restoredUrl = await popup.locator('.archive-item').first()
+    .locator('a').first().getAttribute('href') ?? '';
 
   await annotate('clicking "unarchive" on the first item');
   await popup.locator('.unarchive-btn').first().click();
@@ -389,8 +397,14 @@ abTest('Unarchive an item from the popup', {
   // the popup centred ON it, so a click aimed at the overlay's centre lands on
   // the popup and times out as an intercepted pointer event.
   await annotate('closing the reopened popup');
-  await popup.locator('span[onclick="closeManagedPopup()"]').click();
-  await popup.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+  // Either spelling of the same ×: inline onclick on the old dashboard, a test
+  // id on the servicified one.
+  await popup.locator('span[onclick="closeManagedPopup()"], [data-testid="popup-close"]').first().click();
+  // 'hidden', not 'detached'. Dismissing is a SIGNAL on the servicified page —
+  // the popup host stays in the DOM and `data-show` stops rendering it — so it
+  // is never removed and 'detached' can only time out. 'hidden' is satisfied by
+  // both, including the old dashboard's outright removal.
+  await popup.waitFor({ state: 'hidden', timeout: UI_TIMEOUT_MS });
 
   await page.locator(restoredRow).first().evaluate((el) => el.setAttribute('data-restored', ''));
 

@@ -52,24 +52,40 @@ abTest('Copy prompt tooltip and toast', {
   // or the two sides tooltip different halves of it.
   await settleAi(page);
 
-  // showCopyToast() schedules `toast.remove()` 1500ms out — a race against the
-  // capture that freezing animations does not touch, because the toast is
-  // removed by script. The toast's PRESENCE is the UI under test; its
-  // self-deletion is not.
+  // The toast clears itself 1500ms out — a race against the capture that
+  // freezing animations does not touch, because it is driven by script. The
+  // toast's PRESENCE is the UI under test; its self-deletion is not.
+  //
+  // Freeze the TIMER, not the removal. The old shim patched
+  // Element.prototype.remove, which worked when the toast was a DOM node deleted
+  // by `setTimeout(() => toast.remove(), 1500)`. It is signal-driven now —
+  // `setTimeout(() => $toastAt = '', 1500)` (row-render.ts:138) — so nothing
+  // calls .remove() and that shim silently guarded nothing.
+  //
+  // The >=1000ms threshold is checked, not guessed: the page declares NO
+  // debounce/throttle/delay modifiers, its one data-on-interval uses
+  // setInterval (untouched), and the Datastar bundle has no long-delay
+  // setTimeout. So the toast clear is the only timer this can affect.
   await page.evaluate(() => {
-    const nativeRemove = Element.prototype.remove;
+    const nativeSetTimeout = window.setTimeout;
     // Anonymous on purpose: esbuild's keepNames rewrites a NAMED function here
     // to `__name(fn, …)`, and `__name` exists in node, not in the page.
-    Element.prototype.remove = function (this: Element) {
-      if (this.classList?.contains('copy-toast')) return;
-      nativeRemove.call(this);
-    };
+    window.setTimeout = function (this: Window, handler: TimerHandler, timeout?: number, ...args: unknown[]) {
+      if (typeof timeout === 'number' && timeout >= 1000) return 0;
+      return nativeSetTimeout.call(this, handler, timeout, ...args);
+    } as typeof window.setTimeout;
   });
 
   // The SECOND row's prompt: for the first row the toast lands on the table's
   // header boundary and scored 0% visible even once the capture region contained
   // its coordinates. One row down it renders over ordinary body rows.
   const copyPrompt = page.locator(`${MY_PRS_TABLE} .copy-prompt`).nth(1);
+  // Let the ROW settle before hovering it. The background clone scan decorates
+  // a row it finds a checkout for, adding a path and the chat / IDE buttons,
+  // and that widens the cell the tooltip hangs off — so a shot taken while one
+  // side is decorated and the other is not anchors the tooltip at two different
+  // x positions and diffs across its whole width.
+  await waitForStableElementSize(page.locator(`${MY_PRS_TABLE} tr`).nth(1));
   await annotate('hovering the prompt to read its tooltip');
   await copyPrompt.hover();
   await page.locator(`${MY_PRS_TABLE} .prompt-tooltip`).nth(1).waitFor({
@@ -79,7 +95,12 @@ abTest('Copy prompt tooltip and toast', {
 
   await annotate('clicking the prompt to copy it');
   await copyPrompt.click();
-  await page.locator(`${MY_PRS_TABLE} .copy-toast`).first().waitFor({
+  // `:visible`, and it is load-bearing. The old dashboard BUILDS a toast next to
+  // the prompt that was clicked, so the table holds exactly one and `.first()`
+  // is it. The servicified page ships a hidden toast inside EVERY row and shows
+  // one by signal, so `.first()` is row 0's — which this test never clicks, and
+  // which therefore stays hidden until the timeout.
+  await page.locator(`${MY_PRS_TABLE} .copy-toast:visible`).first().waitFor({
     state: 'visible',
     timeout: 10_000,
   });

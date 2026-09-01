@@ -12,7 +12,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { BeforeNavigateContext, TestType } from 'shaka-shared';
-import { installRequestBlocking, waitForStableElementSize } from 'shaka-shared';
+import { installRequestBlocking, waitForFontsReady, waitForStableElementSize } from 'shaka-shared';
 
 /** FREEZE_CSS without the scan-indicator rule, for the test whose subject IS it. */
 export const FREEZE_CSS_SHOWING_SCAN_INDICATOR =
@@ -63,11 +63,12 @@ declare const AI_STREAM_ID: string | undefined;
 // suite (warm-cache.abtest.ts), which also flips these to the generous values.
 export const WARM_CACHE = process.env.WARM_CACHE === 'true';
 
-/** Cap for the /api/status render. Exported because `/?logs` runs the same pipeline. */
+/** Cap for the server-rendered dashboard at `/`. */
 export const RENDER_TIMEOUT_MS = WARM_CACHE ? 180_000 : 60_000;
 
 /** `/?logs` is the one route the clone-index memo skips, so it pays a full git scan every time. */
 export const LOGS_RENDER_TIMEOUT_MS = WARM_CACHE ? 240_000 : 120_000;
+
 
 /** Cap for /api/repo-scan — a local git walk, so the proxy cache does nothing for it. */
 export const SCAN_TIMEOUT_MS = WARM_CACHE ? 120_000 : 30_000;
@@ -132,8 +133,14 @@ const MUTATING_ENDPOINTS = [
   '/api/period',
 ];
 
+// `[/?#]`, not `[?#]`: the two architectures spell the same write differently —
+// control POSTs to /api/correspondence-unimportant with an `action` in the body,
+// the servicified side POSTs to /api/correspondence-unimportant/restore. Ending
+// the group at `?` or end-of-string stubbed control and let experiment through,
+// so every triage test silently mutated ONE side's real data/ directory and the
+// twins drifted apart for the rest of the run.
 const MUTATING_ENDPOINT_ROUTE = new RegExp(
-  `(${MUTATING_ENDPOINTS.map((path) => path.replace(/\//g, '\\/')).join('|')})(?:[?#]|$)`,
+  `(${MUTATING_ENDPOINTS.map((path) => path.replace(/\//g, '\\/')).join('|')})(?:[/?#]|$)`,
 );
 
 /**
@@ -183,6 +190,16 @@ export async function settleDashboard(page, freezeCss: string = FREEZE_CSS): Pro
   // /api/status renders via document.write, so p.footer is attached while
   // dashboard.js and repo-picker.js (emitted after it) are still pending.
   await page.waitForFunction(() => document.readyState === 'complete', null, { timeout: RENDER_TIMEOUT_MS });
+  // Before anything is measured or frozen: the page is set in JetBrains Mono,
+  // and until it loads the browser lays the header out in the fallback's
+  // metrics. That matters here more than it looks — `.header-links` measures
+  // 745px inside a 748px h1, so the title sits THREE pixels from wrapping, and
+  // a font swap either side of the capture is the difference between a one-line
+  // and a two-line header. Everything below then shifts by exactly one line
+  // (29 CSS px), which is what a tall viewport made visible: it changes how
+  // much renders before first paint, so the two sides stopped swapping at the
+  // same moment.
+  await waitForFontsReady(page);
   await page.addStyleTag({ content: freezeCss });
   // The page renders today's date to the minute; the two sides capture seconds
   // apart, so a minute rollover between them diffs.
@@ -194,6 +211,22 @@ export async function settleDashboard(page, freezeCss: string = FREEZE_CSS): Pro
   await page.locator('p.footer').evaluate((el, [re, fixed]) => {
     el.textContent = (el.textContent ?? '').replace(new RegExp(re), fixed);
   }, [DATE_RE.source, FIXED_DATE]);
+
+  // The nav-tab COUNTS used to be overwritten with "(0)" here, because the two
+  // sides settled on different numbers. They are real data — how many rows
+  // survive the AI's "unimportant" judgement — and rewriting them made the nav
+  // bar, which is on EVERY [document] capture, prove nothing at all.
+  //
+  // The numbers separated because the pre-Datastar dashboard judges LAZILY: an
+  // IntersectionObserver enqueues a row only when it scrolls into view, so a
+  // row below the fold is never judged and never subtracted, while the
+  // servicified side has judged all of them before it serves the page. So make
+  // the lazy side load everything instead of editing what it printed.
+  // Nothing to force here: settleAi() posts EVERY row's data-idx to
+  // /api/ai-enqueue rather than scrolling rows into view, so the lazy side
+  // judges the whole list and the two counts land on the same number. Measured
+  // both ways — a viewport tall enough to fire every observer changed nothing
+  // except the layout it disturbed on the narrow sizes.
 }
 
 const AI_POLL_MS = 500;
@@ -300,14 +333,23 @@ export async function settleAi(page): Promise<void> {
       .map((r) => parseInt(r.getAttribute('data-idx') as string))
       .filter((n) => !Number.isNaN(n));
     if (!idxs.length) return null;
-    if (typeof AI_STREAM_ID !== 'string') {
-      return 'public/dashboard.js defined no AI_STREAM_ID — the page never opened an AI stream';
+    // ONE helper drives BOTH sides and they enqueue differently, so it speaks
+    // both. Branching on which SERVER VERSION answered, not on app state.
+    //   experiment  <meta name="page-query">  -> indices in the query string
+    //   control     global AI_STREAM_ID       -> indices in a JSON body
+    const query = document.querySelector('meta[name="page-query"]')?.getAttribute('content');
+    const legacySid = typeof AI_STREAM_ID === 'string' ? AI_STREAM_ID : null;
+    if (!query && !legacySid) {
+      return 'no <meta name="page-query"> and no AI_STREAM_ID — the page never opened an AI stream';
     }
-    const attempt = () => fetch('/api/ai-enqueue', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ indices: idxs, sid: AI_STREAM_ID }),
-    }).then((resp) => (resp.ok ? null : resp.text().then((body) => `POST /api/ai-enqueue -> ${resp.status} ${body}`)));
+    const attempt = () => (query
+      ? fetch(`/api/ai-enqueue?${query}&${idxs.map((n) => `index=${n}`).join('&')}`, { method: 'POST' })
+      : fetch('/api/ai-enqueue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ indices: idxs, sid: legacySid }),
+      }))
+      .then((resp) => (resp.ok ? null : resp.text().then((body) => `POST /api/ai-enqueue -> ${resp.status} ${body}`)));
     // Retry ONLY the stream-not-registered window: the page mints AI_STREAM_ID
     // and opens the EventSource synchronously, but the server records the sid
     // when it HANDLES that request, so briefly the id exists on the page and not
@@ -318,7 +360,12 @@ export async function settleAi(page): Promise<void> {
     // Anonymous on purpose: esbuild's keepNames rewrites a NAMED function here
     // to `__name(fn, …)`, and `__name` exists in node, not in the page.
     const retry = (left: number): Promise<string | null> => attempt().then((err) => {
-      if (!err || !err.includes('No open AI stream') || left === 0) return err;
+      // BOTH sides' wording, because one helper drives both and control is
+      // FROZEN: control says "No open AI stream for sid=", experiment says
+      // "No PR data for sid=". Matching only control's means experiment never
+      // retries the registration window and burns its whole budget instead.
+      const notRegisteredYet = /No open AI stream|No PR data for sid/.test(err ?? '');
+      if (!err || !notRegisteredYet || left === 0) return err;
       return new Promise((r) => setTimeout(r, 100)).then(() => retry(left - 1));
     });
     return retry(20);
@@ -368,7 +415,10 @@ export async function settleAi(page): Promise<void> {
 /** Click a dashboard tab — a real user action, so it annotates. */
 export async function switchTab(page, annotate, tab: string): Promise<void> {
   await annotate(`switching to the ${tab} tab`);
-  await page.locator(`.nav-tab[data-tab="${tab}"]`).click();
+  // Both markups, because the same test code drives both sides: control still
+  // emits `data-tab`, experiment emits `data-testid`. Control is FROZEN and
+  // cannot be changed to match, so the helper matches either.
+  await page.locator(`.nav-tab[data-tab="${tab}"], [data-testid="nav-tab-${tab}"]`).click();
   await page.waitForSelector(`#tab-${tab}.active`, { state: 'visible', timeout: 10_000 });
 }
 
@@ -403,6 +453,33 @@ export async function allowCorrespondenceWrites(ctx: BeforeNavigateContext): Pro
 }
 
 /**
+ * Let a repo-sync REACH the server, without letting it move a working tree.
+ *
+ * The two dashboards spell this write differently, and the difference decides
+ * what a screenshot can contain. The pre-Datastar one POSTs a JSON body and
+ * draws the decorated row from its own client once the request resolves — so
+ * answering `{}` is a complete success there and the server is never needed.
+ * The servicified one puts everything in the query string and the ROW IS THE
+ * RESPONSE, so the same `{}` draws nothing: no badge, no chips, no closed
+ * dialog, and the test times out with the app working perfectly.
+ *
+ * So discriminate on the SHAPE of the request, never on which side sent it: a
+ * body-based call is answered `{}` as before, and a query-string call continues
+ * with `disable_git_checkout_mutations_for_tests=1`, which the server honours by skipping `git fetch` and
+ * `git checkout` and rendering the success anyway. Neither side runs git.
+ */
+export async function allowDryRunRepoSync(ctx: BeforeNavigateContext): Promise<void> {
+  await ctx.context.route(/\/api\/repo-sync/, (route) => {
+    const url = new URL(route.request().url());
+    if (!url.searchParams.has('action')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    }
+    url.searchParams.set('disable_git_checkout_mutations_for_tests', '1');
+    return route.continue({ url: url.toString() });
+  });
+}
+
+/**
  * Same contract, for the period <select>. The rest of the suite keeps the stub:
  * changing the period re-runs the five gh searches that take a `since`, so every
  * test that did this would pay for a second, differently-keyed set of answers.
@@ -427,7 +504,7 @@ export async function allowPeriodWrites(ctx: BeforeNavigateContext): Promise<voi
  * stub: the scan just completes and the indicator goes dark.
  */
 export async function holdRepoScanOpen(ctx: BeforeNavigateContext): Promise<void> {
-  await ctx.context.route(/\/api\/repo-scan(?:[?#]|$)/, () => {});
+  await ctx.context.route(/\/api\/repo-(?:scan|picker)(?:[?#]|$)/, () => {});
 }
 
 /**

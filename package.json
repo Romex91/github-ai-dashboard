@@ -4,12 +4,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "invariants": "node bin/check-invariants.mjs"
   },
   "devDependencies": {
+    "@types/node": "^26.4.0",
     "eslint": "^10.1.0",
     "istanbul-lib-instrument": "^6.0.0",
     "nyc": "^18.0.0",
-    "shaka-shared": "file:../shakaperf/packages/shaka-shared"
+    "shaka-shared": "file:../shakaperf/packages/shaka-shared",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.68.0"
+  },
+  "dependencies": {
+    "@starfederation/datastar-sdk": "^1.0.0"
   }
 }

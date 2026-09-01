@@ -33,6 +33,13 @@ if (WARM_CACHE) {
         // cache is still filling, so their rows can legitimately differ. The
         // only real failure mode here is "a tab never settled".
         mismatchThreshold: 100,
+        // BOTH gates must be lifted, and this has now been lost to three
+        // separate reverts. mismatchThreshold is a RATIO; maxNumDiffPixels is an
+        // ABSOLUTE count (default 50, abtests.config.ts) checked INDEPENDENTLY.
+        // Relax only the ratio and this test still fails — it did, at 181 and
+        // again at 802s. bin/check-invariants.mjs asserts both are present so a
+        // revert fails loudly instead of costing a 13-minute run.
+        maxNumDiffPixels: Number.MAX_SAFE_INTEGER,
       },
       shared: {
         // The one test allowed a long leash — it does the cold work so nothing
@@ -61,22 +68,14 @@ if (WARM_CACHE) {
     await page.locator('#tab-prs .action-btn-accent').first().click();
     await page.locator('.dlg-modal .dlg-footer').waitFor({ state: 'visible', timeout: SCAN_TIMEOUT_MS });
 
-    // 2. /?logs: the one route the memo skips by design — it is a TRACE, so a
-    //    cached answer would drop lines and differ per container.
-    await annotate('opening the logs view');
-    const dashboardUrl = page.url();
-    await page.goto(dashboardUrl.replace(/\/?(\?.*)?$/, '/?logs'));
-    await page.getByText('logs-only mode: page render skipped')
-      .waitFor({ state: 'visible', timeout: LOGS_RENDER_TIMEOUT_MS });
-
-    // Return to the dashboard: leaving the page on /?logs made that the captured
-    // view, and its content is nondeterministic by construction. status-log
-    // .abtest.ts pins and sorts it; this test does not, and should not.
-    await page.goto(dashboardUrl);
-    await settleDashboard(page);
-    // settleDashboard alone is not enough: a fresh load puts every cell back to
-    // "queued…" and the page auto-enqueues ~two viewports of rows, so whether
-    // the two sides have filled the SAME rows at capture is a race.
+    // 2. Close the picker through its own Cancel button, NOT a reload. Two
+    //    reasons, both paid for: `/?logs` no longer exists (the FE preparation
+    //    logs were removed at the human's request), and a reload tears down a
+    //    live EventSource whose onerror raises the banner — which fails the run
+    //    on console.error. Cancel exercises the real close path instead.
+    await annotate('closing the repo picker');
+    await page.locator('.dlg-modal [data-action="cancel"]').first().click();
+    await page.locator('.dlg-modal').waitFor({ state: 'hidden' });
     await switchTab(page, annotate, 'prs');
     await settleAi(page);
   });

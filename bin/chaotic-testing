@@ -1,19 +1,22 @@
 #!/bin/bash
 # Chaos testing: randomly fails or adds a long delay before the next command.
 # Used as a prefix: ./bin/chaotic-testing && gh pr view ...
+# Gated at the call site — server/lib/helpers.ts `CHAOS = false` means this never runs
+# unless someone flips that by hand.
+
+FAIL_PCT=4    # fail immediately
+SLEEP_PCT=0   # sleep up to 120s, which usually trips the command timeout
 
 ROLL=$((RANDOM % 100))
 
-if [ $ROLL -lt 4 ]; then
-  # 20% chance: fail immediately
+if [ $ROLL -lt $FAIL_PCT ]; then
   echo "[CHAOS] Random failure" >&2
   exit 1
-elif [ $ROLL -lt 0 ]; then
-  # 20% chance: sleep up to 120 seconds (will likely hit timeout)
+elif [ $ROLL -lt $((FAIL_PCT + SLEEP_PCT)) ]; then
   DELAY=$((RANDOM % 120 + 1))
   echo "[CHAOS] Sleeping ${DELAY}s" >&2
   sleep $DELAY
 fi
 
-# 60% chance: pass through immediately
+# Otherwise pass through immediately.
 exit 0

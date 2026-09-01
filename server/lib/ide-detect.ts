@@ -1,5 +1,5 @@
 import { readdirSync, existsSync } from 'node:fs';
-import { runCmd } from './helpers.js';
+import { runCmd } from './helpers.ts';
 
 const IDE_CANDIDATES = [
   { id: 'cursor',   name: 'Cursor',   cmd: 'cursor',   mac: 'Cursor.app' },
@@ -15,10 +15,8 @@ const IDE_CANDIDATES = [
   { id: 'fleet',    name: 'Fleet',    cmd: 'fleet',    mac: 'Fleet.app' },
 ];
 
-/**
- * Detect installed IDEs by checking CLI tools in PATH and macOS /Applications.
- * @returns {Promise<{ id: string, name: string, cmd: string }[]>}
- */
+// An IDE counts as installed if EITHER its CLI is on PATH or its .app is in
+// /Applications — a GUI-only install has no `cursor`/`code` shim.
 export async function detectIDEs() {
   const macApps = new Set();
   if (process.platform === 'darwin' && existsSync('/Applications')) {

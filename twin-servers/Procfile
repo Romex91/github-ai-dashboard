@@ -6,9 +6,9 @@
 # proxy-check refuses to start without it, which takes the whole session down.
 proxy-check: sh twin-servers/require-proxy.sh
 
-# One web process per side. run-overmind-command execs `node server.js` inside
-# that side's container (PORT=3000 is baked into the image). NOTE: bare
-# `shaka-perf`, not `yarn shaka-perf` — a parent yarn project shadows yarn here.
+# run-overmind-command execs `node server.js` inside that side's container
+# (PORT=3000 is baked into the image). NOTE: bare `shaka-perf`, not
+# `yarn shaka-perf` — a parent yarn project shadows yarn here.
 control-server: shaka-perf servers run-overmind-command control "node server.js"
 experiment-server: shaka-perf servers run-overmind-command experiment "node server.js"
 

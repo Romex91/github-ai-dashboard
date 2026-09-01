@@ -1,0 +1,33 @@
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+
+const REPO_COLORS = [
+  '#58a6ff', '#f778ba', '#7ee787', '#ffa657', '#d2a8ff',
+  '#ff7b72', '#56d4dd', '#d29922', '#e0e037', '#f0883e',
+  '#b392f0', '#85e89d', '#79e2f2', '#ffab70', '#db61a2',
+];
+
+const REPO_COLORS_PATH = new URL('../../data/repo-colors.json', import.meta.url).pathname;
+
+/** Repo short-name -> hex colour. */
+export type RepoColorMap = Record<string, string>;
+
+export function loadRepoColors(): RepoColorMap {
+  if (!existsSync(REPO_COLORS_PATH)) return {};
+  return JSON.parse(readFileSync(REPO_COLORS_PATH, 'utf8'));
+}
+
+function saveRepoColors(map: RepoColorMap): void {
+  mkdirSync(new URL('../../data/', import.meta.url).pathname, { recursive: true });
+  writeFileSync(REPO_COLORS_PATH, JSON.stringify(map, null, 2) + '\n');
+}
+
+export function updateRepoColors(repoNames: string[]): RepoColorMap {
+  const saved = loadRepoColors();
+  const allRepos = [...new Set([...Object.keys(saved), ...repoNames])].sort();
+  const map: RepoColorMap = {};
+  // `idx % length` on a non-empty literal palette is always in range; the checker
+  // cannot see that, and a runtime guard here could never fire.
+  allRepos.forEach((name: string, idx: number) => { map[name] = REPO_COLORS[idx % REPO_COLORS.length]!; });
+  saveRepoColors(map);
+  return map;
+}
