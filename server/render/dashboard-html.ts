@@ -1,29 +1,20 @@
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
 import type { DashItem, ItemMap } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
+import type { UpdateInfo } from '../data/github-service.ts';
 import { popupHost } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import {
-  stateBadge, cloneChips, branchName, inlineActions, navTab, rowAttrs, chip, daysCell, STATE_TONES,
+  stateBadge, cloneChips, branchName, navTab, rowAttrs, daysCell, href, ctxFor as rowCtx,
   branchCell, ciCell, sectionHeading, correspondenceSection,
-  statusCell as renderStatusCell, correspondenceRow, infoLine,
-  type CorrespondenceCtx,
+  statusCell, correspondenceRow, infoLine, checkoutTitleCell, rowActions,
+  type CorrespondenceCtx, type Ide, type RowCtx,
 } from './row-render.ts';
-import type { StatusPhase } from './row-render.ts';
-
-/** Result of the version check, or null when there is nothing to report. */
-export interface UpdateInfo {
-  behind?: number;
-  ahead?: number;
-  local?: string;
-  remote?: string;
-  commits?: string[];
-}
 
 /** The trailing option bag — everything that is not a list of rows. */
 export interface DashboardRenderOptions {
   repoColorMap: RepoColorMap;
-  installedIDEs: { name: string; cmd: string }[];
+  installedIDEs: Ide[];
   period: string;
   ghUsername: string | null;
   archivedUrls: ItemMap;
@@ -31,10 +22,7 @@ export interface DashboardRenderOptions {
   unimportantUrls: ItemMap;
   markedImportantUrls: string[];
   checkoutItems: DashItem[];
-  /**
-   * `sid=<snapshot>&test_run_id=<run>` — see pageQuery() in row-render.ts.
-   * Every URL this page can call back on interpolates it verbatim.
-   */
+  /** `test_run_id=<run>`, or '' — see pageQuery() in row-render.ts. */
   pageQuery: string;
 }
 
@@ -134,92 +122,55 @@ export function buildDashboardHtml(
           aria-labelledby="nav-tab-${tab}"
           data-testid="tab-panel-${tab}" data-class:active="$_tab === '${tab}'">`;
 
-  // Delegates to row-render so the FIRST PAINT and every later stream patch come
-  // from one function. They used to be separate implementations — this file in
-  // Node and public/dashboard.js in the browser — which is how they drifted.
-  /**
-   * The PR a checkout row turned out to have, rendered SERVER-SIDE.
-   *
-   * Control fills this by patching the row when `pr-details` arrives. The
-   * service now prefetches that discovery, so the event never fires and the
-   * cell stayed empty — losing the number, title and state badge on every
-   * checkout row that has a PR, which is one line each and ~157px of page.
-   * Same markup the patch produces (stream-patch.ts), so the two agree.
-   */
-  /**
-   * Branch and CI, rendered SERVER-SIDE when the prefetch already has them.
-   *
-   * Control fills both by patching on `pr-details`. A prefetched row never
-   * receives that event, so leaving the `status-loading` placeholder here means
-   * the two cells read "queued..." for ever — a visible diff, and a HANG,
-   * because settleAi waits for .status-loading to clear.
-   */
-  function prefetchedBranch(item: DashItem, globalIndex: number): string {
-    if (item.aiBranch === undefined) return branchCell(globalIndex, 'queued...', true);
-    return branchCell(globalIndex, branchName(globalIndex, item.aiBranch));
+  // The SAME slot the routes compute for a row (a hash of its key), so a patch
+  // lands on the cell the page painted. A position here and a hash there put
+  // every patch on an id that did not exist, and nothing anywhere said so.
+  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, installedIDEs);
+
+  // Branch and CI, rendered finished when the row already has its verdict — the
+  // old dashboard fills both by patching once its stream answers, so a judged
+  // row has to paint that same end state. A `status-loading` placeholder left
+  // here is a visible diff AND a hang: settleAi waits for it to clear.
+  function prefetchedBranch(item: DashItem, i: number): string {
+    if (!item.ai) return branchCell(i, 'queued...', true);
+    return branchCell(i, branchName(i, item.ai.branch));
   }
 
-  function prefetchedCi(item: DashItem, globalIndex: number): string {
-    if (item.aiBranch === undefined) return ciCell(globalIndex, null, true);
-    return ciCell(globalIndex, item.aiFailing ?? []);
+  function prefetchedCi(item: DashItem, i: number): string {
+    if (!item.ai) return ciCell(i, null, true);
+    return ciCell(i, item.ai.failing);
   }
 
-  function prLink(item: DashItem, globalIndex: number): string {
-    if (!item._checkoutPRDiscovered || !item.title) return '';
-    const state = item.state ? chip(item.state, STATE_TONES[item.state] ?? 'grey') : '';
-    return `<div id="pr-link-${globalIndex}" data-testid="pr-link">`
-      + `<a href="${escapeHtml(item.html_url)}">#${item.number} ${escapeHtml(item.title)}</a>${state}</div>`;
-  }
-
-  function statusCell(item: DashItem, globalIndex: number, prefillActions?: string): string {
-    if (item.fetchError) {
-      return `<td class="status-col status-bad" data-testid="status">Fetch failed: ${escapeHtml(item.fetchError)}</td>`;
-    }
-    // The whole point of the background prefetch: a row the service has already
-    // answered renders FINISHED on first paint. Only a row with no answer yet
-    // shows `loading`, which the refresh tiers are meant to make rare.
-    const phase: StatusPhase = item.aiStatus
-      ? { kind: 'done', text: item.aiStatus, statusClass: item.aiStatusClass ?? 'warning' }
-      : { kind: 'loading' };
-    return renderStatusCell(globalIndex, phase, {
-      query,
-      actions: prefillActions,
-      showCheckout: !item.isIssue && item.section !== 'checkout',
-      // The "copy prompt for debugging" tooltip is the streamed claude log on
-      // the old dashboard. Prefetched rows run no stream, so without this the
-      // hover opened an empty box against a full one — and because the tooltip
-      // is in normal flow, every row below it shifted.
-      log: item.aiLog,
-    });
-  }
-
-  function prRow(pr: DashItem, includeAuthor: boolean, globalIndex: number, includeState: boolean): string {
+  function prRow(pr: DashItem, includeAuthor: boolean, includeState: boolean): string {
+    const ctx = ctxFor(pr);
+    const i = ctx.i;
     const repoShort = shortName(pr.repo);
     const authorSpan = includeAuthor ? ` <span class="author">@${escapeHtml(pr.author ?? '')}</span>` : '';
     const stateSpan = includeState ? stateBadge(pr.state) : '';
     const color = repoColor(repoShort);
-    return `            <tr data-testid="pr-row"${rowAttrs(globalIndex, query)}>
+    return `            <tr data-testid="pr-row"${rowAttrs(ctx)}>
                 <td class="repo-col" style="color:${color}" data-testid="repo">${escapeHtml(repoShort)}</td>
-                <td class="title-col" id="title-${globalIndex}" data-testid="title">
+                <td class="title-col" id="title-${i}" data-testid="title">
                     <a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>
                     ${authorSpan}${stateSpan}
                 </td>
-                ${prefetchedBranch(pr, globalIndex)}
-                ${statusCell(pr, globalIndex)}
-                ${prefetchedCi(pr, globalIndex)}
+                ${prefetchedBranch(pr, i)}
+                ${statusCell(pr, ctx)}
+                ${prefetchedCi(pr, i)}
                 <td class="days-col days-${daysClass(pr.days)}" data-testid="days">${pr.days}d</td>
             </tr>`;
   }
 
-  function issueRow(issue: DashItem, globalIndex: number): string {
+  function issueRow(issue: DashItem): string {
+    const ctx = ctxFor(issue);
     const repoShort = shortName(issue.repo);
     const color = repoColor(repoShort);
-    return `            <tr data-testid="issue-row"${rowAttrs(globalIndex, query)}>
+    return `            <tr data-testid="issue-row"${rowAttrs(ctx)}>
                 <td class="repo-col" style="color:${color}" data-testid="repo">${escapeHtml(repoShort)}</td>
                 <td class="title-col" colspan="2" data-testid="title">
                     <a href="${escapeHtml(issue.html_url)}">#${issue.number} ${escapeHtml(issue.title)}</a>
                 </td>
-                ${statusCell(issue, globalIndex)}
+                ${statusCell(issue, ctx)}
                 <td class="ci-col" data-testid="ci"></td>
                 <td class="days-col days-${daysClass(issue.days)}" data-testid="days">${issue.days}d</td>
             </tr>`;
@@ -252,36 +203,31 @@ export function buildDashboardHtml(
     </div>`;
   }
 
-  function checkoutActions(item: DashItem, globalIndex: number): string {
-    return inlineActions(globalIndex, installedIDEs, item._checkoutPath ?? '', query);
-  }
-
-  function checkoutRow(item: DashItem, globalIndex: number): string {
+  function checkoutRow(item: DashItem): string {
+    const ctx = ctxFor(item);
+    const i = ctx.i;
     const repoShort = shortName(item.repo);
     const color = repoColor(repoShort);
     const pathAttr = escapeHtml(item._checkoutPath ?? '').replace(/"/g, '&quot;');
-    // The clean/dirty and ahead/behind chips, rendered here rather than shipped
-    // a second time as JSON for the browser to redraw from.
+    // The clean/dirty and ahead/behind chips. A judged row shows the branch as
+    // the AI pass compared it with GitHub; one not yet judged, the local view.
     const chips = cloneChips({
       dirty: item._checkoutDirty,
       changedCount: item._checkoutChangedFiles,
-      divergeStatus: item._checkoutDivergeStatus,
+      divergeStatus: item.ai?.divergeStatus ?? item._checkoutDivergeStatus,
     });
     const skipAI = item._checkoutSkipAI;
-    const actions = checkoutActions(item, globalIndex);
-    // No lazy-enqueue trigger on a skipAI row: it is on a default branch, so the
-    // stream would answer "no PR" and the cell already says so.
-    return `            <tr data-path="${pathAttr}" data-testid="checkout-row"${skipAI ? '' : rowAttrs(globalIndex, query)}>
+    // No lazy-load trigger on a skipAI row: it is on a default branch, so the
+    // verdict would be "no PR" and the cell already says so.
+    return `            <tr data-path="${pathAttr}" data-testid="checkout-row"${skipAI ? '' : rowAttrs(ctx)}>
                 <td class="repo-col" style="color:${color}" data-testid="repo">${escapeHtml(repoShort)}</td>
-                <td class="title-col" id="title-${globalIndex}" data-testid="title">
-                    ${prLink(item, globalIndex)}${escapeHtml(item._checkoutDisplayPath ?? '')}
-                </td>
-                <td class="branch-col" id="branch-${globalIndex}" data-testid="branch">${branchName(globalIndex, item._checkoutBranch ?? '(detached)')}${chips}</td>
+                ${checkoutTitleCell(i, item)}
+                <td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>
                 ${skipAI
-                  ? `<td class="status-col" id="status-${globalIndex}" style="font-size:11px;color:#484f58" data-testid="status">no PR<br><span id="inline-actions-${globalIndex}" data-testid="inline-actions">${actions}</span></td>`
-                  : statusCell(item, globalIndex, actions)}
-                ${ciCell(globalIndex, item.aiFailing ?? [])}
-                ${daysCell(globalIndex, item._checkoutPRDiscovered ? item.days : undefined)}
+                  ? `<td class="status-col" id="status-${i}" style="font-size:11px;color:#484f58" data-testid="status">no PR<br><span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span></td>`
+                  : statusCell(item, ctx)}
+                ${ciCell(i, item.ai?.failing ?? [])}
+                ${daysCell(i, item._checkoutPRDiscovered ? item.days : undefined)}
             </tr>`;
   }
 
@@ -292,7 +238,7 @@ export function buildDashboardHtml(
 
   // Everything a correspondence row needs beyond the item itself. Built once
   // and handed to the shared renderer, which the ARCHIVE endpoint also calls to
-  // re-render a single row after it flips its hidden state.
+  // re-render a section after a row flips its hidden state.
   const corrCtx: CorrespondenceCtx = {
     repoColor,
     archived: archivedSet,
@@ -301,16 +247,15 @@ export function buildDashboardHtml(
     autoUnarchived: autoUnarchivedSet,
   };
 
-  let idx = 0;
-  const myRows = myPRs.map((pr: DashItem) => prRow(pr, false, idx++, false)).join('\n');
-  const reviewRows = reviewPRs.map((pr: DashItem) => prRow(pr, true, idx++, false)).join('\n');
-  const assignedIssueRows = assignedIssues.map((i: DashItem) => issueRow(i, idx++)).join('\n');
-  const createdIssueRows = createdIssues.map((i: DashItem) => issueRow(i, idx++)).join('\n');
-  const mentionedPRRows = mentionedPRs.map((pr: DashItem) => correspondenceRow(pr, idx++, { includeAuthor: true, includeState: true }, corrCtx, query)).join('\n');
-  const commentedPRRows = commentedPRs.map((pr: DashItem) => correspondenceRow(pr, idx++, { includeAuthor: true, includeState: true }, corrCtx, query)).join('\n');
-  const mentionedIssueRows = mentionedIssues.map((i: DashItem) => correspondenceRow(i, idx++, { includeAuthor: false, includeState: false }, corrCtx, query)).join('\n');
-  const commentedIssueRows = commentedIssues.map((i: DashItem) => correspondenceRow(i, idx++, { includeAuthor: false, includeState: false }, corrCtx, query)).join('\n');
-  const checkoutRows = (checkoutItems || []).map((item: DashItem) => checkoutRow(item, idx++)).join('\n');
+  const myRows = myPRs.map((pr: DashItem) => prRow(pr, false, false)).join('\n');
+  const reviewRows = reviewPRs.map((pr: DashItem) => prRow(pr, true, false)).join('\n');
+  const assignedIssueRows = assignedIssues.map(issueRow).join('\n');
+  const createdIssueRows = createdIssues.map(issueRow).join('\n');
+  const mentionedPRRows = mentionedPRs.map((pr: DashItem) => correspondenceRow(pr, ctxFor(pr), { includeAuthor: true, includeState: true }, corrCtx)).join('\n');
+  const commentedPRRows = commentedPRs.map((pr: DashItem) => correspondenceRow(pr, ctxFor(pr), { includeAuthor: true, includeState: true }, corrCtx)).join('\n');
+  const mentionedIssueRows = mentionedIssues.map((i: DashItem) => correspondenceRow(i, ctxFor(i), { includeAuthor: false, includeState: false }, corrCtx)).join('\n');
+  const commentedIssueRows = commentedIssues.map((i: DashItem) => correspondenceRow(i, ctxFor(i), { includeAuthor: false, includeState: false }, corrCtx)).join('\n');
+  const checkoutRows = (checkoutItems || []).map(checkoutRow).join('\n');
 
   const hiddenSet = new Set([...archivedSet, ...unimportantSet]);
   const visibleMentionedPRs = mentionedPRs.filter((pr: DashItem) => !hiddenSet.has(pr.html_url)).length;
@@ -322,13 +267,6 @@ export function buildDashboardHtml(
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
-    <!-- The page's callback query (sid + test_run_id), for anything that has to
-         call this page's server WITHOUT a rendered element to click: only
-         ab-tests/shared.ts settleAi, which forces every visible row's AI status
-         in rather than scrolling for it. It replaces a 'const AI_STREAM_ID' that
-         only worked because a classic script's top-level const lands in the
-         global lexical scope — a contract nothing in the page could state. -->
-    <meta name="page-query" content="${escapeHtml(query)}">
     <!-- The whole of the browser's own code, and it is here in <head> so it is
          installed before anything can fail. It is the app's only frontend error
          surface (CLAUDE.md: no inline error rendering, no retry buttons) and
@@ -461,14 +399,15 @@ ${DIALOG_CSS}
 </head>
 <body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _leaving: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _newClone: false, clonePath: '', _scanning: false, _syscall: null, _streamError: null}"
       data-effect="localStorage.setItem('tab', $_tab); ${foldPersist}">
-    <!-- The AI stream, and the four one-line reactions to the things it says
-         that are NOT an element patch. One concern per element: Datastar allows
-         a single data-init and a single data-effect each, and one-liners read
-         better than one semicolon-joined expression.
+    <!-- Every server request the page makes on its own, and the one-line
+         reactions to the things a response says that are NOT an element patch.
+         One concern per element: Datastar allows a single data-init and a
+         single data-effect each, and one-liners read better than one
+         semicolon-joined expression.
 
-         Every URL carries ${query} — the page's snapshot id plus, under
-         TWIN_SERVERS, the run's data directory. -->
-    <div hidden data-testid="ai-stream" data-init="@get('/api/ai-stream?${query}')"></div>
+         Every URL carries ${query} — under TWIN_SERVERS, the run's data
+         directory. -->
+    <div hidden data-testid="new-comments" data-init="@get('${href('/api/new-comments', {}, query)}')"></div>
     <div hidden data-effect="$_syscall && console.log($_syscall)"></div>
     <!-- console.error is what error-banner.ts patches to raise the sticky
          banner, and a patch can change the DOM but cannot write to the console.
@@ -476,17 +415,18 @@ ${DIALOG_CSS}
          puts something there to see. It carried a bare 'true' once, and read
          nowhere: the instruction was a lie for as long as that lasted. -->
     <div hidden data-effect="$_streamError && console.error($_streamError)"></div>
-    <!-- A dead stream must be LOUD; a navigation must be SILENT.
+    <!-- A dead request must be LOUD; a navigation must be SILENT.
          Datastar owns the connection and RETRIES, so 'retries-failed' is the
          real "it is gone" and plain 'error' is not. The $_leaving guard is the
-         other half: a reload cuts the stream by definition, and firing the
-         banner there is the cry-wolf that stops people reading the banner that
-         matters. Both halves were paid for in real failures — without the first
-         32 rows sat at "queued…" for ten minutes over an empty console; without
-         the second the banner fired on every reload and broke a warm-cache run. -->
+         other half: a reload cuts every open request by definition, and firing
+         the banner there is the cry-wolf that stops people reading the banner
+         that matters. Both halves were paid for in real failures — without the
+         first 32 rows sat at "queued…" for ten minutes over an empty console;
+         without the second the banner fired on every reload and broke a
+         warm-cache run. -->
     <div hidden data-on:pagehide__window="$_leaving = true"
                 data-on:beforeunload__window="$_leaving = true"></div>
-    <div hidden data-on:datastar-fetch="(evt.detail.type === 'retries-failed' || evt.detail.type === 'error') && !$_leaving && console.error('AI stream failed (' + (evt.detail.argsRaw?.status ?? 'connection lost') + ') - reload the page')"></div>
+    <div hidden data-on:datastar-fetch="(evt.detail.type === 'retries-failed' || evt.detail.type === 'error') && !$_leaving && console.error('request failed (' + (evt.detail.argsRaw?.status ?? 'connection lost') + ') - reload the page')"></div>
     <!-- Restores the open tab's scroll position, as switching tabs already does. -->
     <div hidden data-init="scrollTo(0, +sessionStorage.getItem('scrollY.' + $_tab) || 0)"></div>
     ${popupHost()}
@@ -614,7 +554,7 @@ ${createdIssueRows}
     ${tabPanel('correspondence')}
     <h1 class="section-heading">Correspondence
         <select class="period-select" data-testid="period-select"
-            data-on:change="@post(\`/api/period?period=\${evt.target.value}&${query}\`).then(() => location.reload())">
+            data-on:change="@post(\`${href('/api/period', {}, query)}&period=\${evt.target.value}\`).then(() => location.reload())">
             ${periodOptions}
         </select>
     </h1>

@@ -1,17 +1,4 @@
-// The contract between the data service, the renderer, and the AI stream.
-//
-// Two boundaries live here, and nothing else does:
-//
-//   1. Service -> renderer   `DashboardModel`, the JSON the service hands over.
-//   2. Stream  -> renderer   `AiStreamEvents`, the DOMAIN events the AI stream
-//                            emits, which stream-patch.ts turns into Datastar
-//                            frames.
-//
-// Boundary 1 is checked both ways; boundary 2 is checked on the server side only
-// — both ends are server code, but nothing asserts that a field written by
-// ai-status.ts is one stream-patch.ts reads. Worth having (it caught the
-// 'unsynced' DivergeStatus and the ai-log `text`/`line` mismatch), but do not
-// read it as a mutual guarantee.
+// The contract between the data service, the renderer and the routes.
 
 /** Which list an item renders under. Drives both grouping and the fold keys. */
 export type Section =
@@ -31,52 +18,25 @@ export interface GithubItem {
   author?: string;
 }
 
-/** A row on the dashboard: a PR, an issue, or a local checkout. */
+/**
+ * A row on the dashboard: a PR, an issue, or a local checkout.
+ *
+ * THE row: the service keeps one object per row for the life of the process
+ * (GithubService.rows), so whatever is learned about it — the verdict, the PR a
+ * checkout turned out to have, where it is cloned — stays on it. Every route
+ * addresses a row by its key and reads these fields off the same object.
+ */
 export interface DashItem extends GithubItem {
   section: Section;
-  /** Whole days since `updated_at`, for the Days column. */
+  /** Whole days since `updated_at`, for the Days column and the prompt. */
   days: number;
   isIssue?: boolean;
-
-  // Attached after the fetch, by the AI stream or the service's prefetch.
-  aiStatus?: string;
-  /** good | warning | bad — set with aiStatus by the background prefetch. */
-  aiStatusClass?: string;
-  /**
-   * The quoted conversation the AI extracted, set by the background prefetch.
-   *
-   * Control renders these citations under a correspondence row's status by
-   * patching them in when `ai-done` arrives. Prefetched rows never receive that
-   * event, so without carrying them here the citations vanish — and they are
-   * most of the page: the correspondence tab came out 4278px on control against
-   * 1905px on experiment.
-   */
-  aiCorrespondence?: CorrespondenceEntry[] | null;
-  /** The prompt tooltip's text, from the prefetch — see aiCorrespondence. */
-  aiLog?: string;
-  /**
-   * When the AI last saw a comment on this item, from the prefetch.
-   *
-   * Stored with an archived row and used to ORDER the manage popup. The old
-   * dashboard keeps it on the row as `data-last-comment` and posts it back when
-   * you archive; without it the popup falls through to the URL tiebreak and the
-   * two dashboards list the same two archived rows in opposite order.
-   */
-  aiLastCommentAt?: string | null;
-  /** Head branch + failing checks from the prefetch — see aiCorrespondence. */
-  aiBranch?: string;
-  aiFailing?: FailingCheck[];
-  /** The prompt text a "chat here" click hands to claude. */
-  chatContext?: string;
-  /** The exact prompt sent to claude, kept for the per-row log. */
-  builtPrompt?: string;
-  details?: ItemDetails;
   /** PR state, lowercased. 'merged' is synthesised — the API reports it closed. */
   state?: string;
-  /** True when I already replied, which upgrades the status to RESPONDED. */
-  iResponded?: boolean;
-  fetchError?: string;
-  _checkoutPRDiscovered?: boolean;
+  /** The AI's answer. Absent until judged, and dropped when the row moves on. */
+  ai?: AiVerdict;
+  /** Where the background scan last found this PR checked out. */
+  clonePath?: string;
 
   // Checkout rows only. Absent on everything else.
   _checkoutPath?: string;
@@ -86,21 +46,52 @@ export interface DashItem extends GithubItem {
   _checkoutChangedFiles?: number;
   /** True for a default branch, where an AI status would be meaningless. */
   _checkoutSkipAI?: boolean;
+  /** The local view, before the AI pass compares the branch with GitHub's. */
   _checkoutDivergeStatus?: DivergeStatus | null;
+  /** True once the AI pass found this checkout's PR and wrote it onto the row. */
+  _checkoutPRDiscovered?: boolean;
 }
 
 /**
- * The GitHub payload for one row, fetched by the AI stream.
+ * The stable identity of a row, and the name every callback URL addresses it by.
  *
- * Only the fields the app reads back are named. The rest is a deep GraphQL
- * response that nothing here mirrors, so it rides along as `any` — same call
- * that github-api.ts makes for its node shapes.
+ * NOT just html_url, for two independent reasons. A Checkouts row is built with
+ * `html_url: ''` and acquires one once its PR is discovered, so its clone path
+ * is what identifies it — ALWAYS, or the row's name would change under the page
+ * that rendered it. And the SECTION is part of the identity because it is part
+ * of the prompt: one issue can sit in several sections at once, and each is a
+ * different question with its own cached answer.
  */
-export interface ItemDetails {
-  headRefName?: string;
-  headRefOid?: string;
-  htmlUrl?: string;
-  [key: string]: any;
+export function rowKey(item: DashItem): string {
+  return `${item.section}\0${item.section === 'checkout' ? item._checkoutPath : item.html_url}`;
+}
+
+/** What one judgement of a row produced. */
+export interface AiVerdict {
+  statusText: string;
+  statusClass: string;
+  correspondence: CorrespondenceEntry[] | null;
+  /** The AI judged my involvement trivial; the row is hidden as unimportant. */
+  autoArchive: boolean;
+  lastCommentAt: string | null;
+  /** The "copy prompt for debugging" tooltip. */
+  log: string;
+  /** Head branch and failing checks — '' and [] for an issue. */
+  branch: string;
+  headRefOid: string | null;
+  failing: FailingCheck[];
+  /** Checkout rows: the branch against the head GitHub has. */
+  divergeStatus?: DivergeStatus | null;
+  /** The prompt text a "chat here" click hands to claude. */
+  chatContext: string;
+  /**
+   * What the prompt was built from. The prompt quotes the day count, so a row
+   * that moved on is asking a different question — the service drops the
+   * verdict the moment either of these no longer matches the row.
+   */
+  updatedAt: string;
+  days: number;
+  at: number;
 }
 
 // 'synced' and 'unsynced' render no chip — only the first four are in
@@ -128,14 +119,6 @@ export interface Clone {
   changedFiles: string[];
   localHead: string | null;
   trackingHead: string | null;
-  /**
-   * Current branch vs its origin tracking ref: ahead | behind | diverged.
-   *
-   * Computed during the background index build rather than per request. The
-   * Checkouts tab is server-rendered on first paint, so a status derived later
-   * never reaches it — the row shipped without its "ahead of remote" chip.
-   */
-  divergeStatus: DivergeStatus | null;
 }
 
 /** Clones by `owner/name`. */
@@ -156,15 +139,6 @@ export interface FailingCheck {
   targetUrl?: string;
 }
 
-// Optional past statusClass: a Checkouts row with no PR finishes with just the
-// two status fields.
-export interface AiDoneEvent {
-  index: number;
-  statusText: string;
-  statusClass: string;
-  correspondence?: CorrespondenceEntry[] | null;
-}
-
 /** One quoted exchange under a correspondence row's status. */
 export interface CorrespondenceEntry {
   author: string;
@@ -179,42 +153,10 @@ export interface CorrespondenceEntry {
   url?: string;
 }
 
-export interface PrDetailsEvent {
-  index: number;
-  branch: string;
-  failing?: FailingCheck[];
-  /** Present only when a Checkouts row discovered its own PR. */
-  prTitle?: string;
-  prUrl?: string;
-  prNumber?: number;
-  prState?: string;
-  prDays?: number;
-  /** Checkout rows only — redraws the chips without a reload. */
-  divergeStatus?: DivergeStatus | null;
-  dirty?: boolean;
-  changedCount?: number;
-}
-
-/** Carries `error`, which stream-patch.ts puts on the `_streamError` signal. */
-export interface AiErrorEvent {
-  index: number;
-  error: string;
-}
-
-export interface AiStreamEvents {
-  'ai-done': AiDoneEvent;
-  'ai-error': AiErrorEvent;
-  'pr-details': PrDetailsEvent;
-  'ai-log': { index: number; text: string };
-  'auto-unarchive': { url: string };
-  'reset-unimportant': { url: string };
-  'syscall': { ok: boolean; dur: string; cmd: string; pwd: string | null; reason: string | null };
-}
-
 /**
  * One entry in the archive / unimportant maps, keyed by item url. Written by the
- * routes, read back by the AI stream's new-comment check — the one piece of
- * server state both sides touch, so it lives here.
+ * routes, read back by the new-comment check — the one piece of server state
+ * both sides touch, so it lives here.
  */
 export interface StoredItem {
   title: string;

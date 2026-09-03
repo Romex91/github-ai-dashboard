@@ -85,10 +85,10 @@ function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): vo
 export const SKIP_HOME_DIRS = new Set(['Downloads', 'Documents', 'Desktop', 'Library', 'Music', 'Movies', 'Pictures', 'Public', 'Applications', 'node_modules', '.Trash']);
 
 // Keyed by the "org/repo" remote lowercased, so lookups must lowercase too.
-export async function buildCloneIndex(log: (msg: string, type?: string) => void = () => {}) {
+export async function buildCloneIndex(): Promise<CloneIndex> {
   const home = homedir();
-  if (log) log('Scanning local git repos...', 'info');
-  if (!existsSync(home)) return new Map() as CloneIndex;
+  const index: CloneIndex = new Map();
+  if (!existsSync(home)) return index;
 
   const gitDirs: string[] = [];
   findGitRepos(home, SKIP_HOME_DIRS, gitDirs);
@@ -104,35 +104,26 @@ export async function buildCloneIndex(log: (msg: string, type?: string) => void 
   }
 
   const results = await Promise.all(repos.map(async ({ dir, gitDir, remoteRepo }) => {
-    if (log) log(`  scanning ${dir.replace(home, '~')} → ${remoteRepo}`, 'info');
     const currentBranch = readCurrentBranch(gitDir);
     const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
-    const dirty = !!status;
-    const changedFiles = status ? status.split('\n') : [];
-    let localHead: string | null = null;
-    let trackingHead: string | null = null;
-    if (currentBranch) {
-      localHead = readRef(gitDir, `refs/heads/${currentBranch}`);
-      trackingHead = readRef(gitDir, `refs/remotes/origin/${currentBranch}`);
-    }
-    // Two `git merge-base` calls, here in the background pass rather than
-    // deferred to scanForClones. The Checkouts tab is rendered server-side on
-    // first paint and cannot await anything, so a status computed later simply
-    // never appears — the row lost its "ahead of remote" chip.
-    const divergeStatus = await checkDivergence(dir, localHead, trackingHead);
-    return { remoteRepo, dir, currentBranch, dirty, changedFiles, localHead, trackingHead, divergeStatus };
+    const clone: Clone = {
+      path: dir,
+      currentBranch,
+      dirty: !!status,
+      changedFiles: status ? status.split('\n') : [],
+      localHead: currentBranch ? readRef(gitDir, `refs/heads/${currentBranch}`) : null,
+      trackingHead: currentBranch ? readRef(gitDir, `refs/remotes/origin/${currentBranch}`) : null,
+    };
+    return { remoteRepo, clone };
   }));
 
-  const index: CloneIndex = new Map();
-  for (const { remoteRepo, dir, currentBranch, dirty, changedFiles, localHead, trackingHead, divergeStatus } of results) {
+  for (const { remoteRepo, clone } of results) {
     const key = remoteRepo.toLowerCase();
     if (!index.has(key)) index.set(key, []);
-    index.get(key)!.push({ path: dir, currentBranch, dirty, changedFiles, localHead, trackingHead, divergeStatus });
+    index.get(key)!.push(clone);
   }
 
-  const summary = `Clone index: ${gitDirs.length} repos scanned, ${index.size} unique remotes`;
-  console.log(summary);
-  if (log) log(summary, 'info');
+  console.log(`Clone index: ${gitDirs.length} repos scanned, ${index.size} unique remotes`);
   return index;
 }
 

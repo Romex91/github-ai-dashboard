@@ -15,14 +15,10 @@ export interface CmdLogEntry {
 export interface RunCmdOptions {
   stdin?: string;
   env?: NodeJS.ProcessEnv;
-  signal?: AbortSignal;
   cwd?: string;
   reason?: string;
   timeout?: number;
 }
-
-// Emperor protects! :pray:
-export const CHAOS = false;
 
 export const CMD_TIMEOUT = 60000;
 
@@ -36,41 +32,29 @@ export function runWithCmdLog<T>(onLog: CmdLogSink, fn: () => T): T {
 export function runCmd(
   bin: string,
   args: string[],
-  { stdin, env: cmdEnv, signal, cwd, reason, timeout = CMD_TIMEOUT }: RunCmdOptions = {},
+  { stdin, env: cmdEnv, cwd, reason, timeout = CMD_TIMEOUT }: RunCmdOptions = {},
 ): Promise<string> {
   const cmd = `${bin} ${args.join(' ')}`;
   console.log(`runCmd > ${cmd}`);
   const startTime = Date.now();
-  let shellBin = bin, shellArgs = args;
-  if (CHAOS) {
-    const escaped = args.map((arg: string) => `'${arg.replace(/'/g, "'\\''")}'`).join(' ');
-    shellBin = 'sh';
-    shellArgs = ['-c', `./bin/chaotic-testing && ${bin} ${escaped}`];
-  }
   return new Promise<string>((resolve, reject) => {
-    if (signal?.aborted) { reject(new Error(`Aborted before start: ${cmd}`)); return; }
-    const child = spawn(shellBin, shellArgs, { cwd, env: cmdEnv, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
-    const kill = () => { child.kill('SIGTERM'); setTimeout(() => { child.kill('SIGKILL'); }, 2000); };
-    const timer = setTimeout(kill, timeout);
-    const onAbort = () => { kill(); };
-    signal?.addEventListener('abort', onAbort, { once: true });
+    const child = spawn(bin, args, { cwd, env: cmdEnv, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => { child.kill('SIGTERM'); setTimeout(() => { child.kill('SIGKILL'); }, 2000); }, timeout);
     if (stdin) { child.stdin?.write(stdin); child.stdin?.end(); }
     let stdout = '', stderr = '';
     child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk; });
     child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk; });
     child.on('close', (code) => {
       clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
       const duration = Date.now() - startTime;
       const entry: CmdLogEntry = { cmd, duration, startTime, ok: code === 0, pwd: cwd || process.cwd(), reason: reason || null };
       if (code !== 0) entry.error = stderr || `Exit code ${code}`;
       cmdLogStorage.getStore()?.onLog?.(entry);
-      if (signal?.aborted) reject(new Error(`Aborted: ${cmd}`));
-      else if (code === 0) resolve(stdout.trim());
+      if (code === 0) resolve(stdout.trim());
       else reject(new Error(code === null ? `Command timed out after ${timeout / 1000}s: ${cmd}` : `Command failed: ${cmd}\n${stderr || `Exit code ${code}`}`));
     });
     child.on('error', (err) => {
-      clearTimeout(timer); signal?.removeEventListener('abort', onAbort);
+      clearTimeout(timer);
       const entry: CmdLogEntry = { cmd, duration: Date.now() - startTime, startTime, ok: false, pwd: cwd || process.cwd(), reason: reason || null, error: err.message };
       cmdLogStorage.getStore()?.onLog?.(entry);
       reject(new Error(`Command failed: ${cmd}\n${err.message}`));
@@ -78,12 +62,12 @@ export function runCmd(
   });
 }
 
-export async function gh(args: string[], { reason, signal }: { reason?: string; signal?: AbortSignal } = {}): Promise<string> {
+export async function gh(args: string[], { reason }: { reason?: string } = {}): Promise<string> {
   // Under twin-servers `gh` is proxied to a host that caps concurrency, so a
   // call can sit in the queue before running — give it the same longer budget
   // claude gets there. Local runs hit gh directly and keep the 60s default.
   const timeout = process.env.TWIN_SERVERS === 'true' ? 180000 : CMD_TIMEOUT;
-  return runCmd('gh', args, { signal, reason, timeout });
+  return runCmd('gh', args, { reason, timeout });
 }
 
 export function escapeHtml(str: string): string {

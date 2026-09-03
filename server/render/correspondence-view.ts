@@ -5,6 +5,7 @@
 // is always in the page and shown by `data-show="$_popupOpen"`, so dismissing it
 // is `$_popupOpen = false` — no round-trip to render nothing.
 import { escapeHtml } from '../lib/helpers.ts';
+import { href } from './row-render.ts';
 import type { ItemMap } from '../../shared/types.ts';
 
 export type ManagedKind = 'archive' | 'unimportant';
@@ -59,7 +60,7 @@ export function managedPopup(kind: ManagedKind, items: ItemMap, query = ''): str
       return `<div class="archive-item" data-testid="managed-item">`
         + `<a href="${escapeHtml(url)}" target="_blank">${escapeHtml(title)}</a>`
         + `<button class="unarchive-btn" data-testid="managed-action"`
-        + ` data-on:click="@post('${view.endpoint}?url=${encodeURIComponent(url)}&${query}')">${view.buttonLabel}</button>`
+        + ` data-on:click="@post('${href(view.endpoint, { url }, query)}')">${view.buttonLabel}</button>`
         + `</div>`;
     }).join('');
 

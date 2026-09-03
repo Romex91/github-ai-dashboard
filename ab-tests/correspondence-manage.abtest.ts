@@ -64,9 +64,9 @@ async function requireUnimportantItems(page): Promise<void> {
   requireScenario({
     missing: ['at least one item the AI has judged unimportant'],
     because:
-      'nothing in the UI marks an item unimportant — onMarkUnimportant is reached '
-      + 'only from the AI stream — so a container that has not yet served a run has '
-      + 'an empty unimportant map, and #unimportant-info renders display:none',
+      'nothing in the UI marks an item unimportant — only a verdict with autoArchive '
+      + 'does — so a container that has not yet judged its rows has an empty '
+      + 'unimportant map, and #unimportant-info renders display:none',
     setup:
       'run the warm-up suite against these containers once (WARM_CACHE=true '
       + 'shaka-perf compare --categories=visreg) so the AI stream judges some '

@@ -15,9 +15,9 @@ EXTREMELY IMPORTANT: no try-catch-swallow blocks!!!
 
 **Backend:** All external commands (git, gh, claude) go through `runCmd()` in
 `server/lib/helpers.ts`. POST endpoints use `handlePost()`, which catches errors and
-returns `{ error: message }` as HTTP 500. The AI stream reports a failed row with
-an `ai-error` event, which `stream-patch.ts` turns into a fixed cell text plus a
-`streamError` signal carrying the detail.
+returns `{ error: message }` as HTTP 500. A row whose judgement fails gets a fixed
+cell text plus a `_streamError` signal carrying the detail (`patchFailure` in
+`stream-patch.ts`).
 
 **Frontend:** there is no frontend error code. `public/error-banner.ts` is the
 whole of it, and everything routes through `console.error`:
@@ -56,10 +56,15 @@ Consequences worth knowing before you change something:
   the percentage as a signal about this app. See `server/lib/coverage.ts`.
 - **`el`, not `$el`,** inside a `data-on:` expression. `$el` parses as a signal
   named "el", evaluates to undefined, and fails silently.
-- **Every URL that carries an `index` must carry `${query}`** — the page's
-  `sid` plus the run's `test_run_id`. An index is a position in a SNAPSHOT, and
-  the write endpoints resolve their data directory from the run id. Omit it and
-  the request 500s in ~20ms and patches nothing, which presents as a timeout.
+- **Every callback URL goes through `href()`** in `row-render.ts`, which appends
+  the page query — under TWIN_SERVERS the run's `test_run_id`, which the write
+  endpoints resolve their data directory from. A hand-spelled URL loses it and
+  writes an A/B run's archive into the container's real `data/`.
+- **A row is addressed by `rowKey(item)`** (section + url, or the clone path),
+  never by a position. The service keeps ONE object per row for the life of the
+  process (`GithubService.rows`), so every route reads the same object the sweep
+  wrote its verdict on, and a background refresh cannot shift what a page's
+  buttons point at.
 - `bin/check-invariants.mjs` asserts these and a dozen other silent traps. Run it.
 
 ## Commit messages
@@ -69,12 +74,12 @@ People should quiclky understand what changed without all the internal kitchen.
 
 ## AB tests (shaka-perf)
 
-**Wait for the prefetch sweep BEFORE warming, after any rebuild or restart.**
-The service prefetches AI statuses, so a page rendered once the sweep has settled
-carries its statuses in the HTML and needs no stream at all. A page rendered
-DURING the sweep has `loading` baked in instead, and from then on only the stream
-can fill it — one page-load's timing decides whether a test needs zero AI calls
-or twenty. Poll until it stops falling:
+**Wait for the sweep BEFORE warming, after any rebuild or restart.**
+The service judges every row in a background sweep, so a page rendered once the
+sweep has settled carries every verdict in its HTML. A row rendered DURING the
+sweep shows `loading` and asks for its own verdict when it scrolls into view — one
+page-load's timing decides whether a test needs zero AI calls or twenty. Poll
+until it stops falling:
 
     curl -s localhost:3033/ | grep -c 'loading\.\.\.'
 
@@ -107,22 +112,15 @@ twin-servers, and must not be used to "fix" a twin-servers side.
 
 Two reasons, both cost real time when ignored:
 
-1. **A restart under an open page ruins that page's run.**
-   A page is bound to the server state it rendered against, and a restart throws
-   that away underneath it.
-
-   On the **control** side (pinned to an older commit) this is silent: its
-   `pendingPRData` is only ever set by `/api/status` and never cleared, so it is
-   null *only* on a freshly started server. The reconnecting stream gets
-   `ai-error {"error":"No PR data available. Reload the page."}`, and the page
-   never reloads, never fails, and sits at `queued…` until `settleAi` expires —
-   a guaranteed ten-minute wait rather than an interruption.
-
-   The **servicified** server fails loudly instead: a page quotes back the
-   snapshot id it rendered against (`?sid=`), a restart empties the snapshot
-   store, and `/api/ai-stream` answers 400 `No PR data for sid=…`. That is a
-   fatal stream error, so the `data-on:datastar-fetch` handler in
-   `dashboard-html.ts` raises the banner and the run fails fast. Better, but still a lost run.
+1. **A restart under an open page ruins that page's run on the control side.**
+   Control (pinned to an older commit) binds a page to the server state it
+   rendered against: its `pendingPRData` is only ever set by `/api/status` and
+   never cleared, so it is null *only* on a freshly started server. The
+   reconnecting stream gets `ai-error {"error":"No PR data available. Reload the
+   page."}`, and the page never reloads, never fails, and sits at `queued…` until
+   `settleAi` expires — a guaranteed ten-minute wait rather than an interruption.
+   (The servicified side addresses rows by key and re-derives them after a
+   restart, so it survives one; the run still does not, because control does not.)
 
 2. **A restart preserves each side's `data/`, and those two volumes drift.**
    `control_volume` and `experiment_volume` are separate

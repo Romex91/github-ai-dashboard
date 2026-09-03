@@ -51,14 +51,6 @@ const ALL_CATEGORIES = [
   'code_coverage',
 ] satisfies TestType[];
 
-/**
- * Declared by public/dashboard.js at the top level of a classic script, which
- * puts it in the realm's global LEXICAL scope — reachable by bare name from
- * page.evaluate, but NOT as window.AI_STREAM_ID. Do not "fix" it to a window
- * lookup.
- */
-declare const AI_STREAM_ID: string | undefined;
-
 // Every budget below is sized for a WARM proxy cache. The cold case has its own
 // suite (warm-cache.abtest.ts), which also flips these to the generous values.
 export const WARM_CACHE = process.env.WARM_CACHE === 'true';
@@ -222,11 +214,9 @@ export async function settleDashboard(page, freezeCss: string = FREEZE_CSS): Pro
   // row below the fold is never judged and never subtracted, while the
   // servicified side has judged all of them before it serves the page. So make
   // the lazy side load everything instead of editing what it printed.
-  // Nothing to force here: settleAi() posts EVERY row's data-idx to
-  // /api/ai-enqueue rather than scrolling rows into view, so the lazy side
-  // judges the whole list and the two counts land on the same number. Measured
-  // both ways — a viewport tall enough to fire every observer changed nothing
-  // except the layout it disturbed on the narrow sizes.
+  // Nothing to force here: settleAi() walks EVERY visible row through the
+  // viewport, so the lazy side judges the whole list and the two counts land on
+  // the same number.
 }
 
 const AI_POLL_MS = 500;
@@ -238,8 +228,9 @@ interface StuckRow {
   elapsedS: number | null;
 }
 
-// Mirror of RUN_ONE_TIMEOUT in ai-status.js — used only for a hint, with the raw
-// elapsed seconds always reported alongside it.
+// Mirror of the server's per-command budget under twin-servers (180s for gh and
+// claude, helpers.ts) — used only for a hint, with the raw elapsed seconds
+// always reported alongside it.
 const SERVER_ITEM_CAP_S = 300;
 
 interface AiProgress {
@@ -287,7 +278,7 @@ function describeStuckRows(first: AiProgress, latest: AiProgress, everChanged: S
   );
   const verdict = abandoned.length
     ? `${abandoned.length} row(s) are past the server's per-item cap `
-      + `(~${SERVER_ITEM_CAP_S}s, RUN_ONE_TIMEOUT in ai-status.js) and still counting `
+      + `(~${SERVER_ITEM_CAP_S}s) and still counting `
       + '— the server already emitted ai-error for them and the page did not release '
       + 'the row. An app bug, not a budget: raising the budget cannot fix it'
     : everChanged.size || cleared
@@ -323,54 +314,24 @@ function describeStuckRows(first: AiProgress, latest: AiProgress, everChanged: S
  * pipeline is measuring a different scenario in each.
  */
 export async function settleAi(page): Promise<void> {
-  // The page's lazy loader only enqueues rows near the viewport, so force every
-  // VISIBLE row in. Hidden rows are skipped: they are not in the shot and would
-  // never clear their loading marker.
-  const enqueueError = await page.evaluate(() => {
+  // Both dashboards load a row's AI status LAZILY, the first time it scrolls
+  // into view (an IntersectionObserver on the old one, `data-on-intersect` on
+  // the servicified one). So do what a reader does: walk every visible row
+  // through the viewport, then go back to the top. Hidden rows are skipped —
+  // they are not in the shot and would never clear their loading marker.
+  //
+  // Two animation frames per row: an IntersectionObserver reports after the
+  // NEXT layout, and one frame is not always past it.
+  await page.evaluate(async () => {
     const active = document.querySelector('[id^="tab-"].active') || document;
-    const idxs = [...active.querySelectorAll('tr[data-idx]')]
-      .filter((r) => (r as HTMLElement).offsetParent !== null)
-      .map((r) => parseInt(r.getAttribute('data-idx') as string))
-      .filter((n) => !Number.isNaN(n));
-    if (!idxs.length) return null;
-    // ONE helper drives BOTH sides and they enqueue differently, so it speaks
-    // both. Branching on which SERVER VERSION answered, not on app state.
-    //   experiment  <meta name="page-query">  -> indices in the query string
-    //   control     global AI_STREAM_ID       -> indices in a JSON body
-    const query = document.querySelector('meta[name="page-query"]')?.getAttribute('content');
-    const legacySid = typeof AI_STREAM_ID === 'string' ? AI_STREAM_ID : null;
-    if (!query && !legacySid) {
-      return 'no <meta name="page-query"> and no AI_STREAM_ID — the page never opened an AI stream';
+    const rows = [...active.querySelectorAll('tr[data-idx]')]
+      .filter((row) => (row as HTMLElement).offsetParent !== null);
+    for (const row of rows) {
+      row.scrollIntoView({ block: 'center' });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     }
-    const attempt = () => (query
-      ? fetch(`/api/ai-enqueue?${query}&${idxs.map((n) => `index=${n}`).join('&')}`, { method: 'POST' })
-      : fetch('/api/ai-enqueue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ indices: idxs, sid: legacySid }),
-      }))
-      .then((resp) => (resp.ok ? null : resp.text().then((body) => `POST /api/ai-enqueue -> ${resp.status} ${body}`)));
-    // Retry ONLY the stream-not-registered window: the page mints AI_STREAM_ID
-    // and opens the EventSource synchronously, but the server records the sid
-    // when it HANDLES that request, so briefly the id exists on the page and not
-    // on the server. Every other failure throws on the first response — a retry
-    // loop that swallowed a real mismatch would turn a one-line bug into a
-    // full-budget hang.
-    //
-    // Anonymous on purpose: esbuild's keepNames rewrites a NAMED function here
-    // to `__name(fn, …)`, and `__name` exists in node, not in the page.
-    const retry = (left: number): Promise<string | null> => attempt().then((err) => {
-      // BOTH sides' wording, because one helper drives both and control is
-      // FROZEN: control says "No open AI stream for sid=", experiment says
-      // "No PR data for sid=". Matching only control's means experiment never
-      // retries the registration window and burns its whole budget instead.
-      const notRegisteredYet = /No open AI stream|No PR data for sid/.test(err ?? '');
-      if (!err || !notRegisteredYet || left === 0) return err;
-      return new Promise((r) => setTimeout(r, 100)).then(() => retry(left - 1));
-    });
-    return retry(20);
+    window.scrollTo(0, 0);
   });
-  if (enqueueError) throw new Error(`settleAi: enqueue failed, so no row will ever finish. ${enqueueError}`);
 
   // Polled rather than handed to waitForFunction so a failure can say WHICH rows
   // never finished and whether they moved — see describeStuckRows.
@@ -499,8 +460,8 @@ export async function allowPeriodWrites(ctx: BeforeNavigateContext): Promise<voi
  *
  * The handler never continues, fulfills or aborts: aborting would reject the
  * page's fetch, and the unhandled rejection is a console error that fails the
- * test. A REGEX, not a glob — both callers append `?sid=`, and a glob ending at
- * the path does not reliably match that. Missing looks like flake, not a broken
+ * test. A REGEX, not a glob — both callers append a query string, and a glob
+ * ending at the path does not reliably match that. Missing looks like flake, not a broken
  * stub: the scan just completes and the indicator goes dark.
  */
 export async function holdRepoScanOpen(ctx: BeforeNavigateContext): Promise<void> {

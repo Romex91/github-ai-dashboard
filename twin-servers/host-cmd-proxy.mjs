@@ -217,7 +217,10 @@ function runHost(bin, args, stdinB64) {
     // Neutralize colour forcing: if the host has CLICOLOR_FORCE/GH_FORCE_TTY set
     // (Overmind runs us under a tmux PTY), `gh api` emits ANSI codes that break
     // the app's JSON.parse. NO_COLOR + dropping the forcing vars keeps output plain.
-    const env = { ...process.env, NO_COLOR: '1' };
+    // DISABLE_AUTOUPDATER: a `claude` that self-updates replaces the binary
+    // under every sibling still starting, and they die with `spawn claude
+    // EACCES`. Sixteen may be starting at once here.
+    const env = { ...process.env, NO_COLOR: '1', DISABLE_AUTOUPDATER: '1' };
     delete env.CLAUDECODE;
     delete env.CLICOLOR_FORCE;
     delete env.GH_FORCE_TTY;
@@ -318,7 +321,11 @@ const server = http.createServer((req, res) => {
       pending.set(key, p);
       result = await p;
       pending.delete(key);
-      cache.set(key, result);
+      // Code 127 is a spawn failure on the HOST — the binary was missing or not
+      // executable for a moment (Claude Code replaces its own binary when it
+      // self-updates) — not an answer from gh or claude. Cache it and every
+      // later identical call on both A/B sides fails for the proxy's lifetime.
+      if (result.code !== 127) cache.set(key, result);
     }
     logOutcome(source, bin, args, result);
     res.writeHead(200, { 'Content-Type': 'application/json' });

@@ -1,18 +1,19 @@
 // Everything that shells out to gh lives behind this module. No request ever
 // waits on a CLI call unless the process has only just started.
 //
-// Two refresh tiers run the SAME nine calls; the only difference is the `since`
-// handed to the four correspondence queries. "fresh" (every 15 min) uses a
-// FRESH_WINDOW_DAYS window, "full" (every 2 hours) the user's selected period.
-// So fresh is not the cheap tier, it is the NARROW one, and merging the two is
-// only meaningful for the four windowed lists — see OPEN_KEYS / WINDOWED_KEYS.
+// One pass every REFRESH_MS: the nine search queries, the clone walk and the
+// update check, then a sweep that judges every row that is new, moved on, or
+// older than VERDICT_TTL_MS. A page rendered after that carries every verdict
+// in its HTML; a row the sweep has not reached yet asks for its own.
 
-import { randomUUID } from 'node:crypto';
-import { gh, daysSince } from '../lib/helpers.ts';
-import { buildCloneIndex } from './repo-scan.ts';
-import { computeItemStatus, type ComputedStatus } from './ai-status.ts';
 import { homedir } from 'node:os';
-import type { CloneIndex, DashItem, DashboardModel, DivergeStatus, GithubItem, Section } from '../../shared/types.ts';
+import { gh, daysSince, runCmd } from '../lib/helpers.ts';
+import { buildCloneIndex } from './repo-scan.ts';
+import { judgeItem } from './ai-status.ts';
+import { cleanAiCache } from './ai-cache.ts';
+import { cleanChatPrompts } from '../lib/launch-chat.ts';
+import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
+import { rowKey, type AiVerdict, type CloneIndex, type DashItem, type DashboardModel, type GithubItem, type Section } from '../../shared/types.ts';
 import {
   fetchMyPRs,
   fetchReviewPRs,
@@ -24,83 +25,15 @@ import {
   fetchCommentedIssues,
 } from './github-api.ts';
 
-/**
- * An item's tier is decided by how long ago IT was updated, not by when we last
- * looked at it: something touched an hour ago is worth re-checking every 15
- * minutes, something untouched for a month is not. Applies to AI statuses too —
- * the AI answer for an item nobody has touched cannot have changed either.
- */
-const TIERS = [
-  { maxAgeDays: 3, everyMs: 15 * 60 * 1000 },
-  { maxAgeDays: 7, everyMs: 2 * 60 * 60 * 1000 },
-  { maxAgeDays: Infinity, everyMs: 24 * 60 * 60 * 1000 },
-] as const;
-
-function tierFor(updatedAt: string) {
-  const ageDays = (Date.now() - new Date(updatedAt).getTime()) / 86_400_000;
-  return TIERS.find((t) => ageDays < t.maxAgeDays) ?? TIERS[TIERS.length - 1]!;
-}
-
-const FRESH_WINDOW_DAYS = TIERS[0].maxAgeDays;
-const FRESH_INTERVAL_MS = TIERS[0].everyMs;
-
-/**
- * DISCOVERY — which PRs and issues exist at all — refreshes every 15 minutes,
- * independently of the per-item tiers.
- *
- * Deliberately not tiered: an item's tier is decided by ITS updated_at, and a
- * PR that does not exist in our lists yet has no updated_at to tier by.
- */
-const DISCOVERY_INTERVAL_MS = 15 * 60 * 1000;
-
+const REFRESH_MS = 15 * 60 * 1000;
+/** Re-judge an untouched row this often: CI can move without updated_at moving. */
+const VERDICT_TTL_MS = 60 * 60 * 1000;
+/** The host proxy caps claude at 16 across both A/B sides regardless, so this cannot run away. */
+const SWEEP_WORKERS = 8;
 /** A checkout on one of these has no PR to summarise, so it skips the AI pass. */
 const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
 
-/** How many snapshots to keep addressable for pages that are still open. */
-const SNAPSHOT_HISTORY = 32;
-
-/**
- * Matched to the stream's, not held below it.
- *
- * Started at 4 to "leave headroom for a live page", which had it backwards: the
- * whole point of prefetching is that there are no live per-row requests left to
- * leave room for. Measured at 4 on a cold container — 149 gh calls in 5 minutes,
- * enough for the PRs and issues and nothing else, so correspondence and
- * checkouts were still saying "loading" when a visitor arrived.
- *
- * The host proxy caps claude at 16 across both containers regardless, so this
- * cannot run away.
- */
-const AI_PREFETCH_CONCURRENCY = 8;
-
-/**
- * How many AI streams are actively draining rows right now.
- *
- * Prefetch YIELDS to live demand. Both the prefetch sweep and the stream run 8
- * concurrent claude calls, so a page being served could put 16 in flight at
- * once through a single host proxy — and the rows a human (or a test) is
- * actually waiting on would queue behind a background sweep nobody is watching.
- *
- * Measured before this existed: 6 rows finished in 600s and 13 never started,
- * on the experiment side only, because the control side is pinned to a build
- * with no prefetch and therefore never competed with itself.
- */
-let liveAiDemand = 0;
-export function beginLiveAi(): void { liveAiDemand++; }
-export function endLiveAi(): void { liveAiDemand = Math.max(0, liveAiDemand - 1); }
-const idle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-const isoDaysAgo = (days: number): string => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
-
-/** One row the AI judged too trivial to keep on screen. */
-export interface AutoArchiveDecision {
-  url: string;
-  title: string;
-  lastCommentAt: string | null;
-  updatedAt: string | null;
-}
-
-export interface Lists {
+interface Lists {
   myPRs: GithubItem[];
   reviewPRs: GithubItem[];
   mentionedPRs: GithubItem[];
@@ -114,8 +47,7 @@ export interface Lists {
 
 /**
  * `since` bounds the four correspondence queries. The other four are already
- * state-bounded (`state:open`) and ignore it, so a fresh pass re-runs them in
- * full.
+ * state-bounded (`state:open`) and ignore it.
  */
 async function fetchLists(since: string): Promise<Lists> {
   const [
@@ -136,36 +68,6 @@ async function fetchLists(since: string): Promise<Lists> {
     myPRs, reviewPRs, mentionedPRs, username,
     assignedIssues, mentionedIssues, createdIssues, commentedPRs, commentedIssues,
   };
-}
-
-/** Later wins on a URL collision, so a fresh pass supersedes the full one. */
-function mergeByUrl(older: GithubItem[], newer: GithubItem[]): GithubItem[] {
-  const byUrl = new Map(older.map((item) => [item.html_url, item] as const));
-  for (const item of newer) byUrl.set(item.html_url, item);
-  return [...byUrl.values()];
-}
-
-// The four state:open queries ignore `since`, so a fresh pass already returns
-// the complete current set — take it whole. Unioning it with the older full pass
-// would resurrect PRs that have since been merged or closed.
-const OPEN_KEYS = ['myPRs', 'reviewPRs', 'assignedIssues', 'createdIssues'] as const satisfies readonly (keyof Lists)[];
-// Window-bounded, so a fresh pass sees only the last FRESH_WINDOW_DAYS and the
-// full pass still owns everything older. Here the union is the point.
-//
-// ONE KNOWN EXCEPTION, `mentionedIssues`: alone among these it also carries
-// `state:open` (github-api.ts), so an issue closed inside the window is DROPPED
-// by the fresh pass rather than updated, and the union keeps the full pass's
-// stale open row until the next full refresh. Not fixed here: removing
-// `state:open` would start rendering closed issues, and that mapper does not
-// carry `state` at all, so they would appear with nothing marking them closed.
-const WINDOWED_KEYS = ['mentionedPRs', 'mentionedIssues', 'commentedPRs', 'commentedIssues'] as const satisfies readonly (keyof Lists)[];
-
-function mergeLists(full: Lists, fresh: Lists | null): Lists {
-  if (!fresh) return full;
-  const merged: Lists = { ...full, username: fresh.username || full.username };
-  for (const key of OPEN_KEYS) merged[key] = fresh[key];
-  for (const key of WINDOWED_KEYS) merged[key] = mergeByUrl(full[key], fresh[key]);
-  return merged;
 }
 
 /**
@@ -225,194 +127,155 @@ function toSections(deduped: ReturnType<typeof dedupe>) {
   };
 }
 
+/** What the version check found, or null when there is nothing to report. */
+export interface UpdateInfo {
+  behind?: number;
+  ahead?: number;
+  local?: string;
+  remote?: string;
+  commits?: string[];
+}
+
+async function checkForUpdates(): Promise<UpdateInfo | null> {
+  // Under twin-servers the image has no .git and no upstream to compare
+  // against, so this would throw on every pass. Skip it.
+  if (process.env.TWIN_SERVERS === 'true') return null;
+  const R = 'check for app updates';
+  await runCmd('git', ['fetch', 'origin', '--quiet'], { reason: R });
+  const local = await runCmd('git', ['rev-parse', 'HEAD'], { reason: R });
+  const remote = await runCmd('git', ['rev-parse', 'origin/main'], { reason: R });
+  if (local === remote) return null;
+  const behind = parseInt(await runCmd('git', ['rev-list', '--count', `${local}..${remote}`], { reason: R }));
+  if (behind > 0) {
+    const log = await runCmd('git', ['log', '--format=%h %s%n%b%n---', `${local}..${remote}`], { reason: R });
+    const commits = log.split('\n---\n').map(line => line.trim()).filter(Boolean);
+    return { behind, local: local.slice(0, 7), remote: remote.slice(0, 7), commits };
+  }
+  const ahead = parseInt(await runCmd('git', ['rev-list', '--count', `${remote}..${local}`], { reason: R }));
+  return ahead > 0 ? { ahead, local: local.slice(0, 7), remote: remote.slice(0, 7) } : null;
+}
+
+const idle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** The verdict answers the row as it was judged; a row that moved on is a different question. */
+function dropStaleVerdict(row: DashItem): void {
+  if (row.ai && (row.ai.updatedAt !== row.updated_at || row.ai.days !== row.days)) delete row.ai;
+}
+
 export class GithubService {
-  /** One full pass per `since`. The period selector changes `since`, and a
-   *  single slot would let one page's period invalidate every other page's. */
-  bySince = new Map<string, Lists>();
-  /** The last fresh pass, merged over whichever window is being read. */
-  fresh: Lists | null = null;
-  clones: CloneIndex | null = null;
-  /** When the newest full pass landed. The footer reports this, not the render time. */
+  /** One search pass per `since`. The period selector changes it, and a test run can sit on a period of its own. */
+  lists = new Map<string, Lists>();
+  loading = new Map<string, Promise<void>>();
+  clones: CloneIndex = new Map();
+  /** When the newest pass landed. The footer reports this, not the render time. */
   fetchedAt: number | null = null;
-  snapshots = new Map<string, DashItem[]>();
-  timers: NodeJS.Timeout[] = [];
-  inFlight = new Map<string, Promise<void>>();
-  clonesInFlight: Promise<CloneIndex> | null = null;
-  /**
-   * By URL and not object identity: toSections() SPREADS every item on each
-   * model() call, so anything written onto a DashItem is discarded next render.
-   * The url is the identity the windowed lists already merge on.
-   */
-  aiByUrl = new Map<string, ComputedStatus>();
+  username = '';
+  updateInfo: UpdateInfo | null = null;
+  repoColors: RepoColorMap = loadRepoColors();
+  /** THE rows, by rowKey. Every read hands out these same objects — see DashItem. */
+  rows = new Map<string, DashItem>();
+  judging = new Map<string, Promise<AiVerdict>>();
+  /** Live row requests in flight. The sweep stands down while a page is waiting on rows. */
+  live = 0;
 
   /**
-   * Every auto-archive decision the AI has made, by URL.
-   *
-   * The AI answers `autoArchive: true` for an item whose involvement is
-   * trivial, and the row then disappears. The STREAM has always acted on that;
-   * the background pass computed the same flag and dropped it, so control hid
-   * rows experiment still showed.
-   *
-   * A decision is held here rather than written straight to disk because the
-   * service has no request context, and so cannot know WHICH data directory a
-   * page will read: an A/B run's `?test_run_id` directory starts empty. The
-   * request path materialises these into whatever directory it resolved — see
-   * applyAutoArchive() in server.ts.
-   */
-  autoArchived = new Map<string, AutoArchiveDecision>();
-
-  /**
-   * The stable identity of a row, for the prefetch cache.
-   *
-   * NOT just html_url, for two independent reasons.
-   *
-   * A Checkouts row is built with `html_url: ''` and only acquires one once its
-   * PR is discovered, so keying every checkout row by the empty string collides
-   * them all onto one entry. Its clone path is what actually identifies it, and
-   * does not change when a PR turns up.
-   *
-   * And the SECTION is part of the identity, because it is part of the prompt:
-   * buildPromptForIssue writes "Assigned to me" / "Created by me" / "I
-   * commented on this issue" from item.section, and one issue can sit in
-   * several sections at once. Keying on the URL alone deduped those into a
-   * single claude call and then reused that one answer for every section — so
-   * the row that control described as "Waiting on @Romex91: Review and close"
-   * read "Action needed by @Romex91: Fill in issue details" here. Both answers
-   * are real and cached; they are answers to two different questions.
-   */
-  static keyFor(item: DashItem): string {
-    return `${item.section ?? ''}\u0000${GithubService.identityOf(item)}`;
-  }
-
-  /** The half of keyFor that says WHICH row this is; empty means "not a row". */
-  static identityOf(item: DashItem): string {
-    return item.html_url || item._checkoutPath || '';
-  }
-  /** When each url's status was last computed, for the age tiers. */
-  aiCheckedAt = new Map<string, number>();
-
-  /**
-   * The `days` each held status was computed with.
-   *
-   * The prompt carries "Days since last update: N", so the answer QUOTES that
-   * number back — "no discussion for 18 days". The tiers refresh an item older
-   * than a week only daily, so once midnight moves the count the cached answer
-   * still says yesterday's number, while a dashboard that judges on demand says
-   * today's. That is not a stale-cache nicety: it is the whole of the A/B
-   * divergence on Correspondence, Issues and Collapse — one side reading "17
-   * days ago" against the other's "18 days", every run, until the tier expires.
-   */
-  aiJudgedDays = new Map<string, number>();
-
-
-  /**
-   * Begin prefetching. The returned promise settles with the first full pass —
-   * but the caller must NOT gate the port on it, or a broken `gh` becomes a dead
-   * port instead of a rendered error. See the bottom of server.ts.
-   *
-   * The timers are armed BEFORE that pass, so a `gh` broken at boot does not
-   * also leave the service with no refresh once it recovers.
+   * Begin. The returned promise settles with the first pass — but the caller
+   * must NOT gate the port on it, or a broken `gh` becomes a dead port instead
+   * of a rendered error. See the bottom of server.ts.
    */
   async start(since: string): Promise<void> {
-    this.timers.push(
-      setInterval(() => this.refreshFresh().catch(reportRefreshFailure), FRESH_INTERVAL_MS),
-      setInterval(() => this.sweepAi().catch(reportRefreshFailure), TIERS[0].everyMs),
-      setInterval(() => this.refreshAll().catch(reportRefreshFailure), DISCOVERY_INTERVAL_MS),
-    );
-    // Nothing should keep the process alive on the timers' account.
-    for (const timer of this.timers) timer.unref?.();
-    await this.refreshFull(since);
-    // Fire the first AI sweep as soon as there are lists to sweep, rather than
-    // making the first visitor wait a full tier. Deliberately NOT awaited: the
-    // port must open on the list data, and a slow AI pass must not hold it shut.
-    void this.sweepAi().catch(reportRefreshFailure);
+    const tick = () => this.refreshAll().then(() => this.sweep()).catch(reportFailure);
+    setInterval(tick, REFRESH_MS).unref();
+    await this.refresh(since);
+    void this.sweep().catch(reportFailure);
   }
 
-  stop(): void {
-    for (const timer of this.timers) clearInterval(timer);
-    this.timers = [];
-  }
-
-  /**
-   * Coalesced PER WINDOW: two pages wanting the same period share one pass, but
-   * a period change is never handed the pass it is replacing.
-   */
-  refreshFull(since: string): Promise<void> {
-    const running = this.inFlight.get(since);
+  /** Coalesced PER WINDOW: two pages wanting the same period share one pass. */
+  refresh(since: string): Promise<void> {
+    const running = this.loading.get(since);
     if (running) return running;
     const pass = (async () => {
-      // The clone walk is the slowest thing here and independent of the gh
-      // queries, so it rides along rather than blocking a request later.
-      const [lists, clones] = await Promise.all([fetchLists(since), buildCloneIndex()]);
-      this.bySince.set(since, lists);
+      const [lists, clones, updateInfo] = await Promise.all([
+        fetchLists(since),
+        buildCloneIndex(),
+        // The one failure the dashboard deliberately survives instead of
+        // reporting: a `git fetch` that blinks must not cost the whole page.
+        checkForUpdates().catch((err: Error) => { console.error('update check failed:', err.message); return null; }),
+      ]);
+      this.lists.set(since, lists);
       this.clones = clones;
-      // The full pass is the OLDEST data in a merged view, so the footer never
-      // claims more freshness than the page actually has.
+      this.updateInfo = updateInfo;
+      this.username = lists.username;
       this.fetchedAt = Date.now();
-      // The fresh half was merged against the previous full pass; drop it
-      // rather than let it shadow newer data.
-      this.fresh = null;
+      this.prune();
+      this.repoColors = updateRepoColors([...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))]);
     })();
-    const tracked = pass.finally(() => { this.inFlight.delete(since); });
-    this.inFlight.set(since, tracked);
+    const tracked = pass.finally(() => { this.loading.delete(since); });
+    this.loading.set(since, tracked);
     return tracked;
   }
 
   /**
-   * Refresh every window a page has asked for, SEQUENTIALLY. One pass is 8
-   * search queries and `gh` allows 30 a minute, so refreshing four cached
-   * windows at once would spend the budget in a burst and 403 the lot.
+   * Every window a page has asked for, SEQUENTIALLY. One pass is 8 search
+   * queries and `gh` allows 30 a minute, so refreshing four windows at once
+   * would spend the budget in a burst and 403 the lot.
    */
   async refreshAll(): Promise<void> {
-    for (const since of [...this.bySince.keys()]) await this.refreshFull(since);
+    for (const since of [...this.lists.keys()]) await this.refresh(since);
   }
 
-  async refreshFresh(): Promise<void> {
-    if (!this.bySince.size) return;
-    this.fresh = await fetchLists(isoDaysAgo(FRESH_WINDOW_DAYS));
+  /** No CLI calls and no waiting, unless this is a period never fetched before. */
+  async model(since: string): Promise<DashboardModel> {
+    if (!this.lists.has(since)) await this.refresh(since);
+    const lists = this.lists.get(since);
+    if (!lists || this.fetchedAt === null) {
+      throw new Error(`github-service: no data for since=${since}; the refresh did not complete`);
+    }
+    return { username: lists.username, fetchedAt: this.fetchedAt, ...this.sections(since) };
   }
 
-  /**
-   * Not an optimisation — it is what makes the repo picker usable under load.
-   * buildCloneIndex() spawns one `git status --porcelain` per clone, 32 of them
-   * here, and every picker click asks for a rescan. Uncoalesced, an A/B suite
-   * opening the picker on both sides at once turns 32 spawns into hundreds, the
-   * scan outruns the dialog's 30s budget, and the test fails as a timeout with
-   * nothing to point at.
-   */
-  refreshClones(): Promise<CloneIndex> {
-    if (this.clonesInFlight) return this.clonesInFlight;
-    const walk = buildCloneIndex().then((clones) => {
-      this.clones = clones;
-      return clones;
-    });
-    this.clonesInFlight = walk.finally(() => { this.clonesInFlight = null; });
-    return this.clonesInFlight;
+  private sections(since: string) {
+    const fresh = toSections(dedupe(this.lists.get(since)!));
+    return {
+      prs: fresh.prs.map((row) => this.canon(row)),
+      issues: fresh.issues.map((row) => this.canon(row)),
+      correspondence: fresh.correspondence.map((row) => this.canon(row)),
+    };
   }
 
-  /**
-   * The clones the scan found, as dashboard rows.
-   *
-   * Lives HERE and not in the renderer because it is derived entirely from the
-   * service's own clone index — and because a row the service cannot see is a
-   * row it can never prefetch, which is exactly why Checkouts was the one
-   * section that always said "loading".
-   */
-  checkoutRows(home: string): DashItem[] {
-    const cloneIdx = this.clones;
-    if (!cloneIdx) return [];
-    const isDefaultBranch = new Set(DEFAULT_BRANCHES);
+  /** The row's one object. GitHub's side of it moves with every pass; what was learned about it stays. */
+  private canon(fresh: DashItem): DashItem {
+    const key = rowKey(fresh);
+    const row = this.rows.get(key);
+    if (!row) { this.rows.set(key, fresh); return fresh; }
+    Object.assign(row, fresh);
+    dropStaleVerdict(row);
+    return row;
+  }
+
+  /** Forget rows no list mentions any more. */
+  private prune(): void {
+    const keep = new Set<string>();
+    for (const since of this.lists.keys()) {
+      const { prs, issues, correspondence } = this.sections(since);
+      for (const row of [...prs, ...issues, ...correspondence]) keep.add(rowKey(row));
+    }
+    for (const row of this.checkoutRows()) keep.add(rowKey(row));
+    for (const key of this.rows.keys()) if (!keep.has(key)) this.rows.delete(key);
+  }
+
+  /** The clones the walk found, as dashboard rows. */
+  checkoutRows(home = homedir()): DashItem[] {
     const rows: DashItem[] = [];
-    for (const [repo, clones] of cloneIdx) {
+    for (const [repo, clones] of this.clones) {
       for (const clone of clones) {
-        const skipAI = !clone.currentBranch || isDefaultBranch.has(clone.currentBranch);
-        rows.push({
+        const fresh: DashItem = {
           repo,
           title: '',
           html_url: '',
           number: 0,
           updated_at: new Date().toISOString(),
-          section: 'checkout' as Section,
+          section: 'checkout',
           days: 0,
           isIssue: false,
           _checkoutPath: clone.path,
@@ -420,213 +283,101 @@ export class GithubService {
           _checkoutBranch: clone.currentBranch,
           _checkoutDirty: clone.dirty,
           _checkoutChangedFiles: clone.changedFiles.length,
-          _checkoutSkipAI: skipAI,
-          // ahead/behind/diverged ONLY for a row that gets a status at all.
-          // The old dashboard derives those inside its AI stream, which never
-          // runs for a default-branch checkout — so such a row shows no diverge
-          // chip there, however far behind origin it is. Surfacing the index's
-          // answer for every clone put a "behind remote" chip on rows that have
-          // never carried one.
-          _checkoutDivergeStatus: (!clone.trackingHead ? 'no-remote'
-            : clone.localHead === clone.trackingHead ? 'synced'
-            : skipAI ? null
-            : clone.divergeStatus) as DivergeStatus | null,
+          _checkoutSkipAI: !clone.currentBranch || DEFAULT_BRANCHES.includes(clone.currentBranch),
+          _checkoutDivergeStatus: !clone.trackingHead ? 'no-remote' : clone.localHead === clone.trackingHead ? 'synced' : null,
+        };
+        const key = rowKey(fresh);
+        const row = this.rows.get(key);
+        // A checkout that switched branch is another PR's row: start over.
+        // Otherwise only the working tree moved, and the PR the AI pass
+        // discovered for it — title, number, state — is still right.
+        if (!row || row._checkoutBranch !== fresh._checkoutBranch) {
+          this.rows.set(key, fresh);
+          rows.push(fresh);
+          continue;
+        }
+        Object.assign(row, {
+          _checkoutDirty: fresh._checkoutDirty,
+          _checkoutChangedFiles: fresh._checkoutChangedFiles,
+          _checkoutDivergeStatus: fresh._checkoutDivergeStatus,
         });
+        if (row._checkoutPRDiscovered) row.days = daysSince(row.updated_at);
+        dropStaleVerdict(row);
+        rows.push(row);
       }
-    }
-    // Decorated HERE and not in model(): these rows never pass through it, which
-    // is why Checkouts stayed "loading" while its statuses sat in the cache.
-    for (const row of rows) {
-      const ai = this.aiByUrl.get(GithubService.keyFor(row));
-      if (!ai) continue;
-      row.aiStatus = ai.statusText;
-      row.aiStatusClass = ai.statusClass;
-      row.aiLog = ai.log;
-      // The failing checks too: a Checkouts row has a CI column like any other,
-      // and the old dashboard fills it from the same pr-details the branch
-      // comes from. Leaving it undecorated dropped the failing-check chip that
-      // control renders there.
-      row.aiBranch = ai.branch;
-      row.aiFailing = ai.failing;
-      // Re-apply the PR the prefetch discovered. These rows are rebuilt from the
-      // clone index on every render, so without this the row keeps only its
-      // path and loses the number, title, state badge and age — one line per
-      // row, and the tab renders ~157px shorter than control.
-      const pr = ai.discoveredPr;
-      if (!pr) continue;
-      row.title = pr.title;
-      row.html_url = pr.html_url;
-      row.number = pr.number;
-      row.state = pr.state;
-      row.updated_at = pr.updated_at;
-      row.days = pr.days;
-      row._checkoutPRDiscovered = true;
     }
     rows.sort((a, b) => a.repo.localeCompare(b.repo) || a._checkoutPath!.localeCompare(b._checkoutPath!));
     return rows;
   }
 
   /**
-   * Runs on the FASTEST tier's cadence and lets prefetchAi's per-item due-check
-   * throttle the rest. Three timers would have to agree about which item belongs
-   * to which tier; one sweep plus a per-item rule cannot disagree.
+   * Walk the clones again, coalesced. Not an optimisation — it is what makes the
+   * repo picker usable under load: the walk spawns one `git status` per clone,
+   * every picker click asks for one, and an A/B suite opening the picker on both
+   * sides at once turned 32 spawns into hundreds and the dialog into a timeout.
    */
-  async sweepAi(): Promise<void> {
-    // EVERY window, not an arbitrary one. bySince is keyed by the period the
-    // page asked for, and a mention that falls inside one window may be absent
-    // from another — sweeping only the first left the renderer's own items
-    // uncomputed, which looked exactly like a slow sweep.
-    const items: DashItem[] = [...this.checkoutRows(homedir())];
-    for (const full of this.bySince.values()) {
-      const sections = toSections(dedupe(mergeLists(full, this.fresh)));
-      items.push(...sections.prs, ...sections.issues, ...sections.correspondence);
-    }
-    const seen = new Set<string>();
-    const unique = items.filter((i) => {
-      const k = GithubService.keyFor(i);
-      // identityOf, not the whole key: keyFor always has a section prefix, so
-      // `!k` stopped rejecting the rows that have no identity at all.
-      if (!GithubService.identityOf(i) || seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
-    const sections = { prs: unique, issues: [] as DashItem[], correspondence: [] as DashItem[] };
-    await this.prefetchAi(sections.prs, [...this.bySince.values()][0]?.username ?? '');
+  rescanClones(): Promise<void> {
+    const running = this.loading.get('clones');
+    if (running) return running;
+    const walk = buildCloneIndex().then((clones) => { this.clones = clones; }).finally(() => { this.loading.delete('clones'); });
+    this.loading.set('clones', walk);
+    return walk;
   }
 
-  async prefetchAi(items: DashItem[], username: string): Promise<void> {
-    const due = (item: DashItem) => {
-      const key = GithubService.keyFor(item);
-      // A changed day count changes the PROMPT, so the held answer is answering
-      // a question nobody is asking any more. Re-judge regardless of the tier.
-      const judgedDays = this.aiJudgedDays.get(key);
-      if (judgedDays !== undefined && judgedDays !== item.days) return true;
-      const last = this.aiCheckedAt.get(key) ?? 0;
-      return Date.now() - last >= tierFor(item.updated_at).everyMs;
-    };
-    // FRESHEST FIRST, across all sections rather than in section order.
-    //
-    // The sweep used to walk prs, then issues, then correspondence, then
-    // checkouts — so the last two were systematically the ones still saying
-    // "loading" when a visitor arrived, however long the sweep had been running.
-    // Measured: after 5 minutes on a cold container, every PR and issue was done
-    // and all 24 correspondence rows were untouched.
-    const targets = items
-      .filter((i) => due(i))
-      .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''));
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      while (next < targets.length) {
-        // Stand down while a stream is serving rows someone is looking at.
-        while (liveAiDemand > 0) await idle(500);
-        const item = targets[next++]!;
-        // Failures are per-item and logged, never thrown: one unreachable repo
-        // must not abandon the rest of the pass, and a row left without a
-        // prefetched status falls back to the live stream.
-        // BEFORE the call: computeItemStatus rewrites item.html_url when a
-        // checkout row discovers its PR, and the renderer rebuilds that row with
-        // an empty url, so a key taken afterwards can never be found again.
-        const key = GithubService.keyFor(item);
-        // Same reason, one field further: the auto-archive map is keyed by the
-        // item's GitHub URL, and computeItemStatus can leave item.html_url
-        // empty. Reading it afterwards silently dropped 10 of 11 decisions —
-        // the row stayed on screen and the sweep looked like it had simply not
-        // judged it yet.
-        const archive = { url: item.html_url, title: item.title, updatedAt: item.updated_at };
-        const identity = GithubService.identityOf(item);
-        const status = await computeItemStatus(item, username)
-          .catch((err: Error) => {
-            console.error(`prefetch AI failed for ${item.repo}#${item.number}:`, err.message);
-            return null;
-          });
-        // Stamp the check even on failure, so one unreachable repo cannot be
-        // retried on every single pass.
-        if (!identity) continue;
-        this.aiCheckedAt.set(key, Date.now());
-        this.aiJudgedDays.set(key, item.days);
-        if (status) {
-          this.aiByUrl.set(key, status);
-          if (status.autoArchive && archive.url) {
-            this.autoArchived.set(archive.url, { ...archive, lastCommentAt: status.lastCommentAt });
-          }
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: AI_PREFETCH_CONCURRENCY }, worker));
-    if (targets.length > 0) {
-      console.log(`AI prefetch: ${targets.length} judged, ${this.aiByUrl.size} statuses held, ${this.autoArchived.size} auto-archived`);
-    }
+  row(key: string): DashItem | undefined {
+    return this.rows.get(key);
   }
 
-  /** No CLI calls and no waiting, unless this is a period never fetched before. */
-  async model(since: string): Promise<DashboardModel> {
-    if (!this.bySince.has(since)) await this.refreshFull(since);
-    const full = this.bySince.get(since);
-    const fetchedAt = this.fetchedAt;
-    // Both are set by the same pass, so either both landed or the refresh threw.
-    // Saying so beats rendering a page stamped with the epoch.
-    if (!full || fetchedAt === null) {
-      throw new Error(`github-service: no data for since=${since}; the refresh did not complete`);
-    }
-    const lists = mergeLists(full, this.fresh);
-    const sections = toSections(dedupe(lists));
-    // Paint on what the background pass already computed: a row with a status
-    // renders finished on first paint, one without falls back to the live stream.
-    for (const list of [sections.prs, sections.issues, sections.correspondence]) {
-      for (const item of list) {
-        const key = GithubService.keyFor(item);
-        const ai = this.aiByUrl.get(key);
-        if (!ai) continue;
-        // Refuse a status computed against a DIFFERENT day count. The prompt
-        // carries "Days since last update: N" and the answer quotes it, so once
-        // midnight moves N the held answer describes a different question. The
-        // sweep re-judges on its own schedule; until it does, serving nothing is
-        // right — the row falls back to the live stream and is judged against
-        // today's number, which is what a dashboard without a prefetch does.
-        if (this.aiJudgedDays.get(key) !== item.days) continue;
-        item.aiStatus = ai.statusText;
-        item.aiStatusClass = ai.statusClass;
-        item.aiCorrespondence = ai.correspondence;
-        item.aiLog = ai.log;
-        item.aiLastCommentAt = ai.lastCommentAt;
-        item.aiBranch = ai.branch;
-        item.aiFailing = ai.failing;
-      }
-    }
-    return { username: lists.username, fetchedAt, ...sections };
+  /** Judge a row, once at a time: a sweep and a page asking for the same row share the one computation. */
+  judge(item: DashItem): Promise<AiVerdict> {
+    const key = rowKey(item);
+    const running = this.judging.get(key);
+    if (running) return running;
+    const run = judgeItem(item, this.username)
+      .then((ai) => { item.ai = ai; return ai; })
+      .finally(() => { this.judging.delete(key); });
+    this.judging.set(key, run);
+    return run;
   }
 
   /**
-   * Remember `items` under a fresh id. A page quotes the id back on later calls
-   * so an index still refers to the row it rendered, however far the service
-   * has moved on.
+   * Judge every row that needs it, FRESHEST FIRST across all sections, so what a
+   * visitor is most likely to look at is what the sweep reaches first.
    *
-   * The id MUST be unguessable across restarts, not a counter. A counter restarts
-   * at 1 with an empty map, so a tab left open across a restart quotes an id the
-   * new process hands to somebody else — and /api/chat resolves its row by that
-   * id and then has launchChat() run `git checkout` in the clone. A stale tab
-   * would act on a different PR's row with nothing reported: a counter turns the
-   * loud "Reload the page" a random id gave into a silent wrong action.
+   * Failures are per-row and logged, never thrown: one unreachable repo must
+   * not abandon the rest of the pass, and a row without a verdict falls back
+   * to asking for its own when it scrolls into view.
    */
-  rememberSnapshot(items: DashItem[]): string {
-    const id = randomUUID();
-    this.snapshots.set(id, items);
-    while (this.snapshots.size > SNAPSHOT_HISTORY) {
-      const oldest = this.snapshots.keys().next().value;
-      if (oldest === undefined) break;
-      this.snapshots.delete(oldest);
+  async sweep(): Promise<void> {
+    const rows = new Map<string, DashItem>();
+    for (const row of this.checkoutRows()) if (!row._checkoutSkipAI) rows.set(rowKey(row), row);
+    for (const since of this.lists.keys()) {
+      const { prs, issues, correspondence } = this.sections(since);
+      for (const row of [...prs, ...issues, ...correspondence]) rows.set(rowKey(row), row);
     }
-    return id;
-  }
-
-  itemsForSnapshot(id: string): DashItem[] | null {
-    return this.snapshots.get(id) ?? null;
+    const due = [...rows.values()]
+      .filter((row) => !row.ai || Date.now() - row.ai.at > VERDICT_TTL_MS)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    const total = due.length;
+    const worker = async (): Promise<void> => {
+      for (let row = due.shift(); row; row = due.shift()) {
+        // Stand down while a page is waiting on rows someone is looking at.
+        while (this.live > 0) await idle(500);
+        await this.judge(row).catch((err: Error) => {
+          console.error(`AI sweep failed for ${row!.repo}#${row!.number}:`, err.message);
+        });
+      }
+    };
+    await Promise.all(Array.from({ length: SWEEP_WORKERS }, worker));
+    cleanAiCache();
+    cleanChatPrompts();
+    if (total > 0) console.log(`AI sweep: ${total} judged, ${this.rows.size} rows held`);
   }
 }
 
-// A background refresh that fails must not take the process with it; the
-// snapshot simply stays as it was until the next tick.
-function reportRefreshFailure(err: Error): void {
+// A background pass that fails must not take the process with it; the lists
+// simply stay as they were until the next tick.
+function reportFailure(err: Error): void {
   console.error('github-service: background refresh failed —', err.message);
 }
 

@@ -1,7 +1,7 @@
 // The dashboard's row fragments, rendered in ONE place. The first page load
-// (dashboard-html.ts) and the live AI stream (ai-status.ts) put the same cells
-// on screen; when each built its own, the chip palette, the state->tone map and
-// the diverge labels drifted apart.
+// (dashboard-html.ts) and a row's own request (stream-patch.ts) put the same
+// cells on screen; when each built its own, the chip palette, the state->tone
+// map and the diverge labels drifted apart.
 //
 // GOTCHA, verified in a browser against v1.0.3: inside a `data-on:` expression
 // the current element is `el`, NOT `$el`. `$el` parses as a signal named "el",
@@ -12,32 +12,68 @@
 // EVERY exported function returns a COMPLETE element carrying its own id.
 // Datastar's default `outer` mode matches on the id, so `statusCell(12, ...)`
 // replaces exactly `#status-12`. A fragment without its id has nowhere to land.
+import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
-import type { ChipColors, ChipTone, DivergeStatus, FailingCheck, CorrespondenceEntry } from '../../shared/types.ts';
+import { rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry } from '../../shared/types.ts';
+
+export interface Ide { name: string; cmd: string }
 
 /**
- * Everything a callback URL needs to resolve back to the page that emitted it.
+ * Everything a row's cells need beyond the row itself.
  *
- * `sid` names the SNAPSHOT the row indices are positions in; `test_run_id` names
- * the data directory an A/B run writes into. Threaded as ONE opaque string so a
- * URL cannot carry one and forget the other.
+ * `key` is rowKey(item), which every callback URL carries and the server
+ * resolves back to the row. `i` is the row's slot — the number in every one of
+ * its cell ids. `query` is the page query, which every URL has to carry back;
+ * see pageQuery().
  */
-export function pageQuery(sid: string, testRunId = ''): string {
-  return `sid=${encodeURIComponent(sid)}`
-    + (testRunId ? `&test_run_id=${encodeURIComponent(testRunId)}` : '');
+export interface RowCtx {
+  i: number;
+  key: string;
+  query: string;
+  ides: Ide[];
+}
+
+/**
+ * A row's slot, derived from its key: the same number on every page and in
+ * every patch, whatever the lists did in between. Numeric because the AB suite
+ * reads it back out of `title-<n>` with a digits-only regex.
+ */
+export function rowSlot(key: string): number {
+  return parseInt(createHash('md5').update(key).digest('hex').slice(0, 8), 16);
+}
+
+export function ctxFor(item: DashItem, query: string, ides: Ide[]): RowCtx {
+  const key = rowKey(item);
+  return { i: rowSlot(key), key, query, ides };
+}
+
+/**
+ * The query every URL this page renders has to carry back.
+ *
+ * `test_run_id` names the data directory an A/B run writes into: the write
+ * endpoints resolve their directory from it, so a URL missing it writes an A/B
+ * run's archive into the container's real data/.
+ */
+export function pageQuery(testRunId = ''): string {
+  return testRunId ? `test_run_id=${encodeURIComponent(testRunId)}` : '';
+}
+
+/** A callback URL: `path?a=1&b=2` plus the page query. Safe inside a single-quoted data-* expression. */
+export function href(path: string, params: Record<string, string | number>, query: string): string {
+  const parts = Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(String(v)).replace(/'/g, '%27')}`);
+  if (query) parts.push(query);
+  return `${path}?${parts.join('&')}`;
 }
 
 /**
  * The attributes every AI-bearing `<tr>` carries.
  *
- * `data-on-intersect__once` IS the lazy loader: a row asks for its own AI status
- * the first time it scrolls into view. Indices arriving before the row's stream
- * is registered are buffered server-side, so there is no handshake to lose.
- * `data-idx` is read by ab-tests/shared.ts settleAi, which forces every visible
- * row in rather than scrolling for them.
+ * `data-on-intersect__once` IS the lazy loader: a row asks for its own verdict
+ * the first time it scrolls into view. `data-idx` is read by ab-tests/shared.ts
+ * settleAi, which walks every visible row through the viewport.
  */
-export function rowAttrs(index: number, query: string): string {
-  return ` data-idx="${index}" data-on-intersect__once="@post('/api/ai-enqueue?index=${index}&${query}')"`;
+export function rowAttrs(ctx: RowCtx): string {
+  return ` data-idx="${ctx.i}" data-on-intersect__once="@get('${href('/api/ai-row', { key: ctx.key }, ctx.query)}')"`;
 }
 
 export const GREY_CHIP: ChipColors = { color: '#8b949e', bg: '#1c2128', border: '#30363d' };
@@ -102,8 +138,8 @@ export function cloneChips(clone: CloneChipInput): string {
  * The transient "copied!" / "opened terminal window" label.
  *
  * `$_toastAt` names the ONE place a toast is showing, `$_toastText` says what it
- * reads. Rendered hidden rather than created on click, so a stream patch that
- * replaces the cell cannot destroy a toast mid-life.
+ * reads. Rendered hidden rather than created on click, so a patch that replaces
+ * the cell cannot destroy a toast mid-life.
  *
  * `.copy-toast` is `position:absolute; bottom:100%`, so its offset parent has to
  * be the CELL: `.branch-col` and `.status-col` are `position:relative` in the
@@ -160,105 +196,106 @@ export function citations(index: number, entries?: CorrespondenceEntry[] | null)
 }
 
 /**
- * A row is in exactly one of three states. That is the whole vocabulary.
+ * The four sections that get citations and an ARCHIVE button.
  *
- * With the service prefetching on the refresh tiers, 'loading' should be rare:
- * on most visits every row already has an answer.
+ * Listed explicitly because NONE of them is named "correspondence" — a
+ * `startsWith('correspondence')` test matches nothing, so the button silently
+ * stayed disabled forever and clicking it timed out.
  */
+export const CORRESPONDENCE_SECTIONS = ['mentioned', 'commented-pr', 'mentioned-issue', 'commented-issue'];
+
+/** A row is in exactly one of three states. That is the whole vocabulary. */
 export type StatusPhase =
   | { kind: 'loading' }
   | { kind: 'done'; text: string; statusClass: string }
   | { kind: 'failed'; text: string };
 
-export interface StatusCellParts {
-  /**
-   * The page's callback query — `sid=<snapshot>` plus, under TWIN_SERVERS, the
-   * run's `test_run_id`. Already encoded; interpolate it, do not rebuild it.
-   *
-   * REQUIRED wherever a part of this cell links back to the server:
-   *   - /api/repo-picker resolves the row through requireItems(), which reads
-   *     ?sid=. Without it the checkout button 500s in 22ms with "No PR data for
-   *     sid=(none)" and NOTHING is ever patched in — the dialog simply never
-   *     appears, and a test waiting on it burns its whole budget looking like a
-   *     timeout.
-   *   - the write endpoints resolve their DATA DIRECTORY from ?test_run_id, so a
-   *     URL missing it writes an A/B run's archive into the container's real
-   *     data/ and the run reads back something it never wrote.
-   */
-  query?: string;
-  /** Rendered actions (chat / IDE buttons); preserved across patches. */
-  actions?: string;
-  /** Correspondence rows get citations and an ARCHIVE button. */
-  correspondence?: { entries?: CorrespondenceEntry[] | null; url?: string; enabled?: boolean };
-  /** Non-issue, non-checkout rows get the "checkout" button. */
-  showCheckout?: boolean;
-  /** Accumulated claude output. Re-sent on every patch so a morph cannot lose it. */
-  log?: string;
-}
-
 /**
- * The AI-Status cell, in every state it can be in. `status-text` and the literal
- * `queued...` are load-bearing beyond the UI: ab-tests/shared.ts `settleAi` waits
- * on them, so a fragment that drops either hangs the whole AB suite to timeout
- * instead of failing fast.
+ * The AI-Status cell for a row, in whichever state the row is in. First paint
+ * and every later patch come through here, so they cannot disagree.
+ *
+ * `status-text` and the literal `queued...` are load-bearing beyond the UI:
+ * ab-tests/shared.ts `settleAi` waits on them, so a fragment that drops either
+ * hangs the whole AB suite to timeout instead of failing fast.
  */
-export function statusCell(index: number, phase: StatusPhase, parts: StatusCellParts = {}): string {
+export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string {
+  const { i, key, query } = ctx;
+  const ai = item.ai;
+  const phase: StatusPhase = failed ? { kind: 'failed', text: 'failed — see dev console' }
+    : ai ? { kind: 'done', text: ai.statusText, statusClass: ai.statusClass }
+      : { kind: 'loading' };
   const cls = phase.kind === 'done' ? ` status-${phase.statusClass}` : phase.kind === 'failed' ? ' status-bad' : '';
   const textCls = phase.kind === 'loading' ? 'status-text loading' : 'status-text';
   const text = phase.kind === 'loading' ? 'loading...' : phase.text;
-  const query = parts.query ?? '';
-  const corr = parts.correspondence;
+  // Control enables ARCHIVE once the row HAS an answer; a judged row is already in that state.
+  const corr = CORRESPONDENCE_SECTIONS.includes(item.section) ? { enabled: !!ai && !failed } : undefined;
   const archiveBtn = corr
-    ? `<span class="action-btn action-btn-archive${corr.enabled ? '' : ' action-btn-disabled'}" id="archive-btn-${index}" data-testid="archive-btn"${
+    ? `<span class="action-btn action-btn-archive${corr.enabled ? '' : ' action-btn-disabled'}" id="archive-btn-${i}" data-testid="archive-btn"${
         corr.enabled
-          ? ` data-on:click="@post('/api/correspondence-archive/archive?index=${index}&${query}')"`
+          ? ` data-on:click="@post('${href('/api/correspondence-archive/archive', { key }, query)}')"`
           : ''
       }>ARCHIVE${corr.enabled ? '<span class="archive-tooltip">YOU WILL NOT SEE UPDATES FOR THIS PR!!!</span>' : ''}</span>`
     : '';
-  return `<td class="status-col${cls}" id="status-${index}" data-testid="status">
+  const showCheckout = item.section === 'mine' || item.section === 'review';
+  const log = failed ? '' : (ai?.log ?? '');
+  return `<td class="status-col${cls}" id="status-${i}" data-testid="status">
                     <span class="${textCls}" data-testid="status-text">${escapeHtml(text)}</span>
-                    ${corr ? citations(index, corr.entries) : ''}
+                    ${corr ? citations(i, ai?.correspondence) : ''}
                     <br>
-                    <span id="inline-actions-${index}" data-testid="inline-actions">${parts.actions ?? ''}</span>
+                    <span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span>
                     ${archiveBtn}
-                    ${parts.showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogOpen = true; @get('/api/repo-picker?index=${index}&${query}')">checkout</span>` : ''}
-                    <span class="copy-prompt" data-testid="copy-prompt" data-on:click="navigator.clipboard.writeText(document.getElementById('ai-log-${index}').textContent); ${showToast(`p${index}`, 'copied!')}">
+                    ${showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogOpen = true; @get('${href('/api/repo-picker', { key }, query)}')">checkout</span>` : ''}
+                    <span class="copy-prompt" data-testid="copy-prompt" data-on:click="navigator.clipboard.writeText(document.getElementById('ai-log-${i}').textContent); ${showToast(`p${i}`, 'copied!')}">
                         copy prompt for debugging
-                        <div class="prompt-tooltip" id="prompt-tooltip-${index}">${escapeHtml(parts.log ?? '')}</div>
+                        <div class="prompt-tooltip" id="prompt-tooltip-${i}">${escapeHtml(log)}</div>
                     </span>
-                    ${toastSlot(`p${index}`)}
-                    <div class="ai-log" id="ai-log-${index}" style="display:none">${escapeHtml(parts.log ?? '')}</div>
+                    ${toastSlot(`p${i}`)}
+                    <div class="ai-log" id="ai-log-${i}" style="display:none">${escapeHtml(log)}</div>
                 </td>`;
 }
 
-/** Single-quote-safe for embedding inside a data-on expression. */
-const expr = (s: string): string => escapeHtml(s).replace(/'/g, '&#39;');
+/** The chat / IDE buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
+export function rowActions(item: DashItem, ctx: RowCtx): string {
+  const path = item.clonePath ?? item._checkoutPath;
+  return path ? inlineActions(ctx, path) : '';
+}
 
 /**
- * A row's chat / open-in-IDE buttons.
+ * A row's chat / open-in-IDE buttons for the clone at `clonePath`.
  *
  * The toast waits for the response instead of racing it. It is shown from
  * .then(), so 'opened terminal window' is only ever claimed after the server
  * says it opened one.
  */
-export function inlineActions(
-  index: number,
-  ides: { name: string; cmd: string }[],
-  clonePath = '',
-  query = '',
-): string {
+export function inlineActions({ i, key, query, ides }: RowCtx, clonePath: string): string {
   const chat = `<span class="inline-action" data-testid="chat-action"`
-    + ` data-on:click="@post('/api/chat?index=${index}&${query}&clonePath=${expr(encodeURIComponent(clonePath))}').then(() => { ${showToast(`i${index}`, 'opened terminal window')} })">chat</span>`;
+    + ` data-on:click="@post('${href('/api/chat', { key, clonePath }, query)}').then(() => { ${showToast(`i${i}`, 'opened terminal window')} })">chat</span>`;
   const ideButtons = ides.map(ide =>
     `<span class="inline-action" data-testid="ide-action"`
-    + ` data-on:click="@post('/api/open-ide?cmd=${expr(encodeURIComponent(ide.cmd))}&clonePath=${expr(encodeURIComponent(clonePath))}')"`
+    + ` data-on:click="@post('${href('/api/open-ide', { cmd: ide.cmd, clonePath }, query)}')"`
     + `>${escapeHtml(ide.name)}</span>`,
   ).join('');
-  return `${chat}${ideButtons}${toastSlot(`i${index}`)}`;
+  return `${chat}${ideButtons}${toastSlot(`i${i}`)}`;
 }
 
 export function inlineActionsCell(index: number, inner: string): string {
   return `<span id="inline-actions-${index}" data-testid="inline-actions">${inner}</span>`;
+}
+
+/**
+ * A checkout row's title cell: the PR the AI pass found for it, then the path.
+ * Its own function because the PR arrives after first paint, and the cell is
+ * re-rendered whole rather than prepended to — a second `#pr-link` is what a
+ * prepend onto an already-painted cell produced.
+ */
+export function checkoutTitleCell(i: number, item: DashItem): string {
+  const link = item._checkoutPRDiscovered && item.title
+    ? `<div id="pr-link-${i}" data-testid="pr-link">`
+      + `<a href="${escapeHtml(item.html_url)}">#${item.number} ${escapeHtml(item.title)}</a>${item.state ? chip(item.state, STATE_TONES[item.state] ?? 'grey') : ''}</div>`
+    : '';
+  return `<td class="title-col" id="title-${i}" data-testid="title">
+                    ${link}${escapeHtml(item._checkoutDisplayPath ?? '')}
+                </td>`;
 }
 
 /**
@@ -308,48 +345,36 @@ export interface CorrespondenceCtx {
 }
 
 export function correspondenceRow(
-  item: { repo: string; html_url: string; number: number; title: string; author?: string; state?: string; days: number;
-    /** Set by the background prefetch; present means the row renders finished. */
-    aiStatus?: string; aiStatusClass?: string; aiCorrespondence?: CorrespondenceEntry[] | null },
-  index: number,
+  item: DashItem,
+  ctx: RowCtx,
   opts: { includeAuthor: boolean; includeState: boolean },
-  ctx: CorrespondenceCtx,
-  query = '',
+  corr: CorrespondenceCtx,
 ): string {
   const repoShort = item.repo.split('/').pop() ?? item.repo;
   const url = item.html_url;
-  const isArchived = ctx.archived.has(url);
-  const isUnimportant = !isArchived && ctx.unimportant.has(url);
-  const isImportant = ctx.markedImportant.has(url);
+  const isArchived = corr.archived.has(url);
+  const isUnimportant = !isArchived && corr.unimportant.has(url);
+  const isImportant = corr.markedImportant.has(url);
   const hidden = isArchived || isUnimportant;
 
   const author = opts.includeAuthor ? ` <span class="author">@${escapeHtml(item.author ?? '')}</span>` : '';
   const state = opts.includeState ? stateBadge(item.state) : '';
   // Both follow the title text inline, so both keep the gap explicitly.
-  const unarchivedBadge = ctx.autoUnarchived.has(url) ? ' ' + chip('unarchived: new comments', 'yellow', 'unarchived-badge') : '';
+  const unarchivedBadge = corr.autoUnarchived.has(url) ? ' ' + chip('unarchived: new comments', 'yellow', 'unarchived-badge') : '';
   const importantBadge = isImportant ? ' ' + chip('marked as important', 'blue', 'important-badge') : '';
   const attrs = isArchived ? ' data-archived="1"' : isUnimportant ? ' data-unimportant="1"' : '';
   const mi = isImportant ? ' data-marked-important="1"' : '';
 
-  // A hidden row never intersects, so it never asks for an AI status — which is
+  // A hidden row never intersects, so it never asks for a verdict — which is
   // also what makes RESTORING one work: the server patches the row back with
-  // display cleared, it scrolls into view, and it enqueues itself.
-  return `            <tr id="row-${index}" data-url="${escapeHtml(url).replace(/"/g, '&quot;')}"${attrs}${mi}${hidden ? ' style="display:none"' : ''} data-testid="correspondence-row"${rowAttrs(index, query)}>
-                <td class="repo-col" style="color:${ctx.repoColor(repoShort)}" data-testid="repo">${escapeHtml(repoShort)}</td>
+  // display cleared, it scrolls into view, and it asks for itself.
+  return `            <tr id="row-${ctx.i}" data-url="${escapeHtml(url).replace(/"/g, '&quot;')}"${attrs}${mi}${hidden ? ' style="display:none"' : ''} data-testid="correspondence-row"${rowAttrs(ctx)}>
+                <td class="repo-col" style="color:${corr.repoColor(repoShort)}" data-testid="repo">${escapeHtml(repoShort)}</td>
                 <td class="title-col" colspan="2" data-testid="title">
                     <a href="${escapeHtml(url)}">#${item.number} ${escapeHtml(item.title)}</a>
                     ${author}${state}${unarchivedBadge}${importantBadge}
                 </td>
-                ${statusCell(index, item.aiStatus
-                  ? { kind: 'done', text: item.aiStatus, statusClass: item.aiStatusClass ?? 'warning' }
-                  : { kind: 'loading' }, { query, correspondence: {
-                      url,
-                      // ARCHIVE is enabled once the row HAS an answer — control
-                      // enables it on ai-done, and a prefetched row is already
-                      // in that state.
-                      enabled: Boolean(item.aiStatus),
-                      entries: item.aiCorrespondence,
-                    } })}
+                ${statusCell(item, ctx)}
                 <td class="ci-col" data-testid="ci"></td>
                 <td class="days-col days-${daysClass(item.days)}" data-testid="days">${item.days}d</td>
             </tr>`;
@@ -376,8 +401,7 @@ export function sectionHeading(tab: string, key: string, label: string): string 
  *
  * Heading and rows TOGETHER because the heading's number describes the rows —
  * archiving one has to move both, and they can only stay consistent if one
- * fragment carries them. Re-rendering the section is ordinary content patching;
- * the count is part of that content rather than something patched on its own.
+ * fragment carries them.
  */
 export function correspondenceSection(key: string, label: string, rowsHtml: string): string {
   return `<div id="corr-${key}">
@@ -402,7 +426,7 @@ ${rowsHtml}
 /** The "N archived — manage" / "N unimportant — manage" line. */
 export function infoLine(prefix: 'archive' | 'unimportant', count: number, endpoint: string, query = ''): string {
   return `<div id="${prefix}-info" data-testid="${prefix}-info" style="display:${count > 0 ? '' : 'none'}">
-        <span id="${prefix}-count">${count}</span> ${prefix === 'archive' ? 'archived' : 'unimportant'} — <a data-testid="manage-${prefix}" data-on:click="@get('${endpoint}?${query}')">manage</a>
+        <span id="${prefix}-count">${count}</span> ${prefix === 'archive' ? 'archived' : 'unimportant'} — <a data-testid="manage-${prefix}" data-on:click="@get('${href(endpoint, {}, query)}')">manage</a>
     </div>`;
 }
 
@@ -410,23 +434,21 @@ export function infoLine(prefix: 'archive' | 'unimportant', count: number, endpo
  * A hidden element that runs the background repo scan for one row.
  *
  * The trick is `data-init`: Datastar runs it on elements it MORPHS IN, not just
- * on first paint. So the server patches this alongside `pr-details` and the
- * scan fires itself — no queue in the browser, no fetch, no code that knows
- * a scan exists. The response is more element patches.
+ * on first paint. So the server patches this alongside the branch cell and the
+ * scan fires itself — no queue in the browser, no fetch, no code that knows a
+ * scan exists. The response is more element patches.
  *
  * The URL stays /api/repo-scan deliberately: ab-tests/shared.ts intercepts that
  * exact path (holdRepoScanOpen) to hold the picker in its scanning state.
+ *
+ * No `data-indicator` here on purpose (see the $_scanning notes in server.ts):
+ * an indicator is per-REQUEST, so it falls false in the gap between one row's
+ * scan finishing and the next row's trigger arriving, and settleAi samples
+ * exactly that window.
  */
-export function scanTrigger(index: number, query: string): string {
-  // `sid` is REQUIRED: /api/repo-scan resolves the row through the page's
-  // snapshot, and without it every trigger 500s with "No PR data for sid=(none)".
-  //
-  // No `data-indicator` here on purpose (see the $_scanning notes in server.ts):
-  // an indicator is per-REQUEST, so it falls false in the gap between one row's
-  // scan finishing and the next row's trigger arriving, and settleAi samples
-  // exactly that window.
-  return `<div id="scan-${index}" data-testid="scan-trigger" hidden`
-    + ` data-init="@post('/api/repo-scan?index=${index}&${query}')"></div>`;
+export function scanTrigger({ i, key, query }: RowCtx): string {
+  return `<div id="scan-${i}" data-testid="scan-trigger" hidden`
+    + ` data-init="@post('${href('/api/repo-scan', { key }, query)}')"></div>`;
 }
 
 /**

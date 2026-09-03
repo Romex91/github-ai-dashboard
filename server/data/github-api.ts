@@ -96,10 +96,10 @@ export async function fetchRecentComments(
   }));
 }
 
-export async function fetchIssueDetails(repo: string, number: number, signal?: AbortSignal) {
+export async function fetchIssueDetails(repo: string, number: number) {
   const [owner, name] = repo.split('/');
   const query = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){issue(number:${number}){body,labels(first:20){nodes{name}},assignees(first:20){nodes{login}},comments(first:100){nodes{databaseId,body,createdAt,url,author{login},reactions(first:20){nodes{content,user{login}}}}}}}}`;
-  const raw = await gh(['api', 'graphql', '-f', `query=${query}`], { reason: `issue details for ${repo}#${number}`, signal });
+  const raw = await gh(['api', 'graphql', '-f', `query=${query}`], { reason: `issue details for ${repo}#${number}` });
   const issue = JSON.parse(raw).data.repository.issue;
   const commentReactions = new Map<number, string>();
   const comments = (issue.comments?.nodes || []).map((c: any) => {
@@ -122,18 +122,18 @@ export async function fetchIssueDetails(repo: string, number: number, signal?: A
   };
 }
 
-export async function fetchPRSummary(repo: string, number: number, signal?: AbortSignal) {
+export async function fetchPRSummary(repo: string, number: number) {
   const raw = await gh(['pr', 'view', String(number), '--repo', repo,
-    '--json', 'reviewDecision,statusCheckRollup,comments,reviews,reviewRequests,latestReviews,updatedAt,isDraft,mergeable,labels,body,headRefName,headRefOid'], { reason: `PR summary for ${repo}#${number}`, signal });
+    '--json', 'reviewDecision,statusCheckRollup,comments,reviews,reviewRequests,latestReviews,updatedAt,isDraft,mergeable,labels,body,headRefName,headRefOid'], { reason: `PR summary for ${repo}#${number}` });
   return JSON.parse(raw);
 }
 
-export async function fetchPRPromptData(repo: string, number: number, signal?: AbortSignal) {
+export async function fetchPRPromptData(repo: string, number: number) {
   const [owner, name] = repo.split('/');
   const threadsQuery = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){pullRequest(number:${number}){url,comments(first:100){nodes{databaseId,reactions(first:20){nodes{content,user{login}}}}},commits(first:100){nodes{commit{oid,message,committedDate,author{user{login}}}}},reviewThreads(first:100){nodes{isOutdated,comments(first:100){nodes{databaseId,path,createdAt,body,author{login},replyTo{databaseId},line,originalLine,diffHunk}}}}}}}`;
   const [diffRaw, threadsRaw] = await Promise.all([
-    gh(['pr', 'diff', String(number), '--repo', repo], { reason: `PR diff for ${repo}#${number}`, signal }),
-    gh(['api', 'graphql', '-f', `query=${threadsQuery}`], { reason: `PR threads for ${repo}#${number}`, signal }),
+    gh(['pr', 'diff', String(number), '--repo', repo], { reason: `PR diff for ${repo}#${number}` }),
+    gh(['api', 'graphql', '-f', `query=${threadsQuery}`], { reason: `PR threads for ${repo}#${number}` }),
   ]);
   const prData = JSON.parse(threadsRaw).data.repository.pullRequest;
   const prUrl = prData.url;

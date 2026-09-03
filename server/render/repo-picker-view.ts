@@ -5,7 +5,7 @@
 // `[data-action="cancel"]`. They are kept byte-identical to the old markup so
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
-import { chip, cloneChips } from './row-render.ts';
+import { chip, cloneChips, href } from './row-render.ts';
 import type { DivergeStatus } from '../../shared/types.ts';
 
 /**
@@ -30,7 +30,7 @@ export function toHomePath(path: string): string {
   return (parts[1] === 'home' || parts[1] === 'Users') ? `~/${parts.slice(3).join('/')}` : path;
 }
 
-function cloneRow(clone: ScannedClone, branch: string, index: number, query: string): string {
+function cloneRow(clone: ScannedClone, branch: string, key: string, query: string): string {
   const dirtyCount = clone.changedFiles?.length ?? 0;
   const chips = cloneChips({
     dirty: clone.dirty,
@@ -51,8 +51,7 @@ function cloneRow(clone: ScannedClone, branch: string, index: number, query: str
     const action = !clone.onPRBranch ? 'checkout' : 'pull';
     actions = `<button class="dlg-btn dlg-btn-primary" data-testid="dlg-sync" data-sync="${action}"`
       + ` data-clone="${escapeHtml(clone.path)}" data-branch="${escapeHtml(branch)}"`
-      + ` data-on:click="@post('/api/repo-sync?index=${index}&${query}&action=${action}`
-      + `&clone=${encodeURIComponent(clone.path)}&branch=${encodeURIComponent(branch)}')">${label}</button>`;
+      + ` data-on:click="@post('${href('/api/repo-sync', { key, action, clone: clone.path, branch }, query)}')">${label}</button>`;
   } else {
     actions = chip('ready', 'green');
   }
@@ -71,7 +70,8 @@ function cloneRow(clone: ScannedClone, branch: string, index: number, query: str
 }
 
 export interface PickerData {
-  index: number;
+  /** rowKey(item): what every button in the dialog quotes back. */
+  key: string;
   isIssue?: boolean;
   number: number;
   title: string;
@@ -91,7 +91,7 @@ export function repoPicker(data: PickerData): string {
   const clones = data.clones.length === 0
     ? `<div class="dlg-empty">No local clone of ${escapeHtml(data.repo)} found.</div>`
     : `<div class="dlg-section">Local clones of ${escapeHtml(data.repo)}</div>`
-      + `<ul class="dlg-clone-list">${data.clones.map(c => cloneRow(c, branch, data.index, data.query)).join('')}</ul>`;
+      + `<ul class="dlg-clone-list">${data.clones.map(c => cloneRow(c, branch, data.key, data.query)).join('')}</ul>`;
 
   // Revealing the clone input is local UI state, so it is a signal and a
   // data-show — not a round-trip, and not an imperative style.display write.
@@ -106,10 +106,10 @@ export function repoPicker(data: PickerData): string {
           <input class="dlg-clone-input" id="dlg-clone-path" data-testid="dlg-clone-path"
                  data-bind:clonePath value="${escapeHtml(data.suggestedClonePath ?? '')}"
                  data-effect="$_newClone && queueMicrotask(() => { el.focus(); el.select(); })"
-                 data-on:keydown="evt.key === 'Enter' && $clonePath.trim() && @post('/api/repo-clone?index=${data.index}&${data.query}')" />
+                 data-on:keydown="evt.key === 'Enter' && $clonePath.trim() && @post('${href('/api/repo-clone', { key: data.key }, data.query)}')" />
           <button class="dlg-btn dlg-btn-primary" id="dlg-clone-confirm" data-testid="dlg-clone-confirm"
                   data-attr:disabled="!$clonePath.trim()"
-                  data-on:click="@post('/api/repo-clone?index=${data.index}&${data.query}')">Clone</button>
+                  data-on:click="@post('${href('/api/repo-clone', { key: data.key }, data.query)}')">Clone</button>
         </div>
       </div>` : '';
 
