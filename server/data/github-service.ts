@@ -1,19 +1,26 @@
-// Everything that shells out to gh lives behind this module. No request ever
-// waits on a CLI call unless the process has only just started.
+// The model. Everything that shells out — gh, git, claude, the terminal, the
+// IDE — lives behind this class and the modules under server/data/, and what
+// comes out is plain data: DashItem rows, verdicts on them, scans, sync results.
+// No request ever waits on a CLI call unless the process has only just started.
 //
 // One pass every REFRESH_MS: the nine search queries, the clone walk and the
 // update check, then a sweep that judges every row that is new, moved on, or
 // older than VERDICT_TTL_MS. A page rendered after that carries every verdict
 // in its HTML; a row the sweep has not reached yet asks for its own.
 
+import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { gh, daysSince, runCmd } from '../lib/helpers.ts';
-import { buildCloneIndex } from './repo-scan.ts';
+import { buildCloneIndex, scanForClones, checkDivergence, branchDiff, DEFAULT_BRANCHES } from './repo-scan.ts';
 import { judgeItem } from './ai-status.ts';
 import { cleanAiCache } from './ai-cache.ts';
-import { cleanChatPrompts } from '../lib/launch-chat.ts';
+import { launchChat, cleanChatPrompts } from '../lib/launch-chat.ts';
+import { detectIDEs } from '../lib/ide-detect.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
-import { rowKey, type AiVerdict, type CloneIndex, type DashItem, type DashboardModel, type GithubItem, type Section } from '../../shared/types.ts';
+import {
+  rowKey, type AiVerdict, type CloneIndex, type DashItem, type DashboardModel, type GithubItem, type Ide,
+  type PeriodValue, type Scan, type ScannedClone, type Section, type UpdateInfo,
+} from '../../shared/types.ts';
 import {
   fetchMyPRs,
   fetchReviewPRs,
@@ -30,8 +37,6 @@ const REFRESH_MS = 15 * 60 * 1000;
 const VERDICT_TTL_MS = 60 * 60 * 1000;
 /** The host proxy caps claude at 16 across both A/B sides regardless, so this cannot run away. */
 const SWEEP_WORKERS = 8;
-/** A checkout on one of these has no PR to summarise, so it skips the AI pass. */
-const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
 
 interface Lists {
   myPRs: GithubItem[];
@@ -43,6 +48,13 @@ interface Lists {
   commentedPRs: GithubItem[];
   commentedIssues: GithubItem[];
   username: string;
+}
+
+/** The date the four correspondence queries are bounded by. */
+function sinceFor(period: PeriodValue): string {
+  if (period === 'all') return '2000-01-01';
+  const days = { '7d': 7, '30d': 30, '90d': 90 }[period];
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 /**
@@ -127,15 +139,6 @@ function toSections(deduped: ReturnType<typeof dedupe>) {
   };
 }
 
-/** What the version check found, or null when there is nothing to report. */
-export interface UpdateInfo {
-  behind?: number;
-  ahead?: number;
-  local?: string;
-  remote?: string;
-  commits?: string[];
-}
-
 async function checkForUpdates(): Promise<UpdateInfo | null> {
   // Under twin-servers the image has no .git and no upstream to compare
   // against, so this would throw on every pass. Skip it.
@@ -162,9 +165,14 @@ function dropStaleVerdict(row: DashItem): void {
   if (row.ai && (row.ai.updatedAt !== row.updated_at || row.ai.days !== row.days)) delete row.ai;
 }
 
+/** What a sync ended in: the picker stays up on a divergence; otherwise the clone as the walk now sees it. */
+export type SyncResult =
+  | { diverged: true }
+  | { diverged: false; dirty: boolean; changedFiles: string[] };
+
 export class GithubService {
-  /** One search pass per `since`. The period selector changes it, and a test run can sit on a period of its own. */
-  lists = new Map<string, Lists>();
+  /** One search pass per period. The selector changes it, and a test run can sit on a period of its own. */
+  lists = new Map<PeriodValue, Lists>();
   loading = new Map<string, Promise<void>>();
   clones: CloneIndex = new Map();
   /** When the newest pass landed. The footer reports this, not the render time. */
@@ -177,32 +185,51 @@ export class GithubService {
   judging = new Map<string, Promise<AiVerdict>>();
   /** Live row requests in flight. The sweep stands down while a page is waiting on rows. */
   live = 0;
+  /** The IDEs the host has, for the row buttons. */
+  ides: Ide[] = [];
+  private ghVersion = 'unknown';
+  private claudeVersion = 'unknown';
+  private scanQueue: Promise<unknown> = Promise.resolve();
+
+  /** What a failure quotes, so a stack trace says which tools produced it. */
+  get versions(): string {
+    return `[gh ${this.ghVersion}, claude ${this.claudeVersion}]`;
+  }
+
+  /** What the host has. Awaited before the port opens; the versions arrive when they arrive. */
+  async init(): Promise<void> {
+    this.ides = await detectIDEs();
+    console.log(`Detected IDEs: ${this.ides.map((ide) => ide.name).join(', ') || 'none'}`);
+    // Not awaited: a broken gh must render as an error on the page, not refuse the port.
+    void runCmd('gh', ['--version']).then((v) => { this.ghVersion = v.match(/\d+\.\d+\.\d+/)?.[0] || v.trim(); });
+    void runCmd('claude', ['--version']).then((v) => { this.claudeVersion = v.trim(); });
+  }
 
   /**
    * Begin. The returned promise settles with the first pass — but the caller
    * must NOT gate the port on it, or a broken `gh` becomes a dead port instead
    * of a rendered error. See the bottom of server.ts.
    */
-  async start(since: string): Promise<void> {
+  async start(period: PeriodValue): Promise<void> {
     const tick = () => this.refreshAll().then(() => this.sweep()).catch(reportFailure);
     setInterval(tick, REFRESH_MS).unref();
-    await this.refresh(since);
+    await this.refresh(period);
     void this.sweep().catch(reportFailure);
   }
 
-  /** Coalesced PER WINDOW: two pages wanting the same period share one pass. */
-  refresh(since: string): Promise<void> {
-    const running = this.loading.get(since);
+  /** Coalesced PER PERIOD: two pages wanting the same window share one pass. */
+  refresh(period: PeriodValue): Promise<void> {
+    const running = this.loading.get(period);
     if (running) return running;
     const pass = (async () => {
       const [lists, clones, updateInfo] = await Promise.all([
-        fetchLists(since),
+        fetchLists(sinceFor(period)),
         buildCloneIndex(),
         // The one failure the dashboard deliberately survives instead of
         // reporting: a `git fetch` that blinks must not cost the whole page.
         checkForUpdates().catch((err: Error) => { console.error('update check failed:', err.message); return null; }),
       ]);
-      this.lists.set(since, lists);
+      this.lists.set(period, lists);
       this.clones = clones;
       this.updateInfo = updateInfo;
       this.username = lists.username;
@@ -210,32 +237,32 @@ export class GithubService {
       this.prune();
       this.repoColors = updateRepoColors([...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))]);
     })();
-    const tracked = pass.finally(() => { this.loading.delete(since); });
-    this.loading.set(since, tracked);
+    const tracked = pass.finally(() => { this.loading.delete(period); });
+    this.loading.set(period, tracked);
     return tracked;
   }
 
   /**
-   * Every window a page has asked for, SEQUENTIALLY. One pass is 8 search
+   * Every period a page has asked for, SEQUENTIALLY. One pass is 8 search
    * queries and `gh` allows 30 a minute, so refreshing four windows at once
    * would spend the budget in a burst and 403 the lot.
    */
   async refreshAll(): Promise<void> {
-    for (const since of [...this.lists.keys()]) await this.refresh(since);
+    for (const period of [...this.lists.keys()]) await this.refresh(period);
   }
 
   /** No CLI calls and no waiting, unless this is a period never fetched before. */
-  async model(since: string): Promise<DashboardModel> {
-    if (!this.lists.has(since)) await this.refresh(since);
-    const lists = this.lists.get(since);
+  async model(period: PeriodValue): Promise<DashboardModel> {
+    if (!this.lists.has(period)) await this.refresh(period);
+    const lists = this.lists.get(period);
     if (!lists || this.fetchedAt === null) {
-      throw new Error(`github-service: no data for since=${since}; the refresh did not complete`);
+      throw new Error(`github-service: no data for period=${period}; the refresh did not complete`);
     }
-    return { username: lists.username, fetchedAt: this.fetchedAt, ...this.sections(since) };
+    return { username: lists.username, fetchedAt: this.fetchedAt, ...this.sections(period) };
   }
 
-  private sections(since: string) {
-    const fresh = toSections(dedupe(this.lists.get(since)!));
+  private sections(period: PeriodValue) {
+    const fresh = toSections(dedupe(this.lists.get(period)!));
     return {
       prs: fresh.prs.map((row) => this.canon(row)),
       issues: fresh.issues.map((row) => this.canon(row)),
@@ -256,8 +283,8 @@ export class GithubService {
   /** Forget rows no list mentions any more. */
   private prune(): void {
     const keep = new Set<string>();
-    for (const since of this.lists.keys()) {
-      const { prs, issues, correspondence } = this.sections(since);
+    for (const period of this.lists.keys()) {
+      const { prs, issues, correspondence } = this.sections(period);
       for (const row of [...prs, ...issues, ...correspondence]) keep.add(rowKey(row));
     }
     for (const row of this.checkoutRows()) keep.add(rowKey(row));
@@ -340,6 +367,12 @@ export class GithubService {
     return run;
   }
 
+  /** judge() for a row someone is looking at: the sweep stands down until it lands. */
+  judgeLive(item: DashItem): Promise<AiVerdict> {
+    this.live++;
+    return this.judge(item).finally(() => { this.live--; });
+  }
+
   /**
    * Judge every row that needs it, FRESHEST FIRST across all sections, so what a
    * visitor is most likely to look at is what the sweep reaches first.
@@ -351,8 +384,8 @@ export class GithubService {
   async sweep(): Promise<void> {
     const rows = new Map<string, DashItem>();
     for (const row of this.checkoutRows()) if (!row._checkoutSkipAI) rows.set(rowKey(row), row);
-    for (const since of this.lists.keys()) {
-      const { prs, issues, correspondence } = this.sections(since);
+    for (const period of this.lists.keys()) {
+      const { prs, issues, correspondence } = this.sections(period);
       for (const row of [...prs, ...issues, ...correspondence]) rows.set(rowKey(row), row);
     }
     const due = [...rows.values()]
@@ -372,6 +405,141 @@ export class GithubService {
     cleanAiCache();
     cleanChatPrompts();
     if (total > 0) console.log(`AI sweep: ${total} judged, ${this.rows.size} rows held`);
+  }
+
+  /** The clones of a row's repo, measured against its PR's branch. */
+  scan(item: DashItem): Promise<Scan> {
+    return scanForClones(
+      item.repo,
+      item.isIssue ? null : (item.ai?.branch || null),
+      item.isIssue ? null : (item.ai?.headRefOid ?? null),
+      this.clones,
+    );
+  }
+
+  /** The picker's scan: a fresh walk first, because the user is about to act on what it shows. */
+  async picker(item: DashItem): Promise<Scan> {
+    await this.rescanClones();
+    return this.scan(item);
+  }
+
+  /**
+   * The background scan behind one row: is its PR checked out somewhere it
+   * can be used directly? Only a clone actually on the branch and not behind
+   * it qualifies; anything else needs the picker.
+   *
+   * Serialized: every row fires its own scan as soon as its branch lands, so
+   * without this a page of 32 rows starts 32 concurrent git walks.
+   */
+  async scanRow(item: DashItem): Promise<ScannedClone | undefined> {
+    const run = this.scanQueue.then(() => this.scan(item));
+    // The queue only sequences; a failure is still the caller's, through `run`.
+    this.scanQueue = run.then(() => undefined, () => undefined);
+    const scan = await run;
+    const match = scan.clones.find((c) => c.onPRBranch && c.divergeStatus !== 'behind' && c.divergeStatus !== 'diverged');
+    if (match) item.clonePath = match.path;
+    else delete item.clonePath;
+    return match;
+  }
+
+  /** Open a terminal with claude on the row: a checkout hands over its diff, anything else the AI's context. */
+  async chat(item: DashItem, clonePath: string): Promise<void> {
+    if (item.section === 'checkout') {
+      const path = clonePath || item._checkoutPath!;
+      const { branch, against, diff } = await branchDiff(path);
+      await launchChat({
+        prompt: `## Diff against ${against} (merge-base)\n\n\`\`\`diff\n${diff}\n\`\`\``,
+        url: '',
+        repo: item.repo,
+        number: 0,
+        title: `${branch} in ${item.repo.split('/').pop()}`,
+        isIssue: false,
+        branch,
+        aiStatus: '',
+        action: 'chat-here',
+        clonePath: path,
+      });
+      return;
+    }
+    await launchChat({
+      prompt: item.ai?.chatContext || '',
+      url: item.html_url,
+      repo: item.repo,
+      number: item.number,
+      title: item.title,
+      isIssue: item.isIssue,
+      branch: item.ai?.branch || '',
+      aiStatus: item.ai?.statusText || '',
+      action: 'chat-here',
+      clonePath,
+    });
+  }
+
+  /** Clone the row's repo to `clonePath`, check its branch out, and open a terminal there. */
+  async clone(item: DashItem, clonePath: string): Promise<void> {
+    await launchChat({
+      prompt: item.ai?.chatContext || '',
+      url: item.html_url,
+      repo: item.repo,
+      number: item.number,
+      title: item.title,
+      isIssue: item.isIssue,
+      branch: item.ai?.branch || '',
+      aiStatus: item.ai?.statusText || '',
+      action: 'clone',
+      clonePath,
+    });
+    item.clonePath = clonePath;
+  }
+
+  openIde(cmd: string, clonePath: string): void {
+    const ide = this.ides.find((entry) => entry.cmd === cmd);
+    if (!ide) throw new Error(`IDE "${cmd}" not found.`);
+    if (!clonePath) throw new Error('No clone path provided.');
+    spawn(ide.cmd, [clonePath], { stdio: 'ignore', detached: true }).unref();
+  }
+
+  /**
+   * Check the PR's branch out in a clone, or pull it, then say what the clone
+   * looks like now. `dryRun` performs every step EXCEPT the two that move a
+   * working tree — the bargain the A/B suite strikes, see /api/repo-sync.
+   */
+  async sync(item: DashItem, action: string, clonePath: string, branch: string, dryRun: boolean): Promise<SyncResult> {
+    if (!clonePath) throw new Error('No clone path.');
+    if (action === 'checkout' && branch) {
+      if (!dryRun) {
+        await runCmd('git', ['fetch', 'origin'], { cwd: clonePath });
+        await runCmd('git', ['checkout', branch], { cwd: clonePath });
+      }
+    } else if (action === 'pull' && branch) {
+      if (!dryRun) {
+        await runCmd('git', ['fetch', 'origin', branch], { cwd: clonePath });
+        // No catch on either. An empty SHA does not make checkDivergence report
+        // trouble — its first line returns null when a head is missing, and null
+        // is not 'diverged', so a swallowed failure here does not fail safe: it
+        // DELETES the guard and the pull this branch exists to prevent goes
+        // ahead, with no dialog. Let it throw.
+        const localHead = (await runCmd('git', ['rev-parse', `refs/heads/${branch}`], { cwd: clonePath })).trim();
+        const remoteHead = (await runCmd('git', ['rev-parse', `refs/remotes/origin/${branch}`], { cwd: clonePath })).trim();
+        if (await checkDivergence(clonePath, localHead, remoteHead) === 'diverged') {
+          // The picker reopens on the refreshed walk: the row now reads
+          // "diverged — resolve manually".
+          await this.rescanClones();
+          return { diverged: true };
+        }
+        await runCmd('git', ['pull', 'origin', branch], { cwd: clonePath });
+      }
+    } else {
+      throw new Error(`Unknown sync action: ${action}`);
+    }
+    await this.rescanClones();
+    // The clone as the refreshed walk now sees it, for its dirty state. Its
+    // divergence is deliberately NOT read back: the sync just succeeded, so
+    // this clone is on the branch and level with it, which is exactly the
+    // "clean" the old dashboard draws here.
+    const synced = [...this.clones.values()].flat().find((c) => c.path === clonePath);
+    item.clonePath = clonePath;
+    return { diverged: false, dirty: synced?.dirty ?? false, changedFiles: synced?.changedFiles ?? [] };
   }
 }
 

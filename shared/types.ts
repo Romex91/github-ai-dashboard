@@ -139,6 +139,53 @@ export interface FailingCheck {
   targetUrl?: string;
 }
 
+/** An IDE the host has on its PATH, as the chat / IDE buttons list it. */
+export interface Ide {
+  name: string;
+  cmd: string;
+}
+
+/** What the version check found, or null when there is nothing to report. */
+export interface UpdateInfo {
+  behind?: number;
+  ahead?: number;
+  local?: string;
+  remote?: string;
+  commits?: string[];
+}
+
+/**
+ * A clone as the picker's scan reports it. NOT `Clone`: that is the STORED
+ * shape from the walk. The scan adds `onPRBranch` and `divergeStatus`, and
+ * reports `remoteHead` where the walk keeps `trackingHead`.
+ */
+export interface ScannedClone {
+  path: string;
+  currentBranch: string | null;
+  dirty: boolean;
+  changedFiles: string[];
+  onPRBranch: boolean;
+  divergeStatus: DivergeStatus | null;
+  localHead: string | null;
+  remoteHead: string | null;
+}
+
+/** What the scan found for one row. */
+export interface Scan {
+  clones: ScannedClone[];
+  repo: string;
+  branch: string | null;
+  suggestedClonePath: string;
+}
+
+/** The correspondence triage of one data directory, as the renderer reads it. */
+export interface TriageState {
+  archived: ItemMap;
+  unimportant: ItemMap;
+  markedImportant: string[];
+  autoUnarchived: string[];
+}
+
 /** One quoted exchange under a correspondence row's status. */
 export interface CorrespondenceEntry {
   author: string;

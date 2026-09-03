@@ -1,59 +1,52 @@
-import { escapeHtml, daysClass } from '../lib/helpers.ts';
-import type { DashItem, ItemMap } from '../../shared/types.ts';
+import { escapeHtml, daysClass, todayStr } from '../lib/helpers.ts';
+import type { DashItem, DashboardModel, Ide, Section, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
-import type { UpdateInfo } from '../data/github-service.ts';
 import { popupHost } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import {
   stateBadge, cloneChips, branchName, navTab, rowAttrs, daysCell, href, ctxFor as rowCtx,
   branchCell, ciCell, sectionHeading, correspondenceSection,
   statusCell, correspondenceRow, infoLine, checkoutTitleCell, rowActions,
-  type CorrespondenceCtx, type Ide, type RowCtx,
+  type CorrespondenceCtx, type RowCtx,
 } from './row-render.ts';
 
-/** The trailing option bag — everything that is not a list of rows. */
-export interface DashboardRenderOptions {
-  repoColorMap: RepoColorMap;
-  installedIDEs: Ide[];
+/** Everything the page is rendered from: plain data the service built. Nothing here asks for more. */
+export interface PageView {
+  model: DashboardModel;
+  checkouts: DashItem[];
+  triage: TriageState;
   period: string;
-  ghUsername: string | null;
-  archivedUrls: ItemMap;
-  autoUnarchivedUrls: string[];
-  unimportantUrls: ItemMap;
-  markedImportantUrls: string[];
-  checkoutItems: DashItem[];
+  updateInfo: UpdateInfo | null;
+  repoColors: RepoColorMap;
+  ides: Ide[];
   /** `test_run_id=<run>`, or '' — see pageQuery() in row-render.ts. */
-  pageQuery: string;
+  query: string;
 }
 
-
-/**
- * Render the whole page. The eight row lists are positional and ORDER MATTERS —
- * they are not interchangeable despite sharing a type.
- */
-export function buildDashboardHtml(
-  myPRs: DashItem[],
-  reviewPRs: DashItem[],
-  assignedIssues: DashItem[],
-  createdIssues: DashItem[],
-  mentionedPRs: DashItem[],
-  commentedPRs: DashItem[],
-  mentionedIssues: DashItem[],
-  commentedIssues: DashItem[],
-  date: string,
-  updateInfo: UpdateInfo | null | undefined,
-  { repoColorMap, installedIDEs, period, ghUsername, archivedUrls, autoUnarchivedUrls, unimportantUrls, markedImportantUrls, checkoutItems, pageQuery: query }: DashboardRenderOptions,
-): string {
-  const archivedSet = new Set(Object.keys(archivedUrls || {}));
-  const autoUnarchivedSet = new Set(autoUnarchivedUrls || []);
-  const unimportantSet = new Set(Object.keys(unimportantUrls || {}));
-  const markedImportantSet = new Set(markedImportantUrls || []);
+/** Render the whole page. */
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, query }: PageView): string {
+  const date = todayStr(model.fetchedAt);
+  const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
+  const myPRs = inSection(model.prs, 'mine');
+  const reviewPRs = inSection(model.prs, 'review');
+  const assignedIssues = inSection(model.issues, 'assigned-issue');
+  const createdIssues = inSection(model.issues, 'created-issue');
+  const mentionedPRs = inSection(model.correspondence, 'mentioned');
+  const commentedPRs = inSection(model.correspondence, 'commented-pr');
+  const mentionedIssues = inSection(model.correspondence, 'mentioned-issue');
+  const commentedIssues = inSection(model.correspondence, 'commented-issue');
+  const ghUsername = model.username;
+  const checkoutItems = checkouts;
+  const archivedSet = new Set(Object.keys(triage.archived));
+  const autoUnarchivedSet = new Set(triage.autoUnarchived);
+  const unimportantSet = new Set(Object.keys(triage.unimportant));
+  const markedImportantSet = new Set(triage.markedImportant);
   // .split("/").pop() is `string | undefined` to the compiler, though split
   // always yields at least one element. Naming it once beats asserting 4x.
   const shortName = (repo: string): string => repo.split("/").pop() ?? repo;
 
   function repoColor(repoName: string): string {
-    return repoColorMap[repoName] || '#8b949e';
+    return repoColors[repoName] || '#8b949e';
   }
 
   // Which foldable sections each tab owns. One list drives three things that
@@ -125,7 +118,7 @@ export function buildDashboardHtml(
   // The SAME slot the routes compute for a row (a hash of its key), so a patch
   // lands on the cell the page painted. A position here and a hash there put
   // every patch on an id that did not exist, and nothing anywhere said so.
-  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, installedIDEs);
+  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, ides);
 
   // Branch and CI, rendered finished when the row already has its verdict — the
   // old dashboard fills both by patching once its stream answers, so a judged
@@ -397,7 +390,7 @@ export function buildDashboardHtml(
 ${DIALOG_CSS}
     </style>
 </head>
-<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _leaving: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _newClone: false, clonePath: '', _scanning: false, _syscall: null, _streamError: null}"
+<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _leaving: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _newClone: false, clonePath: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
       data-effect="localStorage.setItem('tab', $_tab); ${foldPersist}">
     <!-- Every server request the page makes on its own, and the one-line
          reactions to the things a response says that are NOT an element patch.

@@ -6,23 +6,7 @@
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
 import { chip, cloneChips, href } from './row-render.ts';
-import type { DivergeStatus } from '../../shared/types.ts';
-
-/**
- * A clone as scanForClones() returns it.
- *
- * NOT `Clone` from types.ts: that is the STORED shape. The scan adds
- * `onPRBranch`/`divergeStatus`/`hasBranchLocally` and reports `remoteHead` where
- * the stored record keeps `trackingHead`.
- */
-export interface ScannedClone {
-  path: string;
-  currentBranch: string | null;
-  dirty: boolean;
-  changedFiles: string[];
-  onPRBranch?: boolean;
-  divergeStatus?: DivergeStatus | null;
-}
+import type { ScannedClone } from '../../shared/types.ts';
 
 /** `~/foo` rather than `/Users/me/foo`; shorter and not machine-specific. */
 export function toHomePath(path: string): string {

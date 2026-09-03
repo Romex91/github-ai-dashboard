@@ -14,9 +14,7 @@
 // replaces exactly `#status-12`. A fragment without its id has nowhere to land.
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
-import { rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry } from '../../shared/types.ts';
-
-export interface Ide { name: string; cmd: string }
+import { rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide } from '../../shared/types.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -438,17 +436,19 @@ export function infoLine(prefix: 'archive' | 'unimportant', count: number, endpo
  * scan fires itself — no queue in the browser, no fetch, no code that knows a
  * scan exists. The response is more element patches.
  *
+ * The scanning indicator is THIS PAGE's state, counted here: `$_scans` goes up
+ * before the request and down when it settles, and `$_scanning` follows it.
+ * The server counting instead was wrong by construction — its count spans
+ * every open page, so a page's last scan answered "still scanning" whenever
+ * another page had one in flight, and that page's indicator never cleared.
+ * `.finally`, so a request that fails still lets the indicator go dark.
+ *
  * The URL stays /api/repo-scan deliberately: ab-tests/shared.ts intercepts that
  * exact path (holdRepoScanOpen) to hold the picker in its scanning state.
- *
- * No `data-indicator` here on purpose (see the $_scanning notes in server.ts):
- * an indicator is per-REQUEST, so it falls false in the gap between one row's
- * scan finishing and the next row's trigger arriving, and settleAi samples
- * exactly that window.
  */
 export function scanTrigger({ i, key, query }: RowCtx): string {
   return `<div id="scan-${i}" data-testid="scan-trigger" hidden`
-    + ` data-init="@post('${href('/api/repo-scan', { key }, query)}')"></div>`;
+    + ` data-init="$_scans = $_scans + 1; $_scanning = true; @post('${href('/api/repo-scan', { key }, query)}').finally(() => { $_scans = $_scans - 1; $_scanning = $_scans > 0 })"></div>`;
 }
 
 /**

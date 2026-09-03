@@ -5,8 +5,10 @@
 // is always in the page and shown by `data-show="$_popupOpen"`, so dismissing it
 // is `$_popupOpen = false` — no round-trip to render nothing.
 import { escapeHtml } from '../lib/helpers.ts';
-import { href } from './row-render.ts';
-import type { ItemMap } from '../../shared/types.ts';
+import { correspondenceRow, correspondenceSection, correspondenceTab, ctxFor, href, infoLine, type CorrespondenceCtx } from './row-render.ts';
+import { signals, type Patcher } from './stream-patch.ts';
+import type { RepoColorMap } from '../lib/repo-colors.ts';
+import type { DashItem, Ide, ItemMap, Section, TriageState } from '../../shared/types.ts';
 
 export type ManagedKind = 'archive' | 'unimportant';
 
@@ -81,4 +83,78 @@ export function managedPopup(kind: ManagedKind, items: ItemMap, query = ''): str
 /** The empty host the page ships with, so there is always something to patch. */
 export function popupHost(): string {
   return `<div id="popup-host" data-testid="popup-host" data-show="$_popupOpen"></div>`;
+}
+
+/** Everything the correspondence rows and their counts are rendered from. */
+export interface CorrespondenceView {
+  items: DashItem[];
+  username: string;
+  triage: TriageState;
+  repoColors: RepoColorMap;
+  ides: Ide[];
+  query: string;
+}
+
+const WITH_AUTHOR: Section[] = ['mentioned', 'commented-pr'];
+const SECTION_OF: Partial<Record<Section, string>> = {
+  mentioned: 'mentionedPrs',
+  'commented-pr': 'commentedPrs',
+  'mentioned-issue': 'mentionedIssues',
+  'commented-issue': 'commentedIssues',
+};
+
+/**
+ * Every correspondence row plus all three counts, rebuilt from current state.
+ *
+ * SECTION at a time, not row at a time. A section's heading states how many
+ * rows it has, so archiving one has to move the heading and the list together;
+ * sending the rows alone left every heading frozen at its first-paint number.
+ * Same fragment the page ships with — see correspondenceSection().
+ */
+export function patchCorrespondence(patch: Patcher, view: CorrespondenceView): void {
+  const { triage, query } = view;
+  const ctx: CorrespondenceCtx = {
+    repoColor: (repoShort: string) => view.repoColors[repoShort] || '#8b949e',
+    archived: new Set(Object.keys(triage.archived)),
+    unimportant: new Set(Object.keys(triage.unimportant)),
+    markedImportant: new Set(triage.markedImportant),
+    autoUnarchived: new Set(triage.autoUnarchived),
+  };
+  const user = escapeHtml(view.username);
+  const LABEL_OF = (key: string, n: number): string => ({
+    mentionedPrs: `@${user} mentioned in PRs (${n})`,
+    commentedPrs: `@${user}'s comments in PRs (${n})`,
+    mentionedIssues: `@${user} mentioned in Issues (${n})`,
+    commentedIssues: `@${user}'s comments in Issues (${n})`,
+  }[key] ?? '');
+
+  const rows: Record<string, string[]> = {
+    mentionedPrs: [], commentedPrs: [], mentionedIssues: [], commentedIssues: [],
+  };
+  const shown: Record<string, number> = {
+    mentionedPrs: 0, commentedPrs: 0, mentionedIssues: 0, commentedIssues: 0,
+  };
+  let visible = 0;
+  for (const item of view.items) {
+    const key = SECTION_OF[item.section];
+    if (!key) continue;
+    const hidden = ctx.archived.has(item.html_url) || ctx.unimportant.has(item.html_url);
+    if (!hidden) { visible++; shown[key]! += 1; }
+    rows[key]!.push(correspondenceRow(item, ctxFor(item, query, view.ides), {
+      includeAuthor: WITH_AUTHOR.includes(item.section),
+      includeState: WITH_AUTHOR.includes(item.section),
+    }, ctx));
+  }
+  for (const key of Object.keys(rows)) {
+    patch.patchElements(correspondenceSection(key, LABEL_OF(key, shown[key]!), rows[key]!.join('\n')));
+  }
+  patch.patchElements(correspondenceTab(visible));
+  patch.patchElements(infoLine('archive', ctx.archived.size, '/api/correspondence-archive/popup', query));
+  patch.patchElements(infoLine('unimportant', ctx.unimportant.size, '/api/correspondence-unimportant/popup', query));
+}
+
+/** The manage popup, opened. */
+export function patchPopup(patch: Patcher, kind: ManagedKind, items: ItemMap, query: string): void {
+  patch.patchElements(managedPopup(kind, items, query));
+  signals(patch, { _popupOpen: true });
 }

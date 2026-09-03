@@ -218,6 +218,26 @@ check('no `.catch(() => …)` swallow in any source file',
   swallows.length === 0 && sourceFiles.length > 0,
   sourceFiles.length === 0 ? 'walked no source files at all' : `swallows in: ${swallows.join(', ')}`);
 
+// --- the model/view boundary -------------------------------------------------
+// The model (server/data, and the lib helpers it uses) owns every command and
+// every file under data/. The view (server/render) turns plain data into
+// markup. The controller (server.ts) carries one to the other and decides
+// nothing. Each direction is checked, because each has been crossed: routes
+// once ran git and rewrote data files themselves, and the page template once
+// imported the service.
+const renderFiles = readdirSync('server/render').filter((f) => f.endsWith('.ts')).map((f) => `server/render/${f}`);
+const viewReachesModel = renderFiles.filter((f) => /from '\.\.\/data\//.test(readFileSync(f, 'utf8')));
+check('the view never imports from the model',
+  renderFiles.length >= 4 && viewReachesModel.length === 0,
+  renderFiles.length < 4 ? 'found fewer than four render files, so this proved nothing' : `renders that reach into server/data: ${viewReachesModel.join(', ')}`);
+check('the controller never shells out and never touches a data file',
+  !/\b(?:runCmd|gh|spawn)\(|writeFileSync|mkdirSync|\.json'/.test(srv),
+  'a route that runs a command or writes a file is a decision the service should own');
+const shellers = sourceFiles.filter((f) => !/^server\/(?:data|lib)\//.test(f) && /\b(?:runCmd|gh|spawn)\(/.test(readFileSync(f, 'utf8')));
+check('every command is spawned under server/data or server/lib',
+  shellers.length === 0,
+  `commands spawned outside the model: ${shellers.join(', ')}`);
+
 // --- the inline-script guard, which NO dev-server check can reach ----------
 // assertNoInlineScripts() runs only under TWIN_SERVERS, so an inline <script>
 // renders perfectly on :7777 and 500s the instant it reaches a container. This
@@ -226,14 +246,11 @@ check('no `.catch(() => …)` swallow in any source file',
 const { buildDashboardHtml } = await import('../server/render/dashboard-html.ts');
 const { assertNoInlineScripts } = await import('../server/lib/coverage.ts');
 const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1', author: 'a', days: 1, updated_at: 'u', state: 'open', section: 'mine' };
-const rendered = buildDashboardHtml(
-  [fixtureRow], [], [], [], [], [], [], [], '2026-01-01', null,
-  {
-    repoColorMap: {}, installedIDEs: [{ name: 'VS Code', cmd: 'code' }], period: '30d',
-    ghUsername: 'u', archivedUrls: {}, autoUnarchivedUrls: [], unimportantUrls: {},
-    markedImportantUrls: [], checkoutItems: [], pageQuery: '',
-  },
-);
+const rendered = buildDashboardHtml({
+  model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [] },
+  checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
+  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code' }], query: '',
+});
 // The guard THROWS, and try-catch is banned here, so the rejection is turned
 // into a value the same way the app does it — with .then/.catch.
 const inlineScriptError = await Promise.resolve()
@@ -280,14 +297,14 @@ check('every role="tabpanel" names its tab with a resolvable aria-labelledby',
 // on screen until something redraws it. Control hid the rows, experiment did
 // not, and every Correspondence capture came out 10-13% different.
 check('a row judged unimportant live is redrawn on the page that asked, not just written',
-  /if \(hideUnimportant\(dir, \[item\]\)\) await correspondencePatches\(patch, req, dir\)/.test(srv),
+  /if \(triage\.hideTrivial\(\[item\]\)\) patchCorrespondence\(patch, await correspondenceView\(req, triage\)\)/.test(srv),
   'the row is persisted as unimportant but never re-rendered, so it stays visible on one side only');
 // The sweep judges rows outside any request, so it cannot know which data
 // directory a page will read: a ?test_run_id directory starts empty, and the
 // twins disagreed on which rows were hidden. Scoped to the rows THIS page shows,
 // or a 7-day page advertises unimportant rows it does not contain.
 check('the sweep\'s unimportant verdicts are materialised for the rows the page shows',
-  /hideUnimportant\(dir, model\.correspondence\)/.test(srv),
+  /triage\.hideTrivial\(model\.correspondence\)/.test(srv),
   'unapplied, a ?test_run_id dir stays empty; unscoped, a 7-day page advertises rows it lacks');
 
 // --- no write-only fields on a verdict -------------------------------------
@@ -296,7 +313,7 @@ check('the sweep\'s unimportant verdicts are materialised for the rows the page 
 // of height difference between the twins.
 const verdictBody = (types.match(/export interface AiVerdict \{([\s\S]*?)\n\}/) || [])[1] ?? '';
 const verdictFields = [...verdictBody.matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1]);
-const readers = [rowRender, dashboard, patchSrc, srv, svc].join('\n');
+const readers = [rowRender, dashboard, patchSrc, srv, svc, read('server/data/triage.ts')].join('\n');
 const unread = verdictFields.filter((f) => !new RegExp(`\\bai\\??\\.${f}\\b`).test(readers));
 check('every field on a verdict is read by the renderer or a route',
   verdictFields.length >= 10 && unread.length === 0,
@@ -348,7 +365,7 @@ check('every ServerSentEventGenerator.stream passes onError',
 // proxy. Measured: 6 rows finished in 600s and 13 never started. A background
 // pass has no deadline; a row on screen does.
 check('the sweep yields while a page is waiting on rows',
-  /while \(this\.live > 0\)/.test(svc) && /githubService\.live\+\+/.test(srv) && /githubService\.live--/.test(srv),
+  /while \(this\.live > 0\)/.test(svc) && /this\.live\+\+/.test(svc) && /this\.live--/.test(svc) && /judgeLive\(/.test(srv),
   'the sweep and the page would run 16 concurrent claude calls through one proxy and starve the rows on screen');
 
 // --- one status cell for first paint and every patch ------------------------
@@ -382,7 +399,7 @@ check('every correspondence click-test writes into its own run directory',
 // Ungated, a stray `?disable_git_checkout_mutations_for_tests=1` would silently
 // turn every checkout into a no-op that still claims it worked.
 check('the repo-sync dry run cannot fire outside TWIN_SERVERS',
-  /const skipGitMutations = TWIN_SERVERS && [\s\S]{0,80}disable_git_checkout_mutations_for_tests/.test(srv),
+  /const dryRun = TWIN_SERVERS && [\s\S]{0,80}disable_git_checkout_mutations_for_tests/.test(srv),
   'a checkout would report success without touching the branch');
 
 // --- the suite must not rewrite the nav-tab counts -------------------------

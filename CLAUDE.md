@@ -36,6 +36,22 @@ one-line `data-effect` in `dashboard-html.ts` logs it. That is why the
 `streamError` signal exists — a patch can change the DOM, but it cannot write to
 the console, and the failed cell tells the user to look there.
 
+## Model / view boundary
+
+Three layers, and `bin/check-invariants.mjs` holds the line between them:
+
+- **Model:** `server/data/` (plus the helpers in `server/lib/` it uses). Every
+  command — gh, git, claude, the terminal, the IDE — and every file under
+  `data/` is here. `GithubService` holds THE rows and judges them; `Triage`
+  is one data directory's archive / unimportant / important / period files.
+  What comes out is plain data: `DashItem`, `AiVerdict`, `Scan`, `SyncResult`,
+  `TriageState`.
+- **View:** `server/render/`. Pure functions from that data to HTML strings and
+  Datastar patches. It never imports from `server/data/`; shapes it needs live
+  in `shared/types.ts`.
+- **Controller:** `server/server.ts`. Parses the request, calls the service,
+  hands the result to a renderer. No command, no file, no decision.
+
 ## Datastar
 
 The UI layer is Datastar 1.0.3, vendored at `public/vendor/`. The rule is simple

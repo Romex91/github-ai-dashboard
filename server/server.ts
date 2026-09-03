@@ -1,43 +1,28 @@
+// The controller. It parses a request, asks the service (server/data/) and
+// hands plain data to a renderer (server/render/) — and that is all: no
+// decision, no command and no file under data/ is made here.
+// bin/check-invariants.mjs holds it to that.
 import http from 'node:http';
-import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { runCmd, todayStr, escapeHtml, runWithCmdLog } from './lib/helpers.ts';
+import { runWithCmdLog } from './lib/helpers.ts';
 import { githubService } from './data/github-service.ts';
-import { urlsWithNewComments } from './data/ai-status.ts';
+import { Triage } from './data/triage.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
-import { launchChat } from './lib/launch-chat.ts';
-import { scanForClones, checkDivergence } from './data/repo-scan.ts';
-import { detectIDEs } from './lib/ide-detect.ts';
-import type { DashItem, ItemMap, PeriodValue, Section } from '../shared/types.ts';
+import type { DashItem, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
-import {
-  correspondenceRow, correspondenceTab, infoLine, inlineActions, inlineActionsCell, rowActions,
-  cloneBadge, cloneChips, pageQuery, correspondenceSection, ctxFor, type CorrespondenceCtx, type RowCtx,
-} from './render/row-render.ts';
+import { inlineActions, inlineActionsCell, rowActions, cloneBadge, cloneChips, pageQuery, ctxFor, type RowCtx } from './render/row-render.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchFailure, patchSyscall, signals, type Patcher } from './render/stream-patch.ts';
-import { managedPopup, type ManagedKind } from './render/correspondence-view.ts';
-import { repoPicker, toHomePath, type ScannedClone } from './render/repo-picker-view.ts';
+import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
+import { repoPicker, toHomePath } from './render/repo-picker-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
 // repo root — DATA_DIR and the /public static route are both resolved from it.
 const PROJECT_DIR = new URL('..', import.meta.url).pathname;
 const PORT = process.env.PORT || 7777;
 const DATA_DIR = join(PROJECT_DIR, 'data');
-// The per-request state files, resolved against a directory so a test run can be
-// given its own. See runDataDir().
-const ARCHIVE_FILE = (dir: string) => join(dir, 'correspondence-archive.json');
-const UNIMPORTANT_FILE = (dir: string) => join(dir, 'correspondence-unimportant.json');
-const MARKED_IMPORTANT_FILE = (dir: string) => join(dir, 'correspondence-important.json');
-const AUTO_UNARCHIVED_FILE = (dir: string) => join(dir, 'auto-unarchived.json');
-// Same shape and the same reason: the period is the other thing the dashboard
-// persists, so an A/B test that changes it needs its own copy or it would
-// repoint the real dashboard's time window.
-const PERIOD_FILE = (dir: string) => join(dir, 'period.json');
-const VALID_PERIODS: PeriodValue[] = ['7d', '30d', '90d', 'all'];
-const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
 const TWIN_SERVERS = process.env.TWIN_SERVERS === 'true';
 
 // req.url is `string | undefined` on IncomingMessage; it is only undefined for
@@ -58,120 +43,15 @@ function testRunId(req: http.IncomingMessage): string {
 // happened to accumulate — and a RETRY, which passes a fresh id, starts from an
 // empty directory rather than the failed attempt's leftovers. Rejected ids fall
 // back to data/, so a malformed value can never escape it.
-function runDataDir(req: http.IncomingMessage): string {
-  return testRunId(req) ? join(DATA_DIR, 'test-runs', testRunId(req)) : DATA_DIR;
-}
+const triageFor = (req: http.IncomingMessage) =>
+  new Triage(testRunId(req) ? join(DATA_DIR, 'test-runs', testRunId(req)) : DATA_DIR);
 
 /** The query every URL this request renders has to carry back; see pageQuery(). */
 const requestQuery = (req: http.IncomingMessage) => pageQuery(testRunId(req));
 
-function readPeriod(dir = DATA_DIR): PeriodValue {
-  if (existsSync(PERIOD_FILE(dir))) {
-    const val = JSON.parse(readFileSync(PERIOD_FILE(dir), 'utf8')).period;
-    if (VALID_PERIODS.includes(val)) return val;
-  }
-  return '30d';
-}
-
-function writePeriod(val: string, dir = DATA_DIR): boolean {
-  if (!(VALID_PERIODS as string[]).includes(val)) return false;
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(PERIOD_FILE(dir), JSON.stringify({ period: val }));
-  return true;
-}
-
-function periodToSince(period: PeriodValue): string {
-  if (period === 'all') return '2000-01-01';
-  const days = { '7d': 7, '30d': 30, '90d': 90 }[period] ?? 30;
-  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
-
-/** The window this request's period selects. */
-const sinceFor = (req: http.IncomingMessage) => periodToSince(readPeriod(runDataDir(req)));
-
-function readArchive(dir = DATA_DIR): ItemMap {
-  if (!existsSync(ARCHIVE_FILE(dir))) return {};
-  const data = JSON.parse(readFileSync(ARCHIVE_FILE(dir), 'utf8'));
-  // Migrate from old array format
-  if (Array.isArray(data.archived)) {
-    const map: ItemMap = {};
-    data.archived.forEach((url: string) => { map[url] = { title: url, lastCommentAt: null }; });
-    return map;
-  }
-  const raw = data.archived || {};
-  // Migrate from old string-value format to { title, lastCommentAt }
-  for (const url of Object.keys(raw)) {
-    if (typeof raw[url] === 'string') raw[url] = { title: raw[url], lastCommentAt: null };
-  }
-  return raw;
-}
-function writeArchive(map: ItemMap, dir = DATA_DIR): void {
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(ARCHIVE_FILE(dir), JSON.stringify({ archived: map }));
-}
-
-function readUnimportant(dir = DATA_DIR): ItemMap {
-  if (!existsSync(UNIMPORTANT_FILE(dir))) return {};
-  const data = JSON.parse(readFileSync(UNIMPORTANT_FILE(dir), 'utf8'));
-  return data.items || {};
-}
-function writeUnimportant(map: ItemMap, dir = DATA_DIR): void {
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(UNIMPORTANT_FILE(dir), JSON.stringify({ items: map }));
-}
-
-function readMarkedImportant(dir = DATA_DIR): string[] {
-  if (!existsSync(MARKED_IMPORTANT_FILE(dir))) return [];
-  return JSON.parse(readFileSync(MARKED_IMPORTANT_FILE(dir), 'utf8')).urls || [];
-}
-function writeMarkedImportant(urls: string[], dir = DATA_DIR): void {
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(MARKED_IMPORTANT_FILE(dir), JSON.stringify({ urls }));
-}
-
-function readAutoUnarchived(dir = DATA_DIR): string[] {
-  if (!existsSync(AUTO_UNARCHIVED_FILE(dir))) return [];
-  return JSON.parse(readFileSync(AUTO_UNARCHIVED_FILE(dir), 'utf8')).urls || [];
-}
-function writeAutoUnarchived(urls: string[], dir = DATA_DIR): void {
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(AUTO_UNARCHIVED_FILE(dir), JSON.stringify({ urls }));
-}
-
-/**
- * Hide the rows the AI judged trivial: write them into `dir`'s unimportant map,
- * unless pinned important. Returns whether the map grew.
- *
- * Into EVERY directory a request resolves, not just data/: a `?test_run_id`
- * directory starts empty, so without this the twins disagree about which rows
- * are hidden for the whole run (`comments in PRs (10)` on control against
- * `(19)` on experiment). Only rows THIS page shows: the sweep judges every item
- * across every period, and writing all of it meant switching to "7 days" left
- * the page advertising nine unimportant rows it does not contain.
- */
-function hideUnimportant(dir: string, items: DashItem[]): boolean {
-  const before = readUnimportant(dir);
-  const marked = readMarkedImportant(dir);
-  const map = { ...before };
-  for (const item of items) {
-    if (!item.ai?.autoArchive || !item.html_url || marked.includes(item.html_url)) continue;
-    map[item.html_url] = { title: item.title || item.html_url, lastCommentAt: item.ai.lastCommentAt, updatedAt: item.updated_at };
-  }
-  const grew = Object.keys(map).length !== Object.keys(before).length;
-  if (grew) writeUnimportant(map, dir);
-  return grew;
-}
-
 process.on('unhandledRejection', (reason) => console.error('Unhandled rejection:', reason));
 
-const installedIDEs = await detectIDEs();
-console.log(`Detected IDEs: ${installedIDEs.map(ide => ide.name).join(', ') || 'none'}`);
-
-let ghVersion = 'unknown';
-let claudeVersion = 'unknown';
-runCmd('gh', ['--version']).then(version => { ghVersion = version.match(/\d+\.\d+\.\d+/)?.[0] || version.trim(); });
-runCmd('claude', ['--version']).then(version => { claudeVersion = version.trim(); });
-const versions = () => `[gh ${ghVersion}, claude ${claudeVersion}]`;
+await githubService.init();
 
 /**
  * The row a request names, by its key. A key the service does not hold is a
@@ -185,23 +65,24 @@ function requireRow(req: http.IncomingMessage): DashItem {
   return row;
 }
 
-const rowCtx = (req: http.IncomingMessage, item: DashItem): RowCtx => ctxFor(item, requestQuery(req), installedIDEs);
+const rowCtx = (req: http.IncomingMessage, item: DashItem): RowCtx => ctxFor(item, requestQuery(req), githubService.ides);
 
-/** Serializes background repo scans; see the /api/repo-scan handler. */
-let scanQueue: Promise<unknown> = Promise.resolve();
-/**
- * How many row scans are queued or running.
- *
- * `#scan-status` is bound to `$_scanning`, and ab-tests/shared.ts settleAi waits
- * for that element to reach an inline `display:none` before it screenshots. So
- * the signal has to describe the whole BATCH, not one request: a per-request
- * indicator falls false in the gap between one row finishing and the next row's
- * trigger arriving, and a test sampling that window screenshots a half-decorated
- * page. Only the last scan out turns it off.
- */
-let scansPending = 0;
+/** Everything the correspondence rows are rendered from; `state` overrides the directory's when a route knows better. */
+async function correspondenceView(req: http.IncomingMessage, triage: Triage, state = triage.state()): Promise<CorrespondenceView> {
+  const { correspondence } = await githubService.model(triage.period());
+  return {
+    items: correspondence,
+    username: githubService.username,
+    triage: state,
+    repoColors: githubService.repoColors,
+    ides: githubService.ides,
+    query: requestQuery(req),
+  };
+}
 
-const WITH_AUTHOR: Section[] = ['mentioned', 'commented-pr'];
+const home = homedir();
+/** Every command the service runs for this response, as a line on the page's console. */
+const logTo = (patch: Patcher) => (entry: Parameters<typeof patchSyscall>[1]) => patchSyscall(patch, entry, home);
 
 /**
  * A Datastar response: patches, then done.
@@ -232,70 +113,6 @@ function sendPatches(
     (patch) => { patcher = patch; return emit(patch); },
     { onError: sseOnError(() => patcher) },
   );
-}
-
-function correspondenceCtx(dir: string): CorrespondenceCtx {
-  return {
-    repoColor: (repoShort: string) => githubService.repoColors[repoShort] || '#8b949e',
-    archived: new Set(Object.keys(readArchive(dir))),
-    unimportant: new Set(Object.keys(readUnimportant(dir))),
-    markedImportant: new Set(readMarkedImportant(dir)),
-    autoUnarchived: new Set(readAutoUnarchived(dir)),
-  };
-}
-
-/** Every correspondence row plus all three counts, rebuilt from current state. */
-async function correspondencePatches(patch: Patcher, req: http.IncomingMessage, dir: string): Promise<void> {
-  const { correspondence } = await githubService.model(sinceFor(req));
-  const ctx = correspondenceCtx(dir);
-  // SECTION at a time, not row at a time. A section's heading states how many
-  // rows it has, so archiving one has to move the heading and the list
-  // together; sending the rows alone left every heading frozen at its
-  // first-paint number. Same fragment the page ships with, rebuilt from current
-  // state — see correspondenceSection().
-  const SECTION_OF: Record<string, string> = {
-    mentioned: 'mentionedPrs',
-    'commented-pr': 'commentedPrs',
-    'mentioned-issue': 'mentionedIssues',
-    'commented-issue': 'commentedIssues',
-  };
-  const user = escapeHtml(githubService.username);
-  const LABEL_OF = (key: string, n: number): string => ({
-    mentionedPrs: `@${user} mentioned in PRs (${n})`,
-    commentedPrs: `@${user}'s comments in PRs (${n})`,
-    mentionedIssues: `@${user} mentioned in Issues (${n})`,
-    commentedIssues: `@${user}'s comments in Issues (${n})`,
-  }[key] ?? '');
-
-  const rows: Record<string, string[]> = {
-    mentionedPrs: [], commentedPrs: [], mentionedIssues: [], commentedIssues: [],
-  };
-  const shown: Record<string, number> = {
-    mentionedPrs: 0, commentedPrs: 0, mentionedIssues: 0, commentedIssues: 0,
-  };
-  let visible = 0;
-  for (const item of correspondence) {
-    const key = SECTION_OF[item.section]!;
-    const hidden = ctx.archived.has(item.html_url) || ctx.unimportant.has(item.html_url);
-    if (!hidden) { visible++; shown[key]! += 1; }
-    rows[key]!.push(correspondenceRow(item, rowCtx(req, item), {
-      includeAuthor: WITH_AUTHOR.includes(item.section),
-      includeState: WITH_AUTHOR.includes(item.section),
-    }, ctx));
-  }
-  for (const key of Object.keys(rows)) {
-    patch.patchElements(correspondenceSection(key, LABEL_OF(key, shown[key]!), rows[key]!.join('\n')));
-  }
-  const query = requestQuery(req);
-  patch.patchElements(correspondenceTab(visible));
-  patch.patchElements(infoLine('archive', ctx.archived.size, '/api/correspondence-archive/popup', query));
-  patch.patchElements(infoLine('unimportant', ctx.unimportant.size, '/api/correspondence-unimportant/popup', query));
-}
-
-function popupPatches(patch: Patcher, kind: ManagedKind, dir: string, query: string): void {
-  const items = kind === 'archive' ? readArchive(dir) : readUnimportant(dir);
-  patch.patchElements(managedPopup(kind, items, query));
-  signals(patch, { _popupOpen: true });
 }
 
 function handlePost(
@@ -335,7 +152,7 @@ function handleGet(
       console.error(`${req.url} failed:`, err);
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'text/plain' });
-        res.end(`${err.stack || err.message}\n\n[gh ${ghVersion}]`);
+        res.end(`${err.stack || err.message}\n\n${githubService.versions}`);
       }
     },
   );
@@ -350,7 +167,7 @@ function handleGet(
 // Every value is a constant — no clock, no repo state — so both twins render
 // identical pixels. Two commits, one with a body and one without, because
 // dashboard-html.ts's `commitItems` renders those two shapes differently.
-const TEST_UPDATE_INFO = {
+const TEST_UPDATE_INFO: Record<string, UpdateInfo> = {
   behind: {
     behind: 2,
     local: 'a1b2c3d',
@@ -362,10 +179,8 @@ const TEST_UPDATE_INFO = {
   },
   ahead: { ahead: 3, local: 'a1b2c3d', remote: 'e4f5a6b' },
 };
-function testUpdateInfo(req: http.IncomingMessage) {
-  if (!TWIN_SERVERS) return undefined;
-  const which = param(req, 'test_update');
-  return which === 'behind' || which === 'ahead' ? TEST_UPDATE_INFO[which] : undefined;
+function testUpdateInfo(req: http.IncomingMessage): UpdateInfo | undefined {
+  return TWIN_SERVERS ? TEST_UPDATE_INFO[param(req, 'test_update')] : undefined;
 }
 
 /**
@@ -376,42 +191,23 @@ function testUpdateInfo(req: http.IncomingMessage) {
  * of streaming progress at the user.
  */
 async function renderDashboard(req: http.IncomingMessage): Promise<string> {
-  const dir = runDataDir(req);
-  const period = readPeriod(dir);
-  const model = await githubService.model(periodToSince(period));
-  hideUnimportant(dir, model.correspondence);
-  const checkouts = githubService.checkoutRows();
-
-  const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
-  const html = buildDashboardHtml(
-    inSection(model.prs, 'mine'),
-    inSection(model.prs, 'review'),
-    inSection(model.issues, 'assigned-issue'),
-    inSection(model.issues, 'created-issue'),
-    inSection(model.correspondence, 'mentioned'),
-    inSection(model.correspondence, 'commented-pr'),
-    inSection(model.correspondence, 'mentioned-issue'),
-    inSection(model.correspondence, 'commented-issue'),
-    todayStr(model.fetchedAt),
-    testUpdateInfo(req) ?? githubService.updateInfo,
-    {
-      repoColorMap: githubService.repoColors,
-      installedIDEs,
-      period,
-      ghUsername: model.username,
-      archivedUrls: readArchive(dir),
-      autoUnarchivedUrls: readAutoUnarchived(dir),
-      unimportantUrls: readUnimportant(dir),
-      markedImportantUrls: readMarkedImportant(dir),
-      checkoutItems: checkouts,
-      pageQuery: requestQuery(req),
-    },
-  );
+  const triage = triageFor(req);
+  const period = triage.period();
+  const model = await githubService.model(period);
+  triage.hideTrivial(model.correspondence);
+  const html = buildDashboardHtml({
+    model,
+    checkouts: githubService.checkoutRows(),
+    triage: triage.state(),
+    period,
+    updateInfo: testUpdateInfo(req) ?? githubService.updateInfo,
+    repoColors: githubService.repoColors,
+    ides: githubService.ides,
+    query: requestQuery(req),
+  });
   if (COVERAGE) assertNoInlineScripts(html);
   return html;
 }
-
-const home = homedir();
 
 /**
  * Every route. It may throw freely — `server` below is the only catch, and per
@@ -428,117 +224,47 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // now when it does not — and either way the page gets the same cells.
     const item = requireRow(req);
     const ctx = rowCtx(req, item);
-    const dir = runDataDir(req);
+    const triage = triageFor(req);
     sendPatches(req, res, async (patch) => {
       if (!item.ai) {
-        githubService.live++;
         // Per-row: the cell says it failed and the detail rides the signal, so
         // one unreachable repo never takes the page down with it.
-        await runWithCmdLog((entry) => patchSyscall(patch, entry, home), () => githubService.judge(item))
+        await runWithCmdLog(logTo(patch), () => githubService.judgeLive(item))
           .then(undefined, (err: Error) => {
             console.error(`${item.repo}#${item.number} failed:`, err);
-            patchFailure(patch, item, ctx, err, versions());
-          })
-          .finally(() => { githubService.live--; });
+            patchFailure(patch, item, ctx, err, githubService.versions);
+          });
         if (!item.ai) return;
       }
       patchVerdict(patch, item, ctx);
       // The row the AI just judged trivial has to disappear from THIS page.
-      if (hideUnimportant(dir, [item])) await correspondencePatches(patch, req, dir);
+      if (triage.hideTrivial([item])) patchCorrespondence(patch, await correspondenceView(req, triage));
     });
   } else if (pathname === '/api/new-comments' && req.method === 'GET') {
-    // Once per page load: has anything archived or judged unimportant been
-    // commented on since? Then it comes back — badged, or pinned important.
-    const dir = runDataDir(req);
-    sendPatches(req, res, (patch) => runWithCmdLog((entry) => patchSyscall(patch, entry, home), async () => {
-      // The badges this page shows were rendered from the list; clear it so
-      // they do not persist past this load.
-      const badged = readAutoUnarchived(dir);
-      writeAutoUnarchived([], dir);
-      const unarchived = await urlsWithNewComments(readArchive(dir));
-      const reset = await urlsWithNewComments(readUnimportant(dir));
-      if (!unarchived.length && !reset.length) return;
-      const archive = readArchive(dir);
-      for (const url of unarchived) delete archive[url];
-      writeArchive(archive, dir);
-      const unimportant = readUnimportant(dir);
-      for (const url of reset) delete unimportant[url];
-      writeUnimportant(unimportant, dir);
-      writeMarkedImportant([...new Set([...readMarkedImportant(dir), ...reset])], dir);
-      // Redraw with the badges the page already had plus the new ones; then
-      // leave only the new ones for the next load to show once.
-      writeAutoUnarchived([...new Set([...badged, ...unarchived])], dir);
-      await correspondencePatches(patch, req, dir);
-      writeAutoUnarchived(unarchived, dir);
+    // Once per page load: anything archived or judged unimportant that has been
+    // commented on since comes back — badged, or pinned important.
+    const triage = triageFor(req);
+    sendPatches(req, res, (patch) => runWithCmdLog(logTo(patch), async () => {
+      const { changed, autoUnarchived } = await triage.revive();
+      if (changed) patchCorrespondence(patch, await correspondenceView(req, triage, { ...triage.state(), autoUnarchived }));
     }));
   } else if (pathname === '/api/chat' && req.method === 'POST') {
     handlePost(req, res, async () => {
-      const item = requireRow(req);
-      const clonePath = param(req, 'clonePath');
-      if (item.section === 'checkout') {
-        const checkoutPath = clonePath || item._checkoutPath;
-        const branch = (await runCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: checkoutPath })).trim();
-        const existingRefs = new Set(
-          (await runCmd('git', ['for-each-ref', '--format=%(refname:short)', ...DEFAULT_BRANCHES.map(n => `refs/heads/${n}`)], { cwd: checkoutPath }))
-            .split('\n').filter(Boolean)
-        );
-        const defaultBranch = DEFAULT_BRANCHES.find(name => existingRefs.has(name)) || null;
-        let diff = '';
-        if (defaultBranch && branch !== defaultBranch) {
-          const mergeBase = (await runCmd('git', ['merge-base', defaultBranch, 'HEAD'], { cwd: checkoutPath })).trim();
-          diff = await runCmd('git', ['diff', mergeBase, 'HEAD'], { cwd: checkoutPath });
-          if (diff.length > 20000) diff = diff.slice(0, 20000) + '\n... (truncated)';
-        } else {
-          diff = '(on default branch, no diff)';
-        }
-        await launchChat({
-          prompt: `## Diff against ${defaultBranch || 'default branch'} (merge-base)\n\n\`\`\`diff\n${diff}\n\`\`\``,
-          url: '',
-          repo: item.repo,
-          number: 0,
-          title: `${branch} in ${item.repo.split('/').pop()}`,
-          isIssue: false,
-          branch,
-          aiStatus: '',
-          action: 'chat-here',
-          clonePath: checkoutPath,
-        });
-      } else {
-        await launchChat({
-          prompt: item.ai?.chatContext || '',
-          url: item.html_url,
-          repo: item.repo,
-          number: item.number,
-          title: item.title,
-          isIssue: item.isIssue,
-          branch: item.ai?.branch || '',
-          aiStatus: item.ai?.statusText || '',
-          action: 'chat-here',
-          clonePath,
-        });
-      }
-
+      await githubService.chat(requireRow(req), param(req, 'clonePath'));
       // Nothing to draw: the terminal opened on the host and the row's toast was
       // raised by the same click.
       sendPatches(req, res);
     });
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
-    // The dialog is rendered here, not in the browser. It streams twice: the
-    // scanning state immediately (the scan can take seconds), then the result.
-    // The row lookup stays OUTSIDE the stream: the SDK writes the 200 and the
-    // SSE headers the moment the generator is built, so anything that still
-    // needs to answer 500 must run first.
+    // The dialog streams twice: the scanning state immediately (the walk can
+    // take seconds), then the result. The row lookup stays OUTSIDE the stream:
+    // the SDK writes the 200 and the SSE headers the moment the generator is
+    // built, so anything that still needs to answer 500 must run first.
     const item = requireRow(req);
     const ctx = rowCtx(req, item);
     sendPatches(req, res, async (patch) => {
       signals(patch, { _dialogOpen: true, _newClone: false });
-      await githubService.rescanClones();
-      const scan = await scanForClones(
-        item.repo,
-        item.isIssue ? null : (item.ai?.branch || null),
-        item.isIssue ? null : (item.ai?.headRefOid ?? null),
-        githubService.clones,
-      );
+      const scan = await githubService.picker(item);
       patch.patchElements(repoPicker({
         key: ctx.key,
         isIssue: item.isIssue,
@@ -547,11 +273,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         repo: item.repo,
         branch: scan.branch ?? undefined,
         aiStatus: item.ai?.statusText || '',
-        clones: (scan.clones ?? []) satisfies ScannedClone[],
+        clones: scan.clones,
         suggestedClonePath: scan.suggestedClonePath,
         query: ctx.query,
       }));
-      signals(patch, { clonePath: scan.suggestedClonePath ?? '' });
+      signals(patch, { clonePath: scan.suggestedClonePath });
     });
   } else if (pathname === '/api/repo-clone' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
@@ -559,19 +285,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const ctx = rowCtx(req, item);
       const clonePath = String(data.clonePath ?? '').trim();
       if (!clonePath) throw new Error('Missing clone path');
-      await launchChat({
-        prompt: item.ai?.chatContext || '',
-        url: item.html_url,
-        repo: item.repo,
-        number: item.number,
-        title: item.title,
-        isIssue: item.isIssue,
-        branch: item.ai?.branch || '',
-        aiStatus: item.ai?.statusText || '',
-        action: 'clone',
-        clonePath,
-      });
-      item.clonePath = clonePath;
+      await githubService.clone(item, clonePath);
       return sendPatches(req, res, (patch) => {
         patch.patchElements(inlineActionsCell(ctx.i, inlineActions(ctx, clonePath)));
         signals(patch, { _dialogOpen: false });
@@ -581,38 +295,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, async () => {
       const item = requireRow(req);
       const ctx = rowCtx(req, item);
-
-      // Serialized. Every row fires its own scan trigger as soon as its branch
-      // lands, so without this a page of 32 rows starts 32 concurrent git walks.
-      scansPending++;
-      const run = scanQueue.then(() => scanForClones(
-        item.repo,
-        item.isIssue ? null : (item.ai?.branch || null),
-        item.isIssue ? null : (item.ai?.headRefOid ?? null),
-        githubService.clones,
-      ));
-      scanQueue = run;
-      const scan = await run;
-
-      scansPending--;
-      // Only the LAST scan out turns the indicator off; see scansPending.
-      const done = (patch: Patcher): void => { signals(patch, { _scanning: scansPending > 0 }); };
-
-      // Only a clone actually on the PR's branch and not behind it can be used
-      // directly; anything else needs the picker.
-      const match = (scan.clones ?? []).find((c) =>
-        c.onPRBranch && c.divergeStatus !== 'behind' && c.divergeStatus !== 'diverged');
-      if (!match) {
-        delete item.clonePath;
-        return sendPatches(req, res, (patch) => { done(patch); });
-      }
-
-      item.clonePath = match.path;
+      const match = await githubService.scanRow(item);
+      // Nothing to draw when no clone qualifies: the trigger that asked turns
+      // the indicator off itself once this answer lands.
+      if (!match) return sendPatches(req, res);
       return sendPatches(req, res, (patch) => {
         patch.patchElements(cloneBadge(match.path, toHomePath(match.path)), { mode: 'append', selector: `#title-${ctx.i}` });
         patch.patchElements(cloneChips(match), { mode: 'append', selector: `#branch-${ctx.i}` });
         patch.patchElements(inlineActionsCell(ctx.i, rowActions(item, ctx)));
-        done(patch);
       });
     });
   } else if (pathname === '/api/repo-sync' && req.method === 'POST') {
@@ -621,11 +311,6 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // in the dialog markup, with no browser code to assemble a JSON body.
       const item = requireRow(req);
       const ctx = rowCtx(req, item);
-      const action = param(req, 'action');
-      const clonePath = param(req, 'clone');
-      const branch = param(req, 'branch');
-      if (!clonePath) throw new Error('No clone path.');
-
       // TWIN_SERVERS-only: perform every step EXCEPT the two that move a real
       // working tree, then render the success exactly as usual.
       //
@@ -636,109 +321,53 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // intercepted request draws nothing at all and the test can only time out.
       // This is the same bargain on this side of the boundary — no tree is
       // touched, and the rendering under test is the real one.
-      const skipGitMutations = TWIN_SERVERS && param(req, 'disable_git_checkout_mutations_for_tests') === '1';
-
-      if (action === 'checkout' && branch) {
-        if (!skipGitMutations) {
-          await runCmd('git', ['fetch', 'origin'], { cwd: clonePath });
-          await runCmd('git', ['checkout', branch], { cwd: clonePath });
-        }
-      } else if (action === 'pull' && branch && !skipGitMutations) {
-        await runCmd('git', ['fetch', 'origin', branch], { cwd: clonePath });
-        // No catch on either. An empty SHA does not make checkDivergence report
-        // trouble — its first line returns null when a head is missing, and null
-        // is not 'diverged', so a swallowed failure here does not fail safe: it
-        // DELETES the guard and the pull this branch exists to prevent goes
-        // ahead, with no dialog. Let it throw; handlePost renders it.
-        const localHead = (await runCmd('git', ['rev-parse', `refs/heads/${branch}`], { cwd: clonePath })).trim();
-        const remoteHead = (await runCmd('git', ['rev-parse', `refs/remotes/origin/${branch}`], { cwd: clonePath })).trim();
-        if (await checkDivergence(clonePath, localHead, remoteHead) === 'diverged') {
-          // Re-open the picker on the refreshed scan: the row now reads
-          // "diverged — resolve manually" and the dialog stays up.
-          await githubService.rescanClones();
-          return sendPatches(req, res, (patch) => { signals(patch, { _dialogOpen: true }); });
-        }
-        await runCmd('git', ['pull', 'origin', branch], { cwd: clonePath });
-      } else {
-        throw new Error(`Unknown sync action: ${action}`);
-      }
-      await githubService.rescanClones();
-      // The clone as the refreshed walk now sees it, for its dirty state. Its
-      // divergence is deliberately NOT read back: the sync just succeeded, so
-      // this clone is on the branch and level with it, which is exactly the
-      // "clean" the old dashboard draws here.
-      const synced = [...githubService.clones.values()].flat().find((c) => c.path === clonePath);
-      item.clonePath = clonePath;
+      const dryRun = TWIN_SERVERS && param(req, 'disable_git_checkout_mutations_for_tests') === '1';
+      const result = await githubService.sync(item, param(req, 'action'), param(req, 'clone'), param(req, 'branch'), dryRun);
       return sendPatches(req, res, (patch) => {
+        // Re-open the picker on the refreshed walk: the row now reads
+        // "diverged — resolve manually" and the dialog stays up.
+        if (result.diverged) { signals(patch, { _dialogOpen: true }); return; }
         // The BADGE as well as the buttons: a row you have just checked out now
         // has a clone, and the path is the one thing that says WHERE the buttons
         // will open. Same three patches the background scan sends.
-        patch.patchElements(cloneBadge(clonePath, toHomePath(clonePath)), { mode: 'append', selector: `#title-${ctx.i}` });
-        patch.patchElements(
-          cloneChips({ dirty: synced?.dirty ?? false, changedFiles: synced?.changedFiles ?? [], divergeStatus: null }),
-          { mode: 'append', selector: `#branch-${ctx.i}` },
-        );
+        patch.patchElements(cloneBadge(item.clonePath!, toHomePath(item.clonePath!)), { mode: 'append', selector: `#title-${ctx.i}` });
+        patch.patchElements(cloneChips({ dirty: result.dirty, changedFiles: result.changedFiles, divergeStatus: null }), { mode: 'append', selector: `#branch-${ctx.i}` });
         patch.patchElements(inlineActionsCell(ctx.i, rowActions(item, ctx)));
         signals(patch, { _dialogOpen: false });
       });
     });
   } else if (pathname === '/api/open-ide' && req.method === 'POST') {
     handlePost(req, res, () => {
-      const cmd = param(req, 'cmd');
-      const clonePath = param(req, 'clonePath');
-      const ide = installedIDEs.find(entry => entry.cmd === cmd);
-      if (!ide) throw new Error(`IDE "${cmd}" not found.`);
-      if (!clonePath) throw new Error('No clone path provided.');
-      spawn(ide.cmd, [clonePath], { stdio: 'ignore', detached: true }).unref();
+      githubService.openIde(param(req, 'cmd'), param(req, 'clonePath'));
       sendPatches(req, res);
     });
   } else if (pathname === '/api/correspondence-archive/popup' && req.method === 'GET') {
-    sendPatches(req, res, (patch) => popupPatches(patch, 'archive', runDataDir(req), requestQuery(req)));
+    sendPatches(req, res, (patch) => patchPopup(patch, 'archive', triageFor(req).archived(), requestQuery(req)));
   } else if (pathname === '/api/correspondence-unimportant/popup' && req.method === 'GET') {
-    sendPatches(req, res, (patch) => popupPatches(patch, 'unimportant', runDataDir(req), requestQuery(req)));
+    sendPatches(req, res, (patch) => patchPopup(patch, 'unimportant', triageFor(req).unimportant(), requestQuery(req)));
   } else if (pathname === '/api/correspondence-archive/archive' && req.method === 'POST') {
-    const dir = runDataDir(req);
-    const item = requireRow(req);
-    const map = readArchive(dir);
-    // The RENDERED link text, not the raw title. Control archives from the DOM
-    // (`link.textContent`), so its popup lists "#35384 Consumer - Highlight
-    // Review Section - UI" where a raw title gives "Consumer - Highlight Review
-    // Section - UI" — the same row, one number short.
-    const archivedTitle = item.number ? `#${item.number} ${item.title}` : item.title;
-    // The AI's lastCommentAt: it is what the old dashboard posts back when you
-    // archive (its row carries it as `data-last-comment`), and the manage popup
-    // SORTS on it.
-    map[item.html_url] = { title: archivedTitle || item.html_url, lastCommentAt: item.ai?.lastCommentAt ?? null };
-    writeArchive(map, dir);
-    writeAutoUnarchived(readAutoUnarchived(dir).filter(u => u !== item.html_url), dir);
-    sendPatches(req, res, (patch) => correspondencePatches(patch, req, dir));
+    const triage = triageFor(req);
+    triage.archive(requireRow(req));
+    sendPatches(req, res, async (patch) => patchCorrespondence(patch, await correspondenceView(req, triage)));
   } else if (pathname === '/api/correspondence-archive/restore' && req.method === 'POST') {
-    const dir = runDataDir(req);
-    const map = readArchive(dir);
-    delete map[param(req, 'url')];
-    writeArchive(map, dir);
+    const triage = triageFor(req);
+    triage.unarchive(param(req, 'url'));
     // The restored row is patched back with its display cleared, scrolls into
     // view, and asks for its own verdict.
     sendPatches(req, res, async (patch) => {
-      await correspondencePatches(patch, req, dir);
-      popupPatches(patch, 'archive', dir, requestQuery(req));
+      patchCorrespondence(patch, await correspondenceView(req, triage));
+      patchPopup(patch, 'archive', triage.archived(), requestQuery(req));
     });
   } else if (pathname === '/api/correspondence-unimportant/restore' && req.method === 'POST') {
-    const dir = runDataDir(req);
-    const url = param(req, 'url');
-    const map = readUnimportant(dir);
-    delete map[url];
-    writeUnimportant(map, dir);
-    const marked = readMarkedImportant(dir);
-    if (!marked.includes(url)) { marked.push(url); writeMarkedImportant(marked, dir); }
+    const triage = triageFor(req);
+    triage.markImportant(param(req, 'url'));
     sendPatches(req, res, async (patch) => {
-      await correspondencePatches(patch, req, dir);
-      popupPatches(patch, 'unimportant', dir, requestQuery(req));
+      patchCorrespondence(patch, await correspondenceView(req, triage));
+      patchPopup(patch, 'unimportant', triage.unimportant(), requestQuery(req));
     });
   } else if (pathname === '/api/period' && req.method === 'POST') {
-    const dir = runDataDir(req);
     handlePost(req, res, () => {
-      if (!writePeriod(param(req, 'period'), dir)) throw new Error('Invalid period');
+      if (!triageFor(req).setPeriod(param(req, 'period'))) throw new Error('Invalid period');
       // Nothing to patch: the period decides which rows EXIST, so the answer is
       // a whole new document. The `@post` expression reloads once this resolves.
       sendPatches(req, res);
@@ -815,4 +444,4 @@ server.listen(PORT, () => {
 // where the user will actually read it. The rejection is deliberately NOT
 // caught here so it reaches the unhandledRejection handler, which logs the
 // whole reason where a local `.catch` logged only `err.message`.
-githubService.start(periodToSince(readPeriod()));
+githubService.start(new Triage(DATA_DIR).period());

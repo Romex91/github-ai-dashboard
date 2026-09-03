@@ -2,7 +2,10 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { runCmd } from '../lib/helpers.ts';
-import type { Clone, CloneIndex, DivergeStatus } from '../../shared/types.ts';
+import type { Clone, CloneIndex, DivergeStatus, Scan, ScannedClone } from '../../shared/types.ts';
+
+/** A checkout on one of these has no PR to summarise, and nothing to diff against. */
+export const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
 
 // Handles https://github.com/org/repo.git, git@github.com:org/repo.git, etc.
 function extractRepoFromRemote(remote: string): string | null {
@@ -132,17 +135,16 @@ export async function scanForClones(
   branch: string | null,
   headSha: string | null,
   index: CloneIndex,
-) {
+): Promise<Scan> {
   const home = homedir();
   const matches = index.get(repo.toLowerCase()) || [];
 
-  const clones = await Promise.all(matches.map(async (clone: Clone) => {
+  const clones: ScannedClone[] = await Promise.all(matches.map(async (clone: Clone) => {
     const gitDir = join(clone.path, '.git');
     const onPRBranch = branch ? clone.currentBranch === branch : false;
     const localHead = branch ? readRef(gitDir, `refs/heads/${branch}`) : null;
     const trackingHead = branch ? readRef(gitDir, `refs/remotes/origin/${branch}`) : null;
     const remoteHead = branch ? (headSha || trackingHead) : null;
-    const hasBranchLocally = !!localHead;
 
     // Use headSha for divergence check, fall back to tracking ref if it doesn't exist locally.
     // If neither works but API says remote differs, assume behind (pull will do the real check).
@@ -158,7 +160,6 @@ export async function scanForClones(
       onPRBranch,
       dirty: clone.dirty,
       changedFiles: clone.changedFiles,
-      hasBranchLocally,
       divergeStatus,
       localHead,
       remoteHead,
@@ -182,4 +183,20 @@ export async function scanForClones(
   }
 
   return { clones, repo, branch, suggestedClonePath };
+}
+
+/** A checkout's diff against the merge-base with its default branch, for the chat prompt. */
+export async function branchDiff(cwd: string): Promise<{ branch: string; against: string; diff: string }> {
+  const branch = (await runCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })).trim();
+  const refs = new Set(
+    (await runCmd('git', ['for-each-ref', '--format=%(refname:short)', ...DEFAULT_BRANCHES.map((n) => `refs/heads/${n}`)], { cwd }))
+      .split('\n').filter(Boolean),
+  );
+  const defaultBranch = DEFAULT_BRANCHES.find((name) => refs.has(name)) || null;
+  if (!defaultBranch || branch === defaultBranch) {
+    return { branch, against: defaultBranch || 'default branch', diff: '(on default branch, no diff)' };
+  }
+  const mergeBase = (await runCmd('git', ['merge-base', defaultBranch, 'HEAD'], { cwd })).trim();
+  const diff = await runCmd('git', ['diff', mergeBase, 'HEAD'], { cwd });
+  return { branch, against: defaultBranch, diff: diff.length > 20000 ? diff.slice(0, 20000) + '\n... (truncated)' : diff };
 }

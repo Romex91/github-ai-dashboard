@@ -73,11 +73,9 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
     }
     return;
   }
-  // Fires the background repo scan for this row. Patched in rather than
-  // requested by the browser — see scanTrigger.
+  // Fires the background repo scan for this row, and lights the indicator on
+  // the way. Patched in rather than requested by the browser — see scanTrigger.
   patch.patchElements(scanTrigger(ctx), { mode: 'after', selector: `#status-${ctx.i}` });
-  // Held true for the whole batch by the server; see /api/repo-scan.
-  signals(patch, { _scanning: true });
 }
 
 /** Everything a judged row changes on the page. */
