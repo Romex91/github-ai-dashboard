@@ -12,7 +12,7 @@ import { Triage } from './data/triage.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
 import type { DashItem, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
-import { inlineActions, inlineActionsCell, rowActions, cloneBadge, cloneChips, pageQuery, ctxFor, type RowCtx } from './render/row-render.ts';
+import { inlineActions, inlineActionsCell, rowActions, cloneBadge, cloneChips, pageQuery, ctxFor, promptTooltip, type RowCtx } from './render/row-render.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchFailure, patchSyscall, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -240,6 +240,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // The row the AI just judged trivial has to disappear from THIS page.
       if (triage.hideTrivial([item])) patchCorrespondence(patch, await correspondenceView(req, triage));
     });
+  } else if (pathname === '/api/ai-log' && req.method === 'GET') {
+    // The prompt behind a row, for its tooltip and its copy button — see copyPrompt.
+    const item = requireRow(req);
+    const ctx = rowCtx(req, item);
+    sendPatches(req, res, (patch) => { patch.patchElements(promptTooltip(ctx.i, item.ai?.log ?? '')); });
   } else if (pathname === '/api/new-comments' && req.method === 'GET') {
     // Once per page load: anything archived or judged unimportant that has been
     // commented on since comes back — badged, or pinned important.

@@ -235,7 +235,6 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
       }>ARCHIVE${corr.enabled ? '<span class="archive-tooltip">YOU WILL NOT SEE UPDATES FOR THIS PR!!!</span>' : ''}</span>`
     : '';
   const showCheckout = item.section === 'mine' || item.section === 'review';
-  const log = failed ? '' : (ai?.log ?? '');
   return `<td class="status-col${cls}" id="status-${i}" data-testid="status">
                     <span class="${textCls}" data-testid="status-text">${escapeHtml(text)}</span>
                     ${corr ? citations(i, ai?.correspondence) : ''}
@@ -243,13 +242,27 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
                     <span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span>
                     ${archiveBtn}
                     ${showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogOpen = true; @get('${href('/api/repo-picker', { key }, query)}')">checkout</span>` : ''}
-                    <span class="copy-prompt" data-testid="copy-prompt" data-on:click="navigator.clipboard.writeText(document.getElementById('ai-log-${i}').textContent); ${showToast(`p${i}`, 'copied!')}">
-                        copy prompt for debugging
-                        <div class="prompt-tooltip" id="prompt-tooltip-${i}">${escapeHtml(log)}</div>
-                    </span>
+                    ${copyPrompt(ctx)}
                     ${toastSlot(`p${i}`)}
-                    <div class="ai-log" id="ai-log-${i}" style="display:none">${escapeHtml(log)}</div>
                 </td>`;
+}
+
+/** The hover preview of a row's prompt. Empty on the page; /api/ai-log fills it on demand. */
+export function promptTooltip(i: number, log: string): string {
+  return `<div class="prompt-tooltip" id="prompt-tooltip-${i}">${escapeHtml(log)}</div>`;
+}
+
+/**
+ * "copy prompt for debugging". The prompt is NOT shipped with the row — 107 of
+ * them, twice each, was 90% of a 4MB page. Hovering fetches it into the
+ * tooltip; a click fetches it again, copies it, and only then says "copied!".
+ */
+function copyPrompt({ i, key, query }: RowCtx): string {
+  const fetchLog = `@get('${href('/api/ai-log', { key }, query)}')`;
+  return `<span class="copy-prompt" data-testid="copy-prompt" data-on:mouseenter="${fetchLog}" data-on:click="${fetchLog}.then(() => navigator.clipboard.writeText(el.querySelector('.prompt-tooltip').textContent)).then(() => { ${showToast(`p${i}`, 'copied!')} })">
+                        copy prompt for debugging
+                        ${promptTooltip(i, '')}
+                    </span>`;
 }
 
 /** The chat / IDE buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */

@@ -3,6 +3,7 @@ import type { BeforeNavigateContext } from 'shaka-shared';
 import { waitForStableElementSize } from 'shaka-shared';
 import {
   FREEZE_CSS,
+  UI_ROUNDTRIP_TIMEOUT_MS,
   applyGlobalBeforeNavigate,
   narrowViewports,
   perfTestSuite,
@@ -92,6 +93,14 @@ abTest('Copy prompt tooltip and toast', {
     state: 'visible',
     timeout: 10_000,
   });
+  // Visible is not filled: the servicified tooltip ships empty and the hover
+  // fetches its text, so wait for text before clicking — which also lands the
+  // hover's answer before the click's, so neither overwrites the pin below.
+  await page.waitForFunction(
+    (selector) => (document.querySelectorAll(`${selector} .prompt-tooltip`)[1]?.textContent ?? '').trim().length > 0,
+    MY_PRS_TABLE,
+    { timeout: UI_ROUNDTRIP_TIMEOUT_MS },
+  );
 
   await annotate('clicking the prompt to copy it');
   await copyPrompt.click();

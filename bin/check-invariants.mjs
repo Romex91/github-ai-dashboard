@@ -180,14 +180,17 @@ check('a PR row gets no ARCHIVE button',
   !/correspondence-archive\/archive/.test(cellFor('mine')),
   'a PR row would get an archive action it has no endpoint for');
 
-// --- the hover tooltip shows the same log, and is a SEPARATE element -------
-// #ai-log is display:none at the bottom of the cell; .prompt-tooltip is what a
-// hover actually reveals. The tooltip was once permanently EMPTY on one side.
+// --- the prompt is NOT in the page; hover and click fetch it ---------------
+// 107 rows × the whole prompt × twice was 90% of a 4MB document. The tooltip
+// ships empty; /api/ai-log fills it on hover, and a click fetches, copies, then toasts.
 const cell = cellFor('mine');
-const inside = (id) => (cell.match(new RegExp(`id="${id}"[^>]*>([\\s\\S]*?)</div>`)) || [])[1] ?? '';
-check('the status cell fills BOTH the log and the hover tooltip',
-  /LOGTEXT/.test(inside('prompt-tooltip-\\d+')) && /LOGTEXT/.test(inside('ai-log-\\d+')),
-  'a tooltip nothing writes to renders empty');
+const copyBtn = (cell.match(/<span class="copy-prompt"[\s\S]*?<\/span>/) || [''])[0];
+const aiLog = "@get\\('\\/api\\/ai-log\\?key=[^']*&test_run_id=deadbeef'\\)";
+check('the status cell ships no prompt text, and fetches it on hover and on click through href()',
+  !/LOGTEXT/.test(cell)
+  && new RegExp(`data-on:mouseenter="${aiLog}"`).test(copyBtn)
+  && new RegExp(`data-on:click="${aiLog}\\.then\\(.*clipboard\\.writeText.*\\)\\.then\\(\\(\\) => \\{ \\$_toastAt = 'p`).test(copyBtn),
+  'the 4MB page again, an empty tooltip nothing fills, or "copied!" before the clipboard has it');
 
 // --- source must stay VISIBLE TO GIT ---------------------------------------
 // `.gitignore` carried an unanchored `data/` for years; the moment server/data/
