@@ -1,8 +1,8 @@
 import { abTest } from 'shaka-shared';
 import { DOCUMENT_CAPTURE, perfTestSuite, settleAi, settleDashboard, switchTab } from './shared';
 
-// The dashboard's landing tab, and the only test that measures perf by default
-// (see perfTestSuite) — it is the page a user actually waits for.
+// The dashboard's landing tab. One of the four tab loads that measure perf by
+// default (see perfTestSuite) — the pages a user actually waits for.
 abTest('Pull requests tab', {
   startingPath: '/',
   testTypes: perfTestSuite('essential'),

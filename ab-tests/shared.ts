@@ -85,7 +85,8 @@ const AI_SETTLE_TIMEOUT_MS = WARM_CACHE ? 600_000 : 75_000;
  * Tag a test with the perf suite it belongs to. Perf costs 20 lighthouse samples
  * per viewport per twin, so every opt-in multiplies the run.
  *
- * 'essential' → always measures perf. 'all' → only when ALL_PERF_TESTS=true.
+ * 'essential' → always measures perf: the four tab loads (PRs, issues,
+ * correspondence, checkouts). 'all' → only when ALL_PERF_TESTS=true.
  */
 export function perfTestSuite(
   suite: 'essential' | 'all',

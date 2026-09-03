@@ -3,7 +3,7 @@ import { DOCUMENT_CAPTURE, perfTestSuite, settleAi, settleDashboard, switchTab }
 
 abTest('Checkouts tab', {
   startingPath: '/',
-  testTypes: perfTestSuite('all'),
+  testTypes: perfTestSuite('essential'),
   visregSelectors: DOCUMENT_CAPTURE,
 }, async ({ page, annotate }) => {
   await settleDashboard(page);
