@@ -59,7 +59,8 @@ export default defineConfig({
     // The registry of full viewport definitions. Every label used below must
     // resolve to an entry here; defining one does not run it.
     //
-    // 'desktop-tall' (1280x3000) is registered but is in no default list. One
+    // 'desktop-tall' (1280x4000, up from the shaka-shared 3000) is registered
+    // but is in no default list. One
     // test asks for it by name: period-select.abtest.ts, whose subject sits at
     // the very top of a panel taller than an 800px viewport. At that height
     // shaka-perf scrolls the panel to y=0 to capture it, and .sticky-header
@@ -71,7 +72,7 @@ export default defineConfig({
     // ARCHIVE row measures ~793px against phone's 667px, and its
     // `.archive-tooltip` sits ~712px down — 45px past the cut, so the test went
     // green with its own subject missing.
-    viewportDefinitions: [DESKTOP_VIEWPORT, DESKTOP_TALL_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT, PHONE_TALL_VIEWPORT],
+    viewportDefinitions: [DESKTOP_VIEWPORT, { ...DESKTOP_TALL_VIEWPORT, height: 4000 }, TABLET_VIEWPORT, PHONE_VIEWPORT, PHONE_TALL_VIEWPORT],
     // Labels every category runs at unless it names its own (visreg does).
     viewports: ['desktop', 'phone'],
     parallelism: PARALLELISM,

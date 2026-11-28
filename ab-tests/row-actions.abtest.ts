@@ -134,7 +134,7 @@ abTest('Copy prompt tooltip and toast', {
     throw new Error(
       'The PRs panel is taller than the desktop-tall viewport, so the capture '
       + 'will be clipped and .copy-toast / .prompt-tooltip will fall outside it. '
-      + 'Raise DESKTOP_TALL_VIEWPORT, or capture a smaller box that still '
+      + 'Raise desktop-tall\'s height in abtests.config.ts, or capture a smaller box that still '
       + 'contains both.',
     );
   }

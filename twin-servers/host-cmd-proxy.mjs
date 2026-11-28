@@ -195,9 +195,11 @@ let refusedCalls = 0;
 // failure — `gh pr diff` on a >300-file PR (HTTP 406), `gh api
 // repos/<repo>/branches/<branch>` for a branch never pushed (404) — from
 // spending real API quota on every page load of an A/B run.
-// The cost: a transient failure (rate limit, network blip) sticks for the
-// proxy's lifetime. The cache is in memory only, so clearing it means restarting
-// this process by hand — Overmind does not manage it (see twin-servers/Procfile).
+// The cost: a transient failure (rate limit) sticks for the proxy's lifetime.
+// The cache is in memory only, so clearing it means restarting this process by
+// hand — Overmind does not manage it (see twin-servers/Procfile). The one
+// exception is a TCP connect timeout (isConnectTimeout below): those happened
+// several times per run and each one broke a row for good.
 const cache = new Map();   // key -> { code, stdout, stderr }
 const pending = new Map(); // key -> Promise<{ code, stdout, stderr }>
 
@@ -207,6 +209,12 @@ function cacheKey(bin, args, stdinB64) {
     .update(JSON.stringify(args || [])).update('\0')
     .update(stdinB64 || '')
     .digest('hex');
+}
+
+/** gh's message when the TCP connection to GitHub never opened. */
+function isConnectTimeout(result) {
+  return result.code !== 0
+    && Buffer.from(result.stderr || '', 'base64').toString().includes('connect: operation timed out');
 }
 
 function runHost(bin, args, stdinB64) {
@@ -321,11 +329,15 @@ const server = http.createServer((req, res) => {
       pending.set(key, p);
       result = await p;
       pending.delete(key);
-      // Code 127 is a spawn failure on the HOST — the binary was missing or not
-      // executable for a moment (Claude Code replaces its own binary when it
-      // self-updates) — not an answer from gh or claude. Cache it and every
-      // later identical call on both A/B sides fails for the proxy's lifetime.
-      if (result.code !== 127) cache.set(key, result);
+      // Not cached: answers that say nothing about GitHub's data, only that the
+      // host could not reach it for a moment. Cache one and every later
+      // identical call on both A/B sides fails for the proxy's lifetime.
+      // - Code 127 is a spawn failure on the HOST — the binary was missing or
+      //   not executable for a moment (Claude Code replaces its own binary when
+      //   it self-updates).
+      // - A TCP connect timeout (`dial tcp …: connect: operation timed out`):
+      //   the request never reached GitHub, so there is no answer to share.
+      if (result.code !== 127 && !isConnectTimeout(result)) cache.set(key, result);
     }
     logOutcome(source, bin, args, result);
     res.writeHead(200, { 'Content-Type': 'application/json' });

@@ -439,8 +439,13 @@ check('the in-flight key is read before judgeItem can move the row',
 // when it self-updates, and three sweeps' prompts hit that window. Cached, every
 // later identical call on BOTH A/B sides failed for the proxy's lifetime.
 check('the proxy never caches a spawn failure',
-  /if \(result\.code !== 127\) cache\.set\(key, result\)/.test(proxy),
+  /if \(result\.code !== 127 && !isConnectTimeout\(result\)\) cache\.set\(key, result\)/.test(proxy),
   'a transient EACCES on the host would be served as the permanent answer');
+// Same for a TCP connect timeout to GitHub: the request never left the host,
+// and one cached blip left a row `failed — see dev console` for the whole run.
+check('the proxy never caches a connect timeout',
+  /function isConnectTimeout[\s\S]*?connect: operation timed out/.test(proxy),
+  'a network blip would be served as the permanent answer');
 
 let failed = 0;
 for (const r of results) {

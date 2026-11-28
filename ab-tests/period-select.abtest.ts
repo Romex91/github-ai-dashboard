@@ -112,7 +112,7 @@ abTest('Correspondence period switch to 7 days', {
       'The correspondence panel is taller than the desktop-tall viewport. '
       + 'shaka-perf will scroll it to capture it, and .sticky-header will cover '
       + 'the period <select> this test exists to photograph. Raise '
-      + 'DESKTOP_TALL_VIEWPORT, or narrow the period further.',
+      + 'desktop-tall\'s height in abtests.config.ts, or narrow the period further.',
     );
   }
   // The cursor is still on the <select> after selectOption.
