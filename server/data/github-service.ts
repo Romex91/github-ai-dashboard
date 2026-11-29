@@ -19,7 +19,7 @@ import { detectIDEs } from '../lib/ide-detect.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import {
   rowKey, type AiVerdict, type CloneIndex, type DashItem, type DashboardModel, type GithubItem, type Ide,
-  type PeriodValue, type Scan, type ScannedClone, type Section, type UpdateInfo,
+  type PeriodValue, type RowClone, type Scan, type ScannedClone, type Section, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs,
@@ -168,7 +168,10 @@ function dropStaleVerdict(row: DashItem): void {
 /** What a sync ended in: the picker stays up on a divergence; otherwise the clone as the walk now sees it. */
 export type SyncResult =
   | { diverged: true }
-  | { diverged: false; dirty: boolean; changedFiles: string[] };
+  | { diverged: false };
+
+/** A clone a row can be used from directly: on the PR's branch and not behind it. Anything else needs the picker. */
+const usable = (c: ScannedClone): boolean => c.onPRBranch && c.divergeStatus !== 'behind' && c.divergeStatus !== 'diverged';
 
 export class GithubService {
   /** One search pass per period. The selector changes it, and a test run can sit on a period of its own. */
@@ -428,18 +431,19 @@ export class GithubService {
    * can be used directly? Only a clone actually on the branch and not behind
    * it qualifies; anything else needs the picker.
    *
+   * ALL of them, not the first: a PR checked out in two clones gets two lines
+   * on its row, on every page load.
+   *
    * Serialized: every row fires its own scan as soon as its branch lands, so
    * without this a page of 32 rows starts 32 concurrent git walks.
    */
-  async scanRow(item: DashItem): Promise<ScannedClone | undefined> {
+  async scanRow(item: DashItem): Promise<RowClone[]> {
     const run = this.scanQueue.then(() => this.scan(item));
     // The queue only sequences; a failure is still the caller's, through `run`.
     this.scanQueue = run.then(() => undefined, () => undefined);
     const scan = await run;
-    const match = scan.clones.find((c) => c.onPRBranch && c.divergeStatus !== 'behind' && c.divergeStatus !== 'diverged');
-    if (match) item.clonePath = match.path;
-    else delete item.clonePath;
-    return match;
+    item.clones = scan.clones.filter(usable);
+    return item.clones;
   }
 
   /** Open a terminal with claude on the row: a checkout hands over its diff, anything else the AI's context. */
@@ -489,7 +493,7 @@ export class GithubService {
       action: 'clone',
       clonePath,
     });
-    item.clonePath = clonePath;
+    item.clones = [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, dirty: false, changedFiles: [], divergeStatus: null }];
   }
 
   openIde(cmd: string, clonePath: string): void {
@@ -537,9 +541,14 @@ export class GithubService {
     // divergence is deliberately NOT read back: the sync just succeeded, so
     // this clone is on the branch and level with it, which is exactly the
     // "clean" the old dashboard draws here.
-    const synced = [...this.clones.values()].flat().find((c) => c.path === clonePath);
-    item.clonePath = clonePath;
-    return { diverged: false, dirty: synced?.dirty ?? false, changedFiles: synced?.changedFiles ?? [] };
+    //
+    // It JOINS the row's other clones instead of replacing them: the PR is
+    // still checked out wherever it was before this sync.
+    const scan = await this.scan(item);
+    const seen = scan.clones.find((c) => c.path === clonePath);
+    const synced: RowClone = { path: clonePath, dirty: seen?.dirty ?? false, changedFiles: seen?.changedFiles ?? [], divergeStatus: null };
+    item.clones = [...scan.clones.filter((c) => usable(c) && c.path !== clonePath), synced];
+    return { diverged: false };
   }
 }
 

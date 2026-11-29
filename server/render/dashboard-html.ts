@@ -7,7 +7,7 @@ import {
   stateBadge, cloneChips, branchName, navTab, rowAttrs, daysCell, href, ctxFor as rowCtx,
   branchCell, ciCell, sectionHeading, correspondenceSection,
   statusCell, correspondenceRow, infoLine, checkoutTitleCell, rowActions,
-  type CorrespondenceCtx, type RowCtx, SAVE_SCROLL } from './row-render.ts';
+  type CorrespondenceCtx, type RowCtx, SAVE_SCROLL, cloneBadgeSlot } from './row-render.ts';
 
 /** Everything the page is rendered from: plain data the service built. Nothing here asks for more. */
 export interface PageView {
@@ -144,7 +144,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
                 <td class="repo-col" style="color:${color}" data-testid="repo">${escapeHtml(repoShort)}</td>
                 <td class="title-col" id="title-${i}" data-testid="title">
                     <a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>
-                    ${authorSpan}${stateSpan}
+                    ${authorSpan}${stateSpan}${cloneBadgeSlot(i)}
                 </td>
                 ${prefetchedBranch(pr, i)}
                 ${statusCell(pr, ctx)}

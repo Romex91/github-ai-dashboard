@@ -5,14 +5,8 @@
 // `[data-action="cancel"]`. They are kept byte-identical to the old markup so
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
-import { chip, cloneChips, href, jsString } from './row-render.ts';
+import { chip, cloneChips, href, jsString, toHomePath } from './row-render.ts';
 import type { ScannedClone } from '../../shared/types.ts';
-
-/** `~/foo` rather than `/Users/me/foo`; shorter and not machine-specific. */
-export function toHomePath(path: string): string {
-  const parts = path.split('/');
-  return (parts[1] === 'home' || parts[1] === 'Users') ? `~/${parts.slice(3).join('/')}` : path;
-}
 
 function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, n: number): string {
   const dirtyCount = clone.changedFiles?.length ?? 0;

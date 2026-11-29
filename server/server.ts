@@ -12,11 +12,11 @@ import { Triage } from './data/triage.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
 import type { DashItem, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
-import { inlineActions, inlineActionsCell, rowActions, cloneBadge, cloneChips, pageQuery, ctxFor, promptTooltip, type RowCtx } from './render/row-render.ts';
+import { inlineActionsCell, cloneDecorations, chatToastAt, pageQuery, ctxFor, promptTooltip, type RowCtx } from './render/row-render.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchFailure, patchSyscall, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
-import { repoPicker, toHomePath } from './render/repo-picker-view.ts';
+import { repoPicker } from './render/repo-picker-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
 // repo root — DATA_DIR and the /public static route are both resolved from it.
@@ -78,6 +78,19 @@ async function correspondenceView(req: http.IncomingMessage, triage: Triage, sta
     ides: githubService.ides,
     query: requestQuery(req),
   };
+}
+
+/**
+ * Redraw what a row shows about its clones: path, chips and buttons, for every
+ * clone the service holds for it. Each of the three REPLACES a slot by id, so
+ * a scan answering twice, or a checkout after a scan, cannot stack a second
+ * badge or chip on the first.
+ */
+function patchClones(patch: Patcher, item: DashItem, ctx: RowCtx): void {
+  const parts = cloneDecorations(ctx, item.clones ?? []);
+  patch.patchElements(parts.badges);
+  patch.patchElements(parts.chips);
+  patch.patchElements(inlineActionsCell(ctx.i, parts.actions));
 }
 
 const home = homedir();
@@ -259,7 +272,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const item = requireRow(req);
       await githubService.chat(item, param(req, 'clonePath'));
       // The toast is the answer: it is only sent once the terminal has opened.
-      return sendPatches(req, res, (patch) => signals(patch, { _toastAt: `i${rowCtx(req, item).i}`, _toastText: 'opened terminal window' }));
+      return sendPatches(req, res, (patch) => signals(patch, { _toastAt: chatToastAt(rowCtx(req, item).i, item.clones ?? [], param(req, 'clonePath')), _toastText: 'opened terminal window' }));
     });
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
     // The scanning state is already on the page (see dialogHost and the
@@ -294,7 +307,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       if (!clonePath) throw new Error('Missing clone path');
       await githubService.clone(item, clonePath);
       return sendPatches(req, res, (patch) => {
-        patch.patchElements(inlineActionsCell(ctx.i, inlineActions(ctx, clonePath)));
+        patchClones(patch, item, ctx);
         signals(patch, { _dialogOpen: false });
       });
     });
@@ -302,15 +315,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, async () => {
       const item = requireRow(req);
       const ctx = rowCtx(req, item);
-      const match = await githubService.scanRow(item);
+      const clones = await githubService.scanRow(item);
       // Nothing to draw when no clone qualifies: the trigger that asked turns
       // the indicator off itself once this answer lands.
-      if (!match) return sendPatches(req, res);
-      return sendPatches(req, res, (patch) => {
-        patch.patchElements(cloneBadge(match.path, toHomePath(match.path)), { mode: 'append', selector: `#title-${ctx.i}` });
-        patch.patchElements(cloneChips(match), { mode: 'append', selector: `#branch-${ctx.i}` });
-        patch.patchElements(inlineActionsCell(ctx.i, rowActions(item, ctx)));
-      });
+      if (!clones.length) return sendPatches(req, res);
+      return sendPatches(req, res, (patch) => patchClones(patch, item, ctx));
     });
   } else if (pathname === '/api/repo-sync' && req.method === 'POST') {
     handlePost(req, res, async () => {
@@ -337,9 +346,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         // The BADGE as well as the buttons: a row you have just checked out now
         // has a clone, and the path is the one thing that says WHERE the buttons
         // will open. Same three patches the background scan sends.
-        patch.patchElements(cloneBadge(item.clonePath!, toHomePath(item.clonePath!)), { mode: 'append', selector: `#title-${ctx.i}` });
-        patch.patchElements(cloneChips({ dirty: result.dirty, changedFiles: result.changedFiles, divergeStatus: null }), { mode: 'append', selector: `#branch-${ctx.i}` });
-        patch.patchElements(inlineActionsCell(ctx.i, rowActions(item, ctx)));
+        patchClones(patch, item, ctx);
         signals(patch, { _dialogOpen: false });
       });
     });

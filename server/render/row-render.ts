@@ -14,7 +14,7 @@
 // replaces exactly `#status-12`. A fragment without its id has nowhere to land.
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
-import { rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide } from '../../shared/types.ts';
+import { rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide, type RowClone } from '../../shared/types.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -173,7 +173,7 @@ export function branchName(index: number, branch: string): string {
 }
 
 export function branchCell(index: number, inner: string, loading = false): string {
-  return `<td class="branch-col${loading ? ' status-loading' : ''}" id="branch-${index}" data-testid="branch">${inner}</td>`;
+  return `<td class="branch-col${loading ? ' status-loading' : ''}" id="branch-${index}" data-testid="branch">${inner}${cloneSlot('chips', index, '')}</td>`;
 }
 
 export function ciCell(index: number, failing?: FailingCheck[] | null, loading = false): string {
@@ -279,8 +279,59 @@ function copyPrompt({ i, key, query }: RowCtx): string {
 
 /** The chat / IDE buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
 export function rowActions(item: DashItem, ctx: RowCtx): string {
-  const path = item.clonePath ?? item._checkoutPath;
-  return path ? inlineActions(ctx, path) : '';
+  if (item._checkoutPath) return inlineActions(ctx, item._checkoutPath);
+  return cloneDecorations(ctx, item.clones ?? []).actions;
+}
+
+/** `~/foo` rather than `/Users/me/foo`; shorter and not machine-specific. */
+export function toHomePath(path: string): string {
+  const parts = path.split('/');
+  return (parts[1] === 'home' || parts[1] === 'Users') ? `~/${parts.slice(3).join('/')}` : path;
+}
+
+/** Where the 'opened terminal window' toast of the clone at `path` shows: next to that clone's own buttons. */
+export function chatToastAt(i: number, clones: RowClone[], path: string): string {
+  return clones.length > 1 ? `i${i}-${clones.findIndex((c) => c.path === path)}` : `i${i}`;
+}
+
+/** A slot the scan fills: empty on the page, replaced by id — so a second answer can never stack on the first. */
+function cloneSlot(kind: 'badges' | 'chips', i: number, inner: string): string {
+  return `<span id="clone-${kind}-${i}">${inner}</span>`;
+}
+
+/** The empty badge slot every scannable row's title cell ships with. */
+export const cloneBadgeSlot = (i: number): string => cloneSlot('badges', i, '');
+
+/**
+ * Everything a row shows about the clones its PR is checked out in, as the
+ * three fragments a scan or a sync patches in.
+ *
+ * ONE clone keeps the layout the dashboard always had: its path under the
+ * title, its chips after the branch, its buttons under the status.
+ *
+ * TWO OR MORE get a line each under the status — path, chips, buttons — and the
+ * other two slots stay empty. Spread over three columns nothing would say which
+ * chips and which buttons belong to which path, and showing only one clone
+ * misreports the other.
+ */
+export function cloneDecorations(ctx: RowCtx, clones: RowClone[]): { badges: string; chips: string; actions: string } {
+  const { i } = ctx;
+  if (clones.length <= 1) {
+    const [clone] = clones;
+    return {
+      badges: cloneSlot('badges', i, clone ? cloneBadge(clone.path, toHomePath(clone.path)) : ''),
+      chips: cloneSlot('chips', i, clone ? cloneChips(clone) : ''),
+      actions: clone ? inlineActions(ctx, clone.path) : '',
+    };
+  }
+  // `position:relative` so each line's toast sits above ITS buttons — the cell
+  // is the offset parent otherwise, and every line's toast would share a spot.
+  const lines = clones.map((clone) =>
+    `<span class="clone-row" data-testid="clone-row" style="position:relative;display:block;margin-top:3px">`
+    + cloneBadge(clone.path, toHomePath(clone.path)).replace(/^<br>/, '')
+    + cloneChips(clone)
+    + ` ${inlineActions(ctx, clone.path, chatToastAt(i, clones, clone.path))}</span>`).join('');
+  return { badges: cloneSlot('badges', i, ''), chips: cloneSlot('chips', i, ''), actions: lines };
 }
 
 /**
@@ -290,7 +341,7 @@ export function rowActions(item: DashItem, ctx: RowCtx): string {
  * server once it has opened one (see /api/chat): an `@post` resolves after a
  * failure too, so a toast chained on it claimed success for a chat that failed.
  */
-export function inlineActions({ i, key, query, ides }: RowCtx, clonePath: string): string {
+export function inlineActions({ i, key, query, ides }: RowCtx, clonePath: string, toastAt = `i${i}`): string {
   const chat = `<span class="inline-action" data-testid="chat-action"`
     + ` data-on:click="@post('${href('/api/chat', { key, clonePath }, query)}')">chat</span>`;
   const ideButtons = ides.map(ide =>
@@ -298,7 +349,7 @@ export function inlineActions({ i, key, query, ides }: RowCtx, clonePath: string
     + ` data-on:click="@post('${href('/api/open-ide', { cmd: ide.cmd, clonePath }, query)}')"`
     + `>${escapeHtml(ide.name)}</span>`,
   ).join('');
-  return `${chat}${ideButtons}${toastSlot(`i${i}`)}`;
+  return `${chat}${ideButtons}${toastSlot(toastAt)}`;
 }
 
 export function inlineActionsCell(index: number, inner: string): string {

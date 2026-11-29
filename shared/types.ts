@@ -35,8 +35,12 @@ export interface DashItem extends GithubItem {
   state?: string;
   /** The AI's answer. Absent until judged, and dropped when the row moves on. */
   ai?: AiVerdict;
-  /** Where the background scan last found this PR checked out. */
-  clonePath?: string;
+  /**
+   * EVERY clone this PR is checked out in and can be used from directly, as
+   * the last scan or sync left them. A list, not one path: the same branch can
+   * sit in two clones, and showing one of them misreports the other.
+   */
+  clones?: RowClone[];
 
   // Checkout rows only. Absent on everything else.
   _checkoutPath?: string;
@@ -169,6 +173,9 @@ export interface ScannedClone {
   localHead: string | null;
   remoteHead: string | null;
 }
+
+/** What a row shows about one clone its PR is checked out in. */
+export type RowClone = Pick<ScannedClone, 'path' | 'dirty' | 'changedFiles' | 'divergeStatus'>;
 
 /** What the scan found for one row. */
 export interface Scan {
