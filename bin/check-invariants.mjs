@@ -145,7 +145,7 @@ check('every <script src> the page emits exists in public/',
 // dashboard renders no footer there, and a footer made the state 51px taller.
 const hostFn = picker.slice(picker.indexOf('export function dialogHost'), picker.indexOf('export const DIALOG_CSS'));
 check('the dialog host ships with its scanning state, dismissable, with no footer',
-  /Scanning local repositories/.test(hostFn) && /dlg-overlay/.test(hostFn)
+  /const SCANNING = `[^`]*Scanning local repositories/.test(picker) && hostFn.includes('${SCANNING}') && /dlg-overlay/.test(hostFn)
   && /\$_dialogOpen = false/.test(hostFn) && !/dlg-footer/.test(hostFn),
   'an empty host makes the scanning dialog depend on a response a test can hold away; a footer makes it unmatchable');
 

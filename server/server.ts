@@ -247,7 +247,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     sendPatches(req, res, (patch) => { patch.patchElements(promptTooltip(ctx.i, item.ai?.log ?? '')); });
   } else if (pathname === '/api/new-comments' && req.method === 'GET') {
     // Once per page load: anything archived or judged unimportant that has been
-    // commented on since comes back — badged, or pinned important.
+    // commented on since comes back — badged, or up for a fresh verdict.
     const triage = triageFor(req);
     sendPatches(req, res, (patch) => runWithCmdLog(logTo(patch), async () => {
       const { changed, autoUnarchived } = await triage.revive();
@@ -261,8 +261,9 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       sendPatches(req, res);
     });
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
-    // The dialog streams twice: the scanning state immediately (the walk can
-    // take seconds), then the result. The row lookup stays OUTSIDE the stream:
+    // The scanning state is already on the page (see dialogHost and the
+    // `$_dialogReady` switch in repoPicker); this sends the result once the walk
+    // ends, which can take seconds. The row lookup stays OUTSIDE the stream:
     // the SDK writes the 200 and the SSE headers the moment the generator is
     // built, so anything that still needs to answer 500 must run first.
     const item = requireRow(req);
@@ -282,7 +283,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         suggestedClonePath: scan.suggestedClonePath,
         query: ctx.query,
       }));
-      signals(patch, { clonePath: scan.suggestedClonePath });
+      signals(patch, { clonePath: scan.suggestedClonePath, _dialogReady: true });
     });
   } else if (pathname === '/api/repo-clone' && req.method === 'POST') {
     handlePost(req, res, async (data) => {

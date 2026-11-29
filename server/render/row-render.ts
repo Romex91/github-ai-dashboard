@@ -63,6 +63,11 @@ export function href(path: string, params: Record<string, string | number>, quer
   return `${path}?${parts.join('&')}`;
 }
 
+/** A string as a JavaScript literal that is safe inside a `data-*="..."` attribute. */
+export function jsString(value: string): string {
+  return escapeHtml(JSON.stringify(value));
+}
+
 /**
  * The attributes every AI-bearing `<tr>` carries.
  *
@@ -241,7 +246,7 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
                     <br>
                     <span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span>
                     ${archiveBtn}
-                    ${showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogOpen = true; @get('${href('/api/repo-picker', { key }, query)}')">checkout</span>` : ''}
+                    ${showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogFor = ${jsString(key)}; $_dialogReady = false; $_dialogOpen = true; @get('${href('/api/repo-picker', { key }, query)}')">checkout</span>` : ''}
                     ${copyPrompt(ctx)}
                     ${toastSlot(`p${i}`)}
                 </td>`;

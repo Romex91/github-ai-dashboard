@@ -134,7 +134,7 @@ export class Triage {
 
   /**
    * Once per page load: has anything archived or judged unimportant been
-   * commented on since? Then it comes back — badged, or pinned important.
+   * commented on since? Then it comes back — badged, or up for a fresh verdict.
    *
    * The badges a page shows come from the auto-unarchived list, which is
    * cleared on the way through so they last one load; the list is left holding
@@ -153,7 +153,10 @@ export class Triage {
     const unimportant = this.unimportant();
     for (const url of reset) delete unimportant[url];
     this.write('correspondence-unimportant.json', { items: unimportant });
-    this.write('correspondence-important.json', { urls: [...new Set([...this.markedImportant(), ...reset])] });
+    // Out of the pinned list too, so the AI judges the thread afresh with the
+    // new comment. Pinning it here kept a trivial thread on screen for good,
+    // under a badge that says the user chose it.
+    this.write('correspondence-important.json', { urls: this.markedImportant().filter((url) => !reset.includes(url)) });
     this.write('auto-unarchived.json', { urls: unarchived });
     return { changed: true, autoUnarchived: [...new Set([...badged, ...unarchived])] };
   }

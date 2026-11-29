@@ -5,7 +5,7 @@
 // `[data-action="cancel"]`. They are kept byte-identical to the old markup so
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
-import { chip, cloneChips, href } from './row-render.ts';
+import { chip, cloneChips, href, jsString } from './row-render.ts';
 import type { ScannedClone } from '../../shared/types.ts';
 
 /** `~/foo` rather than `/Users/me/foo`; shorter and not machine-specific. */
@@ -68,6 +68,9 @@ export interface PickerData {
   query: string;
 }
 
+const SCANNING = `<div class="dlg-title">Scanning local repositories…</div>
+    <div style="padding:12px 0"><span class="dlg-spinner"></span> Looking for matching clones</div>`;
+
 /** The whole dialog, for patching into #dialog-host. */
 export function repoPicker(data: PickerData): string {
   const type = data.isIssue ? 'Issue' : 'PR';
@@ -88,7 +91,7 @@ export function repoPicker(data: PickerData): string {
       <div id="dlg-new-clone-area" data-show="$_newClone">
         <div class="dlg-clone-input-row">
           <input class="dlg-clone-input" id="dlg-clone-path" data-testid="dlg-clone-path"
-                 data-bind:clonePath value="${escapeHtml(data.suggestedClonePath ?? '')}"
+                 data-bind="clonePath" value="${escapeHtml(data.suggestedClonePath ?? '')}"
                  data-effect="$_newClone && queueMicrotask(() => { el.focus(); el.select(); })"
                  data-on:keydown="evt.key === 'Enter' && $clonePath.trim() && @post('${href('/api/repo-clone', { key: data.key }, data.query)}')" />
           <button class="dlg-btn dlg-btn-primary" id="dlg-clone-confirm" data-testid="dlg-clone-confirm"
@@ -102,9 +105,17 @@ export function repoPicker(data: PickerData): string {
                data-show="!$_newClone" data-on:click="$_newClone = true">New clone…</button>`
     : '';
 
+  // Both states are in the dialog, and the page picks one: the result shows only
+  // once it has ARRIVED (`$_dialogReady`, set by the server after this patch)
+  // and only for the row that was clicked (`$_dialogFor`, set by the click).
+  // Until then it is the scanning state — otherwise the dialog reopens on the
+  // previous row's clones, with working buttons, for as long as the walk takes.
+  const mine = `$_dialogReady && $_dialogFor === ${jsString(data.key)}`;
   return `<div id="dialog-host" data-testid="dialog-host" data-show="$_dialogOpen">
   <div class="dlg-overlay" data-testid="dlg-overlay" data-on:click="$_dialogOpen = false"></div>
   <div class="dlg-modal" data-testid="dlg-modal">
+    <div data-show="!(${mine})">${SCANNING}</div>
+    <div style="display:none" data-show="${mine}">
     <div class="dlg-title">${escapeHtml(`${type} #${data.number} — ${data.title}`)}</div>
     ${data.aiStatus ? `<div class="dlg-subtitle">${escapeHtml(data.aiStatus)}</div>` : ''}
     ${clones}
@@ -112,6 +123,7 @@ export function repoPicker(data: PickerData): string {
     <div class="dlg-footer">
       ${newCloneBtn}
       <button class="dlg-btn" data-action="cancel" data-testid="dlg-cancel" data-on:click="$_dialogOpen = false">Cancel</button>
+    </div>
     </div>
   </div>
 </div>`;
@@ -138,8 +150,7 @@ export function dialogHost(): string {
   return `<div id="dialog-host" data-testid="dialog-host" style="display:none" data-show="$_dialogOpen">
   <div class="dlg-overlay" data-testid="dlg-overlay" data-on:click="$_dialogOpen = false"></div>
   <div class="dlg-modal" data-testid="dlg-modal">
-    <div class="dlg-title">Scanning local repositories…</div>
-    <div style="padding:12px 0"><span class="dlg-spinner"></span> Looking for matching clones</div>
+    ${SCANNING}
     <!-- NO footer while scanning. The footer belongs to the scan RESULT, and
          rendering it early makes this state 51px taller than the same state on
          the pre-Datastar dashboard. Dismissing still works: the overlay behind

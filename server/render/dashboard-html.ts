@@ -390,7 +390,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
 ${DIALOG_CSS}
     </style>
 </head>
-<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _leaving: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _newClone: false, clonePath: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
+<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _leaving: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
       data-effect="localStorage.setItem('tab', $_tab); ${foldPersist}">
     <!-- Every server request the page makes on its own, and the one-line
          reactions to the things a response says that are NOT an element patch.
