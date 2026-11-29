@@ -121,7 +121,7 @@ function handlePost(
   handler: (body: any) => unknown,
 ): void {
   void (async () => {
-    // eslint-disable-next-line no-restricted-syntax -- top-level POST handler: catches all errors and sends { error } as HTTP 500 to FE
+    // eslint-disable-next-line no-restricted-syntax -- top-level POST handler: catches all errors and sends the message to the page's console
     try {
       // The body of a Datastar `@post` IS the page's signal store, so the SDK's
       // reader is the right parser rather than a bare JSON.parse. It answers with
@@ -132,10 +132,11 @@ function handlePost(
       await handler(read.signals);
     } catch (err) {
       console.error(`${req.url} failed:`, err);
-      if (!res.headersSent) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: (err as Error).message }));
-      }
+      // As a `_streamError` patch, NOT as a 500: Datastar never reads the body
+      // of a failed response, so a 500 reached the console as "request failed
+      // (500)" and the reason stayed on the server. The page logs this signal
+      // with console.error, which raises the banner.
+      if (!res.headersSent) await sendPatches(req, res, (patch) => signals(patch, { _streamError: `${req.url} failed: ${(err as Error).message}` }));
     }
   })();
 }
@@ -255,10 +256,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     }));
   } else if (pathname === '/api/chat' && req.method === 'POST') {
     handlePost(req, res, async () => {
-      await githubService.chat(requireRow(req), param(req, 'clonePath'));
-      // Nothing to draw: the terminal opened on the host and the row's toast was
-      // raised by the same click.
-      sendPatches(req, res);
+      const item = requireRow(req);
+      await githubService.chat(item, param(req, 'clonePath'));
+      // The toast is the answer: it is only sent once the terminal has opened.
+      return sendPatches(req, res, (patch) => signals(patch, { _toastAt: `i${rowCtx(req, item).i}`, _toastText: 'opened terminal window' }));
     });
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
     // The scanning state is already on the page (see dialogHost and the
@@ -375,8 +376,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, () => {
       if (!triageFor(req).setPeriod(param(req, 'period'))) throw new Error('Invalid period');
       // Nothing to patch: the period decides which rows EXIST, so the answer is
-      // a whole new document. The `@post` expression reloads once this resolves.
-      sendPatches(req, res);
+      // a whole new document. `$_reload` makes the page fetch it.
+      return sendPatches(req, res, (patch) => signals(patch, { _reload: true }));
     });
   } else if (pathname.startsWith('/public/') && req.method === 'GET') {
     const filePath = join(PROJECT_DIR, pathname);

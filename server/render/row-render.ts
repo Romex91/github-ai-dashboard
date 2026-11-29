@@ -63,6 +63,9 @@ export function href(path: string, params: Record<string, string | number>, quer
   return `${path}?${parts.join('&')}`;
 }
 
+/** Remember how far the open tab is scrolled. Run on every tab switch AND on leaving the page. */
+export const SAVE_SCROLL = `sessionStorage.setItem('scrollY.' + $_tab, scrollY)`;
+
 /** A string as a JavaScript literal that is safe inside a `data-*="..."` attribute. */
 export function jsString(value: string): string {
   return escapeHtml(JSON.stringify(value));
@@ -153,9 +156,9 @@ export function toastSlot(at: string): string {
     + ` data-show="$_toastAt === '${at}'" data-text="$_toastText"></span>`;
 }
 
-/** Show a toast at `at`, then clear it. */
+/** Show a toast at `at`. One effect in dashboard-html.ts clears it 1.5s later. */
 function showToast(at: string, text: string): string {
-  return `$_toastAt = '${at}'; $_toastText = '${text}'; setTimeout(() => $_toastAt = '', 1500)`;
+  return `$_toastAt = '${at}'; $_toastText = '${text}'`;
 }
 
 /**
@@ -261,10 +264,14 @@ export function promptTooltip(i: number, log: string): string {
  * "copy prompt for debugging". The prompt is NOT shipped with the row — 107 of
  * them, twice each, was 90% of a 4MB page. Hovering fetches it into the
  * tooltip; a click fetches it again, copies it, and only then says "copied!".
+ *
+ * An `@get` resolves whether or not it worked, so the click checks that there
+ * IS a prompt before copying: a failed fetch used to put an empty string on the
+ * clipboard and say "copied!".
  */
 function copyPrompt({ i, key, query }: RowCtx): string {
   const fetchLog = `@get('${href('/api/ai-log', { key }, query)}')`;
-  return `<span class="copy-prompt" data-testid="copy-prompt" data-on:mouseenter="${fetchLog}" data-on:click="${fetchLog}.then(() => navigator.clipboard.writeText(el.querySelector('.prompt-tooltip').textContent)).then(() => { ${showToast(`p${i}`, 'copied!')} })">
+  return `<span class="copy-prompt" data-testid="copy-prompt" data-on:mouseenter="${fetchLog}" data-on:click="${fetchLog}.then(() => el.querySelector('.prompt-tooltip').textContent && navigator.clipboard.writeText(el.querySelector('.prompt-tooltip').textContent).then(() => { ${showToast(`p${i}`, 'copied!')} }))">
                         copy prompt for debugging
                         ${promptTooltip(i, '')}
                     </span>`;
@@ -279,13 +286,13 @@ export function rowActions(item: DashItem, ctx: RowCtx): string {
 /**
  * A row's chat / open-in-IDE buttons for the clone at `clonePath`.
  *
- * The toast waits for the response instead of racing it. It is shown from
- * .then(), so 'opened terminal window' is only ever claimed after the server
- * says it opened one.
+ * The click shows no toast of its own. 'opened terminal window' is sent BY the
+ * server once it has opened one (see /api/chat): an `@post` resolves after a
+ * failure too, so a toast chained on it claimed success for a chat that failed.
  */
 export function inlineActions({ i, key, query, ides }: RowCtx, clonePath: string): string {
   const chat = `<span class="inline-action" data-testid="chat-action"`
-    + ` data-on:click="@post('${href('/api/chat', { key, clonePath }, query)}').then(() => { ${showToast(`i${i}`, 'opened terminal window')} })">chat</span>`;
+    + ` data-on:click="@post('${href('/api/chat', { key, clonePath }, query)}')">chat</span>`;
   const ideButtons = ides.map(ide =>
     `<span class="inline-action" data-testid="ide-action"`
     + ` data-on:click="@post('${href('/api/open-ide', { cmd: ide.cmd, clonePath }, query)}')"`
@@ -336,7 +343,7 @@ export function navTab(tab: string, label: string, isDefault = tab === 'prs'): s
   // parenthesised expression cannot contain a statement separator. With
   // semicolons Datastar failed to compile the whole handler
   // ("Unexpected token ';'"), so Enter did nothing and only the console said so.
-  const select = `sessionStorage.setItem('scrollY.' + $_tab, scrollY), $_tab = '${tab}',`
+  const select = `${SAVE_SCROLL}, $_tab = '${tab}',`
     + ` scrollTo(0, +sessionStorage.getItem('scrollY.${tab}') || 0)`;
   return `<span class="nav-tab${isDefault ? ' active' : ''}" role="tab" id="nav-tab-${tab}"
             data-testid="nav-tab-${tab}" aria-controls="tab-${tab}" tabindex="0"

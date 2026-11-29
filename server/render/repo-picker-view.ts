@@ -14,7 +14,7 @@ export function toHomePath(path: string): string {
   return (parts[1] === 'home' || parts[1] === 'Users') ? `~/${parts.slice(3).join('/')}` : path;
 }
 
-function cloneRow(clone: ScannedClone, branch: string, key: string, query: string): string {
+function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, n: number): string {
   const dirtyCount = clone.changedFiles?.length ?? 0;
   const chips = cloneChips({
     dirty: clone.dirty,
@@ -33,7 +33,12 @@ function cloneRow(clone: ScannedClone, branch: string, key: string, query: strin
   } else if (clone.divergeStatus === 'behind' || !clone.onPRBranch) {
     const label = !clone.onPRBranch ? 'Checkout branch' : 'Pull latest';
     const action = !clone.onPRBranch ? 'checkout' : 'pull';
+    // While the request is in flight the button is disabled and says so: a
+    // checkout takes seconds, and a second click was a second checkout.
+    const busy = `$_sync${n}`;
     actions = `<button class="dlg-btn dlg-btn-primary" data-testid="dlg-sync" data-sync="${action}"`
+      + ` data-indicator="_sync${n}" data-attr:disabled="${busy}"`
+      + ` data-text="${busy} ? '${action === 'checkout' ? 'Checking out…' : 'Pulling…'}' : '${label}'"`
       + ` data-clone="${escapeHtml(clone.path)}" data-branch="${escapeHtml(branch)}"`
       + ` data-on:click="@post('${href('/api/repo-sync', { key, action, clone: clone.path, branch }, query)}')">${label}</button>`;
   } else {
@@ -78,7 +83,7 @@ export function repoPicker(data: PickerData): string {
   const clones = data.clones.length === 0
     ? `<div class="dlg-empty">No local clone of ${escapeHtml(data.repo)} found.</div>`
     : `<div class="dlg-section">Local clones of ${escapeHtml(data.repo)}</div>`
-      + `<ul class="dlg-clone-list">${data.clones.map(c => cloneRow(c, branch, data.key, data.query)).join('')}</ul>`;
+      + `<ul class="dlg-clone-list">${data.clones.map((c, n) => cloneRow(c, branch, data.key, data.query, n)).join('')}</ul>`;
 
   // Revealing the clone input is local UI state, so it is a signal and a
   // data-show — not a round-trip, and not an imperative style.display write.
@@ -91,11 +96,12 @@ export function repoPicker(data: PickerData): string {
       <div id="dlg-new-clone-area" data-show="$_newClone">
         <div class="dlg-clone-input-row">
           <input class="dlg-clone-input" id="dlg-clone-path" data-testid="dlg-clone-path"
-                 data-bind="clonePath" value="${escapeHtml(data.suggestedClonePath ?? '')}"
+                 data-indicator="_cloning" data-bind="clonePath" value="${escapeHtml(data.suggestedClonePath ?? '')}"
                  data-effect="$_newClone && queueMicrotask(() => { el.focus(); el.select(); })"
-                 data-on:keydown="evt.key === 'Enter' && $clonePath.trim() && @post('${href('/api/repo-clone', { key: data.key }, data.query)}')" />
+                 data-on:keydown="evt.key === 'Enter' && $clonePath.trim() && !$_cloning && @post('${href('/api/repo-clone', { key: data.key }, data.query)}')" />
           <button class="dlg-btn dlg-btn-primary" id="dlg-clone-confirm" data-testid="dlg-clone-confirm"
-                  data-attr:disabled="!$clonePath.trim()"
+                  data-indicator="_cloning" data-attr:disabled="!$clonePath.trim() || $_cloning"
+                  data-text="$_cloning ? 'Cloning…' : 'Clone'"
                   data-on:click="@post('${href('/api/repo-clone', { key: data.key }, data.query)}')">Clone</button>
         </div>
       </div>` : '';

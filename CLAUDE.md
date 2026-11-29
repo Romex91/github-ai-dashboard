@@ -15,7 +15,7 @@ EXTREMELY IMPORTANT: no try-catch-swallow blocks!!!
 
 **Backend:** All external commands (git, gh, claude) go through `runCmd()` in
 `server/lib/helpers.ts`. POST endpoints use `handlePost()`, which catches errors and
-returns `{ error: message }` as HTTP 500. A row whose judgement fails gets a fixed
+sends the message to the page as a `_streamError` signal, which the page logs with `console.error`. A row whose judgement fails gets a fixed
 cell text plus a `_streamError` signal carrying the detail (`patchFailure` in
 `stream-patch.ts`).
 

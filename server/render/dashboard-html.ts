@@ -7,8 +7,7 @@ import {
   stateBadge, cloneChips, branchName, navTab, rowAttrs, daysCell, href, ctxFor as rowCtx,
   branchCell, ciCell, sectionHeading, correspondenceSection,
   statusCell, correspondenceRow, infoLine, checkoutTitleCell, rowActions,
-  type CorrespondenceCtx, type RowCtx,
-} from './row-render.ts';
+  type CorrespondenceCtx, type RowCtx, SAVE_SCROLL } from './row-render.ts';
 
 /** Everything the page is rendered from: plain data the service built. Nothing here asks for more. */
 export interface PageView {
@@ -390,7 +389,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
 ${DIALOG_CSS}
     </style>
 </head>
-<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _leaving: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
+<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
       data-effect="localStorage.setItem('tab', $_tab); ${foldPersist}">
     <!-- Every server request the page makes on its own, and the one-line
          reactions to the things a response says that are NOT an element patch.
@@ -409,18 +408,31 @@ ${DIALOG_CSS}
          nowhere: the instruction was a lie for as long as that lasted. -->
     <div hidden data-effect="$_streamError && console.error($_streamError)"></div>
     <!-- A dead request must be LOUD; a navigation must be SILENT.
-         Datastar owns the connection and RETRIES, so 'retries-failed' is the
-         real "it is gone" and plain 'error' is not. The $_leaving guard is the
+         Datastar owns the connection and RETRIES — ten times, with doubling
+         waits, about three minutes — before it says 'retries-failed'. So the
+         FIRST 'retrying' is reported too — once per page ($_lost): the banner
+         is sticky, and every retry of every element would otherwise add a
+         line. Waiting for 'retries-failed' alone left
+         a page whose server was gone looking healthy for 183 seconds.
+         The $_leaving guard is the
          other half: a reload cuts every open request by definition, and firing
          the banner there is the cry-wolf that stops people reading the banner
          that matters. Both halves were paid for in real failures — without the
          first 32 rows sat at "queued…" for ten minutes over an empty console;
          without the second the banner fired on every reload and broke a
          warm-cache run. -->
-    <div hidden data-on:pagehide__window="$_leaving = true"
-                data-on:beforeunload__window="$_leaving = true"></div>
+    <div hidden data-on:pagehide__window="${SAVE_SCROLL}, $_leaving = true"
+                data-on:beforeunload__window="${SAVE_SCROLL}, $_leaving = true"></div>
+    <div hidden data-on:datastar-fetch="evt.detail.type === 'retrying' && !$_lost && !$_leaving && ($_lost = true, console.error('connection to the server lost - retrying'))"></div>
     <div hidden data-on:datastar-fetch="(evt.detail.type === 'retries-failed' || evt.detail.type === 'error') && !$_leaving && console.error('request failed (' + (evt.detail.argsRaw?.status ?? 'connection lost') + ') - reload the page')"></div>
-    <!-- Restores the open tab's scroll position, as switching tabs already does. -->
+    <!-- The server's two "it worked" answers that are not an element patch: a
+         toast clears itself 1.5s after it is shown, and a saved period reloads
+         the page. Both are driven by the RESPONSE, never chained on the request:
+         an @post resolves after a failure too. -->
+    <div hidden data-effect="$_toastAt && setTimeout(() => $_toastAt = '', 1500)"></div>
+    <div hidden data-effect="$_reload && location.reload()"></div>
+    <!-- Restores the open tab's scroll position, as switching tabs already does.
+         It is saved on every tab switch and on leaving the page (above). -->
     <div hidden data-init="scrollTo(0, +sessionStorage.getItem('scrollY.' + $_tab) || 0)"></div>
     ${popupHost()}
     ${dialogHost()}
@@ -547,7 +559,7 @@ ${createdIssueRows}
     ${tabPanel('correspondence')}
     <h1 class="section-heading">Correspondence
         <select class="period-select" data-testid="period-select"
-            data-on:change="@post(\`${href('/api/period', {}, query)}&period=\${evt.target.value}\`).then(() => location.reload())">
+            data-on:change="@post(\`${href('/api/period', {}, query)}&period=\${evt.target.value}\`)">
             ${periodOptions}
         </select>
     </h1>
