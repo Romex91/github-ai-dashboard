@@ -36,6 +36,12 @@ export interface DashItem extends GithubItem {
   /** The AI's answer. Absent until judged, and dropped when the row moves on. */
   ai?: AiVerdict;
   /**
+   * The last attempt to judge this row failed. Kept on the ROW, so any later
+   * redraw of it says "failed" — a row without a verdict otherwise reads
+   * "loading..." for ever, since it only asks for one the first time it is seen.
+   */
+  aiFailed?: boolean;
+  /**
    * EVERY clone this PR is checked out in and can be used from directly, as
    * the last scan or sync left them. A list, not one path: the same branch can
    * sit in two clones, and showing one of them misreports the other.

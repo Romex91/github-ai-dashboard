@@ -52,6 +52,31 @@ Three layers, and `bin/check-invariants.mjs` holds the line between them:
 - **Controller:** `server/server.ts`. Parses the request, calls the service,
   hands the result to a renderer. No command, no file, no decision.
 
+## Refactoring: replace, don't archive
+
+When you replace an implementation, delete the old one in the same change. Git
+is the archive.
+
+- No fallback to the previous implementation "in case the new one fails", no
+  feature switch between old and new, no old code path kept "for now".
+- No commented-out code, no `legacyX` / `oldX` / `X2` copies, no unused export
+  left behind for a caller that no longer exists.
+- If the new code cannot fully replace the old yet, say so and stop; do not ship
+  both.
+
+Every change must also leave the model / view boundary above CLEANER than it
+found it — never merely as clean. If the code you touch has one layer reaching
+into another, fix that leak in the same change:
+
+- A renderer in `server/render/` takes plain data and returns a string. It does
+  not run commands, read files, or change the row it was given.
+- The service in `server/data/` returns plain data. It builds no HTML and knows
+  nothing about ids, signals or patches.
+- `server/server.ts` only connects the two. If a route needs a decision, the
+  decision belongs in the service; if it needs markup, in a renderer.
+- When a fix seems to need one layer reaching into another, move the missing
+  piece to the layer that owns it and add a check to `bin/check-invariants.mjs`.
+
 ## Datastar
 
 The UI layer is Datastar 1.0.3, vendored at `public/vendor/`. The rule is simple
@@ -99,8 +124,9 @@ until it stops falling:
 
     curl -s localhost:3033/ | grep -c 'loading\.\.\.'
 
-Settled is **1, not 0**: one PR's `gh pr diff` exceeds GitHub's 300-file cap, so
-that row never resolves. Skipping this wasted a full 10-minute warm pass, and the
+Settled is **0**. A row that cannot be judged (one PR's `gh pr diff` exceeds
+GitHub's 300-file cap) reads `failed — see dev console` once the sweep has tried
+it, not `loading...`. Skipping this wasted a full 10-minute warm pass, and the
 failure reads as `settleAi: 18 rows still loading ... no ai-done is arriving`,
 which looks exactly like a broken app rather than a page captured too early.
 

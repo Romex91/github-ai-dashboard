@@ -66,6 +66,18 @@ export function href(path: string, params: Record<string, string | number>, quer
 /** Remember how far the open tab is scrolled. Run on every tab switch AND on leaving the page. */
 export const SAVE_SCROLL = `sessionStorage.setItem('scrollY.' + $_tab, scrollY)`;
 
+/**
+ * Ask for a row's checkout dialog.
+ *
+ * ONE URL for every row, with the row in a header. Datastar 1.0.3 cancels an
+ * older request only when a newer one has the same method and URL — so with the
+ * row in the URL, two dialogs asked for in a row could be answered in either
+ * order, and the earlier row's clones overwrote the later one's.
+ */
+function pickerGet(key: string, query: string): string {
+  return `@get('${href('/api/repo-picker', {}, query)}', {headers: {'x-row-key': '${encodeURIComponent(key).replace(/'/g, '%27')}'}})`;
+}
+
 /** A string as a JavaScript literal that is safe inside a `data-*="..."` attribute. */
 export function jsString(value: string): string {
   return escapeHtml(JSON.stringify(value));
@@ -227,7 +239,7 @@ export type StatusPhase =
 export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string {
   const { i, key, query } = ctx;
   const ai = item.ai;
-  const phase: StatusPhase = failed ? { kind: 'failed', text: 'failed — see dev console' }
+  const phase: StatusPhase = failed || (!ai && item.aiFailed) ? { kind: 'failed', text: 'failed — see dev console' }
     : ai ? { kind: 'done', text: ai.statusText, statusClass: ai.statusClass }
       : { kind: 'loading' };
   const cls = phase.kind === 'done' ? ` status-${phase.statusClass}` : phase.kind === 'failed' ? ' status-bad' : '';
@@ -249,7 +261,7 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
                     <br>
                     <span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span>
                     ${archiveBtn}
-                    ${showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogFor = ${jsString(key)}; $_dialogReady = false; $_dialogOpen = true; @get('${href('/api/repo-picker', { key }, query)}')">checkout</span>` : ''}
+                    ${showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogFor = ${jsString(key)}; $_dialogReady = false; $_dialogOpen = true; ${pickerGet(key, query)}">checkout</span>` : ''}
                     ${copyPrompt(ctx)}
                     ${toastSlot(`p${i}`)}
                 </td>`;
@@ -265,13 +277,17 @@ export function promptTooltip(i: number, log: string): string {
  * them, twice each, was 90% of a 4MB page. Hovering fetches it into the
  * tooltip; a click fetches it again, copies it, and only then says "copied!".
  *
- * An `@get` resolves whether or not it worked, so the click checks that there
- * IS a prompt before copying: a failed fetch used to put an empty string on the
- * clipboard and say "copied!".
+ * The copy takes its text from the `$_logText` signal, not from the tooltip: a
+ * signal travels as JSON and arrives byte-exact, where element text loses every
+ * carriage return. It also carries the AI's answer after the prompt.
+ *
+ * An `@get` resolves whether or not it worked, so the click checks that the
+ * signal holds THIS row's log before copying: a failed fetch used to put an
+ * empty string on the clipboard and say "copied!".
  */
 function copyPrompt({ i, key, query }: RowCtx): string {
   const fetchLog = `@get('${href('/api/ai-log', { key }, query)}')`;
-  return `<span class="copy-prompt" data-testid="copy-prompt" data-on:mouseenter="${fetchLog}" data-on:click="${fetchLog}.then(() => el.querySelector('.prompt-tooltip').textContent && navigator.clipboard.writeText(el.querySelector('.prompt-tooltip').textContent).then(() => { ${showToast(`p${i}`, 'copied!')} }))">
+  return `<span class="copy-prompt" data-testid="copy-prompt" data-on:mouseenter="${fetchLog}" data-on:click="${fetchLog}.then(() => $_logAt === 'p${i}' && $_logText && navigator.clipboard.writeText($_logText).then(() => { ${showToast(`p${i}`, 'copied!')} }))">
                         copy prompt for debugging
                         ${promptTooltip(i, '')}
                     </span>`;
@@ -282,6 +298,14 @@ export function rowActions(item: DashItem, ctx: RowCtx): string {
   if (item._checkoutPath) return inlineActions(ctx, item._checkoutPath);
   return cloneDecorations(ctx, item.clones ?? []).actions;
 }
+
+/**
+ * Does this row have branch, CI and title cells to patch? Correspondence rows
+ * do not — and a patch aimed at an id the page lacks is a console warning each,
+ * 32 of them on an ordinary load.
+ */
+export const hasDetailCells = (item: DashItem): boolean =>
+  item.section === 'mine' || item.section === 'review' || item.section === 'checkout';
 
 /** `~/foo` rather than `/Users/me/foo`; shorter and not machine-specific. */
 export function toHomePath(path: string): string {

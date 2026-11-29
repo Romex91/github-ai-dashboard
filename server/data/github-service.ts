@@ -176,6 +176,8 @@ const usable = (c: ScannedClone): boolean => c.onPRBranch && c.divergeStatus !==
 export class GithubService {
   /** One search pass per period. The selector changes it, and a test run can sit on a period of its own. */
   lists = new Map<PeriodValue, Lists>();
+  /** When a page last asked for each period — see refreshAll. */
+  asked = new Map<PeriodValue, number>();
   loading = new Map<string, Promise<void>>();
   clones: CloneIndex = new Map();
   /** When the newest pass landed. The footer reports this, not the render time. */
@@ -216,6 +218,7 @@ export class GithubService {
   async start(period: PeriodValue): Promise<void> {
     const tick = () => this.refreshAll().then(() => this.sweep()).catch(reportFailure);
     setInterval(tick, REFRESH_MS).unref();
+    this.asked.set(period, Date.now());
     await this.refresh(period);
     void this.sweep().catch(reportFailure);
   }
@@ -251,11 +254,21 @@ export class GithubService {
    * would spend the budget in a burst and 403 the lot.
    */
   async refreshAll(): Promise<void> {
-    for (const period of [...this.lists.keys()]) await this.refresh(period);
+    // A period nobody has opened for two passes is let go — except the one
+    // opened last, which is what the next visit will most likely want. Without
+    // this, picking "All time" once kept its searches and the AI judging of all
+    // its rows running every pass until the server restarted.
+    const newest = Math.max(...this.asked.values());
+    for (const period of [...this.lists.keys()]) {
+      const at = this.asked.get(period) ?? 0;
+      if (at !== newest && Date.now() - at > 2 * REFRESH_MS) { this.lists.delete(period); this.asked.delete(period); continue; }
+      await this.refresh(period);
+    }
   }
 
   /** No CLI calls and no waiting, unless this is a period never fetched before. */
   async model(period: PeriodValue): Promise<DashboardModel> {
+    this.asked.set(period, Date.now());
     if (!this.lists.has(period)) await this.refresh(period);
     const lists = this.lists.get(period);
     if (!lists || this.fetchedAt === null) {
@@ -364,7 +377,10 @@ export class GithubService {
     const running = this.judging.get(key);
     if (running) return running;
     const run = judgeItem(item, this.username)
-      .then((ai) => { item.ai = ai; return ai; })
+      .then(
+        (ai) => { item.ai = ai; delete item.aiFailed; return ai; },
+        (err: unknown) => { item.aiFailed = true; throw err; },
+      )
       .finally(() => { this.judging.delete(key); });
     this.judging.set(key, run);
     return run;

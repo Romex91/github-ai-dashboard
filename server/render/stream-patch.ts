@@ -7,7 +7,7 @@ import type { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node
 import type { CmdLogEntry } from '../lib/helpers.ts';
 import type { DashItem } from '../../shared/types.ts';
 import {
-  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, scanTrigger, checkoutTitleCell,
+  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, scanTrigger, checkoutTitleCell, hasDetailCells,
   type RowCtx,
 } from './row-render.ts';
 
@@ -61,8 +61,10 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
     ? cloneChips({ dirty: item._checkoutDirty, changedCount: item._checkoutChangedFiles, divergeStatus: ai?.divergeStatus })
     : '';
   const branch = ai?.branch ?? '';
-  patch.patchElements(branchCell(ctx.i, branch ? branchName(ctx.i, branch) + chips : chips));
-  patch.patchElements(ciCell(ctx.i, ai?.failing ?? []));
+  if (hasDetailCells(item)) {
+    patch.patchElements(branchCell(ctx.i, branch ? branchName(ctx.i, branch) + chips : chips));
+    patch.patchElements(ciCell(ctx.i, ai?.failing ?? []));
+  }
   if (item.section === 'checkout') {
     // A checkout row IS its clone: it was painted with its path, chips and
     // buttons, and the old dashboard never decorates one again — the scan
@@ -91,7 +93,6 @@ export function patchVerdict(patch: Patcher, item: DashItem, ctx: RowCtx): void 
  * the row's "see dev console" is a true instruction.
  */
 export function patchFailure(patch: Patcher, item: DashItem, ctx: RowCtx, err: Error, versions: string): void {
-  delete item.ai;
   patchDetails(patch, item, ctx);
   patch.patchElements(statusCell(item, ctx, true));
   signals(patch, { _streamError: `${err.stack || err.message}\n\n${versions}` });

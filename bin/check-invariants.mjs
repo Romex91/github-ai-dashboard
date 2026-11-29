@@ -233,6 +233,14 @@ const viewReachesModel = renderFiles.filter((f) => /from '\.\.\/data\//.test(rea
 check('the view never imports from the model',
   renderFiles.length >= 4 && viewReachesModel.length === 0,
   renderFiles.length < 4 ? 'found fewer than four render files, so this proved nothing' : `renders that reach into server/data: ${viewReachesModel.join(', ')}`);
+// A renderer is a function from data to a string. One that writes to the row it
+// was handed is a decision hiding in the view — patchFailure() once deleted the
+// row's verdict on its way to drawing "failed".
+const viewWritesRow = renderFiles.filter((f) =>
+  /\bdelete (?:item|row|pr|clone)[.[]|\b(?:item|row|pr|clone)\.\w+(?:\.\w+)* = /.test(readFileSync(f, 'utf8')));
+check('a renderer never changes the row it draws',
+  viewWritesRow.length === 0,
+  `renders that assign to or delete from a row: ${viewWritesRow.join(', ')}`);
 check('the controller never shells out and never touches a data file',
   !/\b(?:runCmd|gh|spawn)\(|writeFileSync|mkdirSync|\.json'/.test(srv),
   'a route that runs a command or writes a file is a decision the service should own');

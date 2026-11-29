@@ -153,8 +153,8 @@ export function patchCorrespondence(patch: Patcher, view: CorrespondenceView): v
   patch.patchElements(infoLine('unimportant', ctx.unimportant.size, '/api/correspondence-unimportant/popup', query));
 }
 
-/** The manage popup, opened. */
+/** The manage popup, opened — or closed, once the last item has left it: an empty popup has nothing to manage. */
 export function patchPopup(patch: Patcher, kind: ManagedKind, items: ItemMap, query: string): void {
   patch.patchElements(managedPopup(kind, items, query));
-  signals(patch, { _popupOpen: true });
+  signals(patch, { _popupOpen: Object.keys(items).length > 0 });
 }

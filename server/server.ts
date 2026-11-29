@@ -10,9 +10,9 @@ import { runWithCmdLog } from './lib/helpers.ts';
 import { githubService } from './data/github-service.ts';
 import { Triage } from './data/triage.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
-import type { DashItem, UpdateInfo } from '../shared/types.ts';
+import type { DashItem, Scan, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
-import { inlineActionsCell, cloneDecorations, chatToastAt, pageQuery, ctxFor, promptTooltip, type RowCtx } from './render/row-render.ts';
+import { inlineActionsCell, cloneDecorations, chatToastAt, hasDetailCells, pageQuery, ctxFor, promptTooltip, type RowCtx } from './render/row-render.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchFailure, patchSyscall, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -59,7 +59,9 @@ await githubService.init();
  * the honest answer is to reload.
  */
 function requireRow(req: http.IncomingMessage): DashItem {
-  const key = param(req, 'key');
+  // The checkout dialog sends its row in a header — see pickerGet.
+  const header = req.headers['x-row-key'];
+  const key = typeof header === 'string' ? decodeURIComponent(header) : param(req, 'key');
   const row = githubService.row(key);
   if (!row) throw new Error(`No row for key=${JSON.stringify(key)}. Reload the page.`);
   return row;
@@ -80,6 +82,23 @@ async function correspondenceView(req: http.IncomingMessage, triage: Triage, sta
   };
 }
 
+/** The checkout dialog for a row, drawn from `scan`. It does NOT open the dialog: a scan answering after Cancel must not bring it back. */
+function patchPicker(patch: Patcher, item: DashItem, ctx: RowCtx, scan: Scan): void {
+  patch.patchElements(repoPicker({
+    key: ctx.key,
+    isIssue: item.isIssue,
+    number: item.number,
+    title: item.title,
+    repo: item.repo,
+    branch: scan.branch ?? undefined,
+    aiStatus: item.ai?.statusText || '',
+    clones: scan.clones,
+    suggestedClonePath: scan.suggestedClonePath,
+    query: ctx.query,
+  }));
+  signals(patch, { clonePath: scan.suggestedClonePath, _dialogReady: true });
+}
+
 /**
  * Redraw what a row shows about its clones: path, chips and buttons, for every
  * clone the service holds for it. Each of the three REPLACES a slot by id, so
@@ -88,8 +107,10 @@ async function correspondenceView(req: http.IncomingMessage, triage: Triage, sta
  */
 function patchClones(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   const parts = cloneDecorations(ctx, item.clones ?? []);
-  patch.patchElements(parts.badges);
-  patch.patchElements(parts.chips);
+  if (hasDetailCells(item)) {
+    patch.patchElements(parts.badges);
+    patch.patchElements(parts.chips);
+  }
   patch.patchElements(inlineActionsCell(ctx.i, parts.actions));
 }
 
@@ -258,7 +279,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // The prompt behind a row, for its tooltip and its copy button — see copyPrompt.
     const item = requireRow(req);
     const ctx = rowCtx(req, item);
-    sendPatches(req, res, (patch) => { patch.patchElements(promptTooltip(ctx.i, item.ai?.log ?? '')); });
+    // The tooltip gets the prompt; the copy gets the prompt AND the answer, as
+    // a signal — see copyPrompt for why not as element text.
+    const ai = item.ai;
+    const result = ai ? `\n--- Result ---\n${JSON.stringify({ statusText: ai.statusText, statusClass: ai.statusClass, correspondence: ai.correspondence }, null, 2)}` : '';
+    sendPatches(req, res, (patch) => {
+      patch.patchElements(promptTooltip(ctx.i, ai?.log ?? ''));
+      signals(patch, { _logAt: `p${ctx.i}`, _logText: ai ? ai.log + result : '' });
+    });
   } else if (pathname === '/api/new-comments' && req.method === 'GET') {
     // Once per page load: anything archived or judged unimportant that has been
     // commented on since comes back — badged, or up for a fresh verdict.
@@ -284,20 +312,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     const ctx = rowCtx(req, item);
     sendPatches(req, res, async (patch) => {
       signals(patch, { _dialogOpen: true, _newClone: false });
-      const scan = await githubService.picker(item);
-      patch.patchElements(repoPicker({
-        key: ctx.key,
-        isIssue: item.isIssue,
-        number: item.number,
-        title: item.title,
-        repo: item.repo,
-        branch: scan.branch ?? undefined,
-        aiStatus: item.ai?.statusText || '',
-        clones: scan.clones,
-        suggestedClonePath: scan.suggestedClonePath,
-        query: ctx.query,
-      }));
-      signals(patch, { clonePath: scan.suggestedClonePath, _dialogReady: true });
+      patchPicker(patch, item, ctx, await githubService.picker(item));
     });
   } else if (pathname === '/api/repo-clone' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
@@ -339,10 +354,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // touched, and the rendering under test is the real one.
       const dryRun = TWIN_SERVERS && param(req, 'disable_git_checkout_mutations_for_tests') === '1';
       const result = await githubService.sync(item, param(req, 'action'), param(req, 'clone'), param(req, 'branch'), dryRun);
-      return sendPatches(req, res, (patch) => {
-        // Re-open the picker on the refreshed walk: the row now reads
+      return sendPatches(req, res, async (patch) => {
+        // Redraw the picker from the refreshed walk: the clone now reads
         // "diverged — resolve manually" and the dialog stays up.
-        if (result.diverged) { signals(patch, { _dialogOpen: true }); return; }
+        if (result.diverged) { patchPicker(patch, item, ctx, await githubService.scan(item)); signals(patch, { _dialogOpen: true }); return; }
         // The BADGE as well as the buttons: a row you have just checked out now
         // has a clone, and the path is the one thing that says WHERE the buttons
         // will open. Same three patches the background scan sends.
@@ -441,6 +456,12 @@ const server = http.createServer((req, res) => {
     // ServerResponse that nothing catches — exiting the process, the exact thing
     // this catch exists to prevent. An open stream reports through SSE onError.
     if (res.writableEnded) return;
+    // A Datastar request gets the reason as a `_streamError` patch, for the same
+    // reason handlePost sends one: the page cannot read a failed response.
+    if (!res.headersSent && req.headers['datastar-request']) {
+      void sendPatches(req, res, (patch) => signals(patch, { _streamError: `${req.url} failed: ${(err as Error).message}` }));
+      return;
+    }
     if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: (err as Error).message }));
   }
