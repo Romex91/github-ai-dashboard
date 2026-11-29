@@ -27,13 +27,34 @@ export function sseOnError(getPatcher: () => Patcher | null) {
   return (err: unknown) => {
     const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
     console.error('SSE stream failed:', message);
-    getPatcher()?.patchSignals(JSON.stringify({ _streamError: message }));
+    const patch = getPatcher();
+    if (patch) patchError(patch, message);
   };
 }
 
 /** Signals go over the wire as a JSON string; this is the only place that knows. */
 export function signals(patch: Patcher, values: Record<string, unknown>): void {
   patch.patchSignals(JSON.stringify(values));
+}
+
+/**
+ * Put an error on the page's console, which raises the banner.
+ *
+ * Cleared first, in a patch of its own: the page logs the signal when it
+ * CHANGES, so the same request failing twice with the same message printed
+ * once and the second failure was silent.
+ *
+ * To '' and not to null: patching a signal to null REMOVES it, and the page's
+ * effect then never fires again — no error reached the console at all.
+ */
+export function patchError(patch: Patcher, message: string): void {
+  signals(patch, { _streamError: '' });
+  signals(patch, { _streamError: message });
+}
+
+/** Show a toast from the server. `_toastN` is what restarts its 1.5s — see showToast(). */
+export function patchToast(patch: Patcher, at: string, text: string): void {
+  signals(patch, { _toastAt: at, _toastText: text, _toastN: Date.now() });
 }
 
 /**
@@ -95,5 +116,5 @@ export function patchVerdict(patch: Patcher, item: DashItem, ctx: RowCtx): void 
 export function patchFailure(patch: Patcher, item: DashItem, ctx: RowCtx, err: Error, versions: string): void {
   patchDetails(patch, item, ctx);
   patch.patchElements(statusCell(item, ctx, true));
-  signals(patch, { _streamError: `${err.stack || err.message}\n\n${versions}` });
+  patchError(patch, `${err.stack || err.message}\n\n${versions}`);
 }

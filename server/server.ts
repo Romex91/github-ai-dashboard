@@ -14,7 +14,7 @@ import type { DashItem, Scan, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { inlineActionsCell, cloneDecorations, chatToastAt, hasDetailCells, pageQuery, ctxFor, promptTooltip, type RowCtx } from './render/row-render.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
-import { sseOnError, patchVerdict, patchFailure, patchSyscall, signals, type Patcher } from './render/stream-patch.ts';
+import { sseOnError, patchVerdict, patchFailure, patchSyscall, patchError, patchToast, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
 import { repoPicker } from './render/repo-picker-view.ts';
 
@@ -170,7 +170,7 @@ function handlePost(
       // of a failed response, so a 500 reached the console as "request failed
       // (500)" and the reason stayed on the server. The page logs this signal
       // with console.error, which raises the banner.
-      if (!res.headersSent) await sendPatches(req, res, (patch) => signals(patch, { _streamError: `${req.url} failed: ${(err as Error).message}` }));
+      if (!res.headersSent) await sendPatches(req, res, (patch) => patchError(patch, `${req.url} failed: ${(err as Error).message}`));
     }
   })();
 }
@@ -300,7 +300,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const item = requireRow(req);
       await githubService.chat(item, param(req, 'clonePath'));
       // The toast is the answer: it is only sent once the terminal has opened.
-      return sendPatches(req, res, (patch) => signals(patch, { _toastAt: chatToastAt(rowCtx(req, item).i, item.clones ?? [], param(req, 'clonePath')), _toastText: 'opened terminal window' }));
+      return sendPatches(req, res, (patch) => patchToast(patch, chatToastAt(rowCtx(req, item).i, item.clones ?? [], param(req, 'clonePath')), 'opened terminal window'));
     });
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
     // The scanning state is already on the page (see dialogHost and the
@@ -459,7 +459,7 @@ const server = http.createServer((req, res) => {
     // A Datastar request gets the reason as a `_streamError` patch, for the same
     // reason handlePost sends one: the page cannot read a failed response.
     if (!res.headersSent && req.headers['datastar-request']) {
-      void sendPatches(req, res, (patch) => signals(patch, { _streamError: `${req.url} failed: ${(err as Error).message}` }));
+      void sendPatches(req, res, (patch) => patchError(patch, `${req.url} failed: ${(err as Error).message}`));
       return;
     }
     if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });

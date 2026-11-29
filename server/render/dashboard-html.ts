@@ -389,7 +389,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
 ${DIALOG_CSS}
     </style>
 </head>
-<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _logAt: '', _logText: '', _newClone: false, clonePath: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
+<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _logAt: '', _logText: '', _newClone: false, clonePath: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
       data-effect="localStorage.setItem('tab', $_tab); ${foldPersist}">
     <!-- Every server request the page makes on its own, and the one-line
          reactions to the things a response says that are NOT an element patch.
@@ -429,7 +429,7 @@ ${DIALOG_CSS}
          toast clears itself 1.5s after it is shown, and a saved period reloads
          the page. Both are driven by the RESPONSE, never chained on the request:
          an @post resolves after a failure too. -->
-    <div hidden data-effect="$_toastAt && setTimeout(() => $_toastAt = '', 1500)"></div>
+    <div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>
     <div hidden data-effect="$_reload && location.reload()"></div>
     <!-- Restores the open tab's scroll position, as switching tabs already does.
          It is saved on every tab switch and on leaving the page (above). -->

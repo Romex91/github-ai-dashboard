@@ -168,9 +168,15 @@ export function toastSlot(at: string): string {
     + ` data-show="$_toastAt === '${at}'" data-text="$_toastText"></span>`;
 }
 
-/** Show a toast at `at`. One effect in dashboard-html.ts clears it 1.5s later. */
+/**
+ * Show a toast at `at`. One effect in dashboard-html.ts clears it 1.5s later.
+ *
+ * `$_toastN` changes on EVERY toast, and it is what that effect watches: a
+ * second click 0.7s after the first must get its own full 1.5s, and watching
+ * `$_toastAt` gave it the first click's timer (or none, on the same row).
+ */
 function showToast(at: string, text: string): string {
-  return `$_toastAt = '${at}'; $_toastText = '${text}'`;
+  return `$_toastAt = '${at}'; $_toastText = '${text}'; $_toastN = Date.now()`;
 }
 
 /**

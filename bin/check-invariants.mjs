@@ -57,7 +57,8 @@ check('a dead request is silenced on NAVIGATION only',
 // the user to look. It shipped once as a bare `true`, read nowhere: rows said
 // "failed — see dev console" over an empty console.
 check('the _streamError signal is both carried and read',
-  /_streamError:\s*`\$\{err\.stack/.test(patchSrc) && /console\.error\(\$_streamError\)/.test(dashboard),
+  /patchError\(patch, `\$\{err\.stack/.test(patchSrc) && /_streamError: '' \}\);\s*signals\(patch, \{ _streamError: message \}\)/.test(patchSrc)
+  && /console\.error\(\$_streamError\)/.test(dashboard),
   'a row that says "see dev console" must have put something in the console');
 
 // --- a <script> that 404s never reaches window.onerror ----------------------
