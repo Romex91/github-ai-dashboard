@@ -444,7 +444,7 @@ check('the proxy never caches a spawn failure',
 // Same for a TCP connect timeout to GitHub: the request never left the host,
 // and one cached blip left a row `failed — see dev console` for the whole run.
 check('the proxy never caches a connect timeout',
-  /function isConnectTimeout[\s\S]*?connect: operation timed out/.test(proxy),
+  /function isConnectTimeout[\s\S]*?dial tcp[\s\S]*?operation timed out\|i\\\/o timeout/.test(proxy),
   'a network blip would be served as the permanent answer');
 
 let failed = 0;

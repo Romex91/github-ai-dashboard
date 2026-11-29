@@ -128,9 +128,14 @@ export function repoPicker(data: PickerData): string {
  *
  * The scanning state is a property of the PAGE, not of a response, so it can be
  * neither raced nor held away.
+ *
+ * `style="display:none"` is what keeps it hidden until Datastar has loaded:
+ * `data-show` does nothing before the module runs, and without the inline style
+ * every page load opened on this dialog and its dimming overlay for as long as
+ * the script took to arrive. Same pattern as toastSlot() and #scan-status.
  */
 export function dialogHost(): string {
-  return `<div id="dialog-host" data-testid="dialog-host" data-show="$_dialogOpen">
+  return `<div id="dialog-host" data-testid="dialog-host" style="display:none" data-show="$_dialogOpen">
   <div class="dlg-overlay" data-testid="dlg-overlay" data-on:click="$_dialogOpen = false"></div>
   <div class="dlg-modal" data-testid="dlg-modal">
     <div class="dlg-title">Scanning local repositories…</div>

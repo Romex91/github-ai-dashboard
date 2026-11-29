@@ -211,10 +211,15 @@ function cacheKey(bin, args, stdinB64) {
     .digest('hex');
 }
 
-/** gh's message when the TCP connection to GitHub never opened. */
+/**
+ * gh's message when the TCP connection to GitHub never opened. Go words it two
+ * ways depending on which timer fires first, and both showed up in one run:
+ *   dial tcp 140.82.121.6:443: connect: operation timed out
+ *   dial tcp 140.82.121.5:443: i/o timeout
+ */
 function isConnectTimeout(result) {
   return result.code !== 0
-    && Buffer.from(result.stderr || '', 'base64').toString().includes('connect: operation timed out');
+    && /dial tcp [^\n]*(operation timed out|i\/o timeout)/.test(Buffer.from(result.stderr || '', 'base64').toString());
 }
 
 function runHost(bin, args, stdinB64) {
@@ -335,8 +340,9 @@ const server = http.createServer((req, res) => {
       // - Code 127 is a spawn failure on the HOST — the binary was missing or
       //   not executable for a moment (Claude Code replaces its own binary when
       //   it self-updates).
-      // - A TCP connect timeout (`dial tcp …: connect: operation timed out`):
-      //   the request never reached GitHub, so there is no answer to share.
+      // - A TCP connect timeout (`dial tcp …: connect: operation timed out` or
+      //   `dial tcp …: i/o timeout`): the request never reached GitHub, so
+      //   there is no answer to share.
       if (result.code !== 127 && !isConnectTimeout(result)) cache.set(key, result);
     }
     logOutcome(source, bin, args, result);

@@ -62,8 +62,14 @@ export const RENDER_TIMEOUT_MS = WARM_CACHE ? 180_000 : 60_000;
 export const LOGS_RENDER_TIMEOUT_MS = WARM_CACHE ? 240_000 : 120_000;
 
 
-/** Cap for /api/repo-scan — a local git walk, so the proxy cache does nothing for it. */
-export const SCAN_TIMEOUT_MS = WARM_CACHE ? 120_000 : 30_000;
+/**
+ * Cap for /api/repo-scan — a local git walk, so the proxy cache does nothing for it.
+ *
+ * 60s, not 30s: the walk is ~5s on an idle machine, but with the suite's other
+ * workers walking the same clones it was measured at 24-26s on BOTH sides in
+ * one run, and the picker tests then failed on whichever side crossed 30s.
+ */
+export const SCAN_TIMEOUT_MS = WARM_CACHE ? 120_000 : 60_000;
 
 /** Cap for a purely client-side DOM reaction. Slower than this is a broken page, not a slow one. */
 export const UI_TIMEOUT_MS = 10_000;
@@ -169,6 +175,34 @@ export async function applyGlobalBeforeNavigate(ctx: BeforeNavigateContext): Pro
   await installRequestBlocking(ctx.context, ['/recaptcha/']);
   await clearPersistedUiState(ctx.context);
   await stubMutatingEndpoints(ctx.context);
+  if (ctx.testType === 'visreg') primeScreenshots(ctx.context);
+}
+
+/**
+ * Take a throwaway screenshot before every real one.
+ *
+ * The FIRST screenshot of a page that has just changed is not stable on the
+ * servicified side at desktop: about one capture in ten came out with all text
+ * drawn a fraction of a pixel off — same DOM, same boxes to 1/64px, same fonts,
+ * 0.2-2% of pixels different. Control never did it, a compare retry in the same
+ * browser reproduced it, and it failed a different test on each full run
+ * (popups, the archive panel, the whole Correspondence document). Measured on
+ * 'Correspondence tab' with --burn: 11 failures in 106 without this, 0 in 90
+ * with a prior screenshot.
+ *
+ * Here rather than at the end of each test because the capture is shaka-perf's
+ * call, not the test's: this wraps the page's own `screenshot`, so no test can
+ * forget it and a test that takes a shot of its own is covered too. Visreg
+ * only — the other stages never screenshot, and perf must not pay for one.
+ */
+function primeScreenshots(context): void {
+  context.on('page', (page) => {
+    const shoot = page.screenshot.bind(page);
+    page.screenshot = async (options) => {
+      await shoot();
+      return shoot(options);
+    };
+  });
 }
 
 /**

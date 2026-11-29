@@ -125,6 +125,22 @@ abTest('Archive a correspondence row', {
 
   await archiveFirstRow(page, annotate);
   await waitForStableElementSize(page.locator(CORRESPONDENCE_PANEL));
+  // Do shaka-perf's pre-capture scroll here, then remove its rounding error.
+  //
+  // The capture is `scrollIntoViewIfNeeded()` + a clip at the element's box. On
+  // phone that scroll lands at scrollY 102 or 103 depending on where the page
+  // was left (measured: control always 102; the servicified side 103 about every
+  // other run, because its archive answer re-renders the sections under the
+  // scroll position). At 103 the box sits at y=-1, the clip starts one CSS pixel
+  // high, and the whole image shifts — an 11.35% diff from one pixel. The scroll
+  // is idempotent, so settling it here and stepping back the stray pixel leaves
+  // the tool's own call with nothing to do.
+  const panel = page.locator(CORRESPONDENCE_PANEL);
+  await panel.scrollIntoViewIfNeeded();
+  const panelBox = await panel.boundingBox();
+  if (panelBox && panelBox.y !== 0 && Math.abs(panelBox.y) <= 1) {
+    await page.evaluate((dy) => window.scrollBy(0, dy), panelBox.y);
+  }
 
   // The SUBJECT must be inside the clip — not the whole panel, which is
   // 3657-5768px and fits no viewport, so a `height <= innerHeight` guard would

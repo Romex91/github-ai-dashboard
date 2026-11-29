@@ -174,9 +174,14 @@ abTest('Repo picker checkout result', {
   await page.locator(`${REPO_PICKER_DIALOG} [data-sync]`).first().click();
   // The CLONE BADGE, not `.inline-action`: the queue drained before we chose the
   // row, so this badge can only have been drawn by the checkout.
+  //
+  // SCAN_TIMEOUT_MS, not UI_TIMEOUT_MS: on the servicified side the badge is
+  // the answer to /api/repo-sync, which re-walks every clone before it replies
+  // — about 8s on an idle machine, so 10s timed out whenever the suite's other
+  // workers were busy.
   await page.locator(`${CHECKOUT_TARGET_ROW} .clone-badge`).first().waitFor({
     state: 'visible',
-    timeout: UI_TIMEOUT_MS,
+    timeout: SCAN_TIMEOUT_MS,
   });
   await page.locator(`#inline-actions-${rowIndex} .inline-action`).first().waitFor({
     state: 'visible',
