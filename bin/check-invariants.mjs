@@ -572,6 +572,21 @@ check('the A/B containers can only "ssh" to the fake host',
   && /\[ "\$host" != fake-dev \]/.test(fakeSsh) && /exit 255/.test(fakeSsh),
   'a test that connects, checks out or clones must not be able to do it on a real machine');
 
+// --- settings in a gist -------------------------------------------------------
+// The gist holds SETTINGS. The list of what goes up is spelled out in one
+// place, and nothing that can be recomputed or that describes one machine may
+// be on it: a cache in a gist is megabytes of other people's PR text, uploaded
+// every time a row is judged.
+const { SYNCED_FILES } = await import('../server/data/settings-sync.ts');
+const settingsSync = read('server/data/settings-sync.ts');
+const notSettings = SYNCED_FILES.filter((name) => /cache|unimportant|auto-unarchived|events\.json|chat-prompts|test-runs|ssh-hosts|repo-colors|settings-sync/.test(name));
+check('only settings are synced to the gist: no cache, no AI verdicts, nothing machine-specific',
+  SYNCED_FILES.length >= 4 && notSettings.length === 0 && !/readdirSync/.test(settingsSync),
+  `not a setting, but on the upload list: ${notSettings.join(', ')}`);
+check('the settings gist is secret, and an A/B container never syncs',
+  /public: false/.test(settingsSync) && /if \(!TWIN_SERVERS\) new SettingsSync\(DATA_DIR\)\.start\(\)/.test(srv),
+  'a container syncing would write test fixtures into the real account\'s settings through the gh proxy');
+
 let failed = 0;
 for (const r of results) {
   if (!r.pass) failed++;

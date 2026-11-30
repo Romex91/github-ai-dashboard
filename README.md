@@ -81,6 +81,25 @@ on them: AI status, checkout, pull, a new clone, tmux terminals, open in IDE.
 - A host that cannot be reached shows a red `unreachable` chip, and its clones
   leave the page until it answers again.
 
+## Settings on several machines
+
+Your settings are kept in a **secret gist** of the account `gh` is logged in
+as, so the dashboard looks the same on every machine you run it on. Nothing to
+set up: the first start creates the gist (it holds one file,
+`github-ai-dashboard-settings.json`), and every 30 seconds each machine sends
+what changed there and fetches what changed elsewhere.
+
+- **Synced:** the archive, "marked as important", the Correspondence period,
+  which events the feed shows, and your edited prompts.
+- **Not synced:** the AI cache and everything else that can be worked out
+  again, and what belongs to one machine — its ssh hosts, its clones.
+- The newer copy of a setting wins, whole. If you archive on two machines
+  within the same half minute, one of the two is lost.
+- A machine joining with settings of its own: for each setting the copy that
+  was changed last wins; the two are not merged.
+- Secret means unlisted, not encrypted: anyone with the gist's URL can read
+  the titles and links of what you archived.
+
 ## Update
 Dashboard will auto-notify if there are fresh commits in this repo
 

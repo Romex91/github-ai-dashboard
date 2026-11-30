@@ -10,6 +10,7 @@ import { runWithCmdLog } from './lib/helpers.ts';
 import { githubService } from './data/github-service.ts';
 import { Triage } from './data/triage.ts';
 import { SshHosts, configuredHosts } from './data/ssh-hosts.ts';
+import { SettingsSync } from './data/settings-sync.ts';
 import { EventSettings } from './data/event-settings.ts';
 import { prompts, promptId } from './data/prompts.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
@@ -561,3 +562,8 @@ server.listen(PORT, () => {
 // caught here so it reaches the unhandledRejection handler, which logs the
 // whole reason where a local `.catch` logged only `err.message`.
 githubService.start(new Triage(DATA_DIR).period(), new SshHosts(DATA_DIR).connected());
+
+// Settings follow the gh account to its other machines — see settings-sync.ts.
+// Never in an A/B container: its data/ is a test fixture, and its `gh` is a
+// caching proxy to the host's real account.
+if (!TWIN_SERVERS) new SettingsSync(DATA_DIR).start();
