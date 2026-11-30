@@ -243,7 +243,7 @@ abTest('Repo picker scanning state', {
 // the staging gap it exists to expose would stay invisible.
 //
 // Kept in sync with TELEPORT_REPO in twin-servers/stage-checkouts.mjs.
-const TELEPORTED_REPO = 'github-status';
+const TELEPORTED_REPO = 'github-ai-dashboard';
 
 abTest('Repo picker every clone state', {
   startingPath: '/',
@@ -285,7 +285,7 @@ abTest('Repo picker every clone state', {
   // `ready` is asserted on the CHIP, never as a substring: the fixture directory
   // is named `<src>-ready` and repo-picker.js renders that path into
   // `.dlg-clone-path`, so `text.includes('ready')` is satisfied by
-  // `~/checkouts/github-status-ready` whether or not renderCloneRow ever reaches
+  // `~/checkouts/github-ai-dashboard-ready` whether or not renderCloneRow ever reaches
   // `makeChip('ready', 'green')`. The other three markers are phrases that
   // appear nowhere but their own ending.
   const chipTexts = (await dialog.locator('.dlg-actions .chip').allTextContents())

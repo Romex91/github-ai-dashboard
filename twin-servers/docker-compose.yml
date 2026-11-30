@@ -13,7 +13,7 @@ services:
       # mutate them, so the two sides can safely share one host copy. Staged
       # OUTSIDE the project tree so `shaka-perf compare`'s test-file discovery
       # (which scans cwd) doesn't try to import the .abtest.ts files inside them.
-      - ${HOME}/.cache/github-status-twin-checkouts:/home/${USER}/checkouts:ro
+      - ${HOME}/.cache/github-ai-dashboard-twin-checkouts:/home/${USER}/checkouts:ro
     command: sleep infinity
 
   experiment-server:
@@ -24,7 +24,7 @@ services:
       PERF_EXPERIMENT: "true"
     volumes:
       - experiment_volume:/home/${USER}/app
-      - ${HOME}/.cache/github-status-twin-checkouts:/home/${USER}/checkouts:ro
+      - ${HOME}/.cache/github-ai-dashboard-twin-checkouts:/home/${USER}/checkouts:ro
     command: sleep infinity
 
 volumes:

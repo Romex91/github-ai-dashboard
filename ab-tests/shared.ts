@@ -1,4 +1,4 @@
-// Shared helpers for the GitHub Status AB tests. The app is a single-page
+// Shared helpers for the GitHub AI Dashboard AB tests. The app is a single-page
 // dashboard whose "pages" are client-side tabs, so each tab gets one test file.
 //
 // Tests drive the REAL AI stream and repo scans to completion (settleAi) rather

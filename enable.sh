@@ -34,12 +34,14 @@ if ! command -v pm2 &>/dev/null; then
 fi
 
 # Stop existing process (idempotent)
-pm2 stop github-status 2>/dev/null || true
+# "github-status" is the name the service had before the project was renamed.
 pm2 delete github-status 2>/dev/null || true
+pm2 stop github-ai-dashboard 2>/dev/null || true
+pm2 delete github-ai-dashboard 2>/dev/null || true
 
 # Start the service
 PORT="${PORT:-7777}"
-pm2 start server.js --name github-status --env PORT="$PORT"
+pm2 start server.js --name github-ai-dashboard --env PORT="$PORT"
 
 # Setup pm2 to survive reboots
 startup_cmd=$(pm2 startup 2>/dev/null | grep -o 'sudo .*$') || true
@@ -51,4 +53,4 @@ fi
 pm2 save
 
 echo ""
-echo "github-status is running at http://localhost:$PORT and will survive reboots"
+echo "github-ai-dashboard is running at http://localhost:$PORT and will survive reboots"

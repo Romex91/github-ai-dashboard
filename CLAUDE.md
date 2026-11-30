@@ -1,4 +1,4 @@
-# GitHub Status Dashboard
+# GitHub AI Dashboard Dashboard
 
 ## Server Restart
 

@@ -197,8 +197,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         <span style="color:#d29922;font-size:14px;font-weight:600">Update available</span>
         <p style="color:#8b949e;margin:8px 0">${updateInfo.behind} new commit${updateInfo.behind > 1 ? 's' : ''}:</p>
         <ul style="margin:4px 0 12px 20px;padding:0;color:#8b949e">${commitItems}</ul>
-        <span style="color:#c9d1d9">Run:</span>
-        <code>cd ~/github-status && ./update.sh</code>
+        <span style="color:#c9d1d9">Run in the dashboard's folder:</span>
+        <code>./update.sh</code>
     </div>`;
   }
 
@@ -278,7 +278,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
     <script src="/public/error-banner.ts"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GitHub Status - ${date}</title>
+    <title>GitHub AI Dashboard - ${date}</title>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <style>
         body {
@@ -448,12 +448,12 @@ ${SSH_CSS}
     ${updateHtml}
     <div class="sticky-header">
     <h1>
-        GitHub Status - ${date}
+        GitHub AI Dashboard - ${date}
         ${updateInfo && updateInfo.behind ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : ''}
         ${updateInfo && updateInfo.ahead ? `<button class="push-btn">${updateInfo.ahead} unpushed commit${updateInfo.ahead > 1 ? 's' : ''} — push!</button>` : ''}
         <span class="header-links">
-            <a href="https://github.com/Romex91/github-status/issues/new?template=bug_report.md" target="_blank">file an issue</a>
-            · <a href="https://github.com/Romex91/github-status/issues/new?template=feature_request.md" target="_blank">request a feature</a>
+            <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>
+            · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a>
             <span id="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none">
                 · <span class="scan-spinner"></span> <span style="color:#8b949e">scanning local repos…</span>
             </span>

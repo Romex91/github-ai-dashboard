@@ -25,7 +25,7 @@ const HOME = homedir();
 const PROJECT = process.cwd();
 const DEST = process.argv[2]
   ? (isAbsolute(process.argv[2]) ? process.argv[2] : join(PROJECT, process.argv[2]))
-  : join(HOME, '.cache', 'github-status-twin-checkouts');
+  : join(HOME, '.cache', 'github-ai-dashboard-twin-checkouts');
 const BUDGET = Number(process.argv[3] || 3 * 1024 * 1024 * 1024);
 // Skip the sibling control clone (an artifact, not a real user checkout) and
 // the staging dir itself (avoid recursing into our output).

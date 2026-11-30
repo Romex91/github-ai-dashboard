@@ -74,9 +74,9 @@
     }
   });
 
-  document.title = 'GitHub Status - Demo';
+  document.title = 'GitHub AI Dashboard - Demo';
   const h1 = document.querySelector('h1');
-  if (h1) h1.childNodes[0].textContent = 'GitHub Status - Demo ';
+  if (h1) h1.childNodes[0].textContent = 'GitHub AI Dashboard - Demo ';
 
   console.log('Anonymized. Repos:', repoMap, 'Users:', userMap);
 }

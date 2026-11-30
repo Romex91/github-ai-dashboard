@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-pm2 stop github-status
-pm2 delete github-status
+# "github-status" is the name the service had before the project was renamed.
+pm2 delete github-status 2>/dev/null || true
+pm2 stop github-ai-dashboard
+pm2 delete github-ai-dashboard
 pm2 save
 
 echo ""
-echo "github-status service removed"
+echo "github-ai-dashboard service removed"

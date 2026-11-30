@@ -1,4 +1,4 @@
-# github-status
+# github-ai-dashboard
 
 A local dashboard that shows your open GitHub PRs, PRs waiting for your review, and PRs where you were mentioned — across all repositories. It uses the `gh` CLI to fetch data and `claude` CLI to generate AI-powered review summaries. Runs as a persistent service via pm2.
 
@@ -13,8 +13,8 @@ A local dashboard that shows your open GitHub PRs, PRs waiting for your review, 
 ## Setup
 
 ```bash
-git clone https://github.com/Romex91/github-status.git
-cd github-status
+git clone https://github.com/Romex91/github-ai-dashboard.git
+cd github-ai-dashboard
 ./enable.sh
 ```
 
@@ -104,7 +104,7 @@ what changed there and fetches what changed elsewhere.
 Dashboard will auto-notify if there are fresh commits in this repo
 
 ```bash
-cd ~/github-status && ./update.sh
+cd ~/github-ai-dashboard && ./update.sh
 ```
 
 
@@ -117,11 +117,11 @@ cd ~/github-status && ./update.sh
 ## Logs
 
 ```bash
-pm2 logs github-status
+pm2 logs github-ai-dashboard
 ```
 
 ## Restart
 
 ```bash
-pm2 restart github-status
+pm2 restart github-ai-dashboard
 ```

@@ -550,7 +550,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`GitHub Status server running at http://localhost:${PORT}`);
+  console.log(`GitHub AI Dashboard server running at http://localhost:${PORT}`);
 });
 
 // Prefetch, but do NOT gate the port on it. `await`ing this before listen() made
