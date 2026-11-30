@@ -9,42 +9,29 @@ export const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
 
 // Handles https://github.com/org/repo.git, git@github.com:org/repo.git, etc.
 function extractRepoFromRemote(remote: string): string | null {
-  const match = remote.match(/[:\/]([^/]+\/[^/]+?)(?:\.git)?$/);
-  return match?.[1] ?? null;
+  return remote.match(/[:\/]([^/]+\/[^/]+?)(?:\.git)?$/)?.[1] ?? null;
 }
 
-// Read straight out of .git/config rather than spawning `git config`.
+/** A file under .git, read straight off the disk rather than through a spawned `git`. */
+function readGitFile(gitDir: string, name: string): string | null {
+  const path = join(gitDir, name);
+  return existsSync(path) ? readFileSync(path, 'utf8') : null;
+}
+
 function readOriginUrl(gitDir: string): string | null {
-  const configPath = join(gitDir, 'config');
-  if (!existsSync(configPath)) return null;
-  const config = readFileSync(configPath, 'utf8');
-  const match = config.match(/\[remote "origin"\][^\[]*?url\s*=\s*(.+)/);
-  return match?.[1]?.trim() ?? null;
+  return readGitFile(gitDir, 'config')?.match(/\[remote "origin"\][^\[]*?url\s*=\s*(.+)/)?.[1]?.trim() ?? null;
 }
 
-// Reads .git/HEAD directly; null means detached HEAD.
+// null means detached HEAD.
 function readCurrentBranch(gitDir: string): string | null {
-  const headPath = join(gitDir, 'HEAD');
-  if (!existsSync(headPath)) return null;
-  const head = readFileSync(headPath, 'utf8').trim();
-  const match = head.match(/^ref: refs\/heads\/(.+)$/);
-  return match?.[1] ?? null;
+  return readGitFile(gitDir, 'HEAD')?.trim().match(/^ref: refs\/heads\/(.+)$/)?.[1] ?? null;
 }
 
 function readRef(gitDir: string, ref: string): string | null {
-  const loosePath = join(gitDir, ref);
-  if (existsSync(loosePath)) {
-    return readFileSync(loosePath, 'utf8').trim();
-  }
-
-  const packedPath = join(gitDir, 'packed-refs');
-  if (existsSync(packedPath)) {
-    const packed = readFileSync(packedPath, 'utf8');
-    const match = packed.match(new RegExp(`^([0-9a-f]{40})\\s+${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'm'));
-    return match?.[1] ?? null;
-  }
-
-  return null;
+  const loose = readGitFile(gitDir, ref);
+  if (loose !== null) return loose.trim();
+  const packed = new RegExp(`^([0-9a-f]{40})\\s+${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'm');
+  return readGitFile(gitDir, 'packed-refs')?.match(packed)?.[1] ?? null;
 }
 
 /**
@@ -73,13 +60,11 @@ export async function checkDivergence(
   remoteHead: string | null,
 ): Promise<DivergeStatus | null> {
   if (!localHead || !remoteHead || localHead === remoteHead) return null;
+  const succeeds = (...args: string[]) => runIn(cwd, 'git', args, { reason: 'check branch divergence' }).then(() => true, () => false);
   // If the remote commit doesn't exist locally, we can't determine the relationship
-  const remoteExists = await runIn(cwd, 'git', ['cat-file', '-t', remoteHead], { reason: 'check branch divergence' }).then(() => true, () => false);
-  if (!remoteExists) return null;
-  const remoteIsAncestor = await runIn(cwd, 'git', ['merge-base', '--is-ancestor', remoteHead, localHead], { reason: 'check branch divergence' }).then(() => true, () => false);
-  if (remoteIsAncestor) return 'ahead';
-  const localIsAncestor = await runIn(cwd, 'git', ['merge-base', '--is-ancestor', localHead, remoteHead], { reason: 'check branch divergence' }).then(() => true, () => false);
-  return localIsAncestor ? 'behind' : 'diverged';
+  if (!await succeeds('cat-file', '-t', remoteHead)) return null;
+  if (await succeeds('merge-base', '--is-ancestor', remoteHead, localHead)) return 'ahead';
+  return await succeeds('merge-base', '--is-ancestor', localHead, remoteHead) ? 'behind' : 'diverged';
 }
 
 // No depth limit, but stops descending once a directory has a .git — nested
@@ -94,11 +79,8 @@ function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): vo
   for (const e of entries) {
     if (!e.isDirectory() || e.name.startsWith('.') || skipDirs.has(e.name)) continue;
     const full = join(dir, e.name);
-    if (existsSync(join(full, '.git'))) {
-      gitDirs.push(full);
-    } else {
-      findGitRepos(full, skipDirs, gitDirs);
-    }
+    if (existsSync(join(full, '.git'))) gitDirs.push(full);
+    else findGitRepos(full, skipDirs, gitDirs);
   }
 }
 
@@ -107,25 +89,25 @@ function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): vo
 export const SKIP_HOME_DIRS = new Set(['Downloads', 'Documents', 'Desktop', 'Library', 'Music', 'Movies', 'Pictures', 'Public', 'Applications', 'node_modules', '.Trash']);
 
 // Keyed by the "org/repo" remote lowercased, so lookups must lowercase too.
+function addClone(index: CloneIndex, remoteRepo: string, clone: Clone): void {
+  const key = remoteRepo.toLowerCase();
+  index.set(key, [...(index.get(key) || []), clone]);
+}
+
 export async function buildCloneIndex(): Promise<CloneIndex> {
   const home = homedir();
   const index: CloneIndex = new Map();
   if (!existsSync(home)) return index;
 
-  const gitDirs: string[] = [];
-  findGitRepos(home, SKIP_HOME_DIRS, gitDirs);
+  const dirs: string[] = [];
+  findGitRepos(home, SKIP_HOME_DIRS, dirs);
 
-  const repos: { dir: string; gitDir: string; remoteRepo: string; originUrl: string }[] = [];
-  for (const dir of gitDirs) {
+  // Awaited in walk order, so the index lists a repo's clones in that order.
+  const found = await Promise.all(dirs.map(async (dir) => {
     const gitDir = join(dir, '.git');
     const originUrl = readOriginUrl(gitDir);
-    if (!originUrl) continue;
-    const remoteRepo = extractRepoFromRemote(originUrl);
-    if (!remoteRepo) continue;
-    repos.push({ dir, gitDir, remoteRepo, originUrl });
-  }
-
-  const results = await Promise.all(repos.map(async ({ dir, gitDir, remoteRepo, originUrl }) => {
+    const remoteRepo = originUrl && extractRepoFromRemote(originUrl);
+    if (!originUrl || !remoteRepo) return null;
     const currentBranch = readCurrentBranch(gitDir);
     const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
     const clone: Clone = {
@@ -139,14 +121,9 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
     };
     return { remoteRepo, clone };
   }));
+  for (const repo of found) if (repo) addClone(index, repo.remoteRepo, repo.clone);
 
-  for (const { remoteRepo, clone } of results) {
-    const key = remoteRepo.toLowerCase();
-    if (!index.has(key)) index.set(key, []);
-    index.get(key)!.push(clone);
-  }
-
-  console.log(`Clone index: ${gitDirs.length} repos scanned, ${index.size} unique remotes`);
+  console.log(`Clone index: ${dirs.length} repos scanned, ${index.size} unique remotes`);
   return index;
 }
 
@@ -202,7 +179,7 @@ export async function walkHost(host: string): Promise<HostWalk> {
     const remoteRepo = extractRepoFromRemote(originUrl);
     if (!remoteRepo) continue;
     const changedFiles = status.split('\n').filter(Boolean);
-    const clone: Clone = {
+    addClone(index, remoteRepo, {
       path: cloneAddr(host, dir),
       originUrl,
       currentBranch: branch || null,
@@ -210,10 +187,7 @@ export async function walkHost(host: string): Promise<HostWalk> {
       changedFiles,
       localHead: head || null,
       trackingHead: tracking || null,
-    };
-    const key = remoteRepo.toLowerCase();
-    if (!index.has(key)) index.set(key, []);
-    index.get(key)!.push(clone);
+    });
   }
   console.log(`Clone index of ${host}: ${records.length} repos scanned, ${index.size} unique remotes`);
   return { host, home: home.trim(), index };

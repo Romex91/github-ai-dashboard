@@ -1,9 +1,10 @@
 // tmux, for the terminals dialog and for the in-depth judge.
 //
-// A terminal here is a tmux SESSION that belongs to a checkout: one this file
-// created there (tagged `@ghs_checkout`), or any session whose active pane sits
-// inside that checkout — so one started by hand, from a shell or a picker,
-// shows up as well. They live in the user's ordinary tmux server, on this
+// A terminal here is a tmux SESSION that belongs to a checkout. A session
+// tagged `@ghs_checkout` — one this file created, or the VS Code picker
+// (skills/…/scripts/tmux-picker.sh) — belongs to the checkout its tag names and
+// to no other, wherever its shell has `cd`-ed since. An untagged one, started by
+// hand, belongs to the checkout its active pane sits in. They live in the user's ordinary tmux server, on this
 // machine or on the checkout's ssh host, and outlive the dashboard.
 //
 // The page talks to a session through tmux's CONTROL MODE (`tmux -C attach`):
@@ -13,8 +14,8 @@
 // says how large the page's terminal is.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { runCmd, shq, ssh, SSH_OPTIONS } from '../lib/helpers.ts';
-import { claudeEnv } from './ai-status.ts';
+import { runCmd, shOn, shq, ssh, SSH_OPTIONS } from '../lib/helpers.ts';
+import { askClaude } from './claude.ts';
 import { prompts } from './prompts.ts';
 import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
 
@@ -25,21 +26,91 @@ const LOG_LINES = 80;
 /** A shell that has only printed its prompt has nothing to be named after. */
 const NAMEABLE_LINES = 3;
 
+/**
+ * `-u` on every call: without it tmux decides from LANG / LC_ALL whether its
+ * reader can take UTF-8, and when they do not say so — a service, a container,
+ * a command over ssh — it prints `_` for every byte it thinks unprintable. That
+ * includes the TAB between the fields sessions() asks for, so every session
+ * was filtered out and the dialog said "No terminals" for a checkout full of them.
+ */
+const TMUX = ['tmux', '-u'];
+
 function tmux(host: string | null, args: string[], reason: string): Promise<string> {
-  return host ? ssh(host, ['tmux', ...args].map(shq).join(' '), { reason }) : runCmd('tmux', args, { reason });
+  return host ? ssh(host, [...TMUX, ...args].map(shq).join(' '), { reason }) : runCmd(TMUX[0]!, [...TMUX.slice(1), ...args], { reason });
 }
+
+/** Machines seen to have tmux. Only a yes is remembered: a no is asked again, because the answer to it is to install tmux. */
+const haveTmux = new Set<string | null>();
+
+async function installed(host: string | null): Promise<boolean> {
+  if (haveTmux.has(host)) return true;
+  const found = await tmux(host, ['-V'], 'is tmux installed').then(() => true, () => false);
+  if (found) haveTmux.add(host);
+  return found;
+}
+
+/** One line per package manager: the command that installs tmux with it. The first one the machine has wins. */
+const INSTALL: [string, string][] = [
+  ['brew', 'brew install tmux'],
+  ['apt-get', 'sudo apt-get install -y tmux'],
+  ['dnf', 'sudo dnf install -y tmux'],
+  ['yum', 'sudo yum install -y tmux'],
+  ['pacman', 'sudo pacman -S --noconfirm tmux'],
+  ['zypper', 'sudo zypper install -y tmux'],
+  ['apk', 'sudo apk add tmux'],
+];
+
+/**
+ * The one command that installs tmux on the machine of `addr`, or null when
+ * tmux is there. The dashboard does not run it: it needs the user's password.
+ */
+export async function installCommand(addr: string): Promise<string | null> {
+  const { host } = parseCloneAddr(addr);
+  if (await installed(host)) return null;
+  // A login shell: brew is on nobody's bare ssh PATH.
+  const probe = `exec "\${SHELL:-sh}" -lc ${shq(`for m in ${INSTALL.map(([manager]) => manager).join(' ')}; do command -v "$m" >/dev/null 2>&1 && { echo "$m"; exit 0; }; done; echo none`)}`;
+  const manager = (await shOn(host, probe, { reason: 'which package manager' })).trim().split('\n').pop();
+  return INSTALL.find(([name]) => name === manager)?.[1] ?? 'install tmux with this machine\'s package manager';
+}
+
+/** One line of `list-panes -a`: a session, where its active pane is, and the checkout it is tagged with. */
+interface Pane { id: string; name: string; pane: string; cwd: string; checkout: string; auto: string }
+
+/** Every session on a machine. None when it has no tmux, or no tmux server running. */
+async function panes(host: string | null): Promise<Pane[]> {
+  if (!await installed(host)) return [];
+  const fields = ['#{session_id}', '#{session_name}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}'];
+  const out = await tmux(host, ['list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t')], `terminals${host ? ` on ${host}` : ''}`)
+    .catch((err: Error) => { if (NO_SERVER.test(err.message)) return ''; throw err; });
+  return out.split('\n').filter(Boolean).map((line) => {
+    const [id = '', name = '', pane = '', cwd = '', checkout = '', auto = ''] = line.split('\t');
+    return { id, name, pane, cwd, checkout, auto };
+  });
+}
+
+/** Does this session belong to the checkout at `path`? Its tag decides; only an untagged one goes by where it is. */
+const belongs = (pane: Pane, path: string): boolean =>
+  pane.checkout ? pane.checkout === path : pane.cwd === path || pane.cwd.startsWith(`${path}/`);
 
 /** The terminals of the checkout at `addr` (a clone address), oldest first. */
 export async function sessions(addr: string): Promise<TmuxSession[]> {
   const { host, path } = parseCloneAddr(addr);
-  const fields = ['#{session_id}', '#{session_name}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}'];
-  const out = await tmux(host, ['list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t')], `terminals in ${addr}`)
-    .catch((err: Error) => { if (NO_SERVER.test(err.message)) return ''; throw err; });
-  return out.split('\n').filter(Boolean)
-    .map((line) => line.split('\t'))
-    .filter(([, , , cwd = '', checkout]) => checkout === path || cwd === path || cwd.startsWith(`${path}/`))
-    .map(([id = '', name = '', pane = '', , , auto]) => ({ id, name, pane, placeholder: auto === '1' }))
+  return (await panes(host))
+    .filter((pane) => belongs(pane, path))
+    .map(({ id, name, pane, auto }) => ({ id, name, pane, placeholder: auto === '1' }))
     .sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+}
+
+/** Of `paths` — checkouts on one machine — the ones that have a terminal right now. One command, whatever their number. */
+export async function withSessions(host: string | null, paths: string[]): Promise<string[]> {
+  const all = await panes(host);
+  return paths.filter((path) => all.some((pane) => belongs(pane, path)));
+}
+
+/** End every terminal of the checkout, and whatever runs in them. */
+export async function killAll(addr: string): Promise<void> {
+  const { host } = parseCloneAddr(addr);
+  for (const session of await sessions(addr)) await tmux(host, ['kill-session', '-t', session.id], `kill terminal ${session.name}`);
 }
 
 async function requireSession(addr: string, id: string): Promise<TmuxSession> {
@@ -74,14 +145,27 @@ async function log(host: string | null, session: TmuxSession): Promise<string> {
  */
 export async function terminalLogs(addr: string): Promise<string> {
   const { host } = parseCloneAddr(addr);
-  const installed = await tmux(host, ['-V'], 'is tmux installed').then(() => true, () => false);
-  if (!installed) return '';
   const parts: string[] = [];
   for (const session of await sessions(addr)) {
     const text = await log(host, session);
     if (text) parts.push(`## Terminal "${session.name}"\n\n\`\`\`\n${text}\n\`\`\``);
   }
   return parts.join('\n\n');
+}
+
+/** The whole naming prompt: the fixed frame around the editable `instructions` and what the terminal shows. */
+function namePrompt(instructions: string, screen: string): string {
+  return `${instructions}\n\nAnswer with the name alone: 2 to 4 lowercase words joined by "-".\n\n# The terminal\n\n${screen}\n`;
+}
+
+/** The naming prompt as it is sent, with `slot` where its editable text goes — around `screen`, or a line saying what stands there. */
+export function nameFrame(slot: string, screen?: string): string {
+  return namePrompt(slot, screen ?? '‹the last lines on the terminal\'s screen›');
+}
+
+/** What one terminal shows right now, as the naming prompt carries it. */
+export async function screenOf(addr: string, id: string): Promise<string> {
+  return await log(parseCloneAddr(addr).host, await requireSession(addr, id)) || '(nothing on screen yet)';
 }
 
 /**
@@ -92,10 +176,9 @@ export async function terminalLogs(addr: string): Promise<string> {
 export async function nameSession(addr: string, id: string): Promise<void> {
   const { host } = parseCloneAddr(addr);
   const session = await requireSession(addr, id);
-  const text = await log(host, session);
-  const raw = await runCmd('claude', ['-p', '--model', 'haiku'], {
-    stdin: `${prompts.text('terminalName')}\n\nAnswer with the name alone: 2 to 4 lowercase words joined by "-".\n\n# The terminal\n\n${text || '(nothing on screen yet)'}\n`,
-    env: claudeEnv(),
+  const raw = await askClaude({
+    model: 'haiku',
+    prompt: namePrompt(prompts.text('terminalName'), await screenOf(addr, id)),
     reason: `name terminal ${session.name}`,
   });
   // tmux itself refuses "." and ":" in a session name.
@@ -168,7 +251,7 @@ class Attached {
     this.onData = onData;
     this.onEnd = onEnd;
     this.pane = session.pane;
-    const command = ['tmux', '-C', 'attach-session', '-t', session.id];
+    const command = [...TMUX, '-C', 'attach-session', '-t', session.id];
     this.child = host
       ? spawn('ssh', [...SSH_OPTIONS, '--', host, command.map(shq).join(' ')], { stdio: 'pipe' })
       : spawn(command[0]!, command.slice(1), { stdio: 'pipe' });

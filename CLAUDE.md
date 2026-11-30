@@ -103,6 +103,28 @@ A terminal is a shell, so every `/api/terminals` route calls `requireLocal()` in
 `server/server.ts`: this machine only, this page only. Keep that on any route
 you add there.
 
+The same holds for `/api/artifacts`: an artifact carries the checkout's
+uncommitted diff. Artifacts are WRITTEN by agents, not by this server — by
+`skills/github-ai-dashboard-superpowers/scripts/artifact`, a skill the dashboard installs on
+this machine and on every connected ssh host (`server/data/skill-install.ts`) —
+into `<git dir>/ai-dashboard/artifacts/` of the checkout. `server/data/artifacts.ts`
+only reads that directory. If you change the layout, change the script and the
+reader together; the installed copy updates itself, because its version is a
+hash of the skill's files.
+
+That skill, `github-ai-dashboard-superpowers`, is the ONE place for everything an
+agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
+`<git dir>/ai-dashboard/cooperation.md`) and the VS Code terminal picker
+(`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
+add a second skill; add a section. Three things share a contract across the
+skill and the server, so change both sides together:
+
+- a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it);
+- the cooperation log's path (`scripts/coop` writes it, `server/data/cooperation.ts` deletes it);
+- a checkout to another branch ends the stretch of work: terminals, artifacts
+  and the log go together, in `GithubService.sync`, and only after the user
+  agreed in the terminals dialog.
+
 Consequences worth knowing before you change something:
 
 - **Coverage is near-empty on purpose.** Datastar expressions are compiled by

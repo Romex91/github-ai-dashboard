@@ -1,9 +1,10 @@
 // Which ssh hosts a data directory is connected to, and which ones this
 // machine knows how to reach. The connecting itself — the walk of a host's
 // clones — is GithubService's; this is only the list.
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { readJson, writeJson } from '../lib/json-file.ts';
 
 /** Forges, not dev machines: an `ssh github.com` entry is there for git, and has no home directory to walk. */
 const NOT_DEV_MACHINES = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'ssh.dev.azure.com']);
@@ -34,26 +35,19 @@ export function configuredHosts(): string[] {
 
 /** The ssh hosts one data directory is connected to — per directory, like its period, so an A/B run has its own. */
 export class SshHosts {
-  private dir: string;
-  constructor(dir: string) { this.dir = dir; }
-
-  private get file(): string { return join(this.dir, 'ssh-hosts.json'); }
+  private readonly file: string;
+  constructor(dir: string) { this.file = join(dir, 'ssh-hosts.json'); }
 
   connected(): string[] {
-    return existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : [];
-  }
-
-  private write(hosts: string[]): void {
-    if (!existsSync(this.dir)) mkdirSync(this.dir, { recursive: true });
-    writeFileSync(this.file, JSON.stringify(hosts, null, 2));
+    return readJson(this.file, []);
   }
 
   connect(host: string): void {
     assertHostName(host);
-    this.write([...new Set([...this.connected(), host])]);
+    writeJson(this.file, [...new Set([...this.connected(), host])], 2);
   }
 
   disconnect(host: string): void {
-    this.write(this.connected().filter((known) => known !== host));
+    writeJson(this.file, this.connected().filter((known) => known !== host), 2);
   }
 }

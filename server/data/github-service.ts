@@ -14,24 +14,24 @@ import { gh, daysSince, runCmd, runIn } from '../lib/helpers.ts';
 import { buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
 import { assertHostName } from './ssh-hosts.ts';
 import { judgeItem, promptIdFor } from './ai-status.ts';
-import { deepJudge, deepKey, type DeepVerdict } from './deep-judge.ts';
+import { claudeVersion } from './claude.ts';
+import { deepData, deepJudge, deepKey, type DeepVerdict } from './deep-judge.ts';
+import { promptDoc } from './prompt-docs.ts';
+import { createSession, installCommand, killAll, screenOf, sessions as terminalsOf, withSessions } from './tmux.ts';
+import { forget as forgetCooperation } from './cooperation.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { EventFeed } from './event-feed.ts';
+import { SkillInstaller } from './skill-install.ts';
+import { clear as clearArtifacts, overview as artifactOverview } from './artifacts.ts';
+import { SkillSync } from './skill-sync.ts';
 import { detectIDEs, ideArgs, type DetectedIde } from '../lib/ide-detect.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import {
-  parseCloneAddr, rowKey, type AiVerdict, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem,
-  type PeriodValue, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type SshHost, type Todo, type UpdateInfo,
+  cloneAddr, parseCloneAddr, rowKey, type AiVerdict, type ArtifactRow, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem,
+  type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type SkillConflict, type SshHost, type TerminalList, type TmuxSession, type Todo, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
-  fetchMyPRs,
-  fetchReviewPRs,
-  fetchMentionedPRs,
-  fetchAssignedIssues,
-  fetchMentionedIssues,
-  fetchCreatedIssues,
-  fetchCommentedPRs,
-  fetchCommentedIssues,
+  fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
 } from './github-api.ts';
 
 const REFRESH_MS = 15 * 60 * 1000;
@@ -51,6 +51,11 @@ const ARRIVALS: Section[] = ['review', 'mentioned', 'mentioned-issue', 'assigned
  * proxy refuses a claude with tools besides.
  */
 const DEEP_JUDGE = process.env.TWIN_SERVERS !== 'true';
+/**
+ * The artifacts skill is installed on real machines only. An A/B container's
+ * "ssh host" is a stand-in with no node, and its own home is a test fixture.
+ */
+const INSTALL_SKILL = process.env.TWIN_SERVERS !== 'true';
 /** Opus runs at once. Each reads a repository for minutes; the rest wait their turn. */
 const DEEP_LANES = 2;
 
@@ -62,10 +67,11 @@ interface Deep {
   repo: string;
   number: number;
   title: string;
+  /** When the PR last changed on GitHub: the TODO panel starts from the freshest. */
+  updatedAt: string;
   state: Todo['state'];
   /** The newest answer. Kept while a newer question runs, so the TODO panel is not emptied by every push. */
   verdict: DeepVerdict | null;
-  error: string;
 }
 
 interface Lists {
@@ -133,17 +139,9 @@ function dedupe(lists: Lists) {
     assignedIssues,
     mentionedPRs,
     mentionedIssues,
-    createdIssues: lists.createdIssues.filter(
-      (i) => !assignedUrls.has(i.html_url) && !mentionedIssueUrls.has(i.html_url),
-    ),
-    commentedPRs: lists.commentedPRs.filter(
-      (pr) => pr.author !== lists.username
-        && !ownedPRs.has(pr.html_url)
-        && !mentionedPRUrls.has(pr.html_url),
-    ),
-    commentedIssues: lists.commentedIssues.filter(
-      (i) => !assignedUrls.has(i.html_url) && !mentionedIssueUrls.has(i.html_url),
-    ),
+    createdIssues: lists.createdIssues.filter((i) => !assignedUrls.has(i.html_url) && !mentionedIssueUrls.has(i.html_url)),
+    commentedPRs: lists.commentedPRs.filter((pr) => pr.author !== lists.username && !ownedPRs.has(pr.html_url) && !mentionedPRUrls.has(pr.html_url)),
+    commentedIssues: lists.commentedIssues.filter((i) => !assignedUrls.has(i.html_url) && !mentionedIssueUrls.has(i.html_url)),
   };
 }
 
@@ -152,14 +150,8 @@ function toSections(deduped: ReturnType<typeof dedupe>) {
     items.map((item) => ({ ...item, section, days: daysSince(item.updated_at), ...extra }));
   const issue = { isIssue: true };
   return {
-    prs: [
-      ...tag(deduped.myPRs, 'mine'),
-      ...tag(deduped.reviewPRs, 'review'),
-    ],
-    issues: [
-      ...tag(deduped.assignedIssues, 'assigned-issue', issue),
-      ...tag(deduped.createdIssues, 'created-issue', issue),
-    ],
+    prs: [...tag(deduped.myPRs, 'mine'), ...tag(deduped.reviewPRs, 'review')],
+    issues: [...tag(deduped.assignedIssues, 'assigned-issue', issue), ...tag(deduped.createdIssues, 'created-issue', issue)],
     correspondence: [
       ...tag(deduped.mentionedPRs, 'mentioned'),
       ...tag(deduped.commentedPRs, 'commented-pr'),
@@ -190,20 +182,34 @@ async function checkForUpdates(): Promise<UpdateInfo | null> {
 
 const idle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** The run in flight under `key`, or the one `start` begins now: callers that ask for the same thing share one computation. */
+function coalesce<T>(inFlight: Map<string, Promise<T>>, key: string, start: () => Promise<T>): Promise<T> {
+  const running = inFlight.get(key);
+  if (running) return running;
+  const run = start().finally(() => { inFlight.delete(key); });
+  inFlight.set(key, run);
+  return run;
+}
+
 /** The verdict answers the row as it was judged; a row that moved on is a different question. */
 function dropStaleVerdict(row: DashItem): void {
   if (row.ai && (row.ai.updatedAt !== row.updated_at || row.ai.days !== row.days)) delete row.ai;
 }
 
 /** What a sync ended in: the picker stays up on a divergence; otherwise the clone as the walk now sees it. */
-export type SyncResult =
-  | { diverged: true }
-  | { diverged: false };
+export interface SyncResult {
+  diverged: boolean;
+  /** The checkout was NOT done: these terminals are open in the clone, and the user has to agree to end them first. */
+  confirm?: TmuxSession[];
+}
 
 /** What the last walk of one ssh host found — or why it failed, in which case it holds no clones. */
 interface Remote extends HostWalk {
   error: string | null;
 }
+
+/** A host with nothing found on it: before its first walk, or after one that failed with `error`. */
+const emptyRemote = (host: string, error: string | null = null): Remote => ({ host, home: '', index: new Map(), error });
 
 /** The in-depth judge's words replace the haiku judge's on a verdict; everything else on it stays. */
 function applyDeep(ai: AiVerdict, deep: DeepVerdict): void {
@@ -228,6 +234,10 @@ export class GithubService {
    * the page's data directory's business, so every read below names its hosts.
    */
   private remotes = new Map<string, Remote>();
+  /** What the last pass found attached to the checkouts — see scanArtifacts. */
+  private artifacts: ArtifactRow[] = [];
+  /** The checkouts seen with a terminal open. One leaving this set is a stretch of work ending — see noteTerminals. */
+  private withTerminals = new Set<string>();
   /** When the newest pass landed. The footer reports this, not the render time. */
   fetchedAt: number | null = null;
   username = '';
@@ -240,6 +250,10 @@ export class GithubService {
   private deeps = new Map<string, Deep>();
   private deepLanes: Promise<void>[] = Array.from({ length: DEEP_LANES }, () => Promise.resolve());
   private deepTurn = 0;
+  /** Which machines have the artifacts skill — see skill-install.ts. */
+  private skills = new SkillInstaller();
+  /** Which skills differ between the machines — see skill-sync.ts. */
+  private skillSync = new SkillSync(new URL('../../data/', import.meta.url).pathname);
   /** What happened to the rows — see event-feed.ts. Saved next to the other data files. */
   private feed = new EventFeed(new URL('../../data/events.json', import.meta.url).pathname);
   /** Live row requests in flight. The sweep stands down while a page is waiting on rows. */
@@ -261,7 +275,7 @@ export class GithubService {
     console.log(`Detected IDEs: ${this.ides.map((ide) => ide.name).join(', ') || 'none'}`);
     // Not awaited: a broken gh must render as an error on the page, not refuse the port.
     void runCmd('gh', ['--version']).then((v) => { this.ghVersion = v.match(/\d+\.\d+\.\d+/)?.[0] || v.trim(); });
-    void runCmd('claude', ['--version']).then((v) => { this.claudeVersion = v.trim(); });
+    void claudeVersion().then((version) => { this.claudeVersion = version; });
   }
 
   /**
@@ -274,20 +288,20 @@ export class GithubService {
     setInterval(tick, REFRESH_MS).unref();
     this.asked.set(period, Date.now());
     // Named before the first pass, so that pass walks them with everything else.
-    for (const host of hosts) this.remotes.set(host, { host, home: '', index: new Map(), error: null });
+    for (const host of hosts) this.remotes.set(host, emptyRemote(host));
+    this.installSkill(null, ...hosts);
     await this.refresh(period);
     void this.sweep().catch(reportFailure);
   }
 
   /** Coalesced PER PERIOD: two pages wanting the same window share one pass. */
   refresh(period: PeriodValue): Promise<void> {
-    const running = this.loading.get(period);
-    if (running) return running;
-    const pass = (async () => {
-      const [lists, clones, , updateInfo] = await Promise.all([
+    return coalesce(this.loading, period, async () => {
+      const [lists, clones, , , updateInfo] = await Promise.all([
         fetchLists(sinceFor(period)),
         buildCloneIndex(),
         this.walkRemotes(),
+        this.skillSync.scan(['', ...this.allHosts]),
         // The one failure the dashboard deliberately survives instead of
         // reporting: a `git fetch` that blinks must not cost the whole page.
         checkForUpdates().catch((err: Error) => { console.error('update check failed:', err.message); return null; }),
@@ -295,18 +309,20 @@ export class GithubService {
       // Only a period seen before can have arrivals: its first pass is the
       // baseline, or opening "90 days" would announce every row in it.
       const known = this.lists.has(period) ? new Set(this.rows.keys()) : null;
-      this.lists.set(period, lists);
       this.clones = clones;
+      // BEFORE the lists are published, and nothing awaited after them: model()
+      // takes a period that has lists as loaded, so a page asking in the middle
+      // of this wait found lists with no fetchedAt and answered 500.
+      await this.scanArtifacts();
+      await this.scanTerminals();
+      this.lists.set(period, lists);
       this.updateInfo = updateInfo;
       this.username = lists.username;
       this.fetchedAt = Date.now();
       this.prune();
       if (known) this.noteArrivals(period, known);
       this.repoColors = updateRepoColors([...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))]);
-    })();
-    const tracked = pass.finally(() => { this.loading.delete(period); });
-    this.loading.set(period, tracked);
-    return tracked;
+    });
   }
 
   /**
@@ -347,6 +363,11 @@ export class GithubService {
     };
   }
 
+  /** Every GitHub row of every period held — the checkouts are not among them. */
+  private listedRows(periods: Iterable<PeriodValue> = this.lists.keys()): DashItem[] {
+    return [...periods].flatMap((period) => Object.values(this.sections(period)).flat());
+  }
+
   /** The row's one object. GitHub's side of it moves with every pass; what was learned about it stays. */
   private canon(fresh: DashItem): DashItem {
     const key = rowKey(fresh);
@@ -359,8 +380,7 @@ export class GithubService {
 
   /** Remember the rows this pass brought in. They are announced once judged, so the notification can say what the row is about. */
   private noteArrivals(period: PeriodValue, known: Set<string>): void {
-    const { prs, issues, correspondence } = this.sections(period);
-    for (const row of [...prs, ...issues, ...correspondence]) {
+    for (const row of this.listedRows([period])) {
       if (ARRIVALS.includes(row.section) && !known.has(rowKey(row))) this.feed.arrived(rowKey(row));
     }
   }
@@ -372,12 +392,7 @@ export class GithubService {
 
   /** Forget rows no list mentions any more. */
   private prune(): void {
-    const keep = new Set<string>();
-    for (const period of this.lists.keys()) {
-      const { prs, issues, correspondence } = this.sections(period);
-      for (const row of [...prs, ...issues, ...correspondence]) keep.add(rowKey(row));
-    }
-    for (const row of this.checkoutRows(this.allHosts)) keep.add(rowKey(row));
+    const keep = new Set([...this.listedRows(), ...this.checkoutRows(this.allHosts)].map(rowKey));
     for (const key of this.rows.keys()) if (!keep.has(key)) this.rows.delete(key);
     this.feed.keepArrivals(keep);
     const urls = new Set([...this.rows.values()].map((row) => row.html_url));
@@ -391,20 +406,13 @@ export class GithubService {
    * the VPN must still get its dashboard.
    */
   private walkRemote(host: string): Promise<void> {
-    const key = `ssh:${host}`;
-    const running = this.loading.get(key);
-    if (running) return running;
-    const walk = walkHost(host)
-      .then(
-        (found) => { if (this.remotes.has(host)) this.remotes.set(host, { ...found, error: null }); },
-        (err: Error) => {
-          console.error(`ssh host ${host}: walk failed —`, err.message);
-          if (this.remotes.has(host)) this.remotes.set(host, { host, home: '', index: new Map(), error: err.message });
-        },
-      )
-      .finally(() => { this.loading.delete(key); });
-    this.loading.set(key, walk);
-    return walk;
+    return coalesce(this.loading, `ssh:${host}`, () => walkHost(host).then(
+      (found) => { if (this.remotes.has(host)) this.remotes.set(host, { ...found, error: null }); },
+      (err: Error) => {
+        console.error(`ssh host ${host}: walk failed —`, err.message);
+        if (this.remotes.has(host)) this.remotes.set(host, emptyRemote(host, err.message));
+      },
+    ));
   }
 
   private async walkRemotes(): Promise<void> {
@@ -420,9 +428,19 @@ export class GithubService {
     const fresh = hosts.filter((host) => !this.remotes.has(host));
     for (const host of fresh) {
       assertHostName(host);
-      this.remotes.set(host, { host, home: '', index: new Map(), error: null });
+      this.remotes.set(host, emptyRemote(host));
     }
     await Promise.all(fresh.map((host) => this.walkRemote(host)));
+    await this.skillSync.scan(fresh);
+    this.installSkill(...fresh);
+  }
+
+  /**
+   * Put the artifacts skill on these machines (null is this one), in the
+   * background: it is a download, and nothing on a page waits for it.
+   */
+  private installSkill(...hosts: (string | null)[]): void {
+    if (INSTALL_SKILL) for (const host of hosts) void this.skills.ensure(host);
   }
 
   /**
@@ -432,10 +450,10 @@ export class GithubService {
    */
   async connectHost(host: string): Promise<void> {
     assertHostName(host);
-    if (!this.remotes.has(host)) this.remotes.set(host, { host, home: '', index: new Map(), error: null });
+    if (!this.remotes.has(host)) this.remotes.set(host, emptyRemote(host));
     await this.walkRemote(host);
     const error = this.remotes.get(host)!.error;
-    if (!error) return;
+    if (!error) { await this.skillSync.scan([host]); this.installSkill(host); return; }
     this.remotes.delete(host);
     throw new Error(`Cannot connect to ${host}:\n${error}`);
   }
@@ -449,13 +467,40 @@ export class GithubService {
         connected: connected.includes(host),
         clones: remote ? [...remote.index.values()].reduce((n, clones) => n + clones.length, 0) : 0,
         error: remote?.error ?? null,
+        skillError: remote ? this.skills.error(host) : null,
       };
     });
+  }
+
+  /** The skills that are not the same on this machine and on every one of `hosts`. No command runs. */
+  skillConflicts(hosts: string[]): SkillConflict[] {
+    return this.skillSync.conflicts(['', ...hosts]);
+  }
+
+  /** One of them, looked at again right now and with its diffs — or null if the skill no longer differs. */
+  skillConflict(skill: string, hosts: string[]): Promise<SkillConflict | null> {
+    return this.skillSync.detail(skill, ['', ...hosts]);
+  }
+
+  /**
+   * Install the chosen version of each differing file (`picks`, in the
+   * conflict's file order; the newest where there is none) on this machine and
+   * on `hosts`, wherever it is not already. Returns the machines changed.
+   */
+  resolveSkill(skill: string, signature: string, picks: (string | undefined)[], hosts: string[]): Promise<string[]> {
+    for (const host of hosts) this.requireConnected(`ssh://${host}/`);
+    return this.skillSync.install(skill, signature, picks, ['', ...hosts]);
+  }
+
+  /** Leave this divergence as it is, until the skill changes again somewhere. */
+  keepSkill(skill: string, signature: string): void {
+    this.skillSync.ignore(skill, signature);
   }
 
   /** Stop walking `host`, and forget what was found there. */
   disconnectHost(host: string): void {
     this.remotes.delete(host);
+    this.skillSync.forget(host);
     for (const row of this.rows.values()) {
       if (row.clones) row.clones = row.clones.filter((clone) => parseCloneAddr(clone.path).host !== host);
     }
@@ -470,6 +515,70 @@ export class GithubService {
   private requireConnected(addr: string): void {
     const { host } = parseCloneAddr(addr);
     if (host && !this.remotes.has(host)) throw new Error(`Not connected to ssh host ${host}. Reload the page.`);
+  }
+
+  /**
+   * Read what is attached to every checkout the walks found: one command on
+   * this machine and one per connected host. A host that cannot answer is
+   * reported and shows none, the same as a host whose walk failed.
+   */
+  private async scanArtifacts(): Promise<void> {
+    const places = [{ host: null as string | null, index: this.clones }, ...this.walks(this.allHosts)];
+    const found = await Promise.all(places.map(({ host, index }) => {
+      const paths = [...index.values()].flat().map((clone) => parseCloneAddr(clone.path).path);
+      return artifactOverview(host, paths).catch((err: Error) => {
+        console.error(`artifacts${host ? ` on ${host}` : ''}: could not be read —`, err.message);
+        return [] as ArtifactRow[];
+      });
+    }));
+    this.artifacts = found.flat().sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
+  }
+
+  /**
+   * A checkout has terminals, or has none. The moment its LAST one closes is
+   * the end of a stretch of work, and the cooperation log of that work goes. A
+   * checkout never seen with a terminal keeps its log: agents can work in one
+   * without tmux.
+   */
+  private async noteTerminals(addr: string, any: boolean): Promise<void> {
+    if (any) this.withTerminals.add(addr);
+    else if (this.withTerminals.delete(addr)) await forgetCooperation(addr);
+  }
+
+  /** Which checkouts have a terminal right now — one command per machine — so a session that ended by itself is noticed too. */
+  private async scanTerminals(): Promise<void> {
+    const places = [{ host: null as string | null, index: this.clones }, ...this.walks(this.allHosts)];
+    await Promise.all(places.map(async ({ host, index }) => {
+      const paths = [...index.values()].flat().map((clone) => parseCloneAddr(clone.path).path);
+      const live = await withSessions(host, paths).catch((err: Error) => {
+        console.error(`terminals${host ? ` on ${host}` : ''}: could not be listed —`, err.message);
+        return null;
+      });
+      if (live) for (const path of paths) await this.noteTerminals(cloneAddr(host, path), live.includes(path));
+    }));
+  }
+
+  /**
+   * The terminals of a checkout, for its dialog. `start` is a click on the
+   * row's button: a checkout with none gets its first one, so the dialog opens
+   * on a terminal and not on a "+" to press.
+   */
+  async terminals(clonePath: string, start: boolean): Promise<TerminalList> {
+    const addr = this.cloneAddr(clonePath);
+    const install = await installCommand(addr);
+    if (install) return { sessions: [], install };
+    let sessions = await terminalsOf(addr);
+    if (start && !sessions.length) {
+      await createSession(addr);
+      sessions = await terminalsOf(addr);
+    }
+    await this.noteTerminals(addr, sessions.length > 0);
+    return { sessions, install: null };
+  }
+
+  /** Every artifact here and on each of `hosts`, newest first — the Artifacts tab. */
+  artifactRows(hosts: string[]): ArtifactRow[] {
+    return this.artifacts.filter(({ addr }) => { const { host } = parseCloneAddr(addr); return host === null || hosts.includes(host); });
   }
 
   /** The clones the walks found — here, and on each of `hosts` — as dashboard rows. */
@@ -529,13 +638,7 @@ export class GithubService {
    * sides at once turned 32 spawns into hundreds and the dialog into a timeout.
    */
   rescanClones(): Promise<void> {
-    const running = this.loading.get('clones');
-    if (running) return running;
-    const walk = Promise.all([buildCloneIndex(), this.walkRemotes()])
-      .then(([clones]) => { this.clones = clones; })
-      .finally(() => { this.loading.delete('clones'); });
-    this.loading.set('clones', walk);
-    return walk;
+    return coalesce(this.loading, 'clones', () => Promise.all([buildCloneIndex(), this.walkRemotes()]).then(([clones]) => { this.clones = clones; return this.scanArtifacts().then(() => this.scanTerminals()); }));
   }
 
   row(key: string): DashItem | undefined {
@@ -544,17 +647,12 @@ export class GithubService {
 
   /** Judge a row, once at a time: a sweep and a page asking for the same row share the one computation. */
   judge(item: DashItem): Promise<AiVerdict> {
+    // judgeItem() rewrites a checkout row's html_url when it finds the PR, so the key is taken before it runs.
     const key = rowKey(item);
-    const running = this.judging.get(key);
-    if (running) return running;
-    const run = judgeItem(item, this.username)
-      .then(
-        (ai) => { item.ai = ai; delete item.aiFailed; this.deepen(item, ai); this.feed.note(key, item, ai, this.username); return ai; },
-        (err: unknown) => { item.aiFailed = true; throw err; },
-      )
-      .finally(() => { this.judging.delete(key); });
-    this.judging.set(key, run);
-    return run;
+    return coalesce(this.judging, key, () => judgeItem(item, this.username).then(
+      (ai) => { item.ai = ai; delete item.aiFailed; this.deepen(item, ai); this.feed.note(key, item, ai, this.username); return ai; },
+      (err: unknown) => { item.aiFailed = true; throw err; },
+    ));
   }
 
   /** A clone with `branch` checked out: on this machine if there is one, otherwise on an ssh host. */
@@ -583,12 +681,13 @@ export class GithubService {
     const key = deepKey(item, ai, clone);
     const known = this.deeps.get(url);
     if (known?.key === key) {
+      known.updatedAt = item.updated_at;
       if (known.state === 'ready') applyDeep(ai, known.verdict!);
       return;
     }
     const deep: Deep = {
-      key, clone: clone.path, repo: item.repo, number: item.number, title: item.title,
-      state: 'running', verdict: known?.verdict ?? null, error: '',
+      key, clone: clone.path, repo: item.repo, number: item.number, title: item.title, updatedAt: item.updated_at,
+      state: 'running', verdict: known?.verdict ?? null,
     };
     this.deeps.set(url, deep);
     const lane = this.deepTurn++ % DEEP_LANES;
@@ -604,21 +703,51 @@ export class GithubService {
         },
         (err: Error) => {
           deep.state = 'failed';
-          deep.error = err.message;
           console.error(`in-depth judgement failed for ${item.repo}#${item.number}:`, err.message);
         },
       );
   }
 
-  /** The TODO panel: every PR the in-depth judge has been asked about, the ones with an answer first. */
+  /** The TODO panel: every PR the in-depth judge has been asked about, the most recently changed first. */
   todos(): Todo[] {
-    const order: Todo['state'][] = ['ready', 'running', 'failed'];
     return [...this.deeps.entries()]
+      .sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt) || a.repo.localeCompare(b.repo) || a.number - b.number)
       .map(([url, deep]): Todo => ({
-        url, repo: deep.repo, number: deep.number, title: deep.title, clone: deep.clone, state: deep.state, error: deep.error,
-        statusText: deep.verdict?.statusText ?? '', statusClass: deep.verdict?.statusClass ?? '', steps: deep.verdict?.nextSteps ?? [],
-      }))
-      .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.repo.localeCompare(b.repo) || a.number - b.number);
+        url, repo: deep.repo, number: deep.number, title: deep.title, clone: deep.clone, state: deep.state,
+        statusClass: deep.verdict?.statusClass ?? '', steps: deep.verdict?.nextSteps ?? [],
+      }));
+  }
+
+  /** The prompt whose answer a row's status shows: the in-depth judge's once it has spoken, the haiku judge's otherwise. */
+  promptOf(item: DashItem): PromptId {
+    return item.ai?.nextSteps ? 'deepJudge' : promptIdFor(item);
+  }
+
+  /** The row a TODO is about: any row of that PR that has been judged. */
+  rowOfUrl(url: string): DashItem | undefined {
+    return [...this.rows.values()].find((row) => row.html_url === url && row.ai);
+  }
+
+  /**
+   * A prompt as its dialog shows it, around the data of what the gear sat next
+   * to: `item`'s pull request and checkout, or `terminal`'s screen. `id` is the
+   * prompt to show; without one it is the prompt behind `item`'s status.
+   *
+   * The pull request is what the judge WAS sent. The checkout, its terminals
+   * and its artifacts are read now, and so is a terminal's screen.
+   */
+  async promptFor(id: PromptId | undefined, item?: DashItem, terminal?: { addr: string; id: string }): Promise<PromptDoc> {
+    if (!id && !item) throw new Error('A prompt dialog needs a prompt id or a row.');
+    const wanted = id ?? this.promptOf(item!);
+    if (wanted === 'terminalName') return promptDoc(wanted, terminal ? { screen: await screenOf(terminal.addr, terminal.id) } : {});
+    const ai = item?.ai;
+    if (!ai?.prContext) return promptDoc(wanted);
+    if (wanted === 'deepJudge' || wanted === 'nextSteps') {
+      const clone = this.cloneOn(item!.repo, ai.branch);
+      return promptDoc(wanted, clone ? { deep: { ...await deepData(ai, clone), username: this.username } } : {});
+    }
+    // A row's haiku prompt is the one of ITS section, whatever id the link carried.
+    return promptDoc(promptIdFor(item!), { haiku: { username: this.username, context: ai.prContext } });
   }
 
   /**
@@ -651,13 +780,9 @@ export class GithubService {
    * to asking for its own when it scrolls into view.
    */
   async sweep(): Promise<void> {
-    const rows = new Map<string, DashItem>();
-    for (const row of this.checkoutRows(this.allHosts)) if (!row._checkoutSkipAI) rows.set(rowKey(row), row);
-    for (const period of this.lists.keys()) {
-      const { prs, issues, correspondence } = this.sections(period);
-      for (const row of [...prs, ...issues, ...correspondence]) rows.set(rowKey(row), row);
-    }
-    const due = [...rows.values()]
+    // A row listed under two periods is the same object, so the Set holds it once.
+    const rows = new Set([...this.checkoutRows(this.allHosts).filter((row) => !row._checkoutSkipAI), ...this.listedRows()]);
+    const due = [...rows]
       // Running checks on my PR finish within minutes, and the feed owes me the result.
       .filter((row) => !row.ai || Date.now() - row.ai.at > VERDICT_TTL_MS || (row.section === 'mine' && row.ai.ci === 'pending'))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
@@ -723,8 +848,8 @@ export class GithubService {
     item.clones = [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, dirty: false, changedFiles: [], divergeStatus: null }];
   }
 
-  /** The address of a clone a terminal may be opened in: one of an ssh host this server is connected to, or a local one. */
-  terminalAddr(clonePath: string): string {
+  /** The address of a clone a command may be run in for a page — a terminal, its artifacts: one of an ssh host this server is connected to, or a local one. */
+  cloneAddr(clonePath: string): string {
     if (!clonePath) throw new Error('No clone path provided.');
     this.requireConnected(clonePath);
     return clonePath;
@@ -743,13 +868,29 @@ export class GithubService {
    * looks like now. `dryRun` performs every step EXCEPT the two that move a
    * working tree — the bargain the A/B suite strikes, see /api/repo-sync.
    */
-  async sync(item: DashItem, action: string, clonePath: string, branch: string, dryRun: boolean, hosts: string[]): Promise<SyncResult> {
+  async sync(item: DashItem, action: string, clonePath: string, branch: string, dryRun: boolean, hosts: string[], terminate = false): Promise<SyncResult> {
     if (!clonePath) throw new Error('No clone path.');
     this.requireConnected(clonePath);
     if (action === 'checkout' && branch) {
       if (!dryRun) {
+        // Another branch is another stretch of work: what belongs to this one
+        // ends here — its terminals, what its agents attached, and their log.
+        // The terminals may be running something, so that needs a yes first.
+        const leaving = (await runIn(clonePath, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() !== branch;
+        if (leaving && !terminate) {
+          const open = await terminalsOf(clonePath);
+          if (open.length) return { diverged: false, confirm: open };
+        }
         await runIn(clonePath, 'git', ['fetch', 'origin']);
         await runIn(clonePath, 'git', ['checkout', branch]);
+        // Only now, on the new branch. A fetch that timed out or a checkout git
+        // refused leaves the clone where it was — with everything it had.
+        if (leaving) {
+          await killAll(clonePath);
+          await clearArtifacts(clonePath);
+          await forgetCooperation(clonePath);
+          this.withTerminals.delete(clonePath);
+        }
       }
     } else if (action === 'pull' && branch) {
       if (!dryRun) {

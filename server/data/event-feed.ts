@@ -12,8 +12,7 @@
 // EVERY kind is recorded, always. Which kinds a reader is shown is that
 // reader's data directory's setting (event-settings.ts), applied on the way
 // out — so switching a kind back on brings its history with it.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { readJson, writeJson } from '../lib/json-file.ts';
 import type { AiVerdict, CiState, DashEvent, DashEventKind, DashItem } from '../../shared/types.ts';
 
 /** How many events are held. A reader that was away for longer has the dashboard. */
@@ -53,19 +52,14 @@ export class EventFeed {
 
   constructor(file: string) {
     this.file = file;
-    if (!existsSync(file)) return;
-    const saved: Saved = JSON.parse(readFileSync(file, 'utf8'));
+    const saved = readJson<Saved>(file, { baselines: {}, events: [] });
     const cutoff = Date.now() - BASELINE_KEPT_MS;
     for (const [key, baseline] of Object.entries(saved.baselines)) if (baseline.at > cutoff) this.baselines.set(key, baseline);
     this.events = saved.events;
   }
 
-  /** Written whole and renamed into place: a crash mid-write must not leave half a file for the next start to choke on. */
   private save(): void {
-    mkdirSync(dirname(this.file), { recursive: true });
-    const saved: Saved = { baselines: Object.fromEntries(this.baselines), events: this.events };
-    writeFileSync(`${this.file}.tmp`, JSON.stringify(saved));
-    renameSync(`${this.file}.tmp`, this.file);
+    writeJson(this.file, { baselines: Object.fromEntries(this.baselines), events: this.events } satisfies Saved);
   }
 
   /** A row arrived. It is announced once judged, so the event can say what the row is about. */

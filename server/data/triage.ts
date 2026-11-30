@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { readJson, writeJson } from '../lib/json-file.ts';
 import { urlsWithNewComments } from './ai-status.ts';
 import type { DashItem, ItemMap, PeriodValue, TriageState } from '../../shared/types.ts';
 
@@ -20,13 +20,11 @@ export class Triage {
   constructor(dir: string) { this.dir = dir; }
 
   private read(name: string): any {
-    const path = join(this.dir, name);
-    return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
+    return readJson(join(this.dir, name), {});
   }
 
   private write(name: string, data: unknown): void {
-    if (!existsSync(this.dir)) mkdirSync(this.dir, { recursive: true });
-    writeFileSync(join(this.dir, name), JSON.stringify(data));
+    writeJson(join(this.dir, name), data);
   }
 
   period(): PeriodValue {
@@ -41,19 +39,7 @@ export class Triage {
   }
 
   archived(): ItemMap {
-    const data = this.read('correspondence-archive.json');
-    // Migrate from old array format
-    if (Array.isArray(data.archived)) {
-      const map: ItemMap = {};
-      data.archived.forEach((url: string) => { map[url] = { title: url, lastCommentAt: null }; });
-      return map;
-    }
-    const raw = data.archived || {};
-    // Migrate from old string-value format to { title, lastCommentAt }
-    for (const url of Object.keys(raw)) {
-      if (typeof raw[url] === 'string') raw[url] = { title: raw[url], lastCommentAt: null };
-    }
-    return raw;
+    return this.read('correspondence-archive.json').archived || {};
   }
 
   unimportant(): ItemMap {

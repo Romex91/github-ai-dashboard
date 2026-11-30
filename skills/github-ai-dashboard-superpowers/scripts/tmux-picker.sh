@@ -1,0 +1,95 @@
+# tmux-picker.sh — sourced at the top of ~/.bashrc and ~/.zshrc (the GitHub AI
+# Dashboard adds that line). Works in bash and zsh.
+#
+# A terminal opened in VS Code inside a git checkout lands in a tmux session of
+# that checkout, with no menu and nothing to type:
+#
+#   - the 1st terminal attaches to the checkout's oldest session,
+#   - the 2nd to the next one, and so on,
+#   - one more terminal than there are sessions starts a new session.
+#
+# So closing VS Code loses nothing, reopening its terminals brings every session
+# back, and the dashboard's "tmux terminals" dialog shows the same sessions.
+#
+# Which session a VS Code terminal holds is tracked by PID: each terminal's shell
+# writes the session it took into <git dir>/ai-dashboard/vscode-terminals/<its pid>.
+# A file whose PID is gone is a closed terminal, and its session is free again.
+#
+# It stays out of: shells already in tmux, shells without a terminal, VS Code's
+# hidden environment-reading shell, AI agent shells, folders that are not a git
+# checkout, machines without tmux. GHD_TMUX_PICKER_DISABLE=1 switches it off.
+
+# Variables AI coding agents set in their shells. A tmux client there would hang the agent.
+_ghd_picker_in_agent() {
+  for _ghd_var in AGENT AI_AGENT CLAUDECODE CLAUDE_CODE_ENTRYPOINT CODEX CODEX_CLI CODEX_SANDBOX CODEX_THREAD_ID \
+    CURSOR_AGENT GEMINI_CLI CLINE_ACTIVE OPENCODE OPENCODE_CLIENT AMP_CURRENT_THREAD_ID AUGMENT_AGENT KIRO_AGENT_PATH TRAE_AI_SHELL_ID; do
+    eval "[ -n \"\${$_ghd_var:-}\" ]" && return 0
+  done
+  return 1
+}
+
+_ghd_picker() {
+  _ghd_top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  _ghd_dir="$(git rev-parse --absolute-git-dir)/ai-dashboard/vscode-terminals"
+  mkdir -p "$_ghd_dir" || return 0
+
+  # VS Code restores all its terminals at once: without a lock two of them take
+  # the same session. A lock older than 5 seconds belongs to a shell that died.
+  _ghd_tries=0
+  until mkdir "$_ghd_dir/lock" 2>/dev/null; do
+    _ghd_tries=$((_ghd_tries + 1))
+    [ "$_ghd_tries" -gt 50 ] && rmdir "$_ghd_dir/lock" 2>/dev/null
+    # Still no lock after the stale one was cleared: the folder cannot be written
+    # (read-only checkout, full disk). An ordinary shell beats a terminal that
+    # never shows a prompt.
+    [ "$_ghd_tries" -gt 60 ] && return 0
+    sleep 0.1
+  done
+
+  # The sessions held by VS Code terminals that are still open.
+  _ghd_held=' '
+  for _ghd_pid in $(ls "$_ghd_dir" | grep '^[0-9][0-9]*$'); do
+    if kill -0 "$_ghd_pid" 2>/dev/null; then
+      _ghd_held="$_ghd_held$(cat "$_ghd_dir/$_ghd_pid") "
+    else
+      rm -f "$_ghd_dir/$_ghd_pid"
+    fi
+  done
+
+  # This checkout's sessions, oldest first: the first one nobody holds.
+  _ghd_session=''
+  for _ghd_id in $(tmux -u list-sessions -F '#{session_id}	#{@ghs_checkout}' 2>/dev/null |
+    awk -F '\t' -v top="$_ghd_top" '$2 == top { print substr($1, 2) }' | sort -n); do
+    case "$_ghd_held" in
+      *" \$$_ghd_id "*) ;;
+      *) _ghd_session="\$$_ghd_id"; break ;;
+    esac
+  done
+
+  # None free: a new one, tagged the way the dashboard tags its own, so it is
+  # listed there and named there.
+  if [ -z "$_ghd_session" ]; then
+    _ghd_session=$(tmux -u new-session -d -P -F '#{session_id}' -s "new-terminal-$$" -c "$_ghd_top" 2>/dev/null) &&
+      tmux -u set-option -t "$_ghd_session" @ghs_checkout "$_ghd_top" \; set-option -t "$_ghd_session" @ghs_autoname 1
+  fi
+
+  [ -n "$_ghd_session" ] && printf '%s\n' "$_ghd_session" > "$_ghd_dir/$$"
+  rmdir "$_ghd_dir/lock" 2>/dev/null
+  [ -n "$_ghd_session" ] || return 0
+
+  # The terminal IS the session from here on: when tmux ends — the session
+  # exited, or you detached — the terminal closes. If tmux could not attach,
+  # this stays an ordinary shell.
+  tmux -u attach-session -t "$_ghd_session" && exit
+  rm -f "$_ghd_dir/$$"
+}
+
+case $- in
+  *i*)
+    if [ -t 0 ] && [ -t 1 ] && [ -z "${TMUX:-}" ] && [ "${TERM_PROGRAM:-}" = vscode ] &&
+      [ -z "${VSCODE_RESOLVING_ENVIRONMENT:-}" ] && [ -z "${GHD_TMUX_PICKER_DISABLE:-}" ] &&
+      ! _ghd_picker_in_agent && command -v tmux >/dev/null 2>&1; then
+      _ghd_picker
+    fi
+    ;;
+esac

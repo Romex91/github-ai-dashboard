@@ -86,8 +86,6 @@ export interface AiVerdict {
   lastCommentAt: string | null;
   /** Every comment, review and review comment on the row, oldest first. */
   commentStamps: CommentStamp[];
-  /** The "copy prompt for debugging" tooltip. */
-  log: string;
   /** Head branch and failing checks — '' and [] for an issue. */
   branch: string;
   headRefOid: string | null;
@@ -102,8 +100,8 @@ export interface AiVerdict {
   nextSteps: NextStep[] | null;
   /** Checkout rows: the branch against the head GitHub has. */
   divergeStatus?: DivergeStatus | null;
-  /** The prompt text a "chat here" click hands to claude. */
-  chatContext: string;
+  /** The PR or issue as the prompt lays it out. The in-depth judge is handed the same text. */
+  prContext: string;
   /**
    * What the prompt was built from. The prompt quotes the day count, so a row
    * that moved on is asking a different question — the service drops the
@@ -192,7 +190,7 @@ export interface FailingCheck {
   targetUrl?: string;
 }
 
-/** An IDE the host has on its PATH, as the chat / IDE buttons list it. */
+/** An IDE the host has on its PATH, as a row's IDE buttons list it. */
 export interface Ide {
   name: string;
   cmd: string;
@@ -208,6 +206,8 @@ export interface SshHost {
   clones: number;
   /** Why the last walk of a connected host failed, or null. Its clones are not shown while this is set. */
   error: string | null;
+  /** Why the artifacts skill could not be installed there, or null — see skill-install.ts. */
+  skillError: string | null;
 }
 
 /** What the version check found, or null when there is nothing to report. */
@@ -336,11 +336,8 @@ export interface Todo {
   clone: string;
   /** `running`: the judge is at work, and `steps` are the previous answer's, if there was one. */
   state: 'running' | 'ready' | 'failed';
-  statusText: string;
   statusClass: string;
   steps: NextStep[];
-  /** Why the last run failed; '' otherwise. */
-  error: string;
 }
 
 /**
@@ -348,7 +345,7 @@ export interface Todo {
  * One per agent per scenario:
  * - the four `*Status` / `*Correspondence`: the haiku judge behind every row
  * - `deepJudge`, `nextSteps`: the opus judge that runs inside a checkout
- * - `chat`: the claude a "chat" button opens in a terminal
+ * - `terminalName`: the haiku that names a tmux terminal
  */
 export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'terminalName'] as const;
 export type PromptId = typeof PROMPT_IDS[number];
@@ -364,7 +361,10 @@ export interface PromptVersion {
   restoredFrom: number | null;
 }
 
-/** A prompt with its whole history, as the Settings tab lists it. */
+/** A stretch of a prompt's fixed text: the wording every row gets, or (`data`) what was put in for one row — or the `‹…›` line standing for it. */
+export interface PromptPart { text: string; data: boolean }
+
+/** A prompt as its editor shows it: its whole history, and the fixed part of the prompt around it. */
 export interface PromptDoc {
   id: PromptId;
   title: string;
@@ -374,6 +374,78 @@ export interface PromptDoc {
   placeholders: string[];
   /** Oldest first; the last one is in use. Never empty: [0] is the built-in. */
   versions: PromptVersion[];
+  /** What the agent is sent before and after the editable text, cut where wording ends and data begins. Not editable. */
+  before: PromptPart[];
+  after: PromptPart[];
+  /** True when that text carries the data of the row, checkout or terminal the dialog was opened from; false when `‹…›` stands where the data goes. */
+  filled: boolean;
+  /** How the answer's shape is enforced when the prompt itself does not say; '' when it does. */
+  format: string;
+  /** The other editable texts sent in the same prompt. */
+  sameRun: { id: PromptId; title: string }[];
+}
+
+/** How the dashboard shows an artifact, decided by its file's extension. */
+export type ArtifactKind = 'text' | 'image' | 'html' | 'other';
+
+/** Something an agent attached to a checkout — see server/data/artifacts.ts. */
+export interface Artifact {
+  /** Sorts by time: `artifact add` starts it with the UTC second. */
+  id: string;
+  title: string;
+  /** The file's name, already reduced to letters, digits, `.`, `_` and `-`. */
+  file: string;
+  /** Where the file is on the checkout's machine, absolute. */
+  path: string;
+  kind: ArtifactKind;
+  /** ISO time, UTC. */
+  created: string;
+  /** The commit the checkout was on, and its branch. */
+  commit: string;
+  branch: string;
+  /** Files `git status` listed at that moment; their diff is kept with the artifact. */
+  changedFiles: number;
+  bytes: number;
+  /**
+   * Attaching a file under a name the checkout already has an artifact for is
+   * a new VERSION of that artifact: 1 for the first, counting up. `versions` is
+   * how many there are, so the newest one has `version === versions`.
+   */
+  version: number;
+  versions: number;
+}
+
+/** An artifact with its text, when it is one that is read and not looked at. */
+export interface ShownArtifact extends Artifact {
+  text: string | null;
+}
+
+/** One line of the Artifacts tab: an artifact, the checkout it is attached to, and whether it is fresh. */
+export interface ArtifactRow {
+  /** The checkout, as a clone address. */
+  addr: string;
+  artifact: Artifact;
+  fresh: boolean;
+}
+
+/**
+ * A checkout's artifacts as the dialog shows them. `fresh` is what the latest
+ * stretch of work produced: the newest version of each artifact attached close
+ * to the newest one of all. Everything else — superseded versions, and what an
+ * earlier stretch left — is `older`, which is only read when asked for.
+ */
+export interface ArtifactList {
+  fresh: ShownArtifact[];
+  /** null: not asked for. */
+  older: ShownArtifact[] | null;
+  olderCount: number;
+}
+
+/** What the terminals dialog of a checkout shows. */
+export interface TerminalList {
+  sessions: TmuxSession[];
+  /** The checkout's machine has no tmux: the one command that installs it there. Null when it has. */
+  install: string | null;
 }
 
 /** A tmux session that belongs to a checkout, as the terminals dialog lists it. */
@@ -385,4 +457,59 @@ export interface TmuxSession {
   pane: string;
   /** Still under the name it was created with, waiting for something to be named after. */
   placeholder: boolean;
+}
+
+/**
+ * One version of one file of a skill, as some machines hold it. A machine is
+ * named by its ssh host, and '' is the machine the dashboard runs on.
+ */
+export interface SkillFileVersion {
+  /** What tells versions apart: the file's checksum and size, or 'absent'. */
+  id: string;
+  machines: string[];
+  /** When it was last changed, in seconds — the newest among those machines; null for 'absent'. */
+  mtime: number | null;
+}
+
+/** One line of a diff: unchanged, added, removed, or a gap between two hunks. */
+export interface DiffLine {
+  kind: ' ' | '+' | '-' | '@';
+  text: string;
+}
+
+/** A file of a skill that is not the same on every machine. */
+export interface SkillFileConflict {
+  path: string;
+  /** Newest first, 'absent' last. The first one is what the picker preselects. */
+  versions: SkillFileVersion[];
+  /**
+   * How each older version differs from the newest, by version id. Only on the
+   * dialog's copy (see SkillSync.detail); null there for a binary or huge file.
+   */
+  diffs?: Record<string, DiffLine[] | null>;
+}
+
+/** Machines whose copies of a skill are identical. */
+export interface SkillVariant {
+  machines: string[];
+  /** True when these machines do not have the skill at all. */
+  missing: boolean;
+}
+
+/** A skill that is not the same on every machine. */
+export interface SkillConflict {
+  skill: string;
+  /** Every machine compared, this one ('') first. */
+  machines: string[];
+  variants: SkillVariant[];
+  /** Only the files that differ. */
+  files: SkillFileConflict[];
+  /**
+   * The machines that hold the newest version of EVERY differing file — the
+   * plain "one copy is ahead, the rest are behind" case — or null when the
+   * newest files are spread over several machines.
+   */
+  ahead: string[] | null;
+  /** Names this exact state of divergence: an install or a "keep" applies to it and to nothing later. */
+  signature: string;
 }

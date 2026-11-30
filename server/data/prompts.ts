@@ -3,8 +3,9 @@
 // What is editable is the INSTRUCTIONS of each agent — what to look for, how to
 // weigh it, what to suggest. What is not editable is everything around them:
 // the data an agent is shown and the shape of its answer are put there by the
-// code that calls it (ai-status.ts, deep-judge.ts, launch-chat.ts), so no edit
-// can break the parsing of a reply.
+// code that calls it (ai-status.ts, deep-judge.ts, tmux.ts), so no edit
+// can break the parsing of a reply. prompt-docs.ts shows that fixed part next
+// to the editor.
 //
 // History works like a document's version history: a save ADDS a version and
 // nothing is ever overwritten or deleted. Restoring version 3 saves its text
@@ -12,9 +13,9 @@
 //
 // One store for the whole server, not one per data directory: a row has ONE
 // verdict (GithubService.rows), so the prompt behind it cannot differ by page.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PROMPT_IDS, type PromptDoc, type PromptId, type PromptVersion } from '../../shared/types.ts';
+import { readJson, writeJson } from '../lib/json-file.ts';
+import { PROMPT_IDS, type PromptId, type PromptVersion } from '../../shared/types.ts';
 
 interface Definition {
   title: string;
@@ -124,8 +125,7 @@ export class PromptStore {
   versions(id: PromptId): PromptVersion[] {
     let saved = this.saved.get(id);
     if (!saved) {
-      const file = join(this.dir, `${id}.json`);
-      saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as PromptVersion[] : [];
+      saved = readJson<PromptVersion[]>(join(this.dir, `${id}.json`), []);
       this.saved.set(id, saved);
     }
     return [{ n: 0, at: null, text: DEFINITIONS[id].builtIn, restoredFrom: null }, ...saved];
@@ -159,23 +159,17 @@ export class PromptStore {
     const restored = versions.findLast((entry) => entry.text === text);
     const version: PromptVersion = { n: current.n + 1, at: Date.now(), text, restoredFrom: restored?.n ?? null };
     const saved = [...versions.slice(1), version];
-    mkdirSync(this.dir, { recursive: true });
-    const file = join(this.dir, `${id}.json`);
-    // Whole file, renamed into place: half a history is worse than a failed save.
-    writeFileSync(`${file}.tmp`, JSON.stringify(saved, null, 1));
-    renameSync(`${file}.tmp`, file);
+    writeJson(join(this.dir, `${id}.json`), saved, 1);
     this.saved.set(id, saved);
     return version;
   }
 
-  doc(id: PromptId): PromptDoc {
-    const { title, usedBy, placeholders } = DEFINITIONS[id];
-    return { id, title, usedBy, placeholders, versions: this.versions(id) };
-  }
+}
 
-  docs(): PromptDoc[] {
-    return PROMPT_IDS.map((id) => this.doc(id));
-  }
+/** What a prompt is called, who reads it, and the `{name}` placeholders it may use. */
+export function describe(id: PromptId): Pick<Definition, 'title' | 'usedBy' | 'placeholders'> {
+  const { title, usedBy, placeholders } = DEFINITIONS[id];
+  return { title, usedBy, placeholders };
 }
 
 /** A URL or a signal named a prompt: make sure it is one. */

@@ -34,9 +34,7 @@ async function search(query: string, reason: string, extras: Extra[] = []): Prom
     number: row.number,
     updated_at: row.updated_at,
     ...(extras.includes('author') ? { author: row.user?.login || 'unknown' } : {}),
-    ...(extras.includes('state')
-      ? { state: row.pull_request?.merged_at ? 'merged' : row.state }
-      : {}),
+    ...(extras.includes('state') ? { state: row.pull_request?.merged_at ? 'merged' : row.state } : {}),
   }));
 }
 
@@ -86,9 +84,8 @@ export async function fetchRecentComments(
 ): Promise<RecentComment[]> {
   const fetches = [gh(['api', `repos/${repo}/issues/${number}/comments?per_page=100`], { reason: `comments for ${repo}#${number}` })];
   if (isPR) fetches.push(gh(['api', `repos/${repo}/pulls/${number}/comments?per_page=100`], { reason: `review comments for ${repo}#${number}` }));
-  const results = await Promise.all(fetches);
-  const all = results.flatMap((raw) => JSON.parse(raw) as any[]);
-  return all.map((c: any) => ({
+  const pages = await Promise.all(fetches);
+  return pages.flatMap((raw) => JSON.parse(raw) as any[]).map((c) => ({
     author: c.user?.login || 'unknown',
     body: c.body || '',
     createdAt: c.created_at,
@@ -96,29 +93,30 @@ export async function fetchRecentComments(
   }));
 }
 
+/** Per comment that has any, its reactions as `THUMBS_UP:alice,bob HEART:carol`, keyed by the comment's database id. */
+function reactionsByComment(comments: any[]): Map<number, string> {
+  const byComment = new Map<number, string>();
+  for (const comment of comments) {
+    const logins: Record<string, string[]> = {};
+    for (const r of comment.reactions?.nodes || []) (logins[r.content] ??= []).push(r.user?.login || '?');
+    const summary = Object.entries(logins).map(([content, who]) => `${content}:${who.join(',')}`).join(' ');
+    if (summary) byComment.set(comment.databaseId, summary);
+  }
+  return byComment;
+}
+
 export async function fetchIssueDetails(repo: string, number: number) {
   const [owner, name] = repo.split('/');
   const query = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){issue(number:${number}){body,labels(first:20){nodes{name}},assignees(first:20){nodes{login}},comments(first:100){nodes{databaseId,body,createdAt,url,author{login},reactions(first:20){nodes{content,user{login}}}}}}}}`;
   const raw = await gh(['api', 'graphql', '-f', `query=${query}`], { reason: `issue details for ${repo}#${number}` });
   const issue = JSON.parse(raw).data.repository.issue;
-  const commentReactions = new Map<number, string>();
-  const comments = (issue.comments?.nodes || []).map((c: any) => {
-    const reactions = (c.reactions?.nodes || []);
-    if (reactions.length) {
-      const grouped: Record<string, string[]> = {};
-      for (const r of reactions as any[]) {
-        (grouped[r.content] ??= []).push(r.user?.login || '?');
-      }
-      commentReactions.set(c.databaseId, Object.entries(grouped).map(([k, v]) => `${k}:${v.join(',')}`).join(' '));
-    }
-    return { author: c.author, body: c.body, createdAt: c.createdAt, url: c.url };
-  });
+  const comments: any[] = issue.comments?.nodes || [];
   return {
     body: issue.body,
-    labels: (issue.labels?.nodes || []),
-    assignees: (issue.assignees?.nodes || []),
-    comments,
-    commentReactions,
+    labels: issue.labels?.nodes || [],
+    assignees: issue.assignees?.nodes || [],
+    comments: comments.map((c) => ({ author: c.author, body: c.body, createdAt: c.createdAt, url: c.url })),
+    commentReactions: reactionsByComment(comments),
   };
 }
 
@@ -136,37 +134,21 @@ export async function fetchPRPromptData(repo: string, number: number) {
     gh(['api', 'graphql', '-f', `query=${threadsQuery}`], { reason: `PR threads for ${repo}#${number}` }),
   ]);
   const prData = JSON.parse(threadsRaw).data.repository.pullRequest;
-  const prUrl = prData.url;
-  const commentReactions = new Map<number, string>();
-  for (const c of (prData.comments?.nodes || [])) {
-    const reactions = (c.reactions?.nodes || []);
-    if (reactions.length) {
-      const grouped: Record<string, string[]> = {};
-      for (const r of reactions as any[]) {
-        (grouped[r.content] ??= []).push(r.user?.login || '?');
-      }
-      commentReactions.set(c.databaseId, Object.entries(grouped).map(([k, v]) => `${k}:${v.join(',')}`).join(' '));
-    }
-  }
-  const threads = prData.reviewThreads.nodes;
-  const reviewComments = [];
-  for (const thread of threads) {
-    for (const c of thread.comments.nodes) {
-      const isRoot = !c.replyTo;
-      reviewComments.push({
-        id: c.databaseId,
-        path: c.path,
-        created_at: c.createdAt,
-        body: c.body,
-        user: { login: c.author?.login },
-        in_reply_to_id: c.replyTo?.databaseId || null,
-        isOutdated: thread.isOutdated,
-        line: isRoot ? (c.line || c.originalLine) : null,
-        diffHunk: isRoot ? c.diffHunk : null,
-        url: `${prUrl}#discussion_r${c.databaseId}`,
-      });
-    }
-  }
+  const reviewComments = prData.reviewThreads.nodes.flatMap((thread: any) => thread.comments.nodes.map((c: any) => {
+    const isRoot = !c.replyTo;
+    return {
+      id: c.databaseId,
+      path: c.path,
+      created_at: c.createdAt,
+      body: c.body,
+      user: { login: c.author?.login },
+      in_reply_to_id: c.replyTo?.databaseId || null,
+      isOutdated: thread.isOutdated,
+      line: isRoot ? (c.line || c.originalLine) : null,
+      diffHunk: isRoot ? c.diffHunk : null,
+      url: `${prData.url}#discussion_r${c.databaseId}`,
+    };
+  }));
   const commits = (prData.commits?.nodes || []).map((n: any) => ({
     sha: n.commit.oid?.slice(0, 7),
     message: n.commit.message,
@@ -176,7 +158,7 @@ export async function fetchPRPromptData(repo: string, number: number) {
   return {
     diff: diffRaw.length > 20000 ? diffRaw.slice(0, 20000) + '\n... (truncated)' : diffRaw,
     reviewComments,
-    commentReactions,
+    commentReactions: reactionsByComment(prData.comments?.nodes || []),
     commits,
   };
 }

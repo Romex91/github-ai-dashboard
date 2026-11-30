@@ -4,8 +4,8 @@
 // shows, the edited prompts.
 //
 // SETTINGS ONLY. Nothing that can be worked out again goes up: not the AI
-// cache, not the AI's "unimportant" verdicts, not the event feed, not the chat
-// prompts — and nothing that is about THIS machine, like its ssh hosts. See
+// cache, not the AI's "unimportant" verdicts, not the event feed — and nothing
+// that is about THIS machine, like its ssh hosts. See
 // SYNCED_FILES; bin/check-invariants.mjs holds the list to that.
 //
 // It works on the FILES under data/, from outside: the code that reads and
@@ -17,9 +17,10 @@
 // Whole files, so two machines changing the SAME file within one interval
 // lose the older change. One person at one machine at a time does not do that.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { runCmd } from '../lib/helpers.ts';
+import { readJson, writeJson, writeText } from '../lib/json-file.ts';
 import { PROMPT_IDS } from '../../shared/types.ts';
 import { prompts } from './prompts.ts';
 
@@ -60,14 +61,7 @@ export class SettingsSync {
   private get stateFile(): string { return join(this.dir, 'settings-sync.json'); }
 
   private state(): LocalState {
-    return existsSync(this.stateFile) ? JSON.parse(readFileSync(this.stateFile, 'utf8')) : { login: '', gistId: '', files: {} };
-  }
-
-  /** Renamed into place: a half-written file here would be read back as "everything changed". */
-  private writeFile(path: string, text: string): void {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(`${path}.tmp`, text);
-    renameSync(`${path}.tmp`, path);
+    return readJson(this.stateFile, { login: '', gistId: '', files: {} });
   }
 
   /** The gist's id for the active account, or '' when it has none yet. */
@@ -125,7 +119,7 @@ export class SettingsSync {
       const there = remote.files[name];
       if (there && (!here || there.at > here.at)) {
         const text = JSON.stringify(there.content);
-        this.writeFile(join(this.dir, name), text);
+        writeText(join(this.dir, name), text);
         state.files[name] = { hash: hash(text), at: there.at };
         pulledPrompt ||= name.startsWith('prompts/');
         console.log(`settings: ${name} updated from the gist`);
@@ -143,7 +137,7 @@ export class SettingsSync {
       state.gistId = await this.writeGist(state.gistId, next);
       console.log(`settings: saved to gist ${state.gistId}`);
     }
-    this.writeFile(this.stateFile, JSON.stringify(state, null, 1));
+    writeJson(this.stateFile, state, 1);
   }
 
   /** Sync now, then every SYNC_MS. A round that fails is reported and the next one tries again. */

@@ -56,8 +56,6 @@
 
   document.querySelectorAll('.title-col a').forEach(el => { el.href = '#'; });
 
-  document.querySelectorAll('.ai-log, .prompt-tooltip').forEach(el => { el.textContent = ''; });
-  document.querySelectorAll('.copy-prompt').forEach(el => { el.style.display = 'none'; });
 
   document.querySelectorAll('tbody').forEach(tbody => {
     const rows = tbody.querySelectorAll('tr');

@@ -40,6 +40,8 @@ Puts an icon in the menu bar (macOS) or system tray (Windows, Ubuntu). Clicking 
 
 Clicking a notification opens the PR or issue in your browser. The first run downloads Electron (about 100 MB). The dashboard server must be running; with a custom port use `PORT=9999 npm run tray`.
 
+The window is a page served by the dashboard and keeps itself current: its lists update while it is open, and after the server is restarted or updated it reloads itself. The tray app only needs a restart when `tray/main.mjs` itself changes.
+
 On Ubuntu the icon has a menu instead of a click, and needs the AppIndicator extension, which Ubuntu enables by default.
 
 ## In-depth judgement and the TODO panel
@@ -53,20 +55,45 @@ A PR whose branch is checked out in a clone — on this machine or on a connecte
 
 ## tmux terminals
 
-Every row with a checkout has a **tmux terminal** button. It opens a dialog with all the tmux terminals of that checkout side by side, live: you type in them from the page. Close the dialog before opening another checkout's.
+Every row with a checkout has a **tmux terminals** button. It opens a dialog with the tmux terminals of that checkout side by side, live: you type in them from the page. A checkout with no terminal yet gets its first one when you open the dialog. Close the dialog before opening another checkout's.
 
 - **+ new terminal** starts your login shell in the checkout, as a tmux session. It keeps running when you close the dialog or the dashboard, and you can attach to it from any terminal with `tmux attach`.
-- A session you started yourself shows up too, if its shell is inside the checkout.
+- Only this checkout's terminals are listed. A terminal the dashboard or VS Code started belongs to the checkout it was started in, wherever its shell goes later; one you started by hand belongs to the checkout its shell is in.
+- **VS Code terminals join in by themselves.** A terminal opened in VS Code inside a checkout attaches to that checkout's first free tmux session, and starts a new one when all are taken. Close VS Code, reopen its terminals, and each gets its session back. The dashboard sets this up with one line at the top of `~/.bashrc` and `~/.zshrc`, on this machine and on every connected ssh host; `GHD_TMUX_PICKER_DISABLE=1` switches it off.
+- **Checking out another branch ends the checkout's stretch of work.** When you check out a PR's branch in a clone that has terminals open, the dialog shows them and asks: *Are you sure you want to terminate these terminals and checkout …?* **terminate and checkout** ends them, deletes the checkout's artifacts and its cooperation log, then switches the branch.
 - Names are written by AI from what is on the terminal, once there is something to go by. **rename** asks again; **kill** ends the session.
 - The in-depth judgement reads the last lines of these terminals, so a failing test or a waiting agent counts toward the status.
 - Terminals are served only to the machine the dashboard runs on. From another computer the button reports an error.
-- Needs [tmux](https://github.com/tmux/tmux). There is no tmux on Windows.
+- Needs [tmux](https://github.com/tmux/tmux). On a machine without it, the dialog shows the one command that installs it there. There is no tmux on Windows.
+
+## The cooperation log
+
+Agents working in the same checkout keep one shared log, so they stay out of each other's way: who is rebuilding what, which ports and PIDs are theirs. It is part of the same skill as artifacts: `coop log <name> "<text>"`, `coop read`, `coop path`.
+
+- The log is `.git/ai-dashboard/cooperation.md` in the checkout: never committed.
+- It lasts one stretch of work. The dashboard deletes it when the checkout's last tmux terminal closes, and when another branch is checked out there.
+
+## Artifacts
+
+An **artifact** is something an AI agent working in a checkout leaves for you to look at: a report, a plan, a test log, a screenshot, a static HTML page. Every row with a checkout has an **artifacts** button that lists them, newest first.
+
+- Agents learn how from the `github-ai-dashboard-superpowers` skill (in `skills/`). The dashboard installs it by itself with [`npx skills add`](https://github.com/vercel-labs/skills) for Claude Code: on this machine at start, and on every ssh host when it is connected. A host where that fails says why in the **ssh hosts…** dialog; it needs node there.
+- The agent's side is one script: `artifact add <file> "<title>"`, `artifact list`, `artifact rm <id>`. You can run it yourself: `sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/artifact add notes.md "My notes"`.
+- **Versions.** Attaching a file under a name the checkout already has an artifact for is the next version of it. The dialog opens on fresh work only: the newest version of each artifact, attached within 12 hours of the newest one. Everything else — superseded versions, earlier work — is kept under **View older artifacts**.
+- Each artifact records the commit and branch it was attached at, and the uncommitted diff of that moment — the **diff** link on it.
+- **Annotated diffs.** The skill tells agents to prefer, whenever something changed, a before/after page with arrows pointing at the differences: screenshots, console output, code, a chart, coverage numbers — anything, in as many sections as the change needs. The template is `skills/github-ai-dashboard-superpowers/assets/annotated-diff.html`.
+- Text is shown inline, images as pictures, HTML in a locked frame: the page's own inline script runs (that is what draws the arrows), and it can load or call nothing.
+- The in-depth judgement reads the five newest fresh artifacts of the checkout, never a superseded version.
+- They are files inside the checkout's `.git/ai-dashboard/artifacts/`: never committed, never in `git status`, and gone with the clone. **remove** deletes one; checking out another branch from the dashboard deletes them all.
+- Like terminals, artifacts are served only to the machine the dashboard runs on.
 
 ## Editing the prompts
 
-The **Settings** tab lists every prompt the dashboard uses: the four behind the row statuses, the two for the in-depth judgement and its next steps, and the one that names a tmux terminal. Edit one and press **Save as new version**.
+Every output an agent wrote has a gear (⚙) next to it: a row's AI status, a terminal's name in the tmux dialog, and the status and next steps in the tray's TODO panel. Click it to open the prompt that agent was given. Edit it and press **Save as new version**.
 
-- Every save is kept. The history next to each editor lists all versions; click one to load it, and save to restore it. **Built-in** is always there.
+- The dialog shows the whole prompt as it is sent. The grey parts are fixed and cannot be edited; `‹…›` marks where the row's data goes.
+
+- Every save is kept. The history next to the editor lists all versions; click one to load it, and save to restore it. **Built-in** is always there.
 - A prompt holds instructions only. What data the agent sees and the format of its answer are fixed, so an edit cannot break the dashboard.
 - Saving re-judges the rows that prompt is behind.
 
@@ -91,6 +118,18 @@ on them: AI status, checkout, pull, a new clone, tmux terminals, open in IDE.
   Only the buttons you click do.
 - A host that cannot be reached shows a red `unreachable` chip, and its clones
   leave the page until it answers again.
+
+## The same skills on every machine
+
+The dashboard compares `~/.claude/skills` on this machine and on every connected ssh host, every 15 minutes. When a skill is not the same everywhere, a button appears under the tabs: **Resolve conflict in skill /name between dev1, dev2 and this machine**. A skill that one machine does not have at all counts too.
+
+The dialog lists every file that differs, with its versions newest first and the diff against each older one.
+
+- **One machine was edited, the rest are behind.** The dialog says which machine is ahead. One click installs its copy on the others.
+- **The skill was edited in more than one place.** The newest version of each file is preselected. Flip the files where the older text should win, then install the combination everywhere.
+- **Keep them different** hides the conflict until that skill changes again on some machine.
+
+Nothing is installed without that click. Before a machine's files are replaced, its copy is saved to `~/.claude/skills-backup/<name>-<time>` on that machine. Only the files that differ are touched.
 
 ## Settings on several machines
 

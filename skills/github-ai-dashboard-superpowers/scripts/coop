@@ -1,0 +1,54 @@
+#!/bin/sh
+# coop — the cooperation log of the git checkout you are working in: one
+# append-only file the agents working there write what they do into.
+#
+#   coop log <your-name> "<what you are doing or did>"    add a line, stamped;
+#                                                         it also becomes your terminal's status bar
+#   coop read [lines]                                     the last lines (default 40)
+#   coop path                                             where the file is
+#
+# The log is <git dir>/ai-dashboard/cooperation.md: inside the git directory, so
+# it is never committed. The GitHub AI Dashboard deletes it when the checkout's
+# last tmux terminal closes and when another branch is checked out.
+set -eu
+
+usage() {
+  sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || { echo "coop: not inside a git checkout" >&2; exit 1; }
+log="$git_dir/ai-dashboard/cooperation.md"
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+  log)
+    [ $# -eq 2 ] || usage
+    name=$(printf %s "$1" | tr -c 'A-Za-z0-9._-' '-')
+    text=$(printf %s "$2" | tr '\n\r' '  ')
+    [ -n "$name" ] && [ -n "$text" ] || usage
+    mkdir -p "$git_dir/ai-dashboard"
+    # One write per entry: two agents logging at once cannot interleave a line.
+    printf '%s [%s] %s\n' "$(date +"%Y-%m-%d %H:%M")" "$name" "$text" >> "$log"
+    # The same line, live, in the status bar of the tmux terminal this runs in:
+    # the user sees what each terminal is doing without reading it. On this
+    # session only; the default 10 columns would cut it after "[your-name".
+    # `#` starts a tmux format; doubled, it is a plain character.
+    if [ -n "${TMUX:-}" ]; then
+      shown=$(printf '[%s] %s' "$name" "$text" | sed 's/#/##/g')
+      tmux set-option status-left-length 160 \; set-option status-left "$shown  " \; set-option @ghs_status "[$name] $text"
+    fi
+    ;;
+  read)
+    [ -f "$log" ] || { echo "coop: nothing logged in this checkout yet"; exit 0; }
+    tail -n "${1:-40}" "$log"
+    ;;
+  path)
+    printf '%s\n' "$log"
+    ;;
+  *)
+    usage
+    ;;
+esac

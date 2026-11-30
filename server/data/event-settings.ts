@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { readJson, writeJson } from '../lib/json-file.ts';
 import { DASH_EVENT_KINDS, type DashEventKind } from '../../shared/types.ts';
 
 /**
@@ -14,7 +14,7 @@ export class EventSettings {
   constructor(dir: string) { this.file = join(dir, 'event-settings.json'); }
 
   private off(): string[] {
-    return existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')).off : [];
+    return readJson(this.file, { off: [] }).off;
   }
 
   kinds(): DashEventKind[] {
@@ -26,7 +26,6 @@ export class EventSettings {
     if (!(DASH_EVENT_KINDS as readonly string[]).includes(kind)) throw new Error(`Unknown event kind: ${kind}`);
     const off = this.off().filter((entry) => entry !== kind);
     if (!on) off.push(kind);
-    mkdirSync(dirname(this.file), { recursive: true });
-    writeFileSync(this.file, JSON.stringify({ off }));
+    writeJson(this.file, { off });
   }
 }

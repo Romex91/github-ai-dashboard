@@ -43,7 +43,16 @@ export function runCmd(
   return new Promise<string>((resolve, reject) => {
     const child = spawn(bin, args, { cwd, env: cmdEnv, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     const timer = setTimeout(() => { child.kill('SIGTERM'); setTimeout(() => { child.kill('SIGKILL'); }, 2000); }, timeout);
-    if (stdin) { child.stdin?.write(stdin); child.stdin?.end(); }
+    if (stdin) {
+      // A child that exits before it has read its input — ssh refusing a host,
+      // a binary that dies at once — closes the pipe under this write. That
+      // surfaces as an 'error' on the STREAM, and an 'error' nobody listens for
+      // exits the process: one bad ssh host took the whole dashboard down. The
+      // child's own `close` below reports the failure, with its stderr.
+      child.stdin?.on('error', () => {});
+      child.stdin?.write(stdin);
+      child.stdin?.end();
+    }
     let stdout = '', stderr = '';
     child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk; });
     child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk; });
@@ -51,10 +60,14 @@ export function runCmd(
       clearTimeout(timer);
       const duration = Date.now() - startTime;
       const entry: CmdLogEntry = { cmd, duration, startTime, ok: code === 0, pwd: cwd || process.cwd(), reason: reason || null };
-      if (code !== 0) entry.error = stderr || `Exit code ${code}`;
+      // What the command said about failing. stdout too: `claude -p` prints an
+      // API error there, and a warning on stderr (a settings rule it dislikes)
+      // was all the page ever showed for a row that failed for another reason.
+      const said = [stderr.trim(), stdout.trim() && `stdout: ${stdout.trim().slice(-500)}`].filter(Boolean).join('\n') || `Exit code ${code}`;
+      if (code !== 0) entry.error = said;
       cmdLogStorage.getStore()?.onLog?.(entry);
       if (code === 0) resolve(stdout.trim());
-      else reject(new Error(code === null ? `Command timed out after ${timeout / 1000}s: ${cmd}` : `Command failed: ${cmd}\n${stderr || `Exit code ${code}`}`));
+      else reject(new Error(code === null ? `Command timed out after ${timeout / 1000}s: ${cmd}` : `Command failed: ${cmd}\n${said}`));
     });
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -99,6 +112,11 @@ export const SSH_OPTIONS = [
 export function ssh(host: string, script: string, options: RunCmdOptions = {}): Promise<string> {
   // `--` so a host can never be read as an option, whatever reached this far.
   return runCmd('ssh', [...SSH_OPTIONS, '--', host, script], { display: `ssh ${host} ${script}`, ...options });
+}
+
+/** Run a POSIX shell script on `host`, or on this machine when there is none. */
+export function shOn(host: string | null, script: string, options: RunCmdOptions = {}): Promise<string> {
+  return host ? ssh(host, `sh -c ${shq(script)}`, options) : runCmd('sh', ['-c', script], options);
 }
 
 /**

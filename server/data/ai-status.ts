@@ -1,4 +1,5 @@
-import { runCmd, runIn, gh, daysSince, CMD_TIMEOUT } from '../lib/helpers.ts';
+import { runIn, gh, daysSince } from '../lib/helpers.ts';
+import { askClaude } from './claude.ts';
 import { readCacheEntry, writeCacheEntry, hashPrompt } from './ai-cache.ts';
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData, fetchRecentComments } from './github-api.ts';
 import { checkDivergence } from './repo-scan.ts';
@@ -6,18 +7,11 @@ import { prompts } from './prompts.ts';
 import type { AiVerdict, CiState, CommentStamp, DashItem, DivergeStatus, FailingCheck, ItemMap, PromptId, Section } from '../../shared/types.ts';
 
 /**
- * The GitHub payload for one row.
- *
- * Only the fields read back are named. The rest is a deep GraphQL response
- * that nothing here mirrors, so it rides along as `any` — same call that
- * github-api.ts makes for its node shapes.
+ * The GitHub payload for one row: a deep GraphQL response that nothing here
+ * mirrors, so it rides along as `any` — same call that github-api.ts makes for
+ * its node shapes.
  */
-interface Details {
-  headRefName?: string;
-  headRefOid?: string;
-  htmlUrl?: string;
-  [key: string]: any;
-}
+type Details = Record<string, any>;
 
 // One line of the chronological digest the prompt shows claude.
 interface TimelineEntry {
@@ -25,257 +19,169 @@ interface TimelineEntry {
   author?: string;
   type: string;
   body: string;
-  threadId?: string | null;
-  id?: string;
+  /** The rest only a review comment has: its id, the comment it replies to, and where in the diff it sits. */
+  id?: number;
+  replyTo?: number | null;
   path?: string;
   line?: number;
   diffHunk?: string;
   url?: string | null;
-  htmlUrl?: string | null;
-  commentId?: number;
   reactions?: string;
 }
 
-function buildTimeline(d: Details): string[] {
-  const entries: TimelineEntry[] = [];
-  const botLogins = new Set<string>();
-
-  const commentReactions: Map<number, string> = d.commentReactions || new Map();
-  for (const c of (d.comments || []) as any[]) {
-    // Extract numeric comment ID from URL (e.g. #issuecomment-12345 → 12345)
-    const commentId = c.url ? parseInt(c.url.split('-').pop()!) : null;
-    const reactions = (commentId === null ? '' : commentReactions.get(commentId)) || '';
-    entries.push({
-      timestamp: c.createdAt,
-      author: c.author?.login,
-      type: 'comment',
-      threadId: null,
-      body: c.body || '',
-      url: c.url || null,
-      reactions,
-    });
-  }
-
-  for (const r of (d.reviews || []) as any[]) {
-    entries.push({
-      timestamp: r.submittedAt,
-      author: r.author?.login,
-      type: `review:${r.state}`,
-      threadId: null,
-      body: r.body || '',
-    });
-  }
-
-  for (const c of (d.commits || []) as any[]) {
-    entries.push({
-      timestamp: c.date,
-      author: c.author,
-      type: 'commit',
-      body: `${c.sha} ${c.message}`,
-    });
-  }
-
-  for (const rc of (d.reviewComments || []) as any[]) {
-    entries.push({
-      timestamp: rc.created_at,
-      author: rc.user?.login,
-      type: rc.isOutdated ? 'review-comment:outdated' : 'review-comment',
-      threadId: rc.in_reply_to_id ? String(rc.in_reply_to_id) : null,
-      id: String(rc.id),
-      path: rc.path,
-      line: rc.line,
-      diffHunk: rc.diffHunk,
-      body: rc.body || '',
-      url: rc.url || null,
-      htmlUrl: d.htmlUrl || null,
-      commentId: rc.id,
-    });
-  }
-
-  entries.sort((a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime());
-
-  return entries
-    .filter((e) => !botLogins.has(e.author ?? '') && e.body.trim())
-    .map(e => {
-      const ts = e.timestamp ? new Date(e.timestamp).toISOString().replace('T', ' ').slice(0, 16) : '?';
-      const thread = e.threadId ? ` [reply-to:${e.threadId}]` : '';
-      const id = e.id ? ` [id:${e.id}]` : '';
-      const lineSuffix = e.line ? `:${e.line}` : '';
-      const path = e.path ? ` [${e.path}${lineSuffix}]` : '';
-      const urlSuffix = e.url ? ` (comment url:${e.url})` : '';
-      const reactionsSuffix = e.reactions ? ` reactions:${e.reactions}` : '';
-      const prefix = `[${ts}] @${e.author} [${e.type}]${id}${thread}${path}${urlSuffix}${reactionsSuffix}`;
-      const diffContext = e.diffHunk ? `\n    \`\`\` diff ${e.path}:${e.line}\n    ${e.diffHunk.split('\n').slice(-5).join('\n    ')}\n    \`\`\`` : '';
-      const body = e.body.slice(0, 300).replace(/\n/g, '\n  ');
-      return `${prefix}${diffContext}\n  ${body}`;
-    });
+/** A comment's reactions as the prompt shows them. They are keyed by the number its url ends in (`#issuecomment-12345`). */
+function reactionsOf(d: Details, comment: any): string {
+  return (comment.url && d.commentReactions?.get(parseInt(comment.url.split('-').pop()))) || '';
 }
 
-export function buildContextForPR(pr: DashItem, d: Details): string {
+function buildTimeline(d: Details): string[] {
+  const entries: TimelineEntry[] = [
+    ...(d.comments || []).map((c: any) => ({
+      timestamp: c.createdAt, author: c.author?.login, type: 'comment', body: c.body || '', url: c.url, reactions: reactionsOf(d, c),
+    })),
+    ...(d.reviews || []).map((r: any) => ({
+      timestamp: r.submittedAt, author: r.author?.login, type: `review:${r.state}`, body: r.body || '',
+    })),
+    ...(d.commits || []).map((c: any) => ({
+      timestamp: c.date, author: c.author, type: 'commit', body: `${c.sha} ${c.message}`,
+    })),
+    ...(d.reviewComments || []).map((rc: any) => ({
+      timestamp: rc.created_at, author: rc.user?.login, type: rc.isOutdated ? 'review-comment:outdated' : 'review-comment',
+      id: rc.id, replyTo: rc.in_reply_to_id, path: rc.path, line: rc.line, diffHunk: rc.diffHunk, body: rc.body || '', url: rc.url,
+    })),
+  ];
+  entries.sort((a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime());
+
+  return entries.filter((e) => e.body.trim()).map((e) => {
+    const when = e.timestamp ? new Date(e.timestamp).toISOString().replace('T', ' ').slice(0, 16) : '?';
+    const id = e.id ? ` [id:${e.id}]` : '';
+    const replyTo = e.replyTo ? ` [reply-to:${e.replyTo}]` : '';
+    const path = e.path ? ` [${e.path}${e.line ? `:${e.line}` : ''}]` : '';
+    const url = e.url ? ` (comment url:${e.url})` : '';
+    const reactions = e.reactions ? ` reactions:${e.reactions}` : '';
+    const diffContext = e.diffHunk ? `\n    \`\`\` diff ${e.path}:${e.line}\n    ${e.diffHunk.split('\n').slice(-5).join('\n    ')}\n    \`\`\`` : '';
+    return `[${when}] @${e.author} [${e.type}]${id}${replyTo}${path}${url}${reactions}${diffContext}\n  ${e.body.slice(0, 300).replace(/\n/g, '\n  ')}`;
+  });
+}
+
+/** How the prompt names the list a row came from. */
+const SECTION_TYPE: Partial<Record<Section, string>> = {
+  mine: 'My PR', review: 'Review requested from me', mentioned: 'Mentioned in this PR', 'commented-pr': 'I commented on this PR',
+  'assigned-issue': 'Assigned to me', 'mentioned-issue': 'Mentioned in this issue', 'created-issue': 'Created by me', 'commented-issue': 'I commented on this issue',
+};
+
+const labelsOf = (d: Details): string => (d.labels || []).map((l: any) => l.name).join(', ') || 'none';
+
+function buildContextForPR(pr: DashItem, d: Details): string {
   const timeline = buildTimeline(d);
+  const checks: string[] = (d.statusCheckRollup || []).map((c: any) =>
+    `  ${c.state || c.conclusion || c.status || ''} ${c.name || c.context || ''} ${c.detailsUrl || c.targetUrl || ''}`);
+  const pendingReviewers: string[] = (d.reviewRequests || []).map((r: any) => r.login || r.name || r.slug || 'unknown');
 
-  const checks = ((d.statusCheckRollup || []) as any[]).map((c) => ({
-    name: c.name || c.context || '',
-    state: c.state || c.conclusion || c.status || '',
-    url: c.detailsUrl || c.targetUrl || '',
-  }));
-
-  const typeMap: Partial<Record<Section, string>> = { mine: 'My PR', review: 'Review requested from me', mentioned: 'Mentioned in this PR', 'commented-pr': 'I commented on this PR' };
-
-  const pendingReviewers = ((d.reviewRequests || []) as any[]).map((r) => r.login || r.name || r.slug || 'unknown');
-  // Resolve effective review state: COMMENTED doesn't override a prior APPROVED
-  const effectiveReviewState = new Map<string, string>();
-  for (const r of (d.reviews || []) as any[]) {
+  // The review that counts per reviewer is their latest — except that a later
+  // COMMENTED does not take back an APPROVED.
+  const reviewState = new Map<string, string>();
+  for (const r of d.reviews || []) {
     const login = r.author?.login;
-    if (!login) continue;
-    if (r.state === 'COMMENTED' && effectiveReviewState.get(login) === 'APPROVED') continue;
-    effectiveReviewState.set(login, r.state);
+    if (login && !(r.state === 'COMMENTED' && reviewState.get(login) === 'APPROVED')) reviewState.set(login, r.state);
   }
-  const latestReviews = [...effectiveReviewState].map(([login, state]) => `${login}: ${state}`);
 
-  // Detect reviewers whose comments are all in outdated threads
-  const reviewerComments = new Map<string, { total: number; outdated: number }>();
-  for (const rc of (d.reviewComments || []) as any[]) {
-    const author = rc.user?.login;
-    if (!author) continue;
-    if (!reviewerComments.has(author)) reviewerComments.set(author, { total: 0, outdated: 0 });
-    const entry = reviewerComments.get(author)!;
-    entry.total++;
-    if (rc.isOutdated) entry.outdated++;
-  }
-  // A reviewer who approved still counts as approved even if they later left a COMMENTED review
-  const approvedAuthors = new Set<string>();
-  const resolvedAuthors = new Set<string>();
-  for (const r of ((d.reviews || []) as any[]).slice().reverse()) {
-    const login = r.author?.login;
-    if (!login || resolvedAuthors.has(login)) continue;
-    if (r.state === 'APPROVED') { approvedAuthors.add(login); resolvedAuthors.add(login); }
-    else if (r.state !== 'COMMENTED') resolvedAuthors.add(login);
-  }
-  const needReReview: string[] = [];
-  for (const [author, { total, outdated }] of reviewerComments) {
-    if (total > 0 && total === outdated && !approvedAuthors.has(author)) needReReview.push(author);
-  }
+  // Reviewers whose every comment sits in an outdated thread, and who have not approved.
+  const reviewComments: any[] = d.reviewComments || [];
+  const commenters = new Set<string>(reviewComments.map((rc) => rc.user?.login).filter(Boolean));
+  const withLiveComment = new Set<string>(reviewComments.filter((rc) => !rc.isOutdated).map((rc) => rc.user?.login));
+  const needReReview = [...commenters].filter((login) => !withLiveComment.has(login) && reviewState.get(login) !== 'APPROVED');
 
   return [
     `Title: ${pr.title}`,
     `Repo: ${pr.repo}`,
-    `Type: ${typeMap[pr.section] || 'Unknown'}`,
+    `Type: ${SECTION_TYPE[pr.section] || 'Unknown'}`,
     pr.state ? `PR State: ${pr.state}` : null,
     `Draft: ${d.isDraft || false}`,
     `Review decision: ${d.reviewDecision || 'NONE'} (reflects branch protection rules — REVIEW_REQUIRED means approval requirements are NOT yet met)`,
-    `Pending review requests: ${pendingReviewers.length ? pendingReviewers.join(', ') : 'none'}`,
-    `Latest reviews: ${latestReviews.length ? latestReviews.join(', ') : 'none'}`,
-    needReReview.length ? `IMPORTANT! Need to re-request review from: ${needReReview.map(u => '@' + u).join(', ')} (all their comments are in outdated threads)` : null,
+    `Pending review requests: ${pendingReviewers.join(', ') || 'none'}`,
+    `Latest reviews: ${[...reviewState].map(([login, state]) => `${login}: ${state}`).join(', ') || 'none'}`,
+    needReReview.length ? `IMPORTANT! Need to re-request review from: ${needReReview.map((login) => '@' + login).join(', ')} (all their comments are in outdated threads)` : null,
     `Mergeable: ${d.mergeable || 'UNKNOWN'}`,
-    `Labels: ${((d.labels || []) as any[]).map((l) => l.name).join(', ') || 'none'}`,
+    `Labels: ${labelsOf(d)}`,
     `Days since last update: ${pr.days}`,
-    `\n# CI Checks:\n${checks.length ? checks.map(c => `  ${c.state} ${c.name} ${c.url}`).join('\n') : '  (none)'}`,
-    `\n# Timeline (all comments/reviews, chronological):\n${timeline.length ? timeline.join('\n') : '  (none)'}`,
+    `\n# CI Checks:\n${checks.join('\n') || '  (none)'}`,
+    `\n# Timeline (all comments/reviews, chronological):\n${timeline.join('\n') || '  (none)'}`,
     `\nPR Body:\n${(d.body || '(empty)').slice(0, 1000)}`,
     `\nDiff:\n${d.diff || '(unavailable)'}`,
   ].filter(Boolean).join('\n');
 }
 
-/**
- * Which editable prompt judges this row. The frame around it — the data shown
- * and the "Return:" shape — is fixed in the two builders below.
- */
-export function promptIdFor(item: DashItem): PromptId {
-  const correspondence = ['mentioned', 'commented-pr', 'mentioned-issue', 'commented-issue'].includes(item.section);
-  if (item.isIssue) return correspondence ? 'issueCorrespondence' : 'issueStatus';
-  return correspondence ? 'prCorrespondence' : 'prStatus';
-}
-
-export function buildPromptForPR(pr: DashItem, d: Details, ghUsername: string): string {
-  const context = buildContextForPR(pr, d);
-
-  const isCorrespondence = pr.section === 'mentioned' || pr.section === 'commented-pr';
-  const returnShape = isCorrespondence
-    ? '{"statusText":"<description>","statusClass":"<good|warning|bad>","autoArchive":<true|false>,"correspondence":[{"author":"<username>","text":"<comment summary>","url":"<comment URL>"}]}'
-    : '{"statusText":"<10-20 word description>","statusClass":"<good|warning|bad>","ciUrl":"<failing CI URL or null>"}';
-
-  return `You are a JSON API. Analyze this GitHub PR and return ONLY a single JSON object (no markdown fences, no explanation).
-
-${context}
-
-Return: ${returnShape}
-
-Rules:
-${prompts.fill(promptIdFor(pr), { username: ghUsername })}`;
-}
-
-export function buildContextForIssue(issue: DashItem, d: Details): string {
-  const issueCommentReactions: Map<number, string> = d.commentReactions || new Map();
-  const comments = ((d.comments || []) as any[])
-    .map((c) => {
-      const urlSuffix = c.url ? ` (comment url:${c.url})` : '';
-      const commentId = c.url ? parseInt(c.url.split('-').pop()!) : null;
-      const reactions = (commentId === null ? '' : issueCommentReactions.get(commentId)) || '';
-      const reactionsSuffix = reactions ? ` reactions:${reactions}` : '';
-      return `@${c.author?.login}${urlSuffix}${reactionsSuffix}:\n  ${(c.body || '').slice(0, 300).replace(/\n/g, '\n  ')}`;
-    });
-
-  const assignees = ((d.assignees || []) as any[]).map((a) => a.login);
-
-  const typeMap: Partial<Record<Section, string>> = { 'assigned-issue': 'Assigned to me', 'mentioned-issue': 'Mentioned in this issue', 'created-issue': 'Created by me', 'commented-issue': 'I commented on this issue' };
+function buildContextForIssue(issue: DashItem, d: Details): string {
+  const comments: string[] = (d.comments || []).map((c: any) => {
+    const url = c.url ? ` (comment url:${c.url})` : '';
+    const reactions = reactionsOf(d, c);
+    return `@${c.author?.login}${url}${reactions && ` reactions:${reactions}`}:\n  ${(c.body || '').slice(0, 300).replace(/\n/g, '\n  ')}`;
+  });
 
   return [
     `Title: ${issue.title}`,
     `Repo: ${issue.repo}`,
-    `Type: ${typeMap[issue.section] || 'Unknown'}`,
-    `Labels: ${((d.labels || []) as any[]).map((l) => l.name).join(', ') || 'none'}`,
-    `Assignees: ${assignees.join(', ') || 'none'}`,
+    `Type: ${SECTION_TYPE[issue.section] || 'Unknown'}`,
+    `Labels: ${labelsOf(d)}`,
+    `Assignees: ${(d.assignees || []).map((a: any) => a.login).join(', ') || 'none'}`,
     `Days since last update: ${issue.days}`,
-    `\nComments (excluding bots):\n${comments.length ? comments.join('\n') : '  (none)'}`,
+    `\nComments (excluding bots):\n${comments.join('\n') || '  (none)'}`,
     `\nIssue Body:\n${(d.body || '(empty)').slice(0, 1000)}`,
-  ].filter(Boolean).join('\n');
-}
-
-export function buildPromptForIssue(issue: DashItem, d: Details, ghUsername: string): string {
-  const context = buildContextForIssue(issue, d);
-
-  const isCorrespondence = issue.section === 'mentioned-issue' || issue.section === 'commented-issue';
-
-  const returnShape = isCorrespondence
-    ? '{"statusText":"<description>","statusClass":"<good|warning|bad>","autoArchive":<true|false>,"correspondence":[{"author":"<username>","text":"<comment summary>","url":"<comment URL>"}]}'
-    : '{"statusText":"<10-20 word description>","statusClass":"<good|warning|bad>"}';
-
-  return `You are a JSON API. Analyze this GitHub issue and return ONLY a single JSON object (no markdown fences, no explanation).
-
-My GitHub username is: ${ghUsername}
-
-${context}
-
-Return: ${returnShape}
-
-Rules:
-${prompts.fill(promptIdFor(issue), { username: ghUsername })}`;
-}
-
-function buildPrompt(item: DashItem, d: Details, ghUsername: string): string {
-  return item.isIssue ? buildPromptForIssue(item, d, ghUsername) : buildPromptForPR(item, d, ghUsername);
+  ].join('\n');
 }
 
 function buildContext(item: DashItem, d: Details): string {
   return item.isIssue ? buildContextForIssue(item, d) : buildContextForPR(item, d);
 }
 
-// Under twin-servers a claude call can sit in the host proxy's queue before it
-// even starts, so it needs a longer wall budget than local.
-const CLAUDE_TIMEOUT = process.env.TWIN_SERVERS === 'true' ? 180_000 : CMD_TIMEOUT;
+const CORRESPONDENCE_SECTIONS: Section[] = ['mentioned', 'commented-pr', 'mentioned-issue', 'commented-issue'];
 
 /**
- * CLAUDECODE would make the child think it is running inside Claude Code. And
- * a child that decides to self-update REPLACES THE BINARY under every sibling
- * still starting: with eight in flight, the losers die with `spawn claude
- * EACCES` — observed three times in one sweep, and the host proxy then cached
- * those failures for good. Updating is the user's business, not a sweep's.
+ * Which editable prompt judges this row. The frame around it — the data shown
+ * and the "Return:" shape — is fixed in buildPrompt below.
  */
-export function claudeEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, DISABLE_AUTOUPDATER: '1' };
-  delete env.CLAUDECODE;
-  return env;
+export function promptIdFor(item: DashItem): PromptId {
+  const correspondence = CORRESPONDENCE_SECTIONS.includes(item.section);
+  if (item.isIssue) return correspondence ? 'issueCorrespondence' : 'issueStatus';
+  return correspondence ? 'prCorrespondence' : 'prStatus';
+}
+
+/** The whole haiku prompt: the fixed frame, around the row's data and the editable `rules`. */
+function assemble(id: PromptId, username: string, context: string, rules: string): string {
+  const isIssue = id === 'issueStatus' || id === 'issueCorrespondence';
+  const returnShape = id === 'prCorrespondence' || id === 'issueCorrespondence'
+    ? '{"statusText":"<description>","statusClass":"<good|warning|bad>","autoArchive":<true|false>,"correspondence":[{"author":"<username>","text":"<comment summary>","url":"<comment URL>"}]}'
+    : `{"statusText":"<10-20 word description>","statusClass":"<good|warning|bad>"${isIssue ? '' : ',"ciUrl":"<failing CI URL or null>"'}}`;
+
+  return `You are a JSON API. Analyze this GitHub ${isIssue ? 'issue' : 'PR'} and return ONLY a single JSON object (no markdown fences, no explanation).
+${isIssue ? `\nMy GitHub username is: ${username}\n` : ''}
+${context}
+
+Return: ${returnShape}
+
+Rules:
+${rules}`;
+}
+
+function buildPrompt(item: DashItem, d: Details, ghUsername: string): string {
+  const id = promptIdFor(item);
+  return assemble(id, ghUsername, buildContext(item, d), prompts.fill(id, { username: ghUsername }));
+}
+
+/** What a haiku judge was sent about one row, around the editable text. */
+export interface HaikuData { username: string; context: string }
+
+/**
+ * A haiku prompt as it is sent, with `slot` where its editable text goes. With
+ * `of`, the data is that row's own; without, a line says what data stands where.
+ */
+export function haikuFrame(id: PromptId, slot: string, of?: HaikuData): string {
+  if (of) return assemble(id, of.username, of.context, slot);
+  const data = id === 'issueStatus' || id === 'issueCorrespondence'
+    ? '‹the issue: title, repo, labels, assignees, days since the last update, every comment with its reactions, the body›'
+    : '‹the pull request: title, repo, author, branch, draft state, review decision, reviewers, mergeability, labels, CI checks, every comment and review in order, the body, the diff›';
+  return assemble(id, '‹your GitHub username›', data, slot);
 }
 
 /**
@@ -338,7 +244,7 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
     if (!await discoverPr(item)) {
       return {
         statusText: 'no PR', statusClass: 'warning', correspondence: null, autoArchive: false, lastCommentAt: null, commentStamps: [],
-        log: '', branch: item._checkoutBranch ?? '', headRefOid: null, failing: [], ci: 'none', nextSteps: null, divergeStatus, chatContext: '',
+        branch: item._checkoutBranch ?? '', headRefOid: null, failing: [], ci: 'none', nextSteps: null, divergeStatus, prContext: '',
         updatedAt: item.updated_at, days: item.days, at,
       };
     }
@@ -357,14 +263,12 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
       fetchPRSummary(item.repo, item.number),
       fetchPRPromptData(item.repo, item.number),
     ]);
-    details = { ...summary, ...promptData, htmlUrl: item.html_url };
+    details = { ...summary, ...promptData };
     branch = summary.headRefName || '';
     headRefOid = summary.headRefOid || null;
-    failing = ((summary.statusCheckRollup || []) as any[]).filter((c) => {
-      const st = (c.conclusion || c.state || c.status || '').toUpperCase();
-      return st === 'FAILURE' || st === 'ERROR' || st === 'TIMED_OUT';
-    });
-    ci = ciState(summary.statusCheckRollup || [], failing.length);
+    const rollup: any[] = summary.statusCheckRollup || [];
+    failing = rollup.filter((c) => ['FAILURE', 'ERROR', 'TIMED_OUT'].includes((c.conclusion || c.state || c.status || '').toUpperCase()));
+    ci = ciState(rollup, failing.length);
     if (item.section === 'mentioned') {
       const mine = (xs: any[], pick: (x: any) => string | undefined) => xs.some((x) => pick(x) === ghUsername);
       iResponded = mine(summary.comments || [], (c) => c.author?.login)
@@ -376,9 +280,9 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
   // Who and where ride along with when: the event feed announces a new
   // comment, links to it, and must not announce my own.
   const commentStamps: CommentStamp[] = [
-    ...((details.comments || []) as any[]).map((c) => ({ at: c.createdAt, by: c.author?.login ?? null, url: c.url })),
-    ...((details.reviews || []) as any[]).map((r) => ({ at: r.submittedAt, by: r.author?.login ?? null })),
-    ...((details.reviewComments || []) as any[]).map((rc) => ({ at: rc.created_at, by: rc.user?.login ?? null, url: rc.url })),
+    ...(details.comments || []).map((c: any) => ({ at: c.createdAt, by: c.author?.login ?? null, url: c.url })),
+    ...(details.reviews || []).map((r: any) => ({ at: r.submittedAt, by: r.author?.login ?? null })),
+    ...(details.reviewComments || []).map((rc: any) => ({ at: rc.created_at, by: rc.user?.login ?? null, url: rc.url })),
   ].filter((stamp) => stamp.at).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const lastCommentAt = commentStamps.at(-1)?.at ?? null;
 
@@ -386,13 +290,12 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
   const cacheKey = hashPrompt(prompt);
   let entry = readCacheEntry(cacheKey);
   if (!entry) {
-    const raw = await runCmd('claude', ['-p', '--model', 'haiku'], { stdin: prompt, env: claudeEnv(), timeout: CLAUDE_TIMEOUT });
+    const raw = await askClaude({ model: 'haiku', prompt });
     const match = raw.match(/\{[\s\S]*\}/);
     const parsed = JSON.parse(match ? match[0] : raw);
     entry = {
       statusText: parsed.statusText || 'Unknown',
       statusClass: parsed.statusClass || 'warning',
-      ciUrl: parsed.ciUrl || null,
       correspondence: parsed.correspondence || null,
       autoArchive: parsed.autoArchive === true,
       timestamp: new Date().toISOString(),
@@ -409,11 +312,8 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
     autoArchive: entry.autoArchive || false,
     lastCommentAt,
     commentStamps,
-    // Always the cached form: by the time a page shows this row the answer IS
-    // cached, and that is the form the old dashboard's tooltip shows too.
-    log: `[AI response was cached to save tokens — ${entry.timestamp}]\n\n=== CMD: claude -p --model haiku ===\n\n=== Prompt ===\n${prompt}\n`,
     branch, headRefOid, failing, ci, nextSteps: null, divergeStatus,
-    chatContext: buildContext(item, details),
+    prContext: buildContext(item, details),
     updatedAt: item.updated_at, days: item.days, at,
   };
 }

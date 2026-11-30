@@ -50,8 +50,7 @@ const ALLOWED = new Set(['gh', 'claude']);
 
 // `gh <group> <verb>` pairs that only ever print. Anything that creates, edits,
 // closes, merges, deletes, comments or clones is absent on purpose — including
-// `gh repo clone`, which writes to the host disk and which the AB tests already
-// mock out at /api/chat.
+// `gh repo clone`, which writes to the host disk.
 const READ_ONLY_VERBS = {
   pr: new Set(['view', 'diff', 'list', 'status', 'checks']),
   issue: new Set(['view', 'list', 'status']),
@@ -217,10 +216,14 @@ function cacheKey(bin, args, stdinB64) {
  * ways depending on which timer fires first, and both showed up in one run:
  *   dial tcp 140.82.121.6:443: connect: operation timed out
  *   dial tcp 140.82.121.5:443: i/o timeout
+ * Two more ways the same blink shows once the socket IS open (seen 2026-11-30,
+ * four rows broken for the proxy's lifetime):
+ *   net/http: TLS handshake timeout
+ *   read tcp ...: read: connection reset by peer
  */
 function isConnectTimeout(result) {
   return result.code !== 0
-    && /dial tcp [^\n]*(operation timed out|i\/o timeout)/.test(Buffer.from(result.stderr || '', 'base64').toString());
+    && /dial tcp [^\n]*(operation timed out|i\/o timeout)|TLS handshake timeout|read: connection reset by peer/.test(Buffer.from(result.stderr || '', 'base64').toString());
 }
 
 function runHost(bin, args, stdinB64) {
@@ -275,7 +278,10 @@ function logOutcome(source, bin, args, result) {
     return;
   }
   const stderr = Buffer.from(result.stderr || '', 'base64').toString().trim();
-  const why = stderr.split('\n').filter(Boolean).pop() || `exit ${result.code}`;
+  // stdout as well: `claude -p` reports an API error there, and its stderr may
+  // hold nothing but an unrelated warning.
+  const stdout = Buffer.from(result.stdout || '', 'base64').toString().trim();
+  const why = [stderr.split('\n').filter(Boolean).pop(), stdout && `stdout: ${stdout.slice(-200)}`].filter(Boolean).join(' | ') || `exit ${result.code}`;
   console.error(`${red('FAIL')} ${dim(source)} ${label} ${red('->')} ${why.slice(0, 300)}`);
 }
 

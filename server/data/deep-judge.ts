@@ -10,14 +10,14 @@
 //   edits a file or runs a command, so no wording in a prompt can make it act.
 // - CAGED IN A JSON API: `--json-schema`. The CLI validates the reply against
 //   ANSWER and hands it back as `structured_output`. The prompt texts are
-//   editable (Settings tab) and say nothing about format, so an edit can change
+//   editable (the gear's dialog) and say nothing about format, so an edit can change
 //   what the answer SAYS and never what shape it has.
 import { createHash } from 'node:crypto';
-import { runIn, shq, ssh } from '../lib/helpers.ts';
-import { claudeEnv } from './ai-status.ts';
+import { askClaude } from './claude.ts';
 import { readCacheEntry, writeCacheEntry } from './ai-cache.ts';
 import { prompts } from './prompts.ts';
 import { terminalLogs } from './tmux.ts';
+import { artifactsForJudge } from './artifacts.ts';
 import { parseCloneAddr, type AiVerdict, type Clone, type DashItem, type NextStep } from '../../shared/types.ts';
 
 /** An opus run that reads a repository takes minutes, not seconds. */
@@ -45,8 +45,10 @@ const ANSWER = {
   },
 };
 
-const CLAUDE_ARGS = [
-  '-p', '--model', 'opus',
+/** How the opus answer is held to its shape — said in the dialog, because unlike the haiku prompts' "You are a JSON API" it is nowhere in the prompt. */
+export const DEEP_FORMAT = `The answer's shape is not in this prompt. The claude CLI is run with the JSON schema below and rejects any other reply.\n\n${JSON.stringify(ANSWER, null, 2)}`;
+
+const FENCES = [
   '--restricted', '--tools', 'Read,Grep,Glob',
   '--no-session-persistence',
   '--output-format', 'json', '--json-schema', JSON.stringify(ANSWER),
@@ -68,37 +70,49 @@ export interface DeepVerdict {
  * to re-judge, and every miss here is minutes of opus. NOT the terminals
  * either, for the same reason twice over: a terminal someone is working in
  * changes every second. They are read when a judgement runs, and what makes
- * one run is still the PR or the checkout moving.
+ * one run is still the PR or the checkout moving. The artifacts the same way:
+ * an agent attaches one when it stops, and by then the checkout has moved.
  */
 export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone): string {
   return createHash('md5').update(JSON.stringify([
-    'deep', item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
+    // The number is the fixed wording's: raise it when assemble() changes what is asked, or old answers stay.
+    'deep/2', item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
     clone.path, clone.localHead, clone.dirty,
     prompts.text('deepJudge'), prompts.text('nextSteps'),
   ])).digest('hex');
 }
 
-function buildPrompt(ai: AiVerdict, clone: Clone, username: string, terminals: string): string {
-  const { host, path } = parseCloneAddr(clone.path);
-  return `You are inside a checkout of this pull request's branch${host ? ` on the machine ${host}` : ''}: ${path}
+/** What the opus prompt is put together from: the two editable texts, and the data of one checkout. */
+interface Parts {
+  where: string;
+  judge: string;
+  steps: string;
+  checkout: string;
+  terminals: string;
+  artifacts: string;
+  pr: string;
+}
+
+/** The whole opus prompt: the fixed frame around `parts`. */
+function assemble({ where, judge, steps, checkout, terminals, artifacts, pr }: Parts): string {
+  return `You are inside a checkout of this pull request's branch${where}
 You can read any file in it. You cannot change anything and cannot run commands.
 
 # What to judge
 
-${prompts.fill('deepJudge', { username })}
+${judge}
 
 # Next steps
 
-${prompts.fill('nextSteps', { username })}
+${steps}
 
-Give exactly ${STEPS} options.
+Give exactly ${STEPS} options, the one to start on right now first.
+A title is all I read on my TODO list: an order of at most 8 words that starts
+with a verb and names the thing to touch. Everything else goes in the detail.
 
 # The checkout
 
-Branch: ${clone.currentBranch}
-Local HEAD: ${clone.localHead}
-PR head on GitHub: ${ai.headRefOid}${clone.localHead === ai.headRefOid ? ' (the same commit)' : ' (DIFFERENT from the local HEAD)'}
-Uncommitted changes: ${clone.dirty ? clone.changedFiles.join(', ') : 'none'}
+${checkout}
 
 # Terminals open in the checkout
 
@@ -106,25 +120,76 @@ What the tmux terminals of this checkout show right now, newest lines last. It i
 what I and my agents have been doing here: a test that fails, a build still
 running, a question an agent is waiting on. Weigh it like the uncommitted changes.
 
-${terminals || '(none)'}
+${terminals}
+
+# Artifacts attached to the checkout
+
+What the agents working in this checkout chose to report, newest first, each with
+the commit and the uncommitted state it describes. An artifact about an older
+commit than the local HEAD may be out of date.
+
+${artifacts}
 
 # The pull request
 
-${ai.chatContext}
+${pr}
 `;
 }
+
+/** What the opus judge is sent about one checkout, around the two editable texts. */
+export interface DeepData { where: string; checkout: string; terminals: string; artifacts: string; pr: string }
+
+/** Read it off the checkout as it is NOW: its terminals and artifacts are looked at here. */
+export async function deepData(ai: AiVerdict, clone: Clone): Promise<DeepData> {
+  const { host, path } = parseCloneAddr(clone.path);
+  const [terminals, artifacts] = [await terminalLogs(clone.path), await artifactsForJudge(clone.path)];
+  return {
+    where: `${host ? ` on the machine ${host}` : ''}: ${path}`,
+    checkout: `Branch: ${clone.currentBranch}
+Local HEAD: ${clone.localHead}
+PR head on GitHub: ${ai.headRefOid}${clone.localHead === ai.headRefOid ? ' (the same commit)' : ' (DIFFERENT from the local HEAD)'}
+Uncommitted changes: ${clone.dirty ? clone.changedFiles.join(', ') : 'none'}`,
+    terminals: terminals || '(none)',
+    artifacts: artifacts || '(none)',
+    pr: ai.prContext,
+  };
+}
+
+/**
+ * The opus prompt as it is sent, with `slot` where the editable text `id` goes.
+ * The run's OTHER editable text is shown as it stands now: it is fixed from
+ * where this one is edited.
+ */
+export function deepFrame(id: 'deepJudge' | 'nextSteps', slot: string, of?: DeepData & { username: string }): string {
+  // Around a real checkout the other text reads as it is sent: its {username} filled in.
+  const other = (which: 'deepJudge' | 'nextSteps'): string => (of ? prompts.fill(which, { username: of.username }) : prompts.text(which));
+  const { username: _, ...data } = of ?? { username: '', ...PLACEHOLDERS };
+  return assemble({
+    judge: id === 'deepJudge' ? slot : other('deepJudge'),
+    steps: id === 'nextSteps' ? slot : other('nextSteps'),
+    ...data,
+  });
+}
+
+/** Where a checkout's data goes, when the dialog was not opened from a row. */
+const PLACEHOLDERS: DeepData = {
+  where: ': ‹the path of the checkout, and its machine when it is an ssh host›',
+  checkout: '‹its branch, its local HEAD, the PR head on GitHub, its uncommitted files›',
+  terminals: '‹the last lines of every tmux terminal open in the checkout›',
+  artifacts: '‹the fresh artifacts attached to the checkout›',
+  pr: '‹the pull request, as the haiku judge was shown it›',
+};
 
 /** Ask opus, from inside `clone`. Answers from the cache when this exact question was asked before. */
 export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string): Promise<DeepVerdict> {
   const cached = readCacheEntry(key);
   if (cached?.nextSteps) return { statusText: cached.statusText, statusClass: cached.statusClass, nextSteps: cached.nextSteps };
-  const prompt = buildPrompt(ai, clone, username, await terminalLogs(clone.path));
-  const { host, path } = parseCloneAddr(clone.path);
-  const options = { stdin: prompt, timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}` };
-  const raw = host
-    // A login shell: the remote user's PATH is where their claude is, and a bare ssh command line does not load it.
-    ? await ssh(host, `exec "$SHELL" -lc ${shq(`cd ${shq(path)} && DISABLE_AUTOUPDATER=1 ${['claude', ...CLAUDE_ARGS].map(shq).join(' ')}`)}`, options)
-    : await runIn(clone.path, 'claude', CLAUDE_ARGS, { ...options, env: claudeEnv() });
+  const prompt = assemble({
+    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill('nextSteps', { username }), ...await deepData(ai, clone),
+  });
+  const raw = await askClaude({
+    model: 'opus', prompt, checkout: clone.path, flags: FENCES, timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}`,
+  });
   const reply = JSON.parse(raw);
   const answer = reply.structured_output as DeepVerdict | undefined;
   // The CLI validates against ANSWER. This is for the reply that has no answer at all.

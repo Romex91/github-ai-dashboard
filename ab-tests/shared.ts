@@ -124,6 +124,7 @@ export function desktopOnlyViewports() {
 }
 
 const MUTATING_ENDPOINTS = [
+  '/api/artifacts/remove',           // delete an artifact from a checkout's git directory
   '/api/terminals',                  // create, kill or rename a tmux session, or type into one
   '/api/open-ide',
   '/api/repo-sync',                  // mutate a local clone's working tree/branch
@@ -131,6 +132,8 @@ const MUTATING_ENDPOINTS = [
   '/api/correspondence-unimportant',
   '/api/period',
   '/api/ssh',                        // connect / disconnect an ssh host: rewrites which clones every page lists
+  '/api/skill-install',             // copies skill files onto this machine and every connected ssh host
+  '/api/skill-keep',                // saves a "keep them different" decision
   '/api/prompt',                     // save a prompt version: global, and re-judges every row behind it
   '/api/event-settings',             // which kinds of event the tray shows
 ];

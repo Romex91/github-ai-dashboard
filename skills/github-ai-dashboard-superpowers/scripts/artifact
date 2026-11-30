@@ -1,0 +1,83 @@
+#!/bin/sh
+# artifact — attach something you made to the git checkout you are working in.
+# The GitHub AI Dashboard lists a checkout's artifacts next to its row.
+#
+#   artifact add <file> "<title>"            attach a file
+#   artifact add - "<title>" [name.ext]      attach what is piped in (default name: note.md)
+#   artifact list                            what is attached to this checkout
+#   artifact rm <id>                         take one back
+#
+# Adding under a file name this checkout already has an artifact for makes a
+# new VERSION of it: the dashboard shows the newest and folds the older ones.
+#
+# An artifact is a directory under <git dir>/ai-dashboard/artifacts/<id>/:
+#   meta              title, file, created, commit, branch — one key=value per line
+#   file/<name>       the artifact itself
+#   status            `git status --short` at the moment it was attached
+#   uncommitted.diff  `git diff HEAD` at that moment
+# It lives inside the git directory, so it is never committed and never shows
+# up as a change.
+set -eu
+
+usage() {
+  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || { echo "artifact: not inside a git checkout" >&2; exit 1; }
+store="$git_dir/ai-dashboard/artifacts"
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+  add)
+    [ $# -ge 2 ] || usage
+    src=$1
+    title=$(printf %s "$2" | tr '\n\r' '  ')
+    name=${3:-}
+    [ -n "$title" ] || { echo "artifact: the title is empty" >&2; exit 2; }
+    if [ "$src" = - ]; then
+      [ -n "$name" ] || name=note.md
+    else
+      [ -f "$src" ] || { echo "artifact: no such file: $src" >&2; exit 1; }
+      [ -n "$name" ] || name=$(basename "$src")
+    fi
+    name=$(printf %s "$name" | tr -c 'A-Za-z0-9._-' '-')
+    case "$name" in .*) name="file$name" ;; esac
+
+    id="$(date -u +%Y%m%d-%H%M%S)-$$"
+    dir="$store/$id"
+    mkdir -p "$dir/file"
+    if [ "$src" = - ]; then cat > "$dir/file/$name"; else cp "$src" "$dir/file/$name"; fi
+    git status --short > "$dir/status" 2>/dev/null || :
+    git diff HEAD > "$dir/uncommitted.diff" 2>/dev/null || :
+    # Written last: the dashboard lists an artifact once its meta exists.
+    {
+      printf 'title=%s\n' "$title"
+      printf 'file=%s\n' "$name"
+      printf 'created=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      printf 'commit=%s\n' "$(git rev-parse HEAD 2>/dev/null || echo none)"
+      printf 'branch=%s\n' "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo none)"
+    } > "$dir/meta.part"
+    mv "$dir/meta.part" "$dir/meta"
+    version=$(grep -lx "file=$name" "$store"/*/meta | wc -l | tr -d ' ')
+    if [ "$version" -gt 1 ]; then echo "attached $id: $title (version $version of $name)"; else echo "attached $id: $title"; fi
+    ;;
+  list)
+    [ -d "$store" ] || exit 0
+    for meta in "$store"/*/meta; do
+      [ -f "$meta" ] || continue
+      dir=${meta%/meta}
+      printf '%s  %s\n' "${dir##*/}" "$(sed -n 's/^title=//p' "$meta")"
+    done
+    ;;
+  rm)
+    [ $# -eq 1 ] || usage
+    case "$1" in *[!A-Za-z0-9-]* | '') echo "artifact: not an artifact id: $1" >&2; exit 2 ;; esac
+    [ -d "$store/$1" ] || { echo "artifact: no artifact $1 in this checkout" >&2; exit 1; }
+    rm -rf "${store:?}/$1"
+    echo "removed $1"
+    ;;
+  *) usage ;;
+esac
