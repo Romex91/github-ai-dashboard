@@ -299,7 +299,7 @@ function copyPrompt({ i, key, query }: RowCtx): string {
                     </span>`;
 }
 
-/** The chat / IDE buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
+/** The tmux / IDE buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
 export function rowActions(item: DashItem, ctx: RowCtx): string {
   if (item._checkoutPath) return inlineActions(ctx, item._checkoutPath);
   return cloneDecorations(ctx, item.clones ?? []).actions;
@@ -322,11 +322,6 @@ export function toHomePath(addr: string): string {
   const parts = path.split('/');
   const short = (parts[1] === 'home' || parts[1] === 'Users') ? `~/${parts.slice(3).join('/')}` : path;
   return host ? `${host}:${short}` : short;
-}
-
-/** Where the 'opened terminal window' toast of the clone at `path` shows: next to that clone's own buttons. */
-export function chatToastAt(i: number, clones: RowClone[], path: string): string {
-  return clones.length > 1 ? `i${i}-${clones.findIndex((c) => c.path === path)}` : `i${i}`;
 }
 
 /** A slot the scan fills: empty on the page, replaced by id — so a second answer can never stack on the first. */
@@ -365,20 +360,18 @@ export function cloneDecorations(ctx: RowCtx, clones: RowClone[]): { badges: str
     `<span class="clone-row" data-testid="clone-row" style="position:relative;display:block;margin-top:3px">`
     + cloneBadge(clone.path, toHomePath(clone.path)).replace(/^<br>/, '')
     + cloneChips(clone)
-    + ` ${inlineActions(ctx, clone.path, chatToastAt(i, clones, clone.path))}</span>`).join('');
+    + ` ${inlineActions(ctx, clone.path)}</span>`).join('');
   return { badges: cloneSlot('badges', i, ''), chips: cloneSlot('chips', i, ''), actions: lines };
 }
 
 /**
- * A row's chat / open-in-IDE buttons for the clone at `clonePath`.
+ * A row's tmux / open-in-IDE buttons for the clone at `clonePath`.
  *
- * The click shows no toast of its own. 'opened terminal window' is sent BY the
- * server once it has opened one (see /api/chat): an `@post` resolves after a
- * failure too, so a toast chained on it claimed success for a chat that failed.
+ * The tmux button opens the terminals dialog for that clone (terminal-view.ts).
  */
-export function inlineActions({ i, key, query, ides }: RowCtx, clonePath: string, toastAt = `i${i}`): string {
-  const chat = `<span class="inline-action" data-testid="chat-action"`
-    + ` data-on:click="@post('${href('/api/chat', { key, clonePath }, query)}')">chat</span>`;
+export function inlineActions({ query, ides }: RowCtx, clonePath: string): string {
+  const tmux = `<span class="inline-action" data-testid="tmux-action"`
+    + ` data-on:click="@get('${href('/api/terminals', { clonePath }, query)}')">tmux terminal</span>`;
   // A clone on an ssh host only gets the IDEs that can open a folder over ssh.
   const remote = parseCloneAddr(clonePath).host !== null;
   const ideButtons = ides.filter((ide) => !remote || ide.remote).map(ide =>
@@ -386,7 +379,7 @@ export function inlineActions({ i, key, query, ides }: RowCtx, clonePath: string
     + ` data-on:click="@post('${href('/api/open-ide', { cmd: ide.cmd, clonePath }, query)}')"`
     + `>${escapeHtml(ide.name)}</span>`,
   ).join('');
-  return `${chat}${ideButtons}${toastSlot(toastAt)}`;
+  return `${tmux}${ideButtons}`;
 }
 
 export function inlineActionsCell(index: number, inner: string): string {

@@ -350,7 +350,7 @@ export interface Todo {
  * - `deepJudge`, `nextSteps`: the opus judge that runs inside a checkout
  * - `chat`: the claude a "chat" button opens in a terminal
  */
-export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps'] as const;
+export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'terminalName'] as const;
 export type PromptId = typeof PROMPT_IDS[number];
 
 /** One saved state of a prompt. Versions are only ever added: restoring an old one saves it again as the newest. */
@@ -374,4 +374,15 @@ export interface PromptDoc {
   placeholders: string[];
   /** Oldest first; the last one is in use. Never empty: [0] is the built-in. */
   versions: PromptVersion[];
+}
+
+/** A tmux session that belongs to a checkout, as the terminals dialog lists it. */
+export interface TmuxSession {
+  /** tmux's own id (`$3`): stable for the life of the session, whatever it is renamed to. */
+  id: string;
+  name: string;
+  /** The pane the page shows and types into: the active one. */
+  pane: string;
+  /** Still under the name it was created with, waiting for something to be named after. */
+  placeholder: boolean;
 }

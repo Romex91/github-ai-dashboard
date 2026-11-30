@@ -80,14 +80,28 @@ into another, fix that leak in the same change:
 ## Datastar
 
 The UI layer is Datastar 1.0.3, vendored at `public/vendor/`. The rule is simple
-and worth keeping: **the browser runs no code of its own.** The server renders
+and worth keeping: **the browser runs no code of its own**, with the two
+exceptions named below. The server renders
 every fragment (`server/render/`), streams changes as `datastar-patch-elements`
 frames, and every interaction is a `data-*` expression — `@post` / `@get` for
 anything the server owns, a signal write for anything the page owns.
 
-`public/` holds exactly one file, `error-banner.ts`, and it is there only because
-patching `console.error` and listening in the capture phase cannot be expressed
-in an attribute. Adding a second file needs the same standard of proof.
+`public/` holds exactly two files, each there only because what it does cannot
+be expressed in an attribute:
+
+- `error-banner.ts` patches `console.error` and listens in the capture phase.
+- `terminal.ts` defines `<tmux-term>`, a live tmux terminal: a keyboard, a byte
+  stream and an xterm.js canvas held open for as long as the element is on the
+  page. It is only the pipe. Which terminals exist, their names and every button
+  around them are still server-rendered (`server/render/terminal-view.ts`), and
+  xterm.js itself (vendored) is fetched the first time a terminal is shown, not
+  with the page.
+
+Adding a third file needs the same standard of proof.
+
+A terminal is a shell, so every `/api/terminals` route calls `requireLocal()` in
+`server/server.ts`: this machine only, this page only. Keep that on any route
+you add there.
 
 Consequences worth knowing before you change something:
 

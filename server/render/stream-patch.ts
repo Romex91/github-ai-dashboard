@@ -52,11 +52,6 @@ export function patchError(patch: Patcher, message: string): void {
   signals(patch, { _streamError: message });
 }
 
-/** Show a toast from the server. `_toastN` is what restarts its 1.5s — see showToast(). */
-export function patchToast(patch: Patcher, at: string, text: string): void {
-  signals(patch, { _toastAt: at, _toastText: text, _toastN: Date.now() });
-}
-
 /**
  * One finished command, as a line for the page's console. Formatted HERE: the
  * only consumer is one `console.log($_syscall)` in dashboard-html.ts.

@@ -51,6 +51,17 @@ A PR whose branch is checked out in a clone — on this machine or on a connecte
 - It runs again only when something changed: a new commit on the PR or in the checkout, a new comment, a CI result, or an edited prompt.
 - On an ssh host, `claude` must be installed and signed in there.
 
+## tmux terminals
+
+Every row with a checkout has a **tmux terminal** button. It opens a dialog with all the tmux terminals of that checkout side by side, live: you type in them from the page. Close the dialog before opening another checkout's.
+
+- **+ new terminal** starts your login shell in the checkout, as a tmux session. It keeps running when you close the dialog or the dashboard, and you can attach to it from any terminal with `tmux attach`.
+- A session you started yourself shows up too, if its shell is inside the checkout.
+- Names are written by AI from what is on the terminal, once there is something to go by. **rename** asks again; **kill** ends the session.
+- The in-depth judgement reads the last lines of these terminals, so a failing test or a waiting agent counts toward the status.
+- Terminals are served only to the machine the dashboard runs on. From another computer the button reports an error.
+- Needs [tmux](https://github.com/tmux/tmux). There is no tmux on Windows.
+
 ## Editing the prompts
 
 The **Settings** tab lists every prompt the dashboard uses: the four behind the row statuses, the two for the in-depth judgement and its next steps, and the one that names a tmux terminal. Edit one and press **Save as new version**.

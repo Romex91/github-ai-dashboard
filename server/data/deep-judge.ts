@@ -17,6 +17,7 @@ import { runIn, shq, ssh } from '../lib/helpers.ts';
 import { claudeEnv } from './ai-status.ts';
 import { readCacheEntry, writeCacheEntry } from './ai-cache.ts';
 import { prompts } from './prompts.ts';
+import { terminalLogs } from './tmux.ts';
 import { parseCloneAddr, type AiVerdict, type Clone, type DashItem, type NextStep } from '../../shared/types.ts';
 
 /** An opus run that reads a repository takes minutes, not seconds. */
@@ -64,7 +65,10 @@ export interface DeepVerdict {
  * own head and whether it has uncommitted work, and the two prompt texts.
  *
  * NOT the row's age and not which files are dirty — both change with nothing
- * to re-judge, and every miss here is minutes of opus.
+ * to re-judge, and every miss here is minutes of opus. NOT the terminals
+ * either, for the same reason twice over: a terminal someone is working in
+ * changes every second. They are read when a judgement runs, and what makes
+ * one run is still the PR or the checkout moving.
  */
 export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone): string {
   return createHash('md5').update(JSON.stringify([
@@ -74,7 +78,7 @@ export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone): string {
   ])).digest('hex');
 }
 
-function buildPrompt(ai: AiVerdict, clone: Clone, username: string): string {
+function buildPrompt(ai: AiVerdict, clone: Clone, username: string, terminals: string): string {
   const { host, path } = parseCloneAddr(clone.path);
   return `You are inside a checkout of this pull request's branch${host ? ` on the machine ${host}` : ''}: ${path}
 You can read any file in it. You cannot change anything and cannot run commands.
@@ -96,6 +100,14 @@ Local HEAD: ${clone.localHead}
 PR head on GitHub: ${ai.headRefOid}${clone.localHead === ai.headRefOid ? ' (the same commit)' : ' (DIFFERENT from the local HEAD)'}
 Uncommitted changes: ${clone.dirty ? clone.changedFiles.join(', ') : 'none'}
 
+# Terminals open in the checkout
+
+What the tmux terminals of this checkout show right now, newest lines last. It is
+what I and my agents have been doing here: a test that fails, a build still
+running, a question an agent is waiting on. Weigh it like the uncommitted changes.
+
+${terminals || '(none)'}
+
 # The pull request
 
 ${ai.chatContext}
@@ -106,7 +118,7 @@ ${ai.chatContext}
 export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string): Promise<DeepVerdict> {
   const cached = readCacheEntry(key);
   if (cached?.nextSteps) return { statusText: cached.statusText, statusClass: cached.statusClass, nextSteps: cached.nextSteps };
-  const prompt = buildPrompt(ai, clone, username);
+  const prompt = buildPrompt(ai, clone, username, await terminalLogs(clone.path));
   const { host, path } = parseCloneAddr(clone.path);
   const options = { stdin: prompt, timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}` };
   const raw = host

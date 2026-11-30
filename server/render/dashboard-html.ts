@@ -3,6 +3,7 @@ import type { DashItem, DashboardModel, Ide, PromptDoc, Section, SshHost, Triage
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
+import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { sshBar, sshDialog, SSH_CSS } from './ssh-view.ts';
 import { settingsPanel, SETTINGS_CSS } from './settings-view.ts';
 import {
@@ -394,10 +395,11 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         #archive-popup .unarchive-btn { cursor: pointer; color: #3fb950; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; font-size: 11px; margin-left: 8px; white-space: nowrap; }
         #archive-popup .unarchive-btn:hover { color: #56d364; border-color: #56d364; background: #223d22; }
 ${DIALOG_CSS}
+${TERMINAL_CSS}
 ${SSH_CSS}
     </style>
 </head>
-<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _logAt: '', _logText: '', _newClone: false, clonePath: '', _sshOpen: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
+<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _dialogFor: '', _dialogReady: false, _logAt: '', _logText: '', _newClone: false, clonePath: '', _sshOpen: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
       data-effect="localStorage.setItem('tab', $_tab); ${foldPersist}">
     <!-- Every server request the page makes on its own, and the one-line
          reactions to the things a response says that are NOT an element patch.
@@ -444,6 +446,7 @@ ${SSH_CSS}
     <div hidden data-init="scrollTo(0, +sessionStorage.getItem('scrollY.' + $_tab) || 0)"></div>
     ${popupHost()}
     ${dialogHost()}
+    ${terminalHost()}
     ${sshDialog(sshHosts, query)}
     ${updateHtml}
     <div class="sticky-header">
@@ -623,6 +626,9 @@ ${checkoutRows}
          the A/B containers have no guaranteed egress, and it is the only file
          besides error-banner.ts that the browser loads at all. -->
     <script type="module" src="/public/vendor/datastar-1.0.3.js"></script>
+    <!-- Defines the tmux-term element the terminals dialog is made of. Small:
+         it fetches xterm.js itself, the first time a terminal is shown. -->
+    <script defer src="/public/terminal.ts"></script>
 </body>
 </html>`;
 }

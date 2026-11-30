@@ -18,8 +18,9 @@ ARG APP_PATH
 
 # git: the app shells out to git for local-clone scanning and branch sync.
 # (gh and claude are NOT installed — they're proxied to the host; see below.)
+# tmux: the terminals dialog lists a checkout's sessions with it.
 RUN apt-get update -qq && apt-get install -y --no-install-recommends \
-      git ca-certificates \
+      git ca-certificates tmux \
     && rm -rf /var/lib/apt/lists/*
 
 # TWIN_SERVERS=true flips the app's guards (e.g. it skips the self-update git

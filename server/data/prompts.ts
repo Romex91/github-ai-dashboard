@@ -101,6 +101,16 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - Put the option you would pick first.
 - Never suggest "review the code" or "investigate": you have just done that, say what you found.`,
   },
+  terminalName: {
+    title: 'Name of a tmux terminal',
+    usedBy: 'haiku — names a terminal opened from a row\'s tmux button, from what is on its screen',
+    placeholders: [],
+    builtIn: `Name this terminal session after what is being done in it, so I can tell it from its neighbours at a glance.
+
+- Say the task, not the tool: "fix-flaky-login-spec", not "running-rspec".
+- If an AI agent is working in it, name what the agent was asked to do.
+- If nothing has happened yet, call it "idle-shell".`,
+  },
 };
 
 export class PromptStore {

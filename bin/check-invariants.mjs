@@ -32,7 +32,7 @@ const types = read('shared/types.ts');
 const sharedTs = read('ab-tests/shared.ts');
 const proxy = read('twin-servers/host-cmd-proxy.mjs');
 const sshView = read('server/render/ssh-view.ts');
-const allMarkup = dashboard + rowRender + picker + popup + sshView;
+const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts');
 
 // --- a dead request must be LOUD on failure, SILENT on navigation ----------
 // A non-2xx on an SSE endpoint is fatal and Datastar's retry:'auto' does NOT
@@ -540,7 +540,7 @@ check('a prompt version is never overwritten or deleted',
 // call. An address handed to spawn's `cwd` is a directory that does not exist:
 // ENOENT, which reads as "git is not installed".
 const helpers = read('server/lib/helpers.ts');
-const cwdOnAddr = ['server/data/github-service.ts', 'server/data/ai-status.ts']
+const cwdOnAddr = ['server/data/github-service.ts', 'server/data/ai-status.ts', 'server/data/tmux.ts']
   .filter((file) => /cwd:\s*(clonePath|addr|item\._checkoutPath|workDir)/.test(read(file)));
 check('a command in a clone goes through runIn(), never spawn\'s cwd',
   cwdOnAddr.length === 0 && /export function runIn\(addr: string/.test(helpers),
@@ -571,6 +571,48 @@ check('the A/B containers can only "ssh" to the fake host',
   /twin-servers\/fake-ssh\/ssh \/usr\/local\/bin\/ssh/.test(dockerfile) && !/openssh/.test(dockerfile.replace(/^#.*$/gm, ''))
   && /\[ "\$host" != fake-dev \]/.test(fakeSsh) && /exit 255/.test(fakeSsh),
   'a test that connects, checks out or clones must not be able to do it on a real machine');
+
+// --- tmux terminals -----------------------------------------------------------
+const tmuxSrc = read('server/data/tmux.ts');
+const termView = read('server/render/terminal-view.ts');
+const termEl = read('public/terminal.ts');
+// A terminal route is a shell. The server listens on every interface, so each
+// of them has to refuse the network by itself; one that forgets is a remote
+// shell for anyone who can reach the port.
+const termRoutes = srv.split("} else if (pathname").filter((branch) => /^[^\n]*'\/api\/terminals/.test(branch));
+check('every terminal route answers this machine only',
+  termRoutes.length === 5 && termRoutes.every((branch) => /requireLocal\(req\)/.test(branch))
+  && /req\.socket\.remoteAddress/.test(srv) && /req\.headers\.origin/.test(srv),
+  termRoutes.length !== 5 ? `expected 5 terminal routes, found ${termRoutes.length}, so this proved nothing`
+    : 'a terminal route without requireLocal() serves a shell to the network');
+// Typing is addressed by a hold's id and by nothing else — never by a session
+// name or a path, which another page could guess.
+check('keys reach a terminal only through the id its stream was given',
+  /export const typeInto = \(sid: string, data: Buffer\)/.test(tmuxSrc) && /readonly sid = randomUUID\(\)/.test(tmuxSrc)
+  && /tmux\.typeInto\(param\(req, 'sid'\)/.test(srv),
+  'input addressed by anything guessable lets any page type into a shell');
+// xterm.js builds its DOM inside the element; a morph that walks into it tears
+// the terminal down on every rename or new neighbour.
+check('a patch of the terminals dialog leaves a live terminal alone',
+  /<tmux-term id="tmux-term-\$\{domId\(session\)\}" data-ignore-morph/.test(termView)
+  && /customElements\.define\('tmux-term'/.test(termEl),
+  'without data-ignore-morph the next patch empties every terminal on the page');
+// Hidden is not gone: a hidden <tmux-term> keeps its tmux client attached.
+check('closing the terminals dialog removes its terminals, not just hides them',
+  /const CLOSE = `\$_termOpen = false; document\.getElementById\('term-list'\)\.replaceChildren\(\)`/.test(termView)
+  && (termView.match(/data-on:click="\$\{CLOSE\}"/g) || []).length === 2 && /disconnectedCallback\(\)/.test(termEl),
+  'a dialog that only hides leaves one tmux client per terminal attached for good');
+// The judge reads the terminals, but they must never be WHY it runs: a busy
+// terminal changes every second and each run is minutes of opus.
+const deepKeyBody = deep.slice(deep.indexOf('export function deepKey'), deep.indexOf('function buildPrompt'));
+check('the in-depth judge reads the terminals, and they are not part of its cache key',
+  /await terminalLogs\(clone\.path\)/.test(deep) && /\$\{terminals \|\| '\(none\)'\}/.test(deep) && !/terminal/i.test(deepKeyBody.replace(/\/\*[\s\S]*?\*\//g, '')),
+  'terminal text in the key re-runs opus on every pass for every checkout someone is working in');
+// CLAUDE.md: public/ holds two files, each for something no attribute can do.
+const publicFiles = readdirSync('public').filter((name) => name !== 'vendor').sort();
+check('public/ holds exactly error-banner.ts and terminal.ts',
+  publicFiles.join(',') === 'error-banner.ts,terminal.ts',
+  `browser code is the exception here, and each file needs its own proof: ${publicFiles.join(', ')}`);
 
 // --- settings in a gist -------------------------------------------------------
 // The gist holds SETTINGS. The list of what goes up is spelled out in one

@@ -11,13 +11,12 @@
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { gh, daysSince, runCmd, runIn } from '../lib/helpers.ts';
-import { buildCloneIndex, scanForClones, walkHost, checkDivergence, branchDiff, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
+import { buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
 import { assertHostName } from './ssh-hosts.ts';
 import { judgeItem, promptIdFor } from './ai-status.ts';
 import { deepJudge, deepKey, type DeepVerdict } from './deep-judge.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { EventFeed } from './event-feed.ts';
-import { launchChat, cleanChatPrompts } from '../lib/launch-chat.ts';
 import { detectIDEs, ideArgs, type DetectedIde } from '../lib/ide-detect.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import {
@@ -628,6 +627,8 @@ export class GithubService {
    * keyed on the prompt, so only the rows this prompt is behind cost anything.
    */
   promptChanged(id: PromptId): void {
+    // The naming prompt is read when a terminal is named; no verdict was computed from it.
+    if (id === 'terminalName') return;
     const deep = id === 'deepJudge' || id === 'nextSteps';
     for (const row of this.rows.values()) {
       if (deep ? this.deeps.has(row.html_url) : promptIdFor(row) === id) delete row.ai;
@@ -672,7 +673,6 @@ export class GithubService {
     };
     await Promise.all(Array.from({ length: SWEEP_WORKERS }, worker));
     cleanAiCache();
-    cleanChatPrompts();
     if (total > 0) console.log(`AI sweep: ${total} judged, ${this.rows.size} rows held`);
   }
 
@@ -713,54 +713,21 @@ export class GithubService {
     return item.clones;
   }
 
-  /** Open a terminal with claude on the row: a checkout hands over its diff, anything else the AI's context. */
-  async chat(item: DashItem, clonePath: string): Promise<void> {
-    if (item.section === 'checkout') {
-      const path = clonePath || item._checkoutPath!;
-      const { branch, against, diff } = await branchDiff(path);
-      await launchChat({
-        prompt: `## Diff against ${against} (merge-base)\n\n\`\`\`diff\n${diff}\n\`\`\``,
-        url: '',
-        repo: item.repo,
-        number: 0,
-        title: `${branch} in ${item.repo.split('/').pop()}`,
-        isIssue: false,
-        branch,
-        aiStatus: '',
-        action: 'chat-here',
-        clonePath: path,
-      });
-      return;
-    }
-    await launchChat({
-      prompt: item.ai?.chatContext || '',
-      url: item.html_url,
-      repo: item.repo,
-      number: item.number,
-      title: item.title,
-      isIssue: item.isIssue,
-      branch: item.ai?.branch || '',
-      aiStatus: item.ai?.statusText || '',
-      action: 'chat-here',
-      clonePath,
-    });
+  /** Clone the row's repo to `clonePath` and check its branch out. */
+  async clone(item: DashItem, clonePath: string): Promise<void> {
+    this.requireConnected(clonePath);
+    const branch = item.ai?.branch;
+    if (!branch) throw new Error('No branch to check out — cannot clone.');
+    const { host } = parseCloneAddr(clonePath);
+    await cloneRepo(item.repo, clonePath, branch, host ? this.remotes.get(host)!.index.get(item.repo.toLowerCase())?.[0]?.originUrl : undefined);
+    item.clones = [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, dirty: false, changedFiles: [], divergeStatus: null }];
   }
 
-  /** Clone the row's repo to `clonePath`, check its branch out, and open a terminal there. */
-  async clone(item: DashItem, clonePath: string): Promise<void> {
-    await launchChat({
-      prompt: item.ai?.chatContext || '',
-      url: item.html_url,
-      repo: item.repo,
-      number: item.number,
-      title: item.title,
-      isIssue: item.isIssue,
-      branch: item.ai?.branch || '',
-      aiStatus: item.ai?.statusText || '',
-      action: 'clone',
-      clonePath,
-    });
-    item.clones = [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, dirty: false, changedFiles: [], divergeStatus: null }];
+  /** The address of a clone a terminal may be opened in: one of an ssh host this server is connected to, or a local one. */
+  terminalAddr(clonePath: string): string {
+    if (!clonePath) throw new Error('No clone path provided.');
+    this.requireConnected(clonePath);
+    return clonePath;
   }
 
   openIde(cmd: string, clonePath: string): void {

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { runCmd, runIn, ssh } from '../lib/helpers.ts';
+import { runCmd, runIn, shq, ssh } from '../lib/helpers.ts';
 import { cloneAddr, parseCloneAddr, type Clone, type CloneIndex, type DivergeStatus, type Scan, type ScannedClone } from '../../shared/types.ts';
 
 /** A checkout on one of these has no PR to summarise, and nothing to diff against. */
@@ -284,18 +284,21 @@ export async function scanForClones(
   return { clones, repo, branch, cloneTargets };
 }
 
-/** A checkout's diff against the merge-base with its default branch, for the chat prompt. */
-export async function branchDiff(cwd: string): Promise<{ branch: string; against: string; diff: string }> {
-  const branch = (await runCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })).trim();
-  const refs = new Set(
-    (await runCmd('git', ['for-each-ref', '--format=%(refname:short)', ...DEFAULT_BRANCHES.map((n) => `refs/heads/${n}`)], { cwd }))
-      .split('\n').filter(Boolean),
-  );
-  const defaultBranch = DEFAULT_BRANCHES.find((name) => refs.has(name)) || null;
-  if (!defaultBranch || branch === defaultBranch) {
-    return { branch, against: defaultBranch || 'default branch', diff: '(on default branch, no diff)' };
+/**
+ * Create the clone at `addr` and put it on `branch`. `originUrl` is the origin
+ * of a clone of this repo already on that ssh host, when there is one.
+ */
+export async function cloneRepo(repo: string, addr: string, branch: string, originUrl?: string): Promise<void> {
+  const { host, path } = parseCloneAddr(addr);
+  if (!host) {
+    await runCmd('gh', ['repo', 'clone', repo, path]);
+  } else if (originUrl) {
+    // An address that machine already cloned this repo from is one its
+    // credentials are known to work for; `gh` may not even be installed there.
+    await ssh(host, `git clone ${shq(originUrl)} ${shq(path)}`, { timeout: 600000 });
+  } else {
+    // A LOGIN shell: a plain ssh command gets a bare PATH, and gh rarely lives on it.
+    await ssh(host, `exec "$SHELL" -lc ${shq(`gh repo clone ${shq(repo)} ${shq(path)}`)}`, { timeout: 600000 });
   }
-  const mergeBase = (await runCmd('git', ['merge-base', defaultBranch, 'HEAD'], { cwd })).trim();
-  const diff = await runCmd('git', ['diff', mergeBase, 'HEAD'], { cwd });
-  return { branch, against: defaultBranch, diff: diff.length > 20000 ? diff.slice(0, 20000) + '\n... (truncated)' : diff };
+  await runIn(addr, 'git', ['checkout', branch]);
 }

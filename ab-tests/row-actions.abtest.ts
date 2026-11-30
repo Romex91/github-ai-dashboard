@@ -82,7 +82,7 @@ abTest('Copy prompt tooltip and toast', {
   // its coordinates. One row down it renders over ordinary body rows.
   const copyPrompt = page.locator(`${MY_PRS_TABLE} .copy-prompt`).nth(1);
   // Let the ROW settle before hovering it. The background clone scan decorates
-  // a row it finds a checkout for, adding a path and the chat / IDE buttons,
+  // a row it finds a checkout for, adding a path and the tmux / IDE buttons,
   // and that widens the cell the tooltip hangs off — so a shot taken while one
   // side is decorated and the other is not anchors the tooltip at two different
   // x positions and diffs across its whole width.

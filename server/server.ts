@@ -16,9 +16,11 @@ import { prompts, promptId } from './data/prompts.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
 import type { DashItem, Scan, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
-import { inlineActionsCell, cloneDecorations, chatToastAt, hasDetailCells, pageQuery, ctxFor, promptTooltip, type RowCtx } from './render/row-render.ts';
+import { inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, promptTooltip, type RowCtx } from './render/row-render.ts';
+import { terminalDialog, terminalFrame } from './render/terminal-view.ts';
+import * as tmux from './data/tmux.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
-import { sseOnError, patchVerdict, patchFailure, patchSyscall, patchError, patchToast, signals, type Patcher } from './render/stream-patch.ts';
+import { sseOnError, patchVerdict, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
 import { repoPicker } from './render/repo-picker-view.ts';
 import { notificationsJson } from './render/notification-view.ts';
@@ -199,6 +201,43 @@ function handlePost(
   })();
 }
 
+/**
+ * A terminal is a shell on this machine, so its routes answer this machine
+ * only. The server listens on every interface — the dashboard has always been
+ * readable from the network — and without this, so would a shell be.
+ *
+ * And only this page: a request another site makes the browser send carries
+ * that site as its Origin. Typing needs a hold's id as well, which only the
+ * page that opened the stream was ever told.
+ */
+function requireLocal(req: http.IncomingMessage): void {
+  // The A/B containers are reached through Docker's bridge, never loopback.
+  if (!TWIN_SERVERS && !/^(?:::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress ?? '')) {
+    throw new Error('Terminals are only served to the machine the dashboard runs on.');
+  }
+  const origin = req.headers.origin;
+  if (origin && new URL(origin).host !== req.headers.host) throw new Error('Terminals are only served to the dashboard\'s own page.');
+}
+
+/** The whole body of a request, as bytes. */
+async function bodyOf(req: http.IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+}
+
+/**
+ * Same contract as handlePost, for the routes public/terminal.ts calls: the
+ * reason goes out as the body of a 500, which that file puts on the console.
+ */
+function handleRaw(req: http.IncomingMessage, res: http.ServerResponse, handler: () => Promise<void>): void {
+  handler().catch((err: Error) => {
+    console.error(`${req.url} failed:`, err);
+    if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' });
+    res.end(err.message);
+  });
+}
+
 /** Same contract as handlePost, for the routes that answer with HTML. */
 function handleGet(
   req: http.IncomingMessage,
@@ -361,13 +400,57 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // The switch decides which events the list holds, so the list is redrawn.
       return sendPatches(req, res, (patch) => { patch.patchElements(trayFeed(trayView(req))); });
     });
-  } else if (pathname === '/api/chat' && req.method === 'POST') {
+  } else if (pathname === '/api/terminals' && req.method === 'GET') {
+    // A row's tmux button, and the dialog asking again after a terminal exits.
+    requireLocal(req);
+    const addr = githubService.terminalAddr(param(req, 'clonePath'));
+    const query = requestQuery(req);
+    sendPatches(req, res, (patch) => runWithCmdLog(logTo(patch), async () => {
+      patch.patchElements(terminalDialog({ addr, sessions: await tmux.sessions(addr), query }));
+      signals(patch, { _termOpen: true });
+      // Naming asks claude, which takes seconds: the dialog is up first, and
+      // the names follow on the same response.
+      if (await tmux.namePlaceholders(addr)) patch.patchElements(terminalDialog({ addr, sessions: await tmux.sessions(addr), query }));
+    }));
+  } else if (pathname.startsWith('/api/terminals/') && req.method === 'POST' && ['new', 'kill', 'rename'].includes(pathname.slice('/api/terminals/'.length))) {
     handlePost(req, res, async () => {
-      const item = requireRow(req);
-      await githubService.chat(item, param(req, 'clonePath'));
-      // The toast is the answer: it is only sent once the terminal has opened.
-      return sendPatches(req, res, (patch) => patchToast(patch, chatToastAt(rowCtx(req, item).i, item.clones ?? [], param(req, 'clonePath')), 'opened terminal window'));
+      requireLocal(req);
+      const addr = githubService.terminalAddr(param(req, 'clonePath'));
+      const action = pathname.slice('/api/terminals/'.length);
+      if (action === 'new') await tmux.createSession(addr);
+      else if (action === 'kill') await tmux.killSession(addr, param(req, 'id'));
+      else await tmux.nameSession(addr, param(req, 'id'));
+      const sessions = await tmux.sessions(addr);
+      return sendPatches(req, res, (patch) => { patch.patchElements(terminalDialog({ addr, sessions, query: requestQuery(req) })); });
     });
+  } else if (pathname === '/api/terminals/stream' && req.method === 'GET') {
+    // One terminal, live, for as long as the page keeps the request open. Not a
+    // Datastar response: its reader is public/terminal.ts, and what it carries
+    // is bytes for xterm.js, not elements.
+    requireLocal(req);
+    const addr = githubService.terminalAddr(param(req, 'clonePath'));
+    handleRaw(req, res, async () => {
+      const hold = await tmux.attach(
+        addr, param(req, 'id'), Number(param(req, 'cols')), Number(param(req, 'rows')),
+        (bytes) => res.write(terminalFrame('out', bytes.toString('base64'))),
+        (reason, failed) => res.end(terminalFrame(failed ? 'fail' : 'exit', reason)),
+      );
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+      res.write(terminalFrame('sid', hold.sid));
+      // The RESPONSE's close: that is the page letting go of the stream. The
+      // request's own `close` only says its (empty) body has been read.
+      res.on('close', hold.close);
+    });
+  } else if (pathname === '/api/terminals/input' && req.method === 'POST') {
+    requireLocal(req);
+    handleRaw(req, res, async () => {
+      tmux.typeInto(param(req, 'sid'), await bodyOf(req));
+      res.writeHead(204).end();
+    });
+  } else if (pathname === '/api/terminals/resize' && req.method === 'POST') {
+    requireLocal(req);
+    tmux.resize(param(req, 'sid'), Number(param(req, 'cols')), Number(param(req, 'rows')));
+    res.writeHead(204).end();
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
     // The scanning state is already on the page (see dialogHost and the
     // `$_dialogReady` switch in repoPicker); this sends the result once the walk
