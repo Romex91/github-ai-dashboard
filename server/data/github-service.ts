@@ -10,16 +10,17 @@
 
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
-import { gh, daysSince, runCmd } from '../lib/helpers.ts';
-import { buildCloneIndex, scanForClones, checkDivergence, branchDiff, DEFAULT_BRANCHES } from './repo-scan.ts';
+import { gh, daysSince, runCmd, runIn } from '../lib/helpers.ts';
+import { buildCloneIndex, scanForClones, walkHost, checkDivergence, branchDiff, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
+import { assertHostName } from './ssh-hosts.ts';
 import { judgeItem } from './ai-status.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { launchChat, cleanChatPrompts } from '../lib/launch-chat.ts';
-import { detectIDEs } from '../lib/ide-detect.ts';
+import { detectIDEs, ideArgs, type DetectedIde } from '../lib/ide-detect.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import {
-  rowKey, type AiVerdict, type CloneIndex, type DashItem, type DashboardModel, type GithubItem, type Ide,
-  type PeriodValue, type RowClone, type Scan, type ScannedClone, type Section, type UpdateInfo,
+  parseCloneAddr, rowKey, type AiVerdict, type CloneIndex, type DashItem, type DashboardModel, type GithubItem,
+  type PeriodValue, type RowClone, type Scan, type ScannedClone, type Section, type SshHost, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs,
@@ -170,6 +171,11 @@ export type SyncResult =
   | { diverged: true }
   | { diverged: false };
 
+/** What the last walk of one ssh host found — or why it failed, in which case it holds no clones. */
+interface Remote extends HostWalk {
+  error: string | null;
+}
+
 /** A clone a row can be used from directly: on the PR's branch and not behind it. Anything else needs the picker. */
 const usable = (c: ScannedClone): boolean => c.onPRBranch && c.divergeStatus !== 'behind' && c.divergeStatus !== 'diverged';
 
@@ -180,6 +186,12 @@ export class GithubService {
   asked = new Map<PeriodValue, number>();
   loading = new Map<string, Promise<void>>();
   clones: CloneIndex = new Map();
+  /**
+   * Every ssh host any data directory is connected to, by name, as its last
+   * walk left it. The service walks them all; which of them a PAGE shows is
+   * the page's data directory's business, so every read below names its hosts.
+   */
+  private remotes = new Map<string, Remote>();
   /** When the newest pass landed. The footer reports this, not the render time. */
   fetchedAt: number | null = null;
   username = '';
@@ -191,7 +203,7 @@ export class GithubService {
   /** Live row requests in flight. The sweep stands down while a page is waiting on rows. */
   live = 0;
   /** The IDEs the host has, for the row buttons. */
-  ides: Ide[] = [];
+  ides: DetectedIde[] = [];
   private ghVersion = 'unknown';
   private claudeVersion = 'unknown';
   private scanQueue: Promise<unknown> = Promise.resolve();
@@ -215,10 +227,12 @@ export class GithubService {
    * must NOT gate the port on it, or a broken `gh` becomes a dead port instead
    * of a rendered error. See the bottom of server.ts.
    */
-  async start(period: PeriodValue): Promise<void> {
+  async start(period: PeriodValue, hosts: string[]): Promise<void> {
     const tick = () => this.refreshAll().then(() => this.sweep()).catch(reportFailure);
     setInterval(tick, REFRESH_MS).unref();
     this.asked.set(period, Date.now());
+    // Named before the first pass, so that pass walks them with everything else.
+    for (const host of hosts) this.remotes.set(host, { host, home: '', index: new Map(), error: null });
     await this.refresh(period);
     void this.sweep().catch(reportFailure);
   }
@@ -228,9 +242,10 @@ export class GithubService {
     const running = this.loading.get(period);
     if (running) return running;
     const pass = (async () => {
-      const [lists, clones, updateInfo] = await Promise.all([
+      const [lists, clones, , updateInfo] = await Promise.all([
         fetchLists(sinceFor(period)),
         buildCloneIndex(),
+        this.walkRemotes(),
         // The one failure the dashboard deliberately survives instead of
         // reporting: a `git fetch` that blinks must not cost the whole page.
         checkForUpdates().catch((err: Error) => { console.error('update check failed:', err.message); return null; }),
@@ -303,15 +318,107 @@ export class GithubService {
       const { prs, issues, correspondence } = this.sections(period);
       for (const row of [...prs, ...issues, ...correspondence]) keep.add(rowKey(row));
     }
-    for (const row of this.checkoutRows()) keep.add(rowKey(row));
+    for (const row of this.checkoutRows(this.allHosts)) keep.add(rowKey(row));
     for (const key of this.rows.keys()) if (!keep.has(key)) this.rows.delete(key);
   }
 
-  /** The clones the walk found, as dashboard rows. */
-  checkoutRows(home = homedir()): DashItem[] {
+  /**
+   * Walk one ssh host, coalesced. A host that cannot be reached is NOT a
+   * failed pass: it is recorded on the host — the Checkouts tab says so in red
+   * — and its clones leave the page until a walk succeeds again. A laptop off
+   * the VPN must still get its dashboard.
+   */
+  private walkRemote(host: string): Promise<void> {
+    const key = `ssh:${host}`;
+    const running = this.loading.get(key);
+    if (running) return running;
+    const walk = walkHost(host)
+      .then(
+        (found) => { if (this.remotes.has(host)) this.remotes.set(host, { ...found, error: null }); },
+        (err: Error) => {
+          console.error(`ssh host ${host}: walk failed —`, err.message);
+          if (this.remotes.has(host)) this.remotes.set(host, { host, home: '', index: new Map(), error: err.message });
+        },
+      )
+      .finally(() => { this.loading.delete(key); });
+    this.loading.set(key, walk);
+    return walk;
+  }
+
+  private async walkRemotes(): Promise<void> {
+    await Promise.all([...this.remotes.keys()].map((host) => this.walkRemote(host)));
+  }
+
+  private get allHosts(): string[] {
+    return [...this.remotes.keys()];
+  }
+
+  /** Make sure every one of `hosts` has been walked at least once: a page about to show them waits for this. */
+  async attach(hosts: string[]): Promise<void> {
+    const fresh = hosts.filter((host) => !this.remotes.has(host));
+    for (const host of fresh) {
+      assertHostName(host);
+      this.remotes.set(host, { host, home: '', index: new Map(), error: null });
+    }
+    await Promise.all(fresh.map((host) => this.walkRemote(host)));
+  }
+
+  /**
+   * Connect to an ssh host: walk it now, and throw if that fails — a host
+   * that cannot be reached at the moment the user asks for it is an answer to
+   * give them, not a state to save.
+   */
+  async connectHost(host: string): Promise<void> {
+    assertHostName(host);
+    if (!this.remotes.has(host)) this.remotes.set(host, { host, home: '', index: new Map(), error: null });
+    await this.walkRemote(host);
+    const error = this.remotes.get(host)!.error;
+    if (!error) return;
+    this.remotes.delete(host);
+    throw new Error(`Cannot connect to ${host}:\n${error}`);
+  }
+
+  /** The ssh hosts as the Checkouts tab lists them: the connected ones first, then the rest this machine knows. */
+  sshHosts(connected: string[], configured: string[]): SshHost[] {
+    return [...new Set([...connected, ...configured])].map((host) => {
+      const remote = connected.includes(host) ? this.remotes.get(host) : undefined;
+      return {
+        host,
+        connected: connected.includes(host),
+        clones: remote ? [...remote.index.values()].reduce((n, clones) => n + clones.length, 0) : 0,
+        error: remote?.error ?? null,
+      };
+    });
+  }
+
+  /** Stop walking `host`, and forget what was found there. */
+  disconnectHost(host: string): void {
+    this.remotes.delete(host);
+    for (const row of this.rows.values()) {
+      if (row.clones) row.clones = row.clones.filter((clone) => parseCloneAddr(clone.path).host !== host);
+    }
+  }
+
+  /** The successful walks among `hosts`. */
+  private walks(hosts: string[]): Remote[] {
+    return hosts.map((host) => this.remotes.get(host)).filter((remote): remote is Remote => !!remote && !remote.error);
+  }
+
+  /** A command is about to run at `addr`: refuse a host nobody connected to, whatever a URL says. */
+  private requireConnected(addr: string): void {
+    const { host } = parseCloneAddr(addr);
+    if (host && !this.remotes.has(host)) throw new Error(`Not connected to ssh host ${host}. Reload the page.`);
+  }
+
+  /** The clones the walks found — here, and on each of `hosts` — as dashboard rows. */
+  checkoutRows(hosts: string[]): DashItem[] {
     const rows: DashItem[] = [];
-    for (const [repo, clones] of this.clones) {
+    const walks = this.walks(hosts);
+    const places = [{ host: null as string | null, home: homedir(), index: this.clones }, ...walks];
+    for (const { host, home, index } of places) for (const [repo, clones] of index) {
       for (const clone of clones) {
+        const path = parseCloneAddr(clone.path).path;
+        const homePath = path.startsWith(home) ? '~' + path.slice(home.length) : path;
         const fresh: DashItem = {
           repo,
           title: '',
@@ -322,7 +429,7 @@ export class GithubService {
           days: 0,
           isIssue: false,
           _checkoutPath: clone.path,
-          _checkoutDisplayPath: clone.path.startsWith(home) ? '~' + clone.path.slice(home.length) : clone.path,
+          _checkoutDisplayPath: host ? `${host}:${homePath}` : homePath,
           _checkoutBranch: clone.currentBranch,
           _checkoutDirty: clone.dirty,
           _checkoutChangedFiles: clone.changedFiles.length,
@@ -362,7 +469,9 @@ export class GithubService {
   rescanClones(): Promise<void> {
     const running = this.loading.get('clones');
     if (running) return running;
-    const walk = buildCloneIndex().then((clones) => { this.clones = clones; }).finally(() => { this.loading.delete('clones'); });
+    const walk = Promise.all([buildCloneIndex(), this.walkRemotes()])
+      .then(([clones]) => { this.clones = clones; })
+      .finally(() => { this.loading.delete('clones'); });
     this.loading.set('clones', walk);
     return walk;
   }
@@ -402,7 +511,7 @@ export class GithubService {
    */
   async sweep(): Promise<void> {
     const rows = new Map<string, DashItem>();
-    for (const row of this.checkoutRows()) if (!row._checkoutSkipAI) rows.set(rowKey(row), row);
+    for (const row of this.checkoutRows(this.allHosts)) if (!row._checkoutSkipAI) rows.set(rowKey(row), row);
     for (const period of this.lists.keys()) {
       const { prs, issues, correspondence } = this.sections(period);
       for (const row of [...prs, ...issues, ...correspondence]) rows.set(rowKey(row), row);
@@ -426,20 +535,21 @@ export class GithubService {
     if (total > 0) console.log(`AI sweep: ${total} judged, ${this.rows.size} rows held`);
   }
 
-  /** The clones of a row's repo, measured against its PR's branch. */
-  scan(item: DashItem): Promise<Scan> {
+  /** The clones of a row's repo — here and on `hosts` — measured against its PR's branch. */
+  scan(item: DashItem, hosts: string[]): Promise<Scan> {
     return scanForClones(
       item.repo,
       item.isIssue ? null : (item.ai?.branch || null),
       item.isIssue ? null : (item.ai?.headRefOid ?? null),
       this.clones,
+      this.walks(hosts),
     );
   }
 
   /** The picker's scan: a fresh walk first, because the user is about to act on what it shows. */
-  async picker(item: DashItem): Promise<Scan> {
+  async picker(item: DashItem, hosts: string[]): Promise<Scan> {
     await this.rescanClones();
-    return this.scan(item);
+    return this.scan(item, hosts);
   }
 
   /**
@@ -453,8 +563,8 @@ export class GithubService {
    * Serialized: every row fires its own scan as soon as its branch lands, so
    * without this a page of 32 rows starts 32 concurrent git walks.
    */
-  async scanRow(item: DashItem): Promise<RowClone[]> {
-    const run = this.scanQueue.then(() => this.scan(item));
+  async scanRow(item: DashItem, hosts: string[]): Promise<RowClone[]> {
+    const run = this.scanQueue.then(() => this.scan(item, hosts));
     // The queue only sequences; a failure is still the caller's, through `run`.
     this.scanQueue = run.then(() => undefined, () => undefined);
     const scan = await run;
@@ -516,7 +626,8 @@ export class GithubService {
     const ide = this.ides.find((entry) => entry.cmd === cmd);
     if (!ide) throw new Error(`IDE "${cmd}" not found.`);
     if (!clonePath) throw new Error('No clone path provided.');
-    spawn(ide.cmd, [clonePath], { stdio: 'ignore', detached: true }).unref();
+    this.requireConnected(clonePath);
+    spawn(ide.cmd, ideArgs(ide, clonePath), { stdio: 'ignore', detached: true }).unref();
   }
 
   /**
@@ -524,30 +635,31 @@ export class GithubService {
    * looks like now. `dryRun` performs every step EXCEPT the two that move a
    * working tree — the bargain the A/B suite strikes, see /api/repo-sync.
    */
-  async sync(item: DashItem, action: string, clonePath: string, branch: string, dryRun: boolean): Promise<SyncResult> {
+  async sync(item: DashItem, action: string, clonePath: string, branch: string, dryRun: boolean, hosts: string[]): Promise<SyncResult> {
     if (!clonePath) throw new Error('No clone path.');
+    this.requireConnected(clonePath);
     if (action === 'checkout' && branch) {
       if (!dryRun) {
-        await runCmd('git', ['fetch', 'origin'], { cwd: clonePath });
-        await runCmd('git', ['checkout', branch], { cwd: clonePath });
+        await runIn(clonePath, 'git', ['fetch', 'origin']);
+        await runIn(clonePath, 'git', ['checkout', branch]);
       }
     } else if (action === 'pull' && branch) {
       if (!dryRun) {
-        await runCmd('git', ['fetch', 'origin', branch], { cwd: clonePath });
+        await runIn(clonePath, 'git', ['fetch', 'origin', branch]);
         // No catch on either. An empty SHA does not make checkDivergence report
         // trouble — its first line returns null when a head is missing, and null
         // is not 'diverged', so a swallowed failure here does not fail safe: it
         // DELETES the guard and the pull this branch exists to prevent goes
         // ahead, with no dialog. Let it throw.
-        const localHead = (await runCmd('git', ['rev-parse', `refs/heads/${branch}`], { cwd: clonePath })).trim();
-        const remoteHead = (await runCmd('git', ['rev-parse', `refs/remotes/origin/${branch}`], { cwd: clonePath })).trim();
+        const localHead = (await runIn(clonePath, 'git', ['rev-parse', `refs/heads/${branch}`])).trim();
+        const remoteHead = (await runIn(clonePath, 'git', ['rev-parse', `refs/remotes/origin/${branch}`])).trim();
         if (await checkDivergence(clonePath, localHead, remoteHead) === 'diverged') {
           // The picker reopens on the refreshed walk: the row now reads
           // "diverged — resolve manually".
           await this.rescanClones();
           return { diverged: true };
         }
-        await runCmd('git', ['pull', 'origin', branch], { cwd: clonePath });
+        await runIn(clonePath, 'git', ['pull', 'origin', branch]);
       }
     } else {
       throw new Error(`Unknown sync action: ${action}`);
@@ -560,7 +672,7 @@ export class GithubService {
     //
     // It JOINS the row's other clones instead of replacing them: the PR is
     // still checked out wherever it was before this sync.
-    const scan = await this.scan(item);
+    const scan = await this.scan(item, hosts);
     const seen = scan.clones.find((c) => c.path === clonePath);
     const synced: RowClone = { path: clonePath, dirty: seen?.dirty ?? false, changedFiles: seen?.changedFiles ?? [], divergeStatus: null };
     item.clones = [...scan.clones.filter((c) => usable(c) && c.path !== clonePath), synced];

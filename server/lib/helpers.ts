@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { parseCloneAddr } from '../../shared/types.ts';
 
 /** One finished external command, as the syscall log records it. */
 export interface CmdLogEntry {
@@ -18,6 +19,8 @@ export interface RunCmdOptions {
   cwd?: string;
   reason?: string;
   timeout?: number;
+  /** What the syscall log calls this command, when the argv itself is noise — see ssh(). */
+  display?: string;
 }
 
 export const CMD_TIMEOUT = 60000;
@@ -32,9 +35,9 @@ export function runWithCmdLog<T>(onLog: CmdLogSink, fn: () => T): T {
 export function runCmd(
   bin: string,
   args: string[],
-  { stdin, env: cmdEnv, cwd, reason, timeout = CMD_TIMEOUT }: RunCmdOptions = {},
+  { stdin, env: cmdEnv, cwd, reason, timeout = CMD_TIMEOUT, display }: RunCmdOptions = {},
 ): Promise<string> {
-  const cmd = `${bin} ${args.join(' ')}`;
+  const cmd = display ?? `${bin} ${args.join(' ')}`;
   console.log(`runCmd > ${cmd}`);
   const startTime = Date.now();
   return new Promise<string>((resolve, reject) => {
@@ -60,6 +63,52 @@ export function runCmd(
       reject(new Error(`Command failed: ${cmd}\n${err.message}`));
     });
   });
+}
+
+/** A string as ONE word of a POSIX shell command line. */
+export function shq(word: string): string {
+  return `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * What every ssh call carries.
+ *
+ * BatchMode: never prompt. This is a server with no terminal — a host that
+ * wants a password or a host-key answer must FAIL, at once, instead of hanging
+ * until the timeout.
+ *
+ * The Control* three share one connection per host: the first call opens it,
+ * later ones ride it for ten minutes. A walk is one call, but a picker scan is
+ * several per clone, and a fresh handshake for each is seconds against
+ * milliseconds. Windows' OpenSSH has no connection sharing, so it goes without.
+ */
+export const SSH_OPTIONS = [
+  '-o', 'BatchMode=yes',
+  '-o', 'ConnectTimeout=10',
+  ...(process.platform === 'win32' ? [] : [
+    '-o', 'ControlMaster=auto',
+    '-o', 'ControlPath=~/.ssh/github-ai-dashboard-%C',
+    '-o', 'ControlPersist=10m',
+  ]),
+];
+
+/**
+ * Run a shell command line on `host`. ssh hands it to the remote user's shell
+ * as one string, so every word that is data has to go through shq().
+ */
+export function ssh(host: string, script: string, options: RunCmdOptions = {}): Promise<string> {
+  // `--` so a host can never be read as an option, whatever reached this far.
+  return runCmd('ssh', [...SSH_OPTIONS, '--', host, script], { display: `ssh ${host} ${script}`, ...options });
+}
+
+/**
+ * Run a command in a clone, wherever it lives — the one place that decides
+ * between a local spawn and ssh. `addr` is a clone address (see cloneAddr).
+ */
+export function runIn(addr: string, bin: string, args: string[], options: RunCmdOptions = {}): Promise<string> {
+  const { host, path } = parseCloneAddr(addr);
+  if (!host) return runCmd(bin, args, { ...options, cwd: path });
+  return ssh(host, `cd ${shq(path)} && ${[bin, ...args].map(shq).join(' ')}`, options);
 }
 
 export async function gh(args: string[], { reason }: { reason?: string } = {}): Promise<string> {

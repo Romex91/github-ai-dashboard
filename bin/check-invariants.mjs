@@ -31,7 +31,8 @@ const srv = read('server/server.ts');
 const types = read('shared/types.ts');
 const sharedTs = read('ab-tests/shared.ts');
 const proxy = read('twin-servers/host-cmd-proxy.mjs');
-const allMarkup = dashboard + rowRender + picker + popup;
+const sshView = read('server/render/ssh-view.ts');
+const allMarkup = dashboard + rowRender + picker + popup + sshView;
 
 // --- a dead request must be LOUD on failure, SILENT on navigation ----------
 // A non-2xx on an SSE endpoint is fatal and Datastar's retry:'auto' does NOT
@@ -261,7 +262,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code' }], query: '',
+  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code', remote: true }], sshHosts: [], query: '',
 });
 // The guard THROWS, and try-catch is banned here, so the rejection is turned
 // into a value the same way the app does it — with .then/.catch.
@@ -345,7 +346,7 @@ check('warm-cache lifts BOTH visreg gates, not just the ratio',
 // bundle's default `exclude: /(^|\.)_/` is the ONLY thing that keeps a signal in
 // the browser. A bare name is a checked exception: bare ONLY if the server
 // reads it back, and both directions are asserted.
-const BARE_OK = ['clonePath'];
+const BARE_OK = ['clonePath', 'sshHost'];
 const sigDecl = (dashboard.match(/<body data-signals="\{([\s\S]*?)\}"/) || [])[1] || '';
 const rootKeys = [...sigDecl.matchAll(/(?:^|,)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map((m) => m[1]);
 const leaked = rootKeys.filter((k) => !k.startsWith('_') && !BARE_OK.includes(k));
@@ -455,6 +456,44 @@ check('the proxy never caches a spawn failure',
 check('the proxy never caches a connect timeout',
   /function isConnectTimeout[\s\S]*?dial tcp[\s\S]*?operation timed out\|i\\\/o timeout/.test(proxy),
   'a network blip would be served as the permanent answer');
+
+// --- ssh hosts ---------------------------------------------------------------
+// A clone is named by an ADDRESS — a path here, `ssh://host/path` on an ssh
+// host — and runIn() is the one place that turns it into a spawn or an ssh
+// call. An address handed to spawn's `cwd` is a directory that does not exist:
+// ENOENT, which reads as "git is not installed".
+const helpers = read('server/lib/helpers.ts');
+const cwdOnAddr = ['server/data/github-service.ts', 'server/data/ai-status.ts']
+  .filter((file) => /cwd:\s*(clonePath|addr|item\._checkoutPath|workDir)/.test(read(file)));
+check('a command in a clone goes through runIn(), never spawn\'s cwd',
+  cwdOnAddr.length === 0 && /export function runIn\(addr: string/.test(helpers),
+  `a clone address used as a cwd in: ${cwdOnAddr.join(', ')}`);
+// A server has no terminal. Without BatchMode an ssh that wants a password
+// waits for one until the timeout; without `--` a host is one typo from being
+// an option.
+check('ssh never prompts, and a host can never be read as an option',
+  /'BatchMode=yes'/.test(helpers) && /\[\.\.\.SSH_OPTIONS, '--', host, script\]/.test(helpers)
+  && /assertHostName\(host\)/.test(svc),
+  'an ssh call that can prompt hangs a request; a host that can be an option is command injection');
+// The walk is what a host gets just for being listed. It must not write there.
+const repoScan = read('server/data/repo-scan.ts');
+const walkScript = repoScan.match(/const HOST_WALK_SCRIPT = `[\s\S]*?\n`;/)?.[0] ?? '';
+check('the walk of an ssh host is read-only',
+  /--no-optional-locks status/.test(walkScript) && !/git -C "\$d" (?!config --get|symbolic-ref|rev-parse|--no-optional-locks status)/.test(walkScript),
+  'a plain `git status` refreshes the index of a machine that was only asked to be looked at');
+// Connected hosts are per data directory, so an A/B run that connects the fake
+// host does not grow every other test's Checkouts tab.
+check('the ssh host list follows the request\'s data directory',
+  /sshFor\(req\)\.connect\(host\)/.test(srv) && /sshFor\(req\)\.disconnect\(/.test(srv) && /checkoutRows\(hosts\)/.test(srv),
+  'a host connected by one test run would show its clones on every page');
+// The A/B containers get a stand-in `ssh` that knows one host and runs it in a
+// directory of the container. A real client there could reach real machines.
+const dockerfile = read('twin-servers/Dockerfile');
+const fakeSsh = read('twin-servers/fake-ssh/ssh');
+check('the A/B containers can only "ssh" to the fake host',
+  /twin-servers\/fake-ssh\/ssh \/usr\/local\/bin\/ssh/.test(dockerfile) && !/openssh/.test(dockerfile.replace(/^#.*$/gm, ''))
+  && /\[ "\$host" != fake-dev \]/.test(fakeSsh) && /exit 255/.test(fakeSsh),
+  'a test that connects, checks out or clones must not be able to do it on a real machine');
 
 let failed = 0;
 for (const r of results) {

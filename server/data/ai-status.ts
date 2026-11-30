@@ -1,4 +1,4 @@
-import { runCmd, gh, daysSince, CMD_TIMEOUT } from '../lib/helpers.ts';
+import { runCmd, runIn, gh, daysSince, CMD_TIMEOUT } from '../lib/helpers.ts';
 import { readCacheEntry, writeCacheEntry, hashPrompt } from './ai-cache.ts';
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData, fetchRecentComments } from './github-api.ts';
 import { checkDivergence } from './repo-scan.ts';
@@ -316,7 +316,7 @@ async function checkoutDivergence(item: DashItem): Promise<DivergeStatus | null>
     { reason: `remote HEAD: ${item.repo}#${item._checkoutBranch}` })
     .then((s) => s.trim() || null, (err: Error) => { if (!/Branch not found/.test(err.message)) throw err; return null; });
   if (!remoteHead) return item._checkoutDivergeStatus ?? null;
-  const localHead = (await runCmd('git', ['rev-parse', 'HEAD'], { cwd: item._checkoutPath!, reason: 'local HEAD' })).trim();
+  const localHead = (await runIn(item._checkoutPath!, 'git', ['rev-parse', 'HEAD'], { reason: 'local HEAD' })).trim();
   if (localHead === remoteHead) return 'synced';
   return (await checkDivergence(item._checkoutPath!, localHead, remoteHead)) || 'unsynced';
 }

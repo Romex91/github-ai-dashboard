@@ -1,0 +1,31 @@
+#!/bin/sh
+# A stand-in for `ssh`, for the A/B containers and for trying the ssh features
+# by hand. It knows ONE host, `fake-dev`, and "connects" to it by running the
+# command in a throwaway home directory on this same machine. Every other host
+# fails the way an unknown name does, so nothing that goes through this file
+# can reach — let alone change — a real machine.
+#
+# Faithful where it matters: like the real thing, it joins the command words
+# with spaces and hands the result to a shell, so quoting bugs show up here too.
+#
+# The home directory is /home/fake-dev (the A/B image builds it), or
+# $FAKE_SSH_HOME — build one with ./make-remote.sh:
+#
+#   PATH="$PWD/twin-servers/fake-ssh:$PATH" FAKE_SSH_HOME=/some/dir node server.js
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    -o|-F|-i|-p|-l) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+host=$1
+shift
+if [ "$host" != fake-dev ]; then
+  echo "ssh: Could not resolve hostname $host: Name or service not known" >&2
+  exit 255
+fi
+home=${FAKE_SSH_HOME:-/home/fake-dev}
+cd "$home" || exit 255
+HOME=$home exec sh -c "$*"

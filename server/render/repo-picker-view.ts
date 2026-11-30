@@ -6,7 +6,7 @@
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
 import { chip, cloneChips, href, jsString, toHomePath } from './row-render.ts';
-import type { ScannedClone } from '../../shared/types.ts';
+import { parseCloneAddr, type ScannedClone } from '../../shared/types.ts';
 
 function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, n: number): string {
   const dirtyCount = clone.changedFiles?.length ?? 0;
@@ -62,7 +62,8 @@ export interface PickerData {
   branch?: string;
   aiStatus?: string;
   clones: ScannedClone[];
-  suggestedClonePath?: string;
+  /** Where a new clone could go — see Scan.cloneTargets. */
+  cloneTargets: string[];
   /** The page's callback query — see pageQuery() in row-render.ts. */
   query: string;
 }
@@ -74,9 +75,12 @@ const SCANNING = `<div class="dlg-title">Scanning local repositories…</div>
 export function repoPicker(data: PickerData): string {
   const type = data.isIssue ? 'Issue' : 'PR';
   const branch = data.branch ?? '';
+  const onHost = (addr: string) => parseCloneAddr(addr).host;
+  // "Local" only while it is true: with a clone on an ssh host in the list it is not.
+  const anyRemote = data.clones.some((c) => onHost(c.path));
   const clones = data.clones.length === 0
-    ? `<div class="dlg-empty">No local clone of ${escapeHtml(data.repo)} found.</div>`
-    : `<div class="dlg-section">Local clones of ${escapeHtml(data.repo)}</div>`
+    ? `<div class="dlg-empty">No ${data.cloneTargets.length > 1 ? '' : 'local '}clone of ${escapeHtml(data.repo)} found.</div>`
+    : `<div class="dlg-section">${anyRemote ? 'Clones' : 'Local clones'} of ${escapeHtml(data.repo)}</div>`
       + `<ul class="dlg-clone-list">${data.clones.map((c, n) => cloneRow(c, branch, data.key, data.query, n)).join('')}</ul>`;
 
   // Revealing the clone input is local UI state, so it is a signal and a
@@ -86,11 +90,24 @@ export function repoPicker(data: PickerData): string {
   // select() as it reveals the field, so the path arrives highlighted and ready
   // to be typed over. Deferred to a microtask because data-show and this effect
   // answer the same signal, and an element still display:none cannot take focus.
+  //
+  // With ssh hosts connected there is a choice of machine, and choosing one is
+  // only a write to the same `clonePath` the input is bound to: the path in the
+  // input says where the clone goes, and stays editable.
+  const targets = data.cloneTargets.length > 1
+    ? `<div class="dlg-clone-targets" data-testid="dlg-clone-targets" style="margin-top:8px">Clone on: ${data.cloneTargets.map((addr) => {
+      const host = onHost(addr);
+      const chosen = host ? `$clonePath.startsWith(${jsString(`ssh://${host}/`)})` : `!$clonePath.startsWith('ssh://')`;
+      return `<button class="dlg-btn" data-testid="dlg-clone-target" data-class:dlg-btn-primary="${chosen}"`
+        + ` data-on:click="$clonePath = ${jsString(addr)}">${escapeHtml(host ?? 'this machine')}</button>`;
+    }).join(' ')}</div>`
+    : '';
   const newCloneArea = branch ? `
       <div id="dlg-new-clone-area" data-show="$_newClone">
+        ${targets}
         <div class="dlg-clone-input-row">
           <input class="dlg-clone-input" id="dlg-clone-path" data-testid="dlg-clone-path"
-                 data-indicator="_cloning" data-bind="clonePath" value="${escapeHtml(data.suggestedClonePath ?? '')}"
+                 data-indicator="_cloning" data-bind="clonePath" value="${escapeHtml(data.cloneTargets[0] ?? '')}"
                  data-effect="$_newClone && queueMicrotask(() => { el.focus(); el.select(); })"
                  data-on:keydown="evt.key === 'Enter' && $clonePath.trim() && !$_cloning && @post('${href('/api/repo-clone', { key: data.key }, data.query)}')" />
           <button class="dlg-btn dlg-btn-primary" id="dlg-clone-confirm" data-testid="dlg-clone-confirm"

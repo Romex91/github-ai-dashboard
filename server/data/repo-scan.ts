@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { runCmd } from '../lib/helpers.ts';
-import type { Clone, CloneIndex, DivergeStatus, Scan, ScannedClone } from '../../shared/types.ts';
+import { runCmd, runIn, ssh } from '../lib/helpers.ts';
+import { cloneAddr, parseCloneAddr, type Clone, type CloneIndex, type DivergeStatus, type Scan, type ScannedClone } from '../../shared/types.ts';
 
 /** A checkout on one of these has no PR to summarise, and nothing to diff against. */
 export const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
@@ -47,6 +47,25 @@ function readRef(gitDir: string, ref: string): string | null {
   return null;
 }
 
+/**
+ * A branch's local head and its origin tracking head in the clone at `addr`.
+ * Here they are read off the disk; over ssh one `for-each-ref` answers both,
+ * because every command there is a round trip.
+ */
+async function readHeads(addr: string, branch: string): Promise<{ localHead: string | null; trackingHead: string | null }> {
+  const { host, path } = parseCloneAddr(addr);
+  const local = `refs/heads/${branch}`;
+  const tracking = `refs/remotes/origin/${branch}`;
+  if (!host) {
+    const gitDir = join(path, '.git');
+    return { localHead: readRef(gitDir, local), trackingHead: readRef(gitDir, tracking) };
+  }
+  // A ref that does not exist is simply absent from the output, not an error.
+  const out = await runIn(addr, 'git', ['for-each-ref', '--format=%(refname) %(objectname)', local, tracking], { reason: `branch heads: ${branch}` });
+  const heads = new Map(out.split('\n').filter(Boolean).map((line) => line.split(' ') as [string, string]));
+  return { localHead: heads.get(local) ?? null, trackingHead: heads.get(tracking) ?? null };
+}
+
 // null means the heads match or one of them is missing.
 export async function checkDivergence(
   cwd: string,
@@ -55,11 +74,11 @@ export async function checkDivergence(
 ): Promise<DivergeStatus | null> {
   if (!localHead || !remoteHead || localHead === remoteHead) return null;
   // If the remote commit doesn't exist locally, we can't determine the relationship
-  const remoteExists = await runCmd('git', ['cat-file', '-t', remoteHead], { cwd, reason: 'check branch divergence' }).then(() => true, () => false);
+  const remoteExists = await runIn(cwd, 'git', ['cat-file', '-t', remoteHead], { reason: 'check branch divergence' }).then(() => true, () => false);
   if (!remoteExists) return null;
-  const remoteIsAncestor = await runCmd('git', ['merge-base', '--is-ancestor', remoteHead, localHead], { cwd, reason: 'check branch divergence' }).then(() => true, () => false);
+  const remoteIsAncestor = await runIn(cwd, 'git', ['merge-base', '--is-ancestor', remoteHead, localHead], { reason: 'check branch divergence' }).then(() => true, () => false);
   if (remoteIsAncestor) return 'ahead';
-  const localIsAncestor = await runCmd('git', ['merge-base', '--is-ancestor', localHead, remoteHead], { cwd, reason: 'check branch divergence' }).then(() => true, () => false);
+  const localIsAncestor = await runIn(cwd, 'git', ['merge-base', '--is-ancestor', localHead, remoteHead], { reason: 'check branch divergence' }).then(() => true, () => false);
   return localIsAncestor ? 'behind' : 'diverged';
 }
 
@@ -96,21 +115,22 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
   const gitDirs: string[] = [];
   findGitRepos(home, SKIP_HOME_DIRS, gitDirs);
 
-  const repos: { dir: string; gitDir: string; remoteRepo: string }[] = [];
+  const repos: { dir: string; gitDir: string; remoteRepo: string; originUrl: string }[] = [];
   for (const dir of gitDirs) {
     const gitDir = join(dir, '.git');
     const originUrl = readOriginUrl(gitDir);
     if (!originUrl) continue;
     const remoteRepo = extractRepoFromRemote(originUrl);
     if (!remoteRepo) continue;
-    repos.push({ dir, gitDir, remoteRepo });
+    repos.push({ dir, gitDir, remoteRepo, originUrl });
   }
 
-  const results = await Promise.all(repos.map(async ({ dir, gitDir, remoteRepo }) => {
+  const results = await Promise.all(repos.map(async ({ dir, gitDir, remoteRepo, originUrl }) => {
     const currentBranch = readCurrentBranch(gitDir);
     const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
     const clone: Clone = {
       path: dir,
+      originUrl,
       currentBranch,
       dirty: !!status,
       changedFiles: status ? status.split('\n') : [],
@@ -130,20 +150,96 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
   return index;
 }
 
+/** One ssh host's walk: its home directory and the clones under it. */
+export interface HostWalk {
+  host: string;
+  home: string;
+  index: CloneIndex;
+}
+
+/**
+ * The walk, as the shell script a remote machine runs. Same rules as
+ * findGitRepos above: all of $HOME, no dot-directories, none of SKIP_HOME_DIRS,
+ * and nothing nested inside a checkout. One record per clone, fields split by
+ * the ASCII unit separator and records by the record separator, because a
+ * `git status` is many lines and a path may hold anything else.
+ *
+ * READ-ONLY, deliberately: `--no-optional-locks` keeps even `git status` from
+ * refreshing the index of a machine that only asked to be looked at.
+ */
+const HOST_WALK_SCRIPT = `
+cd "$HOME" || exit 1
+printf '%s' "$HOME"
+find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} \\) -prune \\) 2>/dev/null \\
+  | LC_ALL=C sort \\
+  | awk '{ d = $0; sub(/\\/\\.git$/, "", d); n = split(d, part, "/"); p = ""; nested = 0
+          for (i = 2; i < n; i++) { p = p "/" part[i]; if (p in seen) { nested = 1; break } }
+          if (!nested) { seen[d] = 1; print d } }' \\
+  | while IFS= read -r d; do
+      url=$(git -C "$d" config --get remote.origin.url 2>/dev/null) || continue
+      branch=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null)
+      head=; tracking=
+      if [ -n "$branch" ]; then
+        head=$(git -C "$d" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)
+        tracking=$(git -C "$d" rev-parse -q --verify "refs/remotes/origin/$branch" 2>/dev/null)
+      fi
+      status=$(git -C "$d" --no-optional-locks status --porcelain) || exit 1
+      printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$branch" "$head" "$tracking" "$status"
+    done
+`;
+
+/**
+ * buildCloneIndex() for a machine reached over ssh: one connection, one
+ * script. The script goes in on stdin to `sh`, not as the command line —
+ * the command line is read by whatever shell that user logs in with.
+ */
+export async function walkHost(host: string): Promise<HostWalk> {
+  const out = await ssh(host, 'sh', { stdin: HOST_WALK_SCRIPT, reason: `clone walk: ${host}`, timeout: 120000, display: `ssh ${host} <clone walk>` });
+  const [home = '', ...records] = out.split('\x1e');
+  const index: CloneIndex = new Map();
+  for (const record of records) {
+    const [dir = '', originUrl = '', branch = '', head = '', tracking = '', status = ''] = record.split('\x1f');
+    const remoteRepo = extractRepoFromRemote(originUrl);
+    if (!remoteRepo) continue;
+    const changedFiles = status.split('\n').filter(Boolean);
+    const clone: Clone = {
+      path: cloneAddr(host, dir),
+      originUrl,
+      currentBranch: branch || null,
+      dirty: changedFiles.length > 0,
+      changedFiles,
+      localHead: head || null,
+      trackingHead: tracking || null,
+    };
+    const key = remoteRepo.toLowerCase();
+    if (!index.has(key)) index.set(key, []);
+    index.get(key)!.push(clone);
+  }
+  console.log(`Clone index of ${host}: ${records.length} repos scanned, ${index.size} unique remotes`);
+  return { host, home: home.trim(), index };
+}
+
+/** `dir/repo`, or `dir/repo_2`, `dir/repo_3`, ... — the first one `taken` does not claim. */
+function freePath(dir: string, name: string, taken: (path: string) => boolean): string {
+  let path = join(dir, name);
+  for (let i = 2; taken(path); i++) path = join(dir, `${name}_${i}`);
+  return path;
+}
+
+/** The clones of `repo` here and on every host in `hosts`, measured against a PR's branch. */
 export async function scanForClones(
   repo: string,
   branch: string | null,
   headSha: string | null,
   index: CloneIndex,
+  hosts: HostWalk[],
 ): Promise<Scan> {
-  const home = homedir();
-  const matches = index.get(repo.toLowerCase()) || [];
+  const key = repo.toLowerCase();
+  const matches = [...(index.get(key) || []), ...hosts.flatMap((walk) => walk.index.get(key) || [])];
 
   const clones: ScannedClone[] = await Promise.all(matches.map(async (clone: Clone) => {
-    const gitDir = join(clone.path, '.git');
     const onPRBranch = branch ? clone.currentBranch === branch : false;
-    const localHead = branch ? readRef(gitDir, `refs/heads/${branch}`) : null;
-    const trackingHead = branch ? readRef(gitDir, `refs/remotes/origin/${branch}`) : null;
+    const { localHead, trackingHead } = branch ? await readHeads(clone.path, branch) : { localHead: null, trackingHead: null };
     const remoteHead = branch ? (headSha || trackingHead) : null;
 
     // Use headSha for divergence check, fall back to tracking ref if it doesn't exist locally.
@@ -173,16 +269,19 @@ export async function scanForClones(
     return a.path.localeCompare(b.path);
   });
 
-  // Compute next available clone path: ~/repo, ~/repo_2, ~/repo_3, ...
+  // The next free path per machine: ~/repo, ~/repo_2, ~/repo_3, ... Here the
+  // disk says what is taken. On a host the walk does — a directory there that
+  // is not a clone is not known to it, and `git clone` refuses it by name.
   const repoShort = repo.split('/').pop()!;
-  let suggestedClonePath = join(home, repoShort);
-  if (existsSync(suggestedClonePath)) {
-    let i = 2;
-    while (existsSync(join(home, `${repoShort}_${i}`))) i++;
-    suggestedClonePath = join(home, `${repoShort}_${i}`);
-  }
+  const cloneTargets = [
+    freePath(homedir(), repoShort, existsSync),
+    ...hosts.map((walk) => {
+      const taken = new Set([...walk.index.values()].flat().map((clone) => parseCloneAddr(clone.path).path));
+      return cloneAddr(walk.host, freePath(walk.home, repoShort, (path) => taken.has(path)));
+    }),
+  ];
 
-  return { clones, repo, branch, suggestedClonePath };
+  return { clones, repo, branch, cloneTargets };
 }
 
 /** A checkout's diff against the merge-base with its default branch, for the chat prompt. */

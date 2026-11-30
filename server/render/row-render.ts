@@ -14,7 +14,7 @@
 // replaces exactly `#status-12`. A fragment without its id has nowhere to land.
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
-import { rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide, type RowClone } from '../../shared/types.ts';
+import { parseCloneAddr, rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide, type RowClone } from '../../shared/types.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -313,10 +313,15 @@ export function rowActions(item: DashItem, ctx: RowCtx): string {
 export const hasDetailCells = (item: DashItem): boolean =>
   item.section === 'mine' || item.section === 'review' || item.section === 'checkout';
 
-/** `~/foo` rather than `/Users/me/foo`; shorter and not machine-specific. */
-export function toHomePath(path: string): string {
+/**
+ * `~/foo` rather than `/Users/me/foo`; shorter and not machine-specific. A
+ * clone on an ssh host (see cloneAddr) reads `host:~/foo`, the way scp spells it.
+ */
+export function toHomePath(addr: string): string {
+  const { host, path } = parseCloneAddr(addr);
   const parts = path.split('/');
-  return (parts[1] === 'home' || parts[1] === 'Users') ? `~/${parts.slice(3).join('/')}` : path;
+  const short = (parts[1] === 'home' || parts[1] === 'Users') ? `~/${parts.slice(3).join('/')}` : path;
+  return host ? `${host}:${short}` : short;
 }
 
 /** Where the 'opened terminal window' toast of the clone at `path` shows: next to that clone's own buttons. */
@@ -374,7 +379,9 @@ export function cloneDecorations(ctx: RowCtx, clones: RowClone[]): { badges: str
 export function inlineActions({ i, key, query, ides }: RowCtx, clonePath: string, toastAt = `i${i}`): string {
   const chat = `<span class="inline-action" data-testid="chat-action"`
     + ` data-on:click="@post('${href('/api/chat', { key, clonePath }, query)}')">chat</span>`;
-  const ideButtons = ides.map(ide =>
+  // A clone on an ssh host only gets the IDEs that can open a folder over ssh.
+  const remote = parseCloneAddr(clonePath).host !== null;
+  const ideButtons = ides.filter((ide) => !remote || ide.remote).map(ide =>
     `<span class="inline-action" data-testid="ide-action"`
     + ` data-on:click="@post('${href('/api/open-ide', { cmd: ide.cmd, clonePath }, query)}')"`
     + `>${escapeHtml(ide.name)}</span>`,

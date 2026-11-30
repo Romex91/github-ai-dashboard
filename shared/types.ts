@@ -122,8 +122,26 @@ export interface DashboardModel {
   correspondence: DashItem[];
 }
 
+/**
+ * Where a clone lives, as ONE string: an absolute path on this machine, or
+ * `ssh://host/absolute/path` on a machine reached over ssh. One string so that
+ * it rides everything a path already rode — a row key, a callback URL, a
+ * `clones` entry — and only the code that RUNS something has to take it apart.
+ */
+export function cloneAddr(host: string | null, path: string): string {
+  return host ? `ssh://${host}${path}` : path;
+}
+
+export function parseCloneAddr(addr: string): { host: string | null; path: string } {
+  const remote = addr.match(/^ssh:\/\/([^/]+)(\/.*)$/);
+  return remote ? { host: remote[1]!, path: remote[2]! } : { host: null, path: addr };
+}
+
 export interface Clone {
+  /** A clone address — see cloneAddr(). */
   path: string;
+  /** The origin remote as the clone spells it, so a new clone on the same machine can reuse an address known to work there. */
+  originUrl: string;
   currentBranch: string | null;
   dirty: boolean;
   changedFiles: string[];
@@ -153,6 +171,18 @@ export interface FailingCheck {
 export interface Ide {
   name: string;
   cmd: string;
+  /** Can it open a folder on another machine over ssh? Only these get a button on a remote clone. */
+  remote: boolean;
+}
+
+/** One ssh host as the Checkouts tab lists it: something to connect to, or a connected machine and what its walk found. */
+export interface SshHost {
+  host: string;
+  connected: boolean;
+  /** Clones the last walk found there; 0 until one has run. */
+  clones: number;
+  /** Why the last walk of a connected host failed, or null. Its clones are not shown while this is set. */
+  error: string | null;
 }
 
 /** What the version check found, or null when there is nothing to report. */
@@ -188,7 +218,8 @@ export interface Scan {
   clones: ScannedClone[];
   repo: string;
   branch: string | null;
-  suggestedClonePath: string;
+  /** Where a new clone could go, as clone addresses: this machine first, then one per connected ssh host. Never empty. */
+  cloneTargets: string[];
 }
 
 /** The correspondence triage of one data directory, as the renderer reads it. */

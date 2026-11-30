@@ -51,6 +51,14 @@ RUN printf '#!/bin/sh\nexec node /usr/local/lib/cmd-proxy-client.mjs gh "$@"\n' 
 RUN printf '#!/bin/sh\nexec true\n' > /usr/local/bin/code && \
     chmod +x /usr/local/bin/code
 
+# A stand-in `ssh`, so the dashboard's ssh-host features can be tested without
+# a real client that could reach — and change — a real machine. It knows ONE
+# host, `fake-dev`, and runs its commands in /home/fake-dev inside this
+# container (built below, once the user exists). There is no real ssh client in
+# this image, and there must not be: bin/check-invariants.mjs holds that.
+COPY twin-servers/fake-ssh/ssh /usr/local/bin/ssh
+RUN chmod +x /usr/local/bin/ssh
+
 # Non-root user whose UID/GID match the host user, so bind-mounted files don't
 # end up root-owned. servers build injects UID/GID/NON_ROOT_USER from the host.
 # The official node image already uses uid/gid 1000 (the `node` user/group);
@@ -59,9 +67,18 @@ RUN userdel -r node 2>/dev/null || true; \
     getent group $GID | cut -d: -f1 | xargs -r groupdel 2>/dev/null || true; \
     groupadd --gid $GID ${NON_ROOT_USER} && \
     useradd ${NON_ROOT_USER} --uid $UID --gid $GID --create-home --shell /bin/bash
-RUN mkdir -p $APP_PATH && chown -R ${NON_ROOT_USER}:${NON_ROOT_USER} /home/${NON_ROOT_USER}
+RUN mkdir -p $APP_PATH /home/fake-dev && chown -R ${NON_ROOT_USER}:${NON_ROOT_USER} /home/${NON_ROOT_USER} /home/fake-dev
 WORKDIR $APP_PATH
 USER ${NON_ROOT_USER}
+
+# The fake ssh host's home directory, and an ~/.ssh/config that lists it so the
+# "ssh hosts" dialog has a host to offer. A home of its own, OUTSIDE the app
+# user's: the local clone walk covers that user's home, and these clones must
+# only ever be seen "over ssh".
+COPY twin-servers/fake-ssh/make-remote.sh /tmp/make-remote.sh
+RUN sh /tmp/make-remote.sh /home/fake-dev && \
+    mkdir -p /home/${NON_ROOT_USER}/.ssh && \
+    printf 'Host fake-dev\n' > /home/${NON_ROOT_USER}/.ssh/config
 
 # The image's two node_modules entries. Installed BEFORE the source COPY so they
 # cache across app edits, and they land in the image's $APP_PATH/node_modules —

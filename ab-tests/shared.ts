@@ -130,6 +130,7 @@ const MUTATING_ENDPOINTS = [
   '/api/correspondence-archive',
   '/api/correspondence-unimportant',
   '/api/period',
+  '/api/ssh',                        // connect / disconnect an ssh host: rewrites which clones every page lists
 ];
 
 // `[/?#]`, not `[?#]`: the two architectures spell the same write differently —
@@ -485,6 +486,22 @@ export async function allowPeriodWrites(ctx: BeforeNavigateContext): Promise<voi
     const url = route.request().url();
     if (!/[?&]test_run_id=[a-f0-9]{8}(?:[&#]|$)/.test(url)) {
       throw new Error(`period write without an 8-hex test_run_id: ${url}`);
+    }
+    return route.continue();
+  });
+}
+
+/**
+ * Same contract, for connecting and disconnecting an ssh host. The only host
+ * a container can reach is the fake one (twin-servers/fake-ssh), and with its
+ * own run directory the connection is this instance's alone — on any other
+ * page the Checkouts tab keeps the rows control has.
+ */
+export async function allowSshWrites(ctx: BeforeNavigateContext): Promise<void> {
+  await ctx.context.route(/\/api\/ssh\/(?:connect|disconnect)(?:[?#]|$)/, (route) => {
+    const url = route.request().url();
+    if (!/[?&]test_run_id=[a-f0-9]{8}(?:[&#]|$)/.test(url)) {
+      throw new Error(`ssh host write without an 8-hex test_run_id: ${url}`);
     }
     return route.continue();
   });

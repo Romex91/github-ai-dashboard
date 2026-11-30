@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { runWithCmdLog } from './lib/helpers.ts';
 import { githubService } from './data/github-service.ts';
 import { Triage } from './data/triage.ts';
+import { SshHosts, configuredHosts } from './data/ssh-hosts.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
 import type { DashItem, Scan, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
@@ -46,6 +47,14 @@ function testRunId(req: http.IncomingMessage): string {
 const triageFor = (req: http.IncomingMessage) =>
   new Triage(testRunId(req) ? join(DATA_DIR, 'test-runs', testRunId(req)) : DATA_DIR);
 
+/**
+ * The ssh hosts this request's data directory is connected to. Per directory,
+ * like the period: an A/B run that connects the fake host does not put its
+ * clones on every other test's page.
+ */
+const sshFor = (req: http.IncomingMessage) =>
+  new SshHosts(testRunId(req) ? join(DATA_DIR, 'test-runs', testRunId(req)) : DATA_DIR);
+const hostsOf = (req: http.IncomingMessage) => sshFor(req).connected();
 /** The query every URL this request renders has to carry back; see pageQuery(). */
 const requestQuery = (req: http.IncomingMessage) => pageQuery(testRunId(req));
 
@@ -93,10 +102,10 @@ function patchPicker(patch: Patcher, item: DashItem, ctx: RowCtx, scan: Scan): v
     branch: scan.branch ?? undefined,
     aiStatus: item.ai?.statusText || '',
     clones: scan.clones,
-    suggestedClonePath: scan.suggestedClonePath,
+    cloneTargets: scan.cloneTargets,
     query: ctx.query,
   }));
-  signals(patch, { clonePath: scan.suggestedClonePath, _dialogReady: true });
+  signals(patch, { clonePath: scan.cloneTargets[0], _dialogReady: true });
 }
 
 /**
@@ -229,10 +238,13 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
   const triage = triageFor(req);
   const period = triage.period();
   const model = await githubService.model(period);
+  const hosts = hostsOf(req);
+  await githubService.attach(hosts);
   triage.hideTrivial(model.correspondence);
   const html = buildDashboardHtml({
     model,
-    checkouts: githubService.checkoutRows(),
+    checkouts: githubService.checkoutRows(hosts),
+    sshHosts: githubService.sshHosts(hosts, configuredHosts()),
     triage: triage.state(),
     period,
     updateInfo: testUpdateInfo(req) ?? githubService.updateInfo,
@@ -312,7 +324,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     const ctx = rowCtx(req, item);
     sendPatches(req, res, async (patch) => {
       signals(patch, { _dialogOpen: true, _newClone: false });
-      patchPicker(patch, item, ctx, await githubService.picker(item));
+      patchPicker(patch, item, ctx, await githubService.picker(item, hostsOf(req)));
     });
   } else if (pathname === '/api/repo-clone' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
@@ -330,7 +342,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, async () => {
       const item = requireRow(req);
       const ctx = rowCtx(req, item);
-      const clones = await githubService.scanRow(item);
+      const clones = await githubService.scanRow(item, hostsOf(req));
       // Nothing to draw when no clone qualifies: the trigger that asked turns
       // the indicator off itself once this answer lands.
       if (!clones.length) return sendPatches(req, res);
@@ -353,11 +365,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // This is the same bargain on this side of the boundary — no tree is
       // touched, and the rendering under test is the real one.
       const dryRun = TWIN_SERVERS && param(req, 'disable_git_checkout_mutations_for_tests') === '1';
-      const result = await githubService.sync(item, param(req, 'action'), param(req, 'clone'), param(req, 'branch'), dryRun);
+      const result = await githubService.sync(item, param(req, 'action'), param(req, 'clone'), param(req, 'branch'), dryRun, hostsOf(req));
       return sendPatches(req, res, async (patch) => {
         // Redraw the picker from the refreshed walk: the clone now reads
         // "diverged — resolve manually" and the dialog stays up.
-        if (result.diverged) { patchPicker(patch, item, ctx, await githubService.scan(item)); signals(patch, { _dialogOpen: true }); return; }
+        if (result.diverged) { patchPicker(patch, item, ctx, await githubService.scan(item, hostsOf(req))); signals(patch, { _dialogOpen: true }); return; }
         // The BADGE as well as the buttons: a row you have just checked out now
         // has a clone, and the path is the one thing that says WHERE the buttons
         // will open. Same three patches the background scan sends.
@@ -369,6 +381,22 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, () => {
       githubService.openIde(param(req, 'cmd'), param(req, 'clonePath'));
       sendPatches(req, res);
+    });
+  } else if (pathname === '/api/ssh/connect' && req.method === 'POST') {
+    handlePost(req, res, async (data) => {
+      // A listed host rides the URL; a typed one is the `sshHost` signal.
+      const host = param(req, 'host') || String(data.sshHost ?? '').trim();
+      // Walked BEFORE it is saved: a host that cannot be reached throws here.
+      await githubService.connectHost(host);
+      sshFor(req).connect(host);
+      // Which rows exist has changed, so the answer is a whole new document.
+      return sendPatches(req, res, (patch) => signals(patch, { _reload: true }));
+    });
+  } else if (pathname === '/api/ssh/disconnect' && req.method === 'POST') {
+    handlePost(req, res, () => {
+      sshFor(req).disconnect(param(req, 'host'));
+      githubService.disconnectHost(param(req, 'host'));
+      return sendPatches(req, res, (patch) => signals(patch, { _reload: true }));
     });
   } else if (pathname === '/api/correspondence-archive/popup' && req.method === 'GET') {
     sendPatches(req, res, (patch) => patchPopup(patch, 'archive', triageFor(req).archived(), requestQuery(req)));
@@ -479,4 +507,4 @@ server.listen(PORT, () => {
 // where the user will actually read it. The rejection is deliberately NOT
 // caught here so it reaches the unhandledRejection handler, which logs the
 // whole reason where a local `.catch` logged only `err.message`.
-githubService.start(new Triage(DATA_DIR).period());
+githubService.start(new Triage(DATA_DIR).period(), new SshHosts(DATA_DIR).connected());

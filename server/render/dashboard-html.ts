@@ -1,8 +1,9 @@
 import { escapeHtml, daysClass, todayStr } from '../lib/helpers.ts';
-import type { DashItem, DashboardModel, Ide, Section, TriageState, UpdateInfo } from '../../shared/types.ts';
+import type { DashItem, DashboardModel, Ide, Section, SshHost, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
+import { sshBar, sshDialog, SSH_CSS } from './ssh-view.ts';
 import {
   stateBadge, cloneChips, branchName, navTab, rowAttrs, daysCell, href, ctxFor as rowCtx,
   branchCell, ciCell, sectionHeading, correspondenceSection,
@@ -18,12 +19,14 @@ export interface PageView {
   updateInfo: UpdateInfo | null;
   repoColors: RepoColorMap;
   ides: Ide[];
+  /** The ssh hosts this page can connect to, and what the connected ones hold. */
+  sshHosts: SshHost[];
   /** `test_run_id=<run>`, or '' — see pageQuery() in row-render.ts. */
   query: string;
 }
 
 /** Render the whole page. */
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, query }: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, sshHosts, query }: PageView): string {
   const date = todayStr(model.fetchedAt);
   const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
   const myPRs = inSection(model.prs, 'mine');
@@ -387,9 +390,10 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         #archive-popup .unarchive-btn { cursor: pointer; color: #3fb950; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; font-size: 11px; margin-left: 8px; white-space: nowrap; }
         #archive-popup .unarchive-btn:hover { color: #56d364; border-color: #56d364; background: #223d22; }
 ${DIALOG_CSS}
+${SSH_CSS}
     </style>
 </head>
-<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _logAt: '', _logText: '', _newClone: false, clonePath: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
+<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _logAt: '', _logText: '', _newClone: false, clonePath: '', _sshOpen: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
       data-effect="localStorage.setItem('tab', $_tab); ${foldPersist}">
     <!-- Every server request the page makes on its own, and the one-line
          reactions to the things a response says that are NOT an element patch.
@@ -436,6 +440,7 @@ ${DIALOG_CSS}
     <div hidden data-init="scrollTo(0, +sessionStorage.getItem('scrollY.' + $_tab) || 0)"></div>
     ${popupHost()}
     ${dialogHost()}
+    ${sshDialog(sshHosts, query)}
     ${updateHtml}
     <div class="sticky-header">
     <h1>
@@ -581,7 +586,7 @@ ${createdIssueRows}
     </div>
 
     ${tabPanel('checkouts')}
-    <h1 class="section-heading">Local Checkouts</h1>
+    <h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>
 
     ${foldHeading('checkouts', 'repos', `Git Repositories (${(checkoutItems || []).length})`)}
     <table>
