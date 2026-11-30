@@ -1,3 +1,4 @@
+import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { defineConfig, assignPortsAutomatically, DESKTOP_VIEWPORT, DESKTOP_TALL_VIEWPORT, TABLET_VIEWPORT, PHONE_VIEWPORT, PHONE_TALL_VIEWPORT } from 'shaka-shared';
@@ -23,6 +24,16 @@ const { control: CONTROL_PORT, experiment: EXPERIMENT_PORT } = assignPortsAutoma
 // bottleneck.
 const PARALLELISM = Number(process.env.SHAKAPERF_PARALLELISM)
   || Math.max(1, Math.floor(os.cpus().length / 2));
+
+// The tray app's window, as a viewport. tray/main.mjs sizes its page from this
+// same file, so a `tray` capture is what the window shows and the two cannot
+// drift. Desktop Chromium at 1x, which is what Electron is.
+const TRAY_VIEWPORT = {
+  label: 'tray',
+  ...(JSON.parse(fs.readFileSync(path.join(process.cwd(), 'tray/window.json'), 'utf8')) as { width: number; height: number }),
+  formFactor: 'desktop' as const,
+  deviceScaleFactor: 1,
+};
 
 // Narrows the suite to warm-cache.abtest.ts and widens every budget in
 // shared.ts to cold-run size.
@@ -72,7 +83,8 @@ export default defineConfig({
     // ARCHIVE row measures ~793px against phone's 667px, and its
     // `.archive-tooltip` sits ~712px down — 45px past the cut, so the test went
     // green with its own subject missing.
-    viewportDefinitions: [DESKTOP_VIEWPORT, { ...DESKTOP_TALL_VIEWPORT, height: 4000 }, TABLET_VIEWPORT, PHONE_VIEWPORT, PHONE_TALL_VIEWPORT],
+    // 'tray' is the tray app's window; ab-tests/tray-window.abtest.ts asks for it.
+    viewportDefinitions: [DESKTOP_VIEWPORT, { ...DESKTOP_TALL_VIEWPORT, height: 4000 }, TABLET_VIEWPORT, PHONE_VIEWPORT, PHONE_TALL_VIEWPORT, TRAY_VIEWPORT],
     // Labels every category runs at unless it names its own (visreg does).
     viewports: ['desktop', 'phone'],
     parallelism: PARALLELISM,

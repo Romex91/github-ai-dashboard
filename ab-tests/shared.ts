@@ -132,6 +132,7 @@ const MUTATING_ENDPOINTS = [
   '/api/period',
   '/api/ssh',                        // connect / disconnect an ssh host: rewrites which clones every page lists
   '/api/prompt',                     // save a prompt version: global, and re-judges every row behind it
+  '/api/event-settings',             // which kinds of event the tray shows
 ];
 
 // `[/?#]`, not `[?#]`: the two architectures spell the same write differently —

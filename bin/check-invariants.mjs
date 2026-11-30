@@ -326,7 +326,7 @@ check('the sweep\'s unimportant verdicts are materialised for the rows the page 
 // of height difference between the twins.
 const verdictBody = (types.match(/export interface AiVerdict \{([\s\S]*?)\n\}/) || [])[1] ?? '';
 const verdictFields = [...verdictBody.matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1]);
-const readers = [rowRender, dashboard, patchSrc, srv, svc, read('server/data/triage.ts'), read('server/data/deep-judge.ts')].join('\n');
+const readers = [rowRender, dashboard, patchSrc, srv, svc, read('server/data/triage.ts'), read('server/data/event-feed.ts'), read('server/data/deep-judge.ts')].join('\n');
 const unread = verdictFields.filter((f) => !new RegExp(`\\bai\\??\\.${f}\\b`).test(readers));
 check('every field on a verdict is read by the renderer or a route',
   verdictFields.length >= 10 && unread.length === 0,
@@ -456,6 +456,47 @@ check('the proxy never caches a spawn failure',
 check('the proxy never caches a connect timeout',
   /function isConnectTimeout[\s\S]*?dial tcp[\s\S]*?operation timed out\|i\\\/o timeout/.test(proxy),
   'a network blip would be served as the permanent answer');
+
+// --- the tray window must be the page the A/B suite captures ----------------
+// tray/main.mjs is a shell: it shows the server's `/tray` and draws nothing. That
+// is only testable while its page and the `tray` viewport are the same size,
+// so both read ONE file, and the window sizes its content, not its frame.
+const trayMain = read('tray/main.mjs');
+const abConfig = read('abtests.config.ts');
+check('the tray window and the `tray` A/B viewport read one size, and a test captures it',
+  /readFileSync\(new URL\('window\.json'/.test(trayMain) && /useContentSize: true/.test(trayMain) && /resizable: false/.test(trayMain)
+  && /tray\/window\.json/.test(abConfig) && /TRAY_VIEWPORT\]/.test(abConfig)
+  && /narrowViewports\(\['tray'\]\)/.test(read('ab-tests/tray-window.abtest.ts'))
+  && /startingPath: '\/tray'/.test(read('ab-tests/tray-window.abtest.ts')) && /loadURL\(`\$\{SERVER\}\/tray`\)/.test(trayMain)
+  && /pathname === '\/tray'/.test(srv),
+  'a window sized apart from the viewport shows a layout no screenshot ever saw');
+// The shell loads the server's page and nothing else; markup written in it is
+// markup the suite cannot reach. One data: page is allowed — "cannot reach the
+// server", which by definition no server can render.
+check('the tray app renders no dashboard content of its own',
+  (trayMain.match(/data:text\/html/g) || []).length === 1 && !/executeJavaScript|insertCSS|preload/.test(trayMain),
+  'content injected by the shell is invisible to the A/B suite');
+// What counts as an event is the service's call and its wording the renderer's;
+// the controller only carries one to the other.
+check('notifications are decided in the model and worded in the view',
+  /this\.feed\.note\(key, item, ai, this\.username\)/.test(svc) && /note\(key: string, row: DashItem, ai: AiVerdict, me: string\)/.test(read('server/data/event-feed.ts'))
+  && /notificationsJson\(githubService\.eventsSince\(/.test(srv),
+  'a route or the tray app deciding what is news is a decision outside the model');
+// Every kind is RECORDED and the setting only narrows what is handed out. Were
+// it applied on the way in, switching a kind off would throw its events away,
+// and one A/B run's switch would decide what every other data directory sees.
+check('the event settings filter what is read, never what is recorded',
+  !/EventSettings|event-settings/.test(read('server/data/event-feed.ts').replace(/^\s*\/\/.*$/gm, '')) && !/EventSettings/.test(svc)
+  && /eventsSince\(Number\(param\(req, 'since'\)\), eventSettingsFor\(req\)\.kinds\(\)\)/.test(srv)
+  && /eventsSince\(0, kinds\)/.test(srv),
+  'a kind switched off and on again comes back without its history');
+// The tray shell sends every new window to the real browser, so a plain
+// target=_blank link IS the "open in browser" button — no shell code, and the
+// A/B suite can see it.
+check('the tray page opens the dashboard and every event in the real browser',
+  /data-testid="open-dashboard" href="\/[^"]*" target="_blank"/.test(read('server/render/tray-html.ts'))
+  && /setWindowOpenHandler\(\(\{ url \}\) => \{ openInBrowser\(url\); return \{ action: 'deny' \}; \}\)/.test(trayMain),
+  'a link that navigates the 480px tray window to the dashboard instead');
 
 // --- the in-depth judge and the editable prompts ----------------------------
 const deep = read('server/data/deep-judge.ts');

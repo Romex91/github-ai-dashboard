@@ -3,7 +3,7 @@ import { readCacheEntry, writeCacheEntry, hashPrompt } from './ai-cache.ts';
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData, fetchRecentComments } from './github-api.ts';
 import { checkDivergence } from './repo-scan.ts';
 import { prompts } from './prompts.ts';
-import type { AiVerdict, CiState, DashItem, DivergeStatus, FailingCheck, ItemMap, PromptId, Section } from '../../shared/types.ts';
+import type { AiVerdict, CiState, CommentStamp, DashItem, DivergeStatus, FailingCheck, ItemMap, PromptId, Section } from '../../shared/types.ts';
 
 /**
  * The GitHub payload for one row.
@@ -337,7 +337,7 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
     divergeStatus = await checkoutDivergence(item);
     if (!await discoverPr(item)) {
       return {
-        statusText: 'no PR', statusClass: 'warning', correspondence: null, autoArchive: false, lastCommentAt: null,
+        statusText: 'no PR', statusClass: 'warning', correspondence: null, autoArchive: false, lastCommentAt: null, commentStamps: [],
         log: '', branch: item._checkoutBranch ?? '', headRefOid: null, failing: [], ci: 'none', nextSteps: null, divergeStatus, chatContext: '',
         updatedAt: item.updated_at, days: item.days, at,
       };
@@ -373,12 +373,14 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
     }
   }
 
-  const timestamps: string[] = [
-    ...((details.comments || []) as any[]).map((c) => c.createdAt),
-    ...((details.reviews || []) as any[]).map((r) => r.submittedAt),
-    ...((details.reviewComments || []) as any[]).map((rc) => rc.created_at),
-  ].filter(Boolean);
-  const lastCommentAt = timestamps.length ? timestamps.sort().pop()! : null;
+  // Who and where ride along with when: the event feed announces a new
+  // comment, links to it, and must not announce my own.
+  const commentStamps: CommentStamp[] = [
+    ...((details.comments || []) as any[]).map((c) => ({ at: c.createdAt, by: c.author?.login ?? null, url: c.url })),
+    ...((details.reviews || []) as any[]).map((r) => ({ at: r.submittedAt, by: r.author?.login ?? null })),
+    ...((details.reviewComments || []) as any[]).map((rc) => ({ at: rc.created_at, by: rc.user?.login ?? null, url: rc.url })),
+  ].filter((stamp) => stamp.at).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const lastCommentAt = commentStamps.at(-1)?.at ?? null;
 
   const prompt = buildPrompt(item, details, ghUsername);
   const cacheKey = hashPrompt(prompt);
@@ -406,6 +408,7 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
     correspondence: entry.correspondence ?? null,
     autoArchive: entry.autoArchive || false,
     lastCommentAt,
+    commentStamps,
     // Always the cached form: by the time a page shows this row the answer IS
     // cached, and that is the form the old dashboard's tooltip shows too.
     log: `[AI response was cached to save tokens — ${entry.timestamp}]\n\n=== CMD: claude -p --model haiku ===\n\n=== Prompt ===\n${prompt}\n`,

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
+    "tray": "npm --prefix tray install --no-audit --no-fund && npm --prefix tray start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "invariants": "node bin/check-invariants.mjs"

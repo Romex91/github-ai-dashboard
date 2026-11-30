@@ -22,6 +22,26 @@ Open http://localhost:7777
 
 Custom port: `PORT=9999 ./enable.sh`
 
+## Tray app and notifications
+
+```bash
+npm run tray
+```
+
+Puts an icon in the menu bar (macOS) or system tray (Windows, Ubuntu). Clicking it opens a small window with a feed of what happened, newest first, and an **Open dashboard** button that opens the full page in your browser. Each of these lands in the feed and raises a desktop notification:
+
+- someone else comments on or reviews something on your dashboard
+- CI starts failing on one of your PRs
+- CI passes on one of your PRs, after failing or running
+- a review is requested from you, you are mentioned, or an issue is assigned to you
+- a PR or issue changes and its status changes colour
+
+**Settings** in that window switches each kind on or off. The feed keeps the last 200 events and survives a server restart. The server checks GitHub every 15 minutes, so an event can be that late.
+
+Clicking a notification opens the PR or issue in your browser. The first run downloads Electron (about 100 MB). The dashboard server must be running; with a custom port use `PORT=9999 npm run tray`.
+
+On Ubuntu the icon has a menu instead of a click, and needs the AppIndicator extension, which Ubuntu enables by default.
+
 ## In-depth judgement and the TODO panel
 
 A PR whose branch is checked out in a clone — on this machine or on a connected ssh host — gets a second opinion. Claude Opus runs inside that checkout, reads the code, and writes the row's status plus three concrete options for what to do next. The tray window lists them under **TODO**.

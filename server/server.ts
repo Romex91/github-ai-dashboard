@@ -10,6 +10,7 @@ import { runWithCmdLog } from './lib/helpers.ts';
 import { githubService } from './data/github-service.ts';
 import { Triage } from './data/triage.ts';
 import { SshHosts, configuredHosts } from './data/ssh-hosts.ts';
+import { EventSettings } from './data/event-settings.ts';
 import { prompts, promptId } from './data/prompts.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
 import type { DashItem, Scan, UpdateInfo } from '../shared/types.ts';
@@ -19,6 +20,8 @@ import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchFailure, patchSyscall, patchError, patchToast, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
 import { repoPicker } from './render/repo-picker-view.ts';
+import { notificationsJson } from './render/notification-view.ts';
+import { buildTrayHtml, trayFeed, type TrayView } from './render/tray-html.ts';
 import { promptMeta } from './render/settings-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
@@ -57,6 +60,15 @@ const triageFor = (req: http.IncomingMessage) =>
 const sshFor = (req: http.IncomingMessage) =>
   new SshHosts(testRunId(req) ? join(DATA_DIR, 'test-runs', testRunId(req)) : DATA_DIR);
 const hostsOf = (req: http.IncomingMessage) => sshFor(req).connected();
+/** Which kinds of event this request's data directory wants — per directory, like the period. */
+const eventSettingsFor = (req: http.IncomingMessage) =>
+  new EventSettings(testRunId(req) ? join(DATA_DIR, 'test-runs', testRunId(req)) : DATA_DIR);
+/** The tray window: the TODO panel, and every event still held of the kinds switched on. */
+function trayView(req: http.IncomingMessage): TrayView {
+  const kinds = eventSettingsFor(req).kinds();
+  return { todos: githubService.todos(), events: githubService.eventsSince(0, kinds), kinds, now: Date.now(), query: requestQuery(req) };
+}
+
 /** The query every URL this request renders has to carry back; see pageQuery(). */
 const requestQuery = (req: http.IncomingMessage) => pageQuery(testRunId(req));
 
@@ -310,6 +322,15 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const { changed, autoUnarchived } = await triage.revive();
       if (changed) patchCorrespondence(patch, await correspondenceView(req, triage, { ...triage.state(), autoUnarchived }));
     }));
+  } else if (pathname === '/tray' && req.method === 'GET') {
+    // The tray app's window. A page like any other, so the A/B suite can capture it.
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(buildTrayHtml(trayView(req)));
+  } else if (pathname === '/api/notifications' && req.method === 'GET') {
+    // The tray app's poll (tray/main.mjs): what happened after the id it last
+    // saw. JSON and not a patch, because the reader is not a page.
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(notificationsJson(githubService.eventsSince(Number(param(req, 'since')), eventSettingsFor(req).kinds())));
   } else if (pathname === '/api/prompt-version' && req.method === 'GET') {
     // A click in a prompt's history: put that version's text in the editor.
     // Nothing is saved; saving it is what restores it.
@@ -332,6 +353,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         patch.patchElements(promptMeta(prompts.doc(id), requestQuery(req)));
         signals(patch, { _promptViewing: { [id]: saved.n } });
       });
+    });
+  } else if (pathname === '/api/event-settings' && req.method === 'POST') {
+    handlePost(req, res, () => {
+      eventSettingsFor(req).set(param(req, 'kind'), param(req, 'on') === '1');
+      // The switch decides which events the list holds, so the list is redrawn.
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayFeed(trayView(req))); });
     });
   } else if (pathname === '/api/chat' && req.method === 'POST') {
     handlePost(req, res, async () => {

@@ -4,8 +4,8 @@
 // No request ever waits on a CLI call unless the process has only just started.
 //
 // One pass every REFRESH_MS: the nine search queries, the clone walk and the
-// update check, then a sweep that judges every row that is new, moved on, or
-// older than VERDICT_TTL_MS. A page rendered after that carries every verdict
+// update check, then a sweep that judges every row that is new, moved on,
+// older than VERDICT_TTL_MS, or mine with checks still running. A page rendered after that carries every verdict
 // in its HTML; a row the sweep has not reached yet asks for its own.
 
 import { spawn } from 'node:child_process';
@@ -16,11 +16,12 @@ import { assertHostName } from './ssh-hosts.ts';
 import { judgeItem, promptIdFor } from './ai-status.ts';
 import { deepJudge, deepKey, type DeepVerdict } from './deep-judge.ts';
 import { cleanAiCache } from './ai-cache.ts';
+import { EventFeed } from './event-feed.ts';
 import { launchChat, cleanChatPrompts } from '../lib/launch-chat.ts';
 import { detectIDEs, ideArgs, type DetectedIde } from '../lib/ide-detect.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import {
-  parseCloneAddr, rowKey, type AiVerdict, type Clone, type CloneIndex, type DashItem, type DashboardModel, type GithubItem,
+  parseCloneAddr, rowKey, type AiVerdict, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem,
   type PeriodValue, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type SshHost, type Todo, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
@@ -35,10 +36,15 @@ import {
 } from './github-api.ts';
 
 const REFRESH_MS = 15 * 60 * 1000;
-/** Re-judge an untouched row this often: CI can move without updated_at moving. */
+/** Re-judge an untouched row this often: CI can move without updated_at moving. A PR of mine with checks still running does not wait for it — see sweep(). */
 const VERDICT_TTL_MS = 60 * 60 * 1000;
 /** The host proxy caps claude at 16 across both A/B sides regardless, so this cannot run away. */
 const SWEEP_WORKERS = 8;
+/**
+ * Sections a row lands in through someone ELSE's action. A PR I opened or a
+ * thread I commented on is on the dashboard because of me, which is not news.
+ */
+const ARRIVALS: Section[] = ['review', 'mentioned', 'mentioned-issue', 'assigned-issue'];
 /**
  * The in-depth judge runs `claude` inside the checkout. Under twin-servers
  * claude is not in the container at all — it is proxied to the HOST, where the
@@ -235,6 +241,8 @@ export class GithubService {
   private deeps = new Map<string, Deep>();
   private deepLanes: Promise<void>[] = Array.from({ length: DEEP_LANES }, () => Promise.resolve());
   private deepTurn = 0;
+  /** What happened to the rows — see event-feed.ts. Saved next to the other data files. */
+  private feed = new EventFeed(new URL('../../data/events.json', import.meta.url).pathname);
   /** Live row requests in flight. The sweep stands down while a page is waiting on rows. */
   live = 0;
   /** The IDEs the host has, for the row buttons. */
@@ -285,12 +293,16 @@ export class GithubService {
         // reporting: a `git fetch` that blinks must not cost the whole page.
         checkForUpdates().catch((err: Error) => { console.error('update check failed:', err.message); return null; }),
       ]);
+      // Only a period seen before can have arrivals: its first pass is the
+      // baseline, or opening "90 days" would announce every row in it.
+      const known = this.lists.has(period) ? new Set(this.rows.keys()) : null;
       this.lists.set(period, lists);
       this.clones = clones;
       this.updateInfo = updateInfo;
       this.username = lists.username;
       this.fetchedAt = Date.now();
       this.prune();
+      if (known) this.noteArrivals(period, known);
       this.repoColors = updateRepoColors([...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))]);
     })();
     const tracked = pass.finally(() => { this.loading.delete(period); });
@@ -346,6 +358,19 @@ export class GithubService {
     return row;
   }
 
+  /** Remember the rows this pass brought in. They are announced once judged, so the notification can say what the row is about. */
+  private noteArrivals(period: PeriodValue, known: Set<string>): void {
+    const { prs, issues, correspondence } = this.sections(period);
+    for (const row of [...prs, ...issues, ...correspondence]) {
+      if (ARRIVALS.includes(row.section) && !known.has(rowKey(row))) this.feed.arrived(rowKey(row));
+    }
+  }
+
+  /** Every event after `id` of one of `kinds`, oldest first. */
+  eventsSince(id: number, kinds: DashEventKind[]): DashEvent[] {
+    return this.feed.since(id, kinds);
+  }
+
   /** Forget rows no list mentions any more. */
   private prune(): void {
     const keep = new Set<string>();
@@ -355,6 +380,7 @@ export class GithubService {
     }
     for (const row of this.checkoutRows(this.allHosts)) keep.add(rowKey(row));
     for (const key of this.rows.keys()) if (!keep.has(key)) this.rows.delete(key);
+    this.feed.keepArrivals(keep);
     const urls = new Set([...this.rows.values()].map((row) => row.html_url));
     for (const url of this.deeps.keys()) if (!urls.has(url)) this.deeps.delete(url);
   }
@@ -524,7 +550,7 @@ export class GithubService {
     if (running) return running;
     const run = judgeItem(item, this.username)
       .then(
-        (ai) => { item.ai = ai; delete item.aiFailed; this.deepen(item, ai); return ai; },
+        (ai) => { item.ai = ai; delete item.aiFailed; this.deepen(item, ai); this.feed.note(key, item, ai, this.username); return ai; },
         (err: unknown) => { item.aiFailed = true; throw err; },
       )
       .finally(() => { this.judging.delete(key); });
@@ -631,7 +657,8 @@ export class GithubService {
       for (const row of [...prs, ...issues, ...correspondence]) rows.set(rowKey(row), row);
     }
     const due = [...rows.values()]
-      .filter((row) => !row.ai || Date.now() - row.ai.at > VERDICT_TTL_MS)
+      // Running checks on my PR finish within minutes, and the feed owes me the result.
+      .filter((row) => !row.ai || Date.now() - row.ai.at > VERDICT_TTL_MS || (row.section === 'mine' && row.ai.ci === 'pending'))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     const total = due.length;
     const worker = async (): Promise<void> => {

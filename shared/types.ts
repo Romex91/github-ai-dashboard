@@ -84,6 +84,8 @@ export interface AiVerdict {
   /** The AI judged my involvement trivial; the row is hidden as unimportant. */
   autoArchive: boolean;
   lastCommentAt: string | null;
+  /** Every comment, review and review comment on the row, oldest first. */
+  commentStamps: CommentStamp[];
   /** The "copy prompt for debugging" tooltip. */
   log: string;
   /** Head branch and failing checks — '' and [] for an issue. */
@@ -110,6 +112,15 @@ export interface AiVerdict {
   updatedAt: string;
   days: number;
   at: number;
+}
+
+/** When someone spoke on a row, and who. */
+export interface CommentStamp {
+  at: string;
+  /** null when the author's account is gone. */
+  by: string | null;
+  /** Absent for a review: `gh pr view` reports no address for one. */
+  url?: string;
 }
 
 /**
@@ -271,6 +282,41 @@ export interface StoredItem {
 export type ItemMap = Record<string, StoredItem>;
 
 export type PeriodValue = '7d' | '30d' | '90d' | 'all';
+
+/**
+ * What can happen to a row that is worth telling a person:
+ * - `new`: it arrived through someone else's action — a review request, a mention, an assignment
+ * - `comment`: someone other than me commented or reviewed
+ * - `ci-failed`: a check started failing on a PR of mine
+ * - `ci-passed`: every check on a PR of mine is green, after failing or running
+ * - `status`: the row moved on GitHub and its verdict changed colour, with none of the above
+ *
+ * In the order the settings list them.
+ */
+export const DASH_EVENT_KINDS = ['comment', 'ci-failed', 'ci-passed', 'new', 'status'] as const;
+export type DashEventKind = typeof DASH_EVENT_KINDS[number];
+
+/** Something that happened to a row, as the service noticed it. Plain data; the wording is the renderer's. */
+export interface DashEvent {
+  /** Rises with every event and never repeats, across restarts too: a reader asks for "everything after N". */
+  id: number;
+  /** When the service noticed, in ms. Up to one refresh later than it happened. */
+  at: number;
+  kind: DashEventKind;
+  section: Section;
+  repo: string;
+  number: number;
+  title: string;
+  /** Where a click goes: the newest comment for `comment` when GitHub gave it an address, otherwise the row. */
+  url: string;
+  statusText: string;
+  /** `comment` only: who wrote the newest one. */
+  by: string | null;
+  /** `comment` only: how many arrived since the last look; 0 otherwise. */
+  comments: number;
+  /** `ci-failed` only: the names of the failing checks. */
+  checks: string[];
+}
 
 /** One option for what to do next on a PR. */
 export interface NextStep {
