@@ -13,14 +13,15 @@ import { homedir } from 'node:os';
 import { gh, daysSince, runCmd, runIn } from '../lib/helpers.ts';
 import { buildCloneIndex, scanForClones, walkHost, checkDivergence, branchDiff, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
 import { assertHostName } from './ssh-hosts.ts';
-import { judgeItem } from './ai-status.ts';
+import { judgeItem, promptIdFor } from './ai-status.ts';
+import { deepJudge, deepKey, type DeepVerdict } from './deep-judge.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { launchChat, cleanChatPrompts } from '../lib/launch-chat.ts';
 import { detectIDEs, ideArgs, type DetectedIde } from '../lib/ide-detect.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import {
-  parseCloneAddr, rowKey, type AiVerdict, type CloneIndex, type DashItem, type DashboardModel, type GithubItem,
-  type PeriodValue, type RowClone, type Scan, type ScannedClone, type Section, type SshHost, type UpdateInfo,
+  parseCloneAddr, rowKey, type AiVerdict, type Clone, type CloneIndex, type DashItem, type DashboardModel, type GithubItem,
+  type PeriodValue, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type SshHost, type Todo, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs,
@@ -38,6 +39,29 @@ const REFRESH_MS = 15 * 60 * 1000;
 const VERDICT_TTL_MS = 60 * 60 * 1000;
 /** The host proxy caps claude at 16 across both A/B sides regardless, so this cannot run away. */
 const SWEEP_WORKERS = 8;
+/**
+ * The in-depth judge runs `claude` inside the checkout. Under twin-servers
+ * claude is not in the container at all — it is proxied to the HOST, where the
+ * container's checkout does not exist — so there it cannot run, and the host
+ * proxy refuses a claude with tools besides.
+ */
+const DEEP_JUDGE = process.env.TWIN_SERVERS !== 'true';
+/** Opus runs at once. Each reads a repository for minutes; the rest wait their turn. */
+const DEEP_LANES = 2;
+
+/** The in-depth judgement of one PR, by its url: the question last asked, and the last answer there was. */
+interface Deep {
+  /** deepKey() of the question in flight or answered. A row whose key differs is asking something else. */
+  key: string;
+  clone: string;
+  repo: string;
+  number: number;
+  title: string;
+  state: Todo['state'];
+  /** The newest answer. Kept while a newer question runs, so the TODO panel is not emptied by every push. */
+  verdict: DeepVerdict | null;
+  error: string;
+}
 
 interface Lists {
   myPRs: GithubItem[];
@@ -176,6 +200,13 @@ interface Remote extends HostWalk {
   error: string | null;
 }
 
+/** The in-depth judge's words replace the haiku judge's on a verdict; everything else on it stays. */
+function applyDeep(ai: AiVerdict, deep: DeepVerdict): void {
+  ai.statusText = deep.statusText;
+  ai.statusClass = deep.statusClass;
+  ai.nextSteps = deep.nextSteps;
+}
+
 /** A clone a row can be used from directly: on the PR's branch and not behind it. Anything else needs the picker. */
 const usable = (c: ScannedClone): boolean => c.onPRBranch && c.divergeStatus !== 'behind' && c.divergeStatus !== 'diverged';
 
@@ -200,6 +231,10 @@ export class GithubService {
   /** THE rows, by rowKey. Every read hands out these same objects — see DashItem. */
   rows = new Map<string, DashItem>();
   judging = new Map<string, Promise<AiVerdict>>();
+  /** In-depth judgements, by PR url — see deepen(). */
+  private deeps = new Map<string, Deep>();
+  private deepLanes: Promise<void>[] = Array.from({ length: DEEP_LANES }, () => Promise.resolve());
+  private deepTurn = 0;
   /** Live row requests in flight. The sweep stands down while a page is waiting on rows. */
   live = 0;
   /** The IDEs the host has, for the row buttons. */
@@ -320,6 +355,8 @@ export class GithubService {
     }
     for (const row of this.checkoutRows(this.allHosts)) keep.add(rowKey(row));
     for (const key of this.rows.keys()) if (!keep.has(key)) this.rows.delete(key);
+    const urls = new Set([...this.rows.values()].map((row) => row.html_url));
+    for (const url of this.deeps.keys()) if (!urls.has(url)) this.deeps.delete(url);
   }
 
   /**
@@ -487,12 +524,89 @@ export class GithubService {
     if (running) return running;
     const run = judgeItem(item, this.username)
       .then(
-        (ai) => { item.ai = ai; delete item.aiFailed; return ai; },
+        (ai) => { item.ai = ai; delete item.aiFailed; this.deepen(item, ai); return ai; },
         (err: unknown) => { item.aiFailed = true; throw err; },
       )
       .finally(() => { this.judging.delete(key); });
     this.judging.set(key, run);
     return run;
+  }
+
+  /** A clone with `branch` checked out: on this machine if there is one, otherwise on an ssh host. */
+  private cloneOn(repo: string, branch: string): Clone | undefined {
+    const indexes = [this.clones, ...this.walks(this.allHosts).map((walk) => walk.index)];
+    for (const index of indexes) {
+      const clone = index.get(repo.toLowerCase())?.find((entry) => entry.currentBranch === branch);
+      if (clone) return clone;
+    }
+    return undefined;
+  }
+
+  /**
+   * A PR that is checked out somewhere gets a second, in-depth opinion: opus,
+   * run inside that checkout (deep-judge.ts). It takes minutes, so the haiku
+   * verdict lands first and this one replaces its status when it arrives.
+   *
+   * One per PR, not per row: the PR's own row and the checkout's row are the
+   * same PR, and ask the same question.
+   */
+  private deepen(item: DashItem, ai: AiVerdict): void {
+    if (!DEEP_JUDGE || item.isIssue || !item.html_url || !ai.branch) return;
+    const clone = this.cloneOn(item.repo, ai.branch);
+    if (!clone) return;
+    const url = item.html_url;
+    const key = deepKey(item, ai, clone);
+    const known = this.deeps.get(url);
+    if (known?.key === key) {
+      if (known.state === 'ready') applyDeep(ai, known.verdict!);
+      return;
+    }
+    const deep: Deep = {
+      key, clone: clone.path, repo: item.repo, number: item.number, title: item.title,
+      state: 'running', verdict: known?.verdict ?? null, error: '',
+    };
+    this.deeps.set(url, deep);
+    const lane = this.deepTurn++ % DEEP_LANES;
+    this.deepLanes[lane] = this.deepLanes[lane]!
+      .then(() => deepJudge(key, ai, clone, this.username))
+      .then(
+        (verdict) => {
+          deep.verdict = verdict;
+          deep.state = 'ready';
+          // Superseded while it ran: the newer question's answer is the one to show.
+          if (this.deeps.get(url) !== deep) return;
+          for (const row of this.rows.values()) if (row.html_url === url && row.ai) applyDeep(row.ai, verdict);
+        },
+        (err: Error) => {
+          deep.state = 'failed';
+          deep.error = err.message;
+          console.error(`in-depth judgement failed for ${item.repo}#${item.number}:`, err.message);
+        },
+      );
+  }
+
+  /** The TODO panel: every PR the in-depth judge has been asked about, the ones with an answer first. */
+  todos(): Todo[] {
+    const order: Todo['state'][] = ['ready', 'running', 'failed'];
+    return [...this.deeps.entries()]
+      .map(([url, deep]): Todo => ({
+        url, repo: deep.repo, number: deep.number, title: deep.title, clone: deep.clone, state: deep.state, error: deep.error,
+        statusText: deep.verdict?.statusText ?? '', statusClass: deep.verdict?.statusClass ?? '', steps: deep.verdict?.nextSteps ?? [],
+      }))
+      .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.repo.localeCompare(b.repo) || a.number - b.number);
+  }
+
+  /**
+   * A prompt was edited: every verdict it produced is now the answer to a
+   * question nobody asks any more. Drop them and judge again — the cache is
+   * keyed on the prompt, so only the rows this prompt is behind cost anything.
+   */
+  promptChanged(id: PromptId): void {
+    const deep = id === 'deepJudge' || id === 'nextSteps';
+    for (const row of this.rows.values()) {
+      if (deep ? this.deeps.has(row.html_url) : promptIdFor(row) === id) delete row.ai;
+    }
+    void this.sweep().catch(reportFailure);
   }
 
   /** judge() for a row someone is looking at: the sweep stands down until it lands. */

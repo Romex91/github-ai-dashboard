@@ -74,6 +74,7 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const CLAUDE_BANNED_FLAGS = new Set([
   '--dangerously-skip-permissions',
   '--allowedTools', '--allowed-tools',
+  '--tools',
   '--permission-mode',
   '--mcp-config',
   '--add-dir',

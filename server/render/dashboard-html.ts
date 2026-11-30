@@ -1,9 +1,10 @@
 import { escapeHtml, daysClass, todayStr } from '../lib/helpers.ts';
-import type { DashItem, DashboardModel, Ide, Section, SshHost, TriageState, UpdateInfo } from '../../shared/types.ts';
+import type { DashItem, DashboardModel, Ide, PromptDoc, Section, SshHost, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { sshBar, sshDialog, SSH_CSS } from './ssh-view.ts';
+import { settingsPanel, SETTINGS_CSS } from './settings-view.ts';
 import {
   stateBadge, cloneChips, branchName, navTab, rowAttrs, daysCell, href, ctxFor as rowCtx,
   branchCell, ciCell, sectionHeading, correspondenceSection,
@@ -21,12 +22,14 @@ export interface PageView {
   ides: Ide[];
   /** The ssh hosts this page can connect to, and what the connected ones hold. */
   sshHosts: SshHost[];
+  /** Every editable prompt with its history, for the Settings tab. */
+  prompts: PromptDoc[];
   /** `test_run_id=<run>`, or '' — see pageQuery() in row-render.ts. */
   query: string;
 }
 
 /** Render the whole page. */
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, sshHosts, query }: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, sshHosts, prompts, query }: PageView): string {
   const date = todayStr(model.fetchedAt);
   const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
   const myPRs = inSection(model.prs, 'mine');
@@ -59,6 +62,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
     issues: ['assignedIssues', 'createdIssues'],
     correspondence: ['mentionedPrs', 'commentedPrs', 'mentionedIssues', 'commentedIssues'],
     checkouts: ['repos'],
+    settings: [],
   };
   const TABS = Object.keys(sections);
 
@@ -370,7 +374,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         .nav-tab:hover { color: #c9d1d9; }
         .nav-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
         .tab-panel { display: none; }
-        .tab-panel.active { display: block; }
+        .tab-panel.active { display: block; }${SETTINGS_CSS}
         .correspondence-citations { margin-top: 4px; font-size: 11px; }
         .correspondence-citations .corr-entry { margin-bottom: 4px; line-height: 1.5; }
         .correspondence-citations .corr-author { color: #d29922; font-weight: 500; }
@@ -463,6 +467,7 @@ ${SSH_CSS}
         ${navTab('issues', 'Issues')}
         ${navTab('correspondence', `Correspondence (${totalCorrespondence})`)}
         ${navTab('checkouts', `Checkouts (${(checkoutItems || []).length})`)}
+        ${navTab('settings', 'Settings')}
     </div>
     </div>
     <div class="fold-controls" data-testid="fold-controls">
@@ -605,6 +610,10 @@ ${checkoutRows}
         </tbody>
     </table>
     <hr class="subdivider">
+    </div>
+
+    ${tabPanel('settings')}
+    ${settingsPanel(prompts, query)}
     </div>
 
     <p class="footer">Generated ${date}</p>

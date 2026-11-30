@@ -1,15 +1,17 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
-import type { CorrespondenceEntry } from '../../shared/types.ts';
+import type { CorrespondenceEntry, NextStep } from '../../shared/types.ts';
 
-/** One cached claude verdict for one item. */
+/** One cached claude verdict for one item — the haiku judge's, or the in-depth judge's. */
 export interface CacheEntry {
   statusText: string;
   statusClass: string;
   ciUrl?: string | null;
   correspondence?: CorrespondenceEntry[] | null;
   autoArchive?: boolean;
+  /** Only on an answer of the in-depth judge (deep-judge.ts). */
+  nextSteps?: NextStep[];
   timestamp?: string;
 }
 

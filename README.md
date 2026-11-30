@@ -22,6 +22,23 @@ Open http://localhost:7777
 
 Custom port: `PORT=9999 ./enable.sh`
 
+## In-depth judgement and the TODO panel
+
+A PR whose branch is checked out in a clone — on this machine or on a connected ssh host — gets a second opinion. Claude Opus runs inside that checkout, reads the code, and writes the row's status plus three concrete options for what to do next. The tray window lists them under **TODO**.
+
+- It is read-only: the agent can read and search files, and has no tool that edits a file or runs a command.
+- It takes a few minutes per PR, two at a time. The quick status shows first and is replaced when Opus answers.
+- It runs again only when something changed: a new commit on the PR or in the checkout, a new comment, a CI result, or an edited prompt.
+- On an ssh host, `claude` must be installed and signed in there.
+
+## Editing the prompts
+
+The **Settings** tab lists every prompt the dashboard uses: the four behind the row statuses, the two for the in-depth judgement and its next steps, and the one that names a tmux terminal. Edit one and press **Save as new version**.
+
+- Every save is kept. The history next to each editor lists all versions; click one to load it, and save to restore it. **Built-in** is always there.
+- A prompt holds instructions only. What data the agent sees and the format of its answer are fixed, so an edit cannot break the dashboard.
+- Saving re-judges the rows that prompt is behind.
+
 ## Clones on other machines (ssh)
 
 The Checkouts tab has an **ssh hosts…** button. It lists the hosts from

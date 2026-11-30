@@ -131,6 +131,7 @@ const MUTATING_ENDPOINTS = [
   '/api/correspondence-unimportant',
   '/api/period',
   '/api/ssh',                        // connect / disconnect an ssh host: rewrites which clones every page lists
+  '/api/prompt',                     // save a prompt version: global, and re-judges every row behind it
 ];
 
 // `[/?#]`, not `[?#]`: the two architectures spell the same write differently —

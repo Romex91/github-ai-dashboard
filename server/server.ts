@@ -10,6 +10,7 @@ import { runWithCmdLog } from './lib/helpers.ts';
 import { githubService } from './data/github-service.ts';
 import { Triage } from './data/triage.ts';
 import { SshHosts, configuredHosts } from './data/ssh-hosts.ts';
+import { prompts, promptId } from './data/prompts.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
 import type { DashItem, Scan, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
@@ -18,6 +19,7 @@ import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchFailure, patchSyscall, patchError, patchToast, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
 import { repoPicker } from './render/repo-picker-view.ts';
+import { promptMeta } from './render/settings-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
 // repo root — DATA_DIR and the /public static route are both resolved from it.
@@ -245,6 +247,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     model,
     checkouts: githubService.checkoutRows(hosts),
     sshHosts: githubService.sshHosts(hosts, configuredHosts()),
+    prompts: prompts.docs(),
     triage: triage.state(),
     period,
     updateInfo: testUpdateInfo(req) ?? githubService.updateInfo,
@@ -307,6 +310,29 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const { changed, autoUnarchived } = await triage.revive();
       if (changed) patchCorrespondence(patch, await correspondenceView(req, triage, { ...triage.state(), autoUnarchived }));
     }));
+  } else if (pathname === '/api/prompt-version' && req.method === 'GET') {
+    // A click in a prompt's history: put that version's text in the editor.
+    // Nothing is saved; saving it is what restores it.
+    sendPatches(req, res, (patch) => {
+      const id = promptId(param(req, 'id'));
+      const n = Number(param(req, 'n'));
+      const version = prompts.versions(id).find((entry) => entry.n === n);
+      if (!version) throw new Error(`Prompt ${id} has no version ${n}.`);
+      signals(patch, { _prompt: { [id]: version.text }, _promptViewing: { [id]: n } });
+    });
+  } else if (pathname === '/api/prompt' && req.method === 'POST') {
+    handlePost(req, res, (data) => {
+      const id = promptId(param(req, 'id'));
+      const text = data._prompt?.[id];
+      if (typeof text !== 'string') throw new Error(`No text for prompt ${id} in the request.`);
+      const inUse = prompts.versions(id).at(-1)!.n;
+      const saved = prompts.save(id, text);
+      if (saved.n !== inUse) githubService.promptChanged(id);
+      return sendPatches(req, res, (patch) => {
+        patch.patchElements(promptMeta(prompts.doc(id), requestQuery(req)));
+        signals(patch, { _promptViewing: { [id]: saved.n } });
+      });
+    });
   } else if (pathname === '/api/chat' && req.method === 'POST') {
     handlePost(req, res, async () => {
       const item = requireRow(req);

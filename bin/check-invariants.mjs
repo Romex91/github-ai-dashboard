@@ -262,7 +262,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code', remote: true }], sshHosts: [], query: '',
+  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code', remote: true }], sshHosts: [], prompts: [], query: '',
 });
 // The guard THROWS, and try-catch is banned here, so the rejection is turned
 // into a value the same way the app does it — with .then/.catch.
@@ -326,7 +326,7 @@ check('the sweep\'s unimportant verdicts are materialised for the rows the page 
 // of height difference between the twins.
 const verdictBody = (types.match(/export interface AiVerdict \{([\s\S]*?)\n\}/) || [])[1] ?? '';
 const verdictFields = [...verdictBody.matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1]);
-const readers = [rowRender, dashboard, patchSrc, srv, svc, read('server/data/triage.ts')].join('\n');
+const readers = [rowRender, dashboard, patchSrc, srv, svc, read('server/data/triage.ts'), read('server/data/deep-judge.ts')].join('\n');
 const unread = verdictFields.filter((f) => !new RegExp(`\\bai\\??\\.${f}\\b`).test(readers));
 check('every field on a verdict is read by the renderer or a route',
   verdictFields.length >= 10 && unread.length === 0,
@@ -456,6 +456,42 @@ check('the proxy never caches a spawn failure',
 check('the proxy never caches a connect timeout',
   /function isConnectTimeout[\s\S]*?dial tcp[\s\S]*?operation timed out\|i\\\/o timeout/.test(proxy),
   'a network blip would be served as the permanent answer');
+
+// --- the in-depth judge and the editable prompts ----------------------------
+const deep = read('server/data/deep-judge.ts');
+const deepArgs = deep.slice(deep.indexOf('const CLAUDE_ARGS'), deep.indexOf('];', deep.indexOf('const CLAUDE_ARGS')));
+// It runs inside the user's checkouts. Read-only is the tool list, not a
+// sentence in a prompt the user can edit.
+check('the in-depth judge has no tool that writes or runs anything',
+  /'--restricted', '--tools', 'Read,Grep,Glob'/.test(deepArgs)
+  && !/Bash|Edit|Write|allowedTools|permission-mode|dangerously|add-dir/.test(deepArgs),
+  'an opus agent with Bash or Edit, loose in every checked-out repository');
+// "Caged in a JSON API": the CLI validates the reply against a schema, and the
+// editable texts are only ever placed INSIDE a frame the code writes.
+check('the in-depth judge answers through a schema, whatever its prompts say',
+  /'--output-format', 'json', '--json-schema', JSON\.stringify\(ANSWER\)/.test(deepArgs) && /reply\.structured_output/.test(deep)
+  && !/JSON\.parse\(reply\.result/.test(deep),
+  'an edited prompt that asks for prose breaks the TODO panel');
+check('an editable prompt is only the rules: the data and the "Return:" shape stay in code',
+  (aiStatus.match(/Return: \$\{returnShape\}\n\nRules:\n\$\{prompts\.fill\(promptIdFor\(/g) || []).length === 2
+  && !/Return:|returnShape|JSON API/.test(read('server/data/prompts.ts').replace(/^\s*\/\/.*$/gm, '')),
+  'a saved prompt version that changes what the parser is handed');
+// claude is proxied to the host under twin-servers: the container's checkout is
+// not there, and a claude with tools is exactly what the proxy exists to refuse.
+check('the in-depth judge stays out of the A/B containers, and the proxy would refuse it anyway',
+  /const DEEP_JUDGE = process\.env\.TWIN_SERVERS !== 'true';/.test(svc) && /if \(!DEEP_JUDGE \|\|/.test(svc)
+  && /'--tools',/.test(proxy.slice(proxy.indexOf('CLAUDE_BANNED_FLAGS = new Set'), proxy.indexOf(']);', proxy.indexOf('CLAUDE_BANNED_FLAGS = new Set')))),
+  'opus runs on the host in a directory that only exists in the container');
+// A draft is kilobytes. Unprefixed, Datastar would upload all seven with every
+// row request the page makes.
+const settingsView = read('server/render/settings-view.ts');
+check('a prompt draft is uploaded only by its own Save',
+  /data-bind="_prompt\.\$\{doc\.id\}"/.test(settingsView) && /filterSignals: \{include: \/\^_prompt\\\\\.\$\{doc\.id\}\$\/, exclude: \/\^\$\/\}/.test(settingsView),
+  'every request carries every prompt, or Save sends none');
+// History is append-only: the store has no way to change or drop a version.
+check('a prompt version is never overwritten or deleted',
+  !/unlinkSync|rmSync|splice|\.pop\(|\.shift\(/.test(read('server/data/prompts.ts')) && /const saved = \[\.\.\.versions\.slice\(1\), version\];/.test(read('server/data/prompts.ts')),
+  'a restore that rewrites history instead of adding to it');
 
 // --- ssh hosts ---------------------------------------------------------------
 // A clone is named by an ADDRESS — a path here, `ssh://host/path` on an ssh

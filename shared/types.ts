@@ -90,6 +90,14 @@ export interface AiVerdict {
   branch: string;
   headRefOid: string | null;
   failing: FailingCheck[];
+  /** The checks as a whole — see CiState. */
+  ci: CiState;
+  /**
+   * Three concrete things I could do next — set once the in-depth judge (opus,
+   * run from a checkout of the PR) has answered, and statusText / statusClass
+   * are then its words. null for a row nobody has checked out.
+   */
+  nextSteps: NextStep[] | null;
   /** Checkout rows: the branch against the head GitHub has. */
   divergeStatus?: DivergeStatus | null;
   /** The prompt text a "chat here" click hands to claude. */
@@ -103,6 +111,12 @@ export interface AiVerdict {
   days: number;
   at: number;
 }
+
+/**
+ * A PR's checks as one word: `failing` if any failed, else `pending` if any is
+ * still running, else `passing`; `none` for an issue or a PR without checks.
+ */
+export type CiState = 'failing' | 'pending' | 'passing' | 'none';
 
 // 'synced' and 'unsynced' render no chip — only the first four are in
 // row-render.ts's DIVERGE_LABELS — but both are set at runtime, so both belong
@@ -257,3 +271,61 @@ export interface StoredItem {
 export type ItemMap = Record<string, StoredItem>;
 
 export type PeriodValue = '7d' | '30d' | '90d' | 'all';
+
+/** One option for what to do next on a PR. */
+export interface NextStep {
+  /** A few words, imperative. */
+  title: string;
+  /** What exactly, where and why: files, people, commands. */
+  detail: string;
+}
+
+/** One PR in the tray's TODO panel: what the in-depth judge made of it. */
+export interface Todo {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  /** The checkout the judge ran in — a clone address, see cloneAddr(). */
+  clone: string;
+  /** `running`: the judge is at work, and `steps` are the previous answer's, if there was one. */
+  state: 'running' | 'ready' | 'failed';
+  statusText: string;
+  statusClass: string;
+  steps: NextStep[];
+  /** Why the last run failed; '' otherwise. */
+  error: string;
+}
+
+/**
+ * Every prompt a person can edit, by the name its signal, file and URL carry.
+ * One per agent per scenario:
+ * - the four `*Status` / `*Correspondence`: the haiku judge behind every row
+ * - `deepJudge`, `nextSteps`: the opus judge that runs inside a checkout
+ * - `chat`: the claude a "chat" button opens in a terminal
+ */
+export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps'] as const;
+export type PromptId = typeof PROMPT_IDS[number];
+
+/** One saved state of a prompt. Versions are only ever added: restoring an old one saves it again as the newest. */
+export interface PromptVersion {
+  /** 0 is the built-in text; saves count up from 1. */
+  n: number;
+  /** When it was saved, in ms; null for the built-in. */
+  at: number | null;
+  text: string;
+  /** The version this one was restored from, or null for an edit. */
+  restoredFrom: number | null;
+}
+
+/** A prompt with its whole history, as the Settings tab lists it. */
+export interface PromptDoc {
+  id: PromptId;
+  title: string;
+  /** Which agent reads it, and when. */
+  usedBy: string;
+  /** The `{name}` placeholders the text may use. */
+  placeholders: string[];
+  /** Oldest first; the last one is in use. Never empty: [0] is the built-in. */
+  versions: PromptVersion[];
+}

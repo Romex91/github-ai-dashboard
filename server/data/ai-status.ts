@@ -2,7 +2,8 @@ import { runCmd, runIn, gh, daysSince, CMD_TIMEOUT } from '../lib/helpers.ts';
 import { readCacheEntry, writeCacheEntry, hashPrompt } from './ai-cache.ts';
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData, fetchRecentComments } from './github-api.ts';
 import { checkDivergence } from './repo-scan.ts';
-import type { AiVerdict, DashItem, DivergeStatus, FailingCheck, ItemMap, Section } from '../../shared/types.ts';
+import { prompts } from './prompts.ts';
+import type { AiVerdict, CiState, DashItem, DivergeStatus, FailingCheck, ItemMap, PromptId, Section } from '../../shared/types.ts';
 
 /**
  * The GitHub payload for one row.
@@ -176,27 +177,18 @@ export function buildContextForPR(pr: DashItem, d: Details): string {
   ].filter(Boolean).join('\n');
 }
 
+/**
+ * Which editable prompt judges this row. The frame around it — the data shown
+ * and the "Return:" shape — is fixed in the two builders below.
+ */
+export function promptIdFor(item: DashItem): PromptId {
+  const correspondence = ['mentioned', 'commented-pr', 'mentioned-issue', 'commented-issue'].includes(item.section);
+  if (item.isIssue) return correspondence ? 'issueCorrespondence' : 'issueStatus';
+  return correspondence ? 'prCorrespondence' : 'prStatus';
+}
+
 export function buildPromptForPR(pr: DashItem, d: Details, ghUsername: string): string {
   const context = buildContextForPR(pr, d);
-
-  const correspondenceRules = `
-- correspondence: Your primary focus. Return a "correspondence" array of ALL relevant conversation starting from the first time ${ghUsername} appears, in chronological order. Very important to extract ALL citations so outside readers understand what happened without opening the PR.
-- statusText: if there was a response, or conversation is just hanging waiting somebody. What is the current state of the discussion involving ${ghUsername}?
-- Consider emoji reactions as implicit response (e.g. thumbs-up on a comment means acknowledgment). Mention reactions in statusText.
-- Consider appropriate code change as implicit response. Mention in statusText
-- good: discussion resolved, my points addressed, or PR state makes it moot
-- warning: discussion ongoing, may need my input
-- bad: ${ghUsername} was asked something and haven't responded, or my comment was ignored
-- autoArchive: set to true if ${ghUsername}'s involvement is trivial and not worth tracking. Examples: only approved with "LGTM", only left emoji reactions, only short acknowledgments like "thanks" or "looks good". If there is any meaningful conversation, code review feedback, or unresolved questions involving ${ghUsername}, set to false.`;
-
-  const standardRules = `
-- statusText should contain the most important details about the PR: ongoing discussions, unfixed issues, pending tasks, or if it's time to ping reviewers. Pick details that are most important for me.
-- ALWAYS prefix usernames with @ in statusText (e.g. @alice, @bob). Never write bare usernames.
-- Check approval requirements: reviewDecision "APPROVED" means all branch protection requirements are met. "REVIEW_REQUIRED" means approvals are still needed — mention pending reviewers by name.
-- good: Approved + CI green/no CI = ready to merge
-- warning: Awaiting review with CI passing/no CI, or approved with CI failures, or CI still running. Some questions or concerns are left unanswered. Mention who still needs to review.
-- bad: CI failures without approval, or stale 50+ days
-- For review-requested PRs: focus on what the reviewer needs to know`;
 
   const isCorrespondence = pr.section === 'mentioned' || pr.section === 'commented-pr';
   const returnShape = isCorrespondence
@@ -209,7 +201,8 @@ ${context}
 
 Return: ${returnShape}
 
-Rules:${isCorrespondence ? correspondenceRules : standardRules}`;
+Rules:
+${prompts.fill(promptIdFor(pr), { username: ghUsername })}`;
 }
 
 export function buildContextForIssue(issue: DashItem, d: Details): string {
@@ -244,24 +237,6 @@ export function buildPromptForIssue(issue: DashItem, d: Details, ghUsername: str
 
   const isCorrespondence = issue.section === 'mentioned-issue' || issue.section === 'commented-issue';
 
-  const standardRules = `
-- ALWAYS start statusText with "Waiting on @username:" or "Action needed by @username:" identifying who must act next based on the comment thread
-- If no comments exist, use the assignee(s). If no assignee, use the issue author.
-- bad: I (${ghUsername}) need to take action and haven't yet
-- warning: Issue is active, may need my attention soon, or I should check in
-- good: No action needed from me right now (waiting on others, stale/low-priority, or I already responded)
-- Be specific about what action is needed if any`;
-
-  const correspondenceRules = `
-- correspondence: Your primary focus. Return a "correspondence" array of ALL relevant conversation starting from the first time ${ghUsername} appears, in chronological order. Very important to extract ALL citations so outside readers understand what happened without opening the issue.
-- statusText: if there was a response, or conversation is just hanging waiting somebody. What is the current state of the discussion involving ${ghUsername}?
-- Consider emoji reactions as implicit response (e.g. thumbs-up on a comment means acknowledgment). Mention reactions in statusText.
-- If no response yet but issue is closed, note that it's resolved
-- good: discussion resolved, my points addressed, or issue closed
-- warning: discussion ongoing, may need my input
-- bad: ${ghUsername} was asked something and haven't responded, or my comment was ignored
-- autoArchive: set to true if ${ghUsername}'s involvement is trivial and not worth tracking. Examples: only left emoji reactions, only short acknowledgments like "thanks" or "looks good". If there is any meaningful conversation or unresolved questions involving ${ghUsername}, set to false.`;
-
   const returnShape = isCorrespondence
     ? '{"statusText":"<description>","statusClass":"<good|warning|bad>","autoArchive":<true|false>,"correspondence":[{"author":"<username>","text":"<comment summary>","url":"<comment URL>"}]}'
     : '{"statusText":"<10-20 word description>","statusClass":"<good|warning|bad>"}';
@@ -274,7 +249,8 @@ ${context}
 
 Return: ${returnShape}
 
-Rules:${isCorrespondence ? correspondenceRules : standardRules}`;
+Rules:
+${prompts.fill(promptIdFor(issue), { username: ghUsername })}`;
 }
 
 function buildPrompt(item: DashItem, d: Details, ghUsername: string): string {
@@ -296,7 +272,7 @@ const CLAUDE_TIMEOUT = process.env.TWIN_SERVERS === 'true' ? 180_000 : CMD_TIMEO
  * EACCES` — observed three times in one sweep, and the host proxy then cached
  * those failures for good. Updating is the user's business, not a sweep's.
  */
-function claudeEnv(): NodeJS.ProcessEnv {
+export function claudeEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, DISABLE_AUTOUPDATER: '1' };
   delete env.CLAUDECODE;
   return env;
@@ -336,6 +312,19 @@ async function discoverPr(item: DashItem): Promise<boolean> {
 }
 
 /**
+ * The checks as one word. A check run reports `status` until it completes and
+ * `conclusion` after; a commit status reports `state` only.
+ */
+function ciState(rollup: any[], failing: number): CiState {
+  if (failing) return 'failing';
+  if (!rollup.length) return 'none';
+  const running = rollup.some((c) => (c.__typename === 'StatusContext'
+    ? ['PENDING', 'EXPECTED'].includes((c.state || '').toUpperCase())
+    : (c.status || '').toUpperCase() !== 'COMPLETED'));
+  return running ? 'pending' : 'passing';
+}
+
+/**
  * Judge one row: fetch its GitHub details, build the prompt, ask claude — or
  * the cache, which is keyed on the prompt so an unchanged item costs nothing —
  * and return the verdict. The ONE pipeline: the background sweep and a live
@@ -349,7 +338,7 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
     if (!await discoverPr(item)) {
       return {
         statusText: 'no PR', statusClass: 'warning', correspondence: null, autoArchive: false, lastCommentAt: null,
-        log: '', branch: item._checkoutBranch ?? '', headRefOid: null, failing: [], divergeStatus, chatContext: '',
+        log: '', branch: item._checkoutBranch ?? '', headRefOid: null, failing: [], ci: 'none', nextSteps: null, divergeStatus, chatContext: '',
         updatedAt: item.updated_at, days: item.days, at,
       };
     }
@@ -359,6 +348,7 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
   let branch = '';
   let headRefOid: string | null = null;
   let failing: FailingCheck[] = [];
+  let ci: CiState = 'none';
   let iResponded = false;
   if (item.isIssue) {
     details = await fetchIssueDetails(item.repo, item.number);
@@ -374,6 +364,7 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
       const st = (c.conclusion || c.state || c.status || '').toUpperCase();
       return st === 'FAILURE' || st === 'ERROR' || st === 'TIMED_OUT';
     });
+    ci = ciState(summary.statusCheckRollup || [], failing.length);
     if (item.section === 'mentioned') {
       const mine = (xs: any[], pick: (x: any) => string | undefined) => xs.some((x) => pick(x) === ghUsername);
       iResponded = mine(summary.comments || [], (c) => c.author?.login)
@@ -418,7 +409,7 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
     // Always the cached form: by the time a page shows this row the answer IS
     // cached, and that is the form the old dashboard's tooltip shows too.
     log: `[AI response was cached to save tokens — ${entry.timestamp}]\n\n=== CMD: claude -p --model haiku ===\n\n=== Prompt ===\n${prompt}\n`,
-    branch, headRefOid, failing, divergeStatus,
+    branch, headRefOid, failing, ci, nextSteps: null, divergeStatus,
     chatContext: buildContext(item, details),
     updatedAt: item.updated_at, days: item.days, at,
   };
