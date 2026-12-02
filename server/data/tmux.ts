@@ -23,6 +23,8 @@ import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
 const NO_SERVER = /no server running|error connecting to [^\n]*\((?:No such file or directory|Connection refused)\)/;
 /** How much of a terminal the judge and the namer read. */
 const LOG_LINES = 80;
+/** How far back a terminal on the page can be scrolled when it is opened. What is printed after that adds to it. */
+const SCROLLBACK_LINES = 2000;
 /** A shell that has only printed its prompt has nothing to be named after. */
 const NAMEABLE_LINES = 3;
 
@@ -346,7 +348,10 @@ class Attached {
     this.command(`refresh-client -C ${size(cols, rows)}`);
     // The screen as it stands, then the cursor: a shell sitting at its prompt
     // prints nothing more, so without these the page would show an empty box.
-    this.command(`capture-pane -p -e -t ${this.pane}`, (lines) => {
+    // With the lines that already scrolled off it (`-S`): they become the page's
+    // scrollback, so the wheel has something to scroll. The screen itself is the
+    // last rows of what comes back, and ends up where the page's screen is.
+    this.command(`capture-pane -p -e -S -${SCROLLBACK_LINES} -t ${this.pane}`, (lines) => {
       this.onData(Buffer.from(`\x1b[2J\x1b[H${lines.join('\r\n')}`));
     });
     this.command(`display-message -p -t ${this.pane} '#{cursor_x} #{cursor_y}'`, (lines) => {

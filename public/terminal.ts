@@ -64,6 +64,10 @@ class TmuxTerm extends HTMLElement {
     term.loadAddon(fit);
     term.open(this);
     fit.fit();
+    // The wheel belongs to the terminal while the pointer is on it. xterm scrolls
+    // its own lines; at the top or the bottom it lets the event through, and the
+    // page behind the dialog scrolled instead.
+    this.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
 
     const url = (attribute: string, params: Record<string, string | number>): string => {
       const target = new URL(this.getAttribute(attribute)!, location.href);
