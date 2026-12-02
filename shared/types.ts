@@ -60,6 +60,8 @@ export interface DashItem extends GithubItem {
   _checkoutDivergeStatus?: DivergeStatus | null;
   /** True once the AI pass found this checkout's PR and wrote it onto the row. */
   _checkoutPRDiscovered?: boolean;
+  /** Days since the row's checkout was last worked on (Clone.lastEditAt). The Days column shows it when it is less than `days`, or when there is no pull request. */
+  _lastEditDays?: number;
 }
 
 /**
@@ -170,6 +172,8 @@ export interface Clone {
   changedFiles: string[];
   localHead: string | null;
   trackingHead: string | null;
+  /** When the checkout was last worked on, in ms: its newest commit, or a changed file saved after it. Null for a clone with no commit. */
+  lastEditAt: number | null;
 }
 
 /** Clones by `owner/name`. */

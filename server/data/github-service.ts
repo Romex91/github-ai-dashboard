@@ -248,6 +248,9 @@ function applyDeep(ai: AiVerdict, deep: DeepVerdict): void {
   ai.nextSteps = deep.nextSteps.map((step) => ({ title: clip(step.title), detail: clip(step.detail) }));
 }
 
+/** Days since a checkout was last worked on, or undefined for none and for one with no commit. */
+const editDays = (clone?: Clone): number | undefined => (clone?.lastEditAt ? daysSince(new Date(clone.lastEditAt).toISOString()) : undefined);
+
 /** A clone a row can be used from directly: on the PR's branch and not behind it. Anything else needs the picker. */
 const usable = (c: ScannedClone): boolean => c.onPRBranch && c.divergeStatus !== 'behind' && c.divergeStatus !== 'diverged';
 
@@ -442,6 +445,8 @@ export class GithubService {
     if (!row) { this.rows.set(key, fresh); return fresh; }
     Object.assign(row, fresh);
     dropStaleVerdict(row);
+    // A pull request checked out somewhere: its Days follow the work in that checkout too. Known once the row is judged — the branch is the verdict's.
+    if (row.ai?.branch) row._lastEditDays = editDays(this.cloneOn(row.repo, row.ai.branch));
     return row;
   }
 
@@ -882,6 +887,7 @@ export class GithubService {
           _checkoutChangedFiles: clone.changedFiles.length,
           _checkoutNoPrLookup: !clone.currentBranch || DEFAULT_BRANCHES.includes(clone.currentBranch),
           _checkoutDivergeStatus: !clone.trackingHead ? 'no-remote' : clone.localHead === clone.trackingHead ? 'synced' : null,
+          _lastEditDays: editDays(clone),
         };
         const key = rowKey(fresh);
         const row = this.rows.get(key);
@@ -897,6 +903,7 @@ export class GithubService {
           _checkoutDirty: fresh._checkoutDirty,
           _checkoutChangedFiles: fresh._checkoutChangedFiles,
           _checkoutDivergeStatus: fresh._checkoutDivergeStatus,
+          _lastEditDays: fresh._lastEditDays,
         });
         if (row._checkoutPRDiscovered) row.days = daysSince(row.updated_at);
         dropStaleVerdict(row);
@@ -935,7 +942,9 @@ export class GithubService {
         // No text an AI wrote for the page is longer than the limit, whatever its prompt was edited into.
         ai.statusText = clip(ai.statusText);
         for (const entry of ai.correspondence ?? []) entry.text = clip(entry.text);
-        item.ai = ai; delete item.aiFailed; this.deepen(item, ai); this.restate(item); this.feed.note(key, item, ai, this.username); return ai;
+        item.ai = ai; delete item.aiFailed;
+        if (item.html_url && ai.branch && item.section !== 'checkout') item._lastEditDays = editDays(this.cloneOn(item.repo, ai.branch));
+        this.deepen(item, ai); this.restate(item); this.feed.note(key, item, ai, this.username); return ai;
       },
       (err: unknown) => { item.aiFailed = true; throw err; },
     ));

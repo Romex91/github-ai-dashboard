@@ -217,6 +217,17 @@ export function ciCell(index: number, failing?: FailingCheck[] | null, loading =
   return `<td class="ci-col" id="ci-${index}" data-testid="ci">${inner}</td>`;
 }
 
+/**
+ * What a row's Days column shows: how long since anything happened to it — on
+ * GitHub, or in its checkout when that was worked on later. A checkout without
+ * a pull request has only the second, and a row with neither shows nothing.
+ */
+export function shownDays(item: DashItem): number | undefined {
+  const onGithub = item.section !== 'checkout' || item._checkoutPRDiscovered ? item.days : undefined;
+  if (onGithub === undefined) return item._lastEditDays;
+  return item._lastEditDays === undefined ? onGithub : Math.min(onGithub, item._lastEditDays);
+}
+
 export function daysCell(index: number, days?: number): string {
   if (days === undefined) return `<td class="days-col" id="days-${index}" data-testid="days"></td>`;
   return `<td class="days-col days-${attr(daysClass(days))}" id="days-${index}" data-testid="days">${days}d</td>`;
@@ -486,7 +497,7 @@ export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, arti
       + statusCell(item, ctx)
       + artifactsCell
       + ciCell(i, item.ai?.failing ?? [])
-      + daysCell(i, item._checkoutPRDiscovered ? item.days : undefined)
+      + daysCell(i, shownDays(item))
     + `</tr>`
   );
 }
@@ -528,6 +539,9 @@ export const ROW_CSS = `
         .dlg-x:hover { color:#e6edf3; }
         .dlg-x-corner { position:absolute;top:10px;right:12px; }
         .inline-action { cursor: pointer; color: #3fb950; font-size: 10px; margin-right: 6px; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
+        th.sortable { cursor: pointer; user-select: none; }
+        th.sortable:hover { color: #e6edf3; }
+        .sort-mark { color: #58a6ff; }
         .inline-action:hover { color: #56d364; border-color: #56d364; background: #223d22; }
         .term-activity { margin-left: 5px; vertical-align: middle; }
         .term-frozen { color: #79c0ff; font-size: 12px; line-height: 1; }
@@ -607,7 +621,7 @@ export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAutho
       + (pr.ai ? branchCell(i, branchName(i, pr.ai.branch)) : branchCell(i, 'queued...', true))
       + statusCell(pr, ctx)
       + (pr.ai ? ciCell(i, pr.ai.failing) : ciCell(i, null, true))
-      + `<td class="days-col days-${attr(daysClass(pr.days))}" data-testid="days">${pr.days}d</td>`
+      + `<td class="days-col days-${attr(daysClass(shownDays(pr)!))}" data-testid="days">${shownDays(pr)}d</td>`
     + `</tr>`
   );
 }
@@ -694,6 +708,45 @@ export function correspondenceRow(
  * Datastar morphs by id — without one the heading kept its FIRST-PAINT number
  * for the life of the page ("mentioned in PRs (2)" against control's "(1)").
  */
+/**
+ * The tables that can be sorted, each by the name its choice is kept under.
+ * Every Correspondence table shares one: they are one list cut into sections.
+ */
+export const SORT_KEYS = ['myPrs', 'reviewPrs', 'assignedIssues', 'createdIssues', 'repos', 'correspondence'] as const;
+export type SortKey = typeof SORT_KEYS[number];
+
+/**
+ * A column heading that sorts its table: a click sorts up, the next one down,
+ * the third puts the rows back as the server sent them. The choice is the
+ * signal `$_sort.<table>` — `<the column's class>:<1 or -1>`, or '' — which the
+ * page keeps in localStorage, so it is still there after a reload.
+ */
+export function sortHeading(table: SortKey, column: string, label: string, more = ''): string {
+  const [up, down, now] = [`${column}:1`, `${column}:-1`, `$_sort.${table}`];
+  return (
+    `<th class="${attr(column)} sortable"${more} title="Sort by this column" data-on:click="${attr(`${now} = ${now} == '${up}' ? '${down}' : ${now} == '${down}' ? '' : '${up}'`)}">`
+      + `${label}<span class="sort-mark" data-text="${attr(`${now} == '${up}' ? ' ▲' : ${now} == '${down}' ? ' ▼' : ''`)}"></span>`
+    + `</th>`
+  );
+}
+
+/**
+ * What makes a table follow its choice: an effect on the `<table>`, run when
+ * the choice changes and when the table is drawn — so a section patched in
+ * anew comes sorted. It moves the rows that are there; it never draws one.
+ *
+ * Rows are compared by the text of the chosen column's cell, numbers as
+ * numbers ("9d" before "12d"). Each row remembers where the server put it, so
+ * "unsorted" is an order too. A table nobody sorted is left alone.
+ */
+export function sortEffect(table: SortKey): string {
+  const expression = `const [c, d] = $_sort.${table}.split(':'); const b = el.tBodies[0];`
+    + ` if (c || b.dataset.sorted) { b.dataset.sorted = 1; [...b.rows].forEach((r, n) => r.dataset.o ??= n);`
+    + ` const k = (r) => c ? (r.querySelector('td.' + c)?.textContent ?? '').trim() : r.dataset.o;`
+    + ` [...b.rows].sort((x, y) => k(x).localeCompare(k(y), undefined, {numeric: true}) * (d || 1)).forEach((r) => b.append(r)) }`;
+  return ` data-effect="${attr(expression)}"`;
+}
+
 export function sectionHeading(tab: string, key: string, label: string): string {
   return (
     `<h2 id="section-${attr(key)}" data-testid="section-${attr(key)}"`
@@ -714,14 +767,14 @@ export function correspondenceSection(key: string, label: string, rowsHtml: stri
   return (
     `<div id="corr-${attr(key)}">`
       + sectionHeading('correspondence', key, label)
-      + `<table>`
+      + `<table${sortEffect('correspondence')}>`
         + `<thead>`
           + `<tr>`
-            + `<th class="repo-col">Repo</th>`
-            + `<th class="title-col" colspan="2">Title</th>`
-            + `<th class="status-col">AI-Status</th>`
+            + sortHeading('correspondence', 'repo-col', 'Repo')
+            + sortHeading('correspondence', 'title-col', 'Title', ' colspan="2"')
+            + sortHeading('correspondence', 'status-col', 'AI-Status')
             + `<th class="ci-col"></th>`
-            + `<th class="days-col">Days</th>`
+            + sortHeading('correspondence', 'days-col', 'Days')
           + `</tr>`
         + `</thead>`
         + `<tbody>${rowsHtml}</tbody>`

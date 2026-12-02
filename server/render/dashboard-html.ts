@@ -22,7 +22,7 @@ import {
   ROW_CSS,
   type RowCtx,
   SAVE_SCROLL,
-  sectionHeading,
+  sectionHeading, sortEffect, sortHeading, SORT_KEYS, type SortKey,
   terminalActivitySignals,
 } from './row-render.ts';
 
@@ -115,6 +115,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   // Written back by ONE effect on <body>: reading the object deeply subscribes
   // to every leaf, so a heading click and "Fold all" persist through the same
   // line and neither can be forgotten.
+  // Every table's choice is declared, as '' — a signal data-signals never declared reads as undefined — and what was chosen before is laid over it.
+  const sortSignal = `Object.assign({${SORT_KEYS.map((key) => `${key}: ''`).join(', ')}}, JSON.parse(localStorage.getItem('sort') || '{}'))`;
   const foldPersist = 'Object.entries($_fold).forEach(([t, m]) => Object.entries(m)'
     + ".forEach(([k, v]) => localStorage.setItem(`fold.${t}.${k}`, v)))";
 
@@ -179,17 +181,17 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
    * A section's table. Issue rows have no branch and no CI, so their two
    * columns stay — the tables must line up — but carry no heading.
    */
-  const table = (rows: string[], detailHeadings = true, artifactsColumn = false): string => (
-    `<table>`
+  const table = (sort: SortKey, rows: string[], detailHeadings = true, artifactsColumn = false): string => (
+    `<table${sortEffect(sort)}>`
         + `<thead>`
           + `<tr>`
-            + `<th class="repo-col">Repo</th>`
-            + `<th class="title-col">Title</th>`
-            + `<th class="branch-col">${detailHeadings ? 'Branch' : ''}</th>`
-            + `<th class="status-col">AI-Status</th>`
+            + sortHeading(sort, 'repo-col', 'Repo')
+            + sortHeading(sort, 'title-col', 'Title')
+            + (detailHeadings ? sortHeading(sort, 'branch-col', 'Branch') : `<th class="branch-col"></th>`)
+            + sortHeading(sort, 'status-col', 'AI-Status')
             + (artifactsColumn ? `<th class="artifacts-col">Artifacts ${promptGear({ id: 'artifacts' }, query)}</th>` : '')
-            + `<th class="ci-col">${detailHeadings ? 'CI' : ''}</th>`
-            + `<th class="days-col">Days</th>`
+            + (detailHeadings ? sortHeading(sort, 'ci-col', 'CI') : `<th class="ci-col"></th>`)
+            + sortHeading(sort, 'days-col', 'Days')
           + `</tr>`
         + `</thead>`
         + `<tbody>${rows.join('')}</tbody>`
@@ -216,8 +218,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>`
         + `<style>${PAGE_CSS}</style>`
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
-        + ` data-effect="localStorage.setItem('tab', $_tab); ${attr(foldPersist)}">`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
+        + ` data-effect="localStorage.setItem('tab', $_tab); localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
             One concern per element: Datastar allows a single data-init and a
@@ -310,14 +312,14 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `</div>`
         + tabPanel('prs', `<h1 class="section-heading">Pull Requests</h1>`
           + sectionHeading('prs', 'myPrs', `My Open PRs (${myPRs.length})`)
-          + table(myPRs.map((pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), false)))
+          + table('myPrs', myPRs.map((pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), false)))
           + sectionHeading('prs', 'reviewPrs', `PRs Waiting for My Review (${reviewPRs.length})`)
-          + table(reviewPRs.map((pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), true))))
+          + table('reviewPrs', reviewPRs.map((pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), true))))
         + tabPanel('issues', `<h1 class="section-heading">Issues</h1>`
           + sectionHeading('issues', 'assignedIssues', `Issues Assigned to Me (${assignedIssues.length})`)
-          + table(assignedIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))), false)
+          + table('assignedIssues', assignedIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))), false)
           + sectionHeading('issues', 'createdIssues', `Issues I Created (${createdIssues.length})`)
-          + table(createdIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))), false))
+          + table('createdIssues', createdIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))), false))
         + tabPanel('correspondence', `<h1 class="section-heading">`
             + `Correspondence `
             + `<select class="period-select" data-testid="period-select"`
@@ -330,7 +332,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
         + tabPanel('checkouts', `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>`
           + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
-          + table(checkouts.map((item) => checkoutRow(item, ctxFor(item), repoColor(shortName(item.repo)),
+          + table('repos', checkouts.map((item) => checkoutRow(item, ctxFor(item), repoColor(shortName(item.repo)),
             artifactsCell(artifacts.filter((row) => row.addr === item._checkoutPath), artifactsOrigin, query, item._checkoutPath))), true, true))
         + `<p class="footer">Generated ${date}</p>`
         /* Deferred, so it runs once the document is parsed and every data-*

@@ -7,7 +7,7 @@ import type { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node
 import type { CmdLogEntry } from '../lib/helpers.ts';
 import type { DashItem } from '../../shared/types.ts';
 import {
-  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, scanTrigger, checkoutTitleCell, hasDetailCells,
+  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, scanTrigger, checkoutTitleCell, hasDetailCells, shownDays,
   type RowCtx,
 } from './row-render.ts';
 
@@ -86,8 +86,8 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
     // A checkout row IS its clone: it was painted with its path, chips and
     // buttons, and the old dashboard never decorates one again — the scan
     // would only append a second badge and a second set of chips.
+    patch.patchElements(daysCell(ctx.i, shownDays(item)));
     if (item._checkoutPRDiscovered) {
-      patch.patchElements(daysCell(ctx.i, item.days));
       patch.patchElements(checkoutTitleCell(ctx.i, item));
     }
     return;

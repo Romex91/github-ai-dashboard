@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { runCmd, runIn, shq, ssh } from '../lib/helpers.ts';
@@ -94,6 +94,9 @@ function addClone(index: CloneIndex, remoteRepo: string, clone: Clone): void {
   index.set(key, [...(index.get(key) || []), clone]);
 }
 
+/** How many changed files are looked at for the time of the last edit: a checkout with thousands of them is not read file by file. */
+const EDITED_FILES = 50;
+
 /** One checkout as it is right now: which repo it is a clone of, its branch and what is changed in it. null when it has no GitHub origin. */
 async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clone } | null> {
   const gitDir = join(dir, '.git');
@@ -102,12 +105,18 @@ async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clon
   if (!originUrl || !remoteRepo) return null;
   const currentBranch = readCurrentBranch(gitDir);
   const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
+  const changedFiles = status ? status.split('\n') : [];
+  // The newest commit on any local branch. `--branches` and not HEAD: a clone with no commit yet then answers nothing instead of failing.
+  const committed = Number(await runCmd('git', ['log', '-1', '--format=%ct', '--branches'], { cwd: dir, reason: `last commit: ${remoteRepo}` })) * 1000;
+  // A renamed file reads `old -> new`; one whose name git had to quote is not found, and does not count.
+  const saved = changedFiles.slice(0, EDITED_FILES).map((line) => statSync(join(dir, line.slice(3).split(' -> ').pop()!), { throwIfNoEntry: false })?.mtimeMs ?? 0);
   const clone: Clone = {
     path: dir,
     originUrl,
     currentBranch,
     dirty: !!status,
-    changedFiles: status ? status.split('\n') : [],
+    changedFiles,
+    lastEditAt: Math.max(committed, ...saved) || null,
     localHead: currentBranch ? readRef(gitDir, `refs/heads/${currentBranch}`) : null,
     trackingHead: currentBranch ? readRef(gitDir, `refs/remotes/origin/${currentBranch}`) : null,
   };
@@ -179,7 +188,8 @@ const HOST_RECORDS = `while IFS= read -r d; do
         tracking=$(git -C "$d" rev-parse -q --verify "refs/remotes/origin/$branch" 2>/dev/null)
       fi
       status=$(git -C "$d" --no-optional-locks status --porcelain) || exit 1
-      printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$branch" "$head" "$tracking" "$status"
+      edited=$({ git -C "$d" log -1 --format=%ct --branches 2>/dev/null; printf '%s\\n' "$status" | cut -c4- | head -n ${EDITED_FILES} | while IFS= read -r f; do date -r "$d/\${f##* -> }" +%s 2>/dev/null; done; } | sort -n | tail -n 1)
+      printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$branch" "$head" "$tracking" "$edited" "$status"
     done`;
 
 const HOST_WALK_SCRIPT = `
@@ -198,7 +208,7 @@ function parseHostRecords(host: string, out: string): { home: string; index: Clo
   const [home = '', ...records] = out.split('\x1e');
   const index: CloneIndex = new Map();
   for (const record of records) {
-    const [dir = '', originUrl = '', branch = '', head = '', tracking = '', status = ''] = record.split('\x1f');
+    const [dir = '', originUrl = '', branch = '', head = '', tracking = '', edited = '', status = ''] = record.split('\x1f');
     const remoteRepo = extractRepoFromRemote(originUrl);
     if (!remoteRepo) continue;
     const changedFiles = status.split('\n').filter(Boolean);
@@ -210,6 +220,7 @@ function parseHostRecords(host: string, out: string): { home: string; index: Clo
       changedFiles,
       localHead: head || null,
       trackingHead: tracking || null,
+      lastEditAt: Number(edited) * 1000 || null,
     });
   }
   return { home: home.trim(), index, count: records.length };

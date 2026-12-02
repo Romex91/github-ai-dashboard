@@ -804,9 +804,24 @@ const repoScan = read('server/data/repo-scan.ts');
 // Every git command a host is sent is in the part the walk and the per-repo refresh share.
 const walkScript = repoScan.match(/const HOST_RECORDS = `[\s\S]*?done`;/)?.[0] ?? '';
 check('the walk of an ssh host is read-only',
-  /--no-optional-locks status/.test(walkScript) && !/git -C "\$d" (?!config --get|symbolic-ref|rev-parse|--no-optional-locks status)/.test(walkScript)
+  /--no-optional-locks status/.test(walkScript) && !/git -C "\$d" (?!config --get|symbolic-ref|rev-parse|log -1 --format=%ct|--no-optional-locks status)/.test(walkScript)
   && /\| \$\{HOST_RECORDS\}\n`;/.test(repoScan) && !/\bgit\b/.test(repoScan.match(/export const HOST_FIND_GITS = `[^\n]*/)?.[0].replace(/-name \.git/, '') ?? 'git'),
   'a plain `git status` refreshes the index of a machine that was only asked to be looked at');
+// Sorting moves rows the server drew; the choice lives in one declared signal
+// per table and in localStorage. Days is the smaller of GitHub's and the checkout's.
+{
+  const { shownDays, sortHeading, sortEffect, SORT_KEYS } = await import('../server/render/row-render.ts');
+  check('every table sorts by a declared, remembered choice',
+    SORT_KEYS.every((key) => new RegExp(`'${key}'`).test(dashboard + rowRender)) && /_sort: \$\{attr\(sortSignal\)\}/.test(dashboard)
+    && /localStorage\.setItem\('sort', JSON\.stringify\(\$_sort\)\)/.test(dashboard) && /\$_sort\.repos = /.test(sortHeading('repos', 'days-col', 'Days'))
+    && /data-effect=/.test(sortEffect('repos')) && !/"/.test(sortEffect('repos').slice(' data-effect="'.length, -1)),
+    'a heading that sorts nothing, or a sort forgotten at the next reload');
+  check('Days is the newer of the last GitHub update and the last edit in the checkout',
+    shownDays({ section: 'mine', days: 9, _lastEditDays: 2 }) === 2 && shownDays({ section: 'mine', days: 1, _lastEditDays: 5 }) === 1
+    && shownDays({ section: 'mine', days: 4 }) === 4 && shownDays({ section: 'checkout', days: 0, _lastEditDays: 7 }) === 7
+    && shownDays({ section: 'checkout', days: 0 }) === undefined && shownDays({ section: 'checkout', _checkoutPRDiscovered: true, days: 3, _lastEditDays: 8 }) === 3,
+    'a checkout worked on today that reads 40d because its pull request is quiet, or a checkout without one that reads nothing');
+}
 // Connected hosts are per data directory, so an A/B run that connects the fake
 // host does not grow every other test's Checkouts tab.
 check('the ssh host list follows the request\'s data directory',
