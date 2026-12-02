@@ -54,8 +54,8 @@ export interface DashItem extends GithubItem {
   _checkoutBranch?: string | null;
   _checkoutDirty?: boolean;
   _checkoutChangedFiles?: number;
-  /** True for a default branch, where an AI status would be meaningless. */
-  _checkoutSkipAI?: boolean;
+  /** A default branch or a detached HEAD: no PR is looked for. The checkout is still judged in depth. */
+  _checkoutNoPrLookup?: boolean;
   /** The local view, before the AI pass compares the branch with GitHub's. */
   _checkoutDivergeStatus?: DivergeStatus | null;
   /** True once the AI pass found this checkout's PR and wrote it onto the row. */
@@ -316,6 +316,33 @@ export interface DashEvent {
   comments: number;
   /** `ci-failed` only: the names of the failing checks. */
   checks: string[];
+  /** I marked it as read: it has left the notifications and is listed under the old ones. */
+  read: boolean;
+}
+
+/**
+ * What happened to ONE row, as the tray lists it: the row as the dashboard
+ * draws it now, and why it is in the list — its events, newest first. `row` is
+ * null when the item has left the dashboard since.
+ */
+export interface Notice {
+  row: DashItem | null;
+  events: DashEvent[];
+}
+
+/** Which events a "mark as read" names: one item's, or — with no item — everyone's, never one newer than `upTo` (the newest the page was showing). */
+export interface ReadMark {
+  upTo: number;
+  item?: { section: string; repo: string; number: number };
+}
+
+/** A step of a TODO that is finished. */
+export interface DoneStep {
+  title: string;
+  /** When, in ms. */
+  at: number;
+  /** True when the in-depth judge found it finished; false when I ticked it. */
+  auto: boolean;
 }
 
 /** One option for what to do next on a PR. */
@@ -329,15 +356,20 @@ export interface NextStep {
 /** One PR in the tray's TODO panel: what the in-depth judge made of it. */
 export interface Todo {
   repo: string;
-  number: number;
+  /** The PR's title, or the branch's name when it has no PR. */
   title: string;
+  /** The PR's page, or '' for a branch that has none. */
   url: string;
-  /** The checkout the judge ran in — a clone address, see cloneAddr(). */
-  clone: string;
+  /** What the in-depth judge was asked about: names this TODO in a request. */
+  subject: string;
   /** `running`: the judge is at work, and `steps` are the previous answer's, if there was one. */
   state: 'running' | 'ready' | 'failed';
-  statusClass: string;
+  /** What is left to do, the step to take now first. Never a step that is in `done`. */
   steps: NextStep[];
+  /** The steps finished lately, the latest first: shown crossed out above the next one. */
+  done: DoneStep[];
+  /** That checkout's own row, as the Checkouts tab shows it: the TODO list draws the same row. */
+  row: DashItem;
 }
 
 /**
@@ -346,8 +378,9 @@ export interface Todo {
  * - the four `*Status` / `*Correspondence`: the haiku judge behind every row
  * - `deepJudge`, `nextSteps`: the opus judge that runs inside a checkout
  * - `terminalName`: the haiku that names a tmux terminal
+ * - `artifacts`: what the agents working in a checkout are told to attach — the user's part of the installed skill
  */
-export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'terminalName'] as const;
+export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'terminalName', 'artifacts'] as const;
 export type PromptId = typeof PROMPT_IDS[number];
 
 /** One saved state of a prompt. Versions are only ever added: restoring an old one saves it again as the newest. */
@@ -372,6 +405,8 @@ export interface PromptDoc {
   usedBy: string;
   /** The `{name}` placeholders the text may use. */
   placeholders: string[];
+  /** What a save sets off. */
+  onSave: string;
   /** Oldest first; the last one is in use. Never empty: [0] is the built-in. */
   versions: PromptVersion[];
   /** What the agent is sent before and after the editable text, cut where wording ends and data begins. Not editable. */
@@ -395,15 +430,24 @@ export interface Artifact {
   title: string;
   /** The file's name, already reduced to letters, digits, `.`, `_` and `-`. */
   file: string;
-  /** Where the file is on the checkout's machine, absolute. */
+  /** Where the kept copy of the file is on the checkout's machine, absolute. */
   path: string;
+  /**
+   * What its link opens, as a path inside the artifact's directory:
+   * `dir/<name>` — the file where it was attached from, through the link to
+   * its folder, so what sits next to it loads too — for the newest version of
+   * a file attached by path; `file/<name>`, the kept copy, for anything else.
+   */
+  open: string;
+  /** Where the file was attached from: from the checkout's root when it is inside it, absolute when not, a bare name for piped input. */
+  source: string;
   kind: ArtifactKind;
   /** ISO time, UTC. */
   created: string;
   /** The commit the checkout was on, and its branch. */
   commit: string;
   branch: string;
-  /** Files `git status` listed at that moment; their diff is kept with the artifact. */
+  /** Files `git status` listed at that moment. */
   changedFiles: number;
   bytes: number;
   /**
@@ -415,12 +459,12 @@ export interface Artifact {
   versions: number;
 }
 
-/** An artifact with its text, when it is one that is read and not looked at. */
-export interface ShownArtifact extends Artifact {
-  text: string | null;
-}
-
-/** One line of the Artifacts tab: an artifact, the checkout it is attached to, and whether it is fresh. */
+/**
+ * An artifact, the checkout it is attached to, and whether it is fresh: the
+ * newest version of its file, attached close to the checkout's newest artifact.
+ * Everything else — superseded versions, what an earlier stretch of work left —
+ * is older.
+ */
 export interface ArtifactRow {
   /** The checkout, as a clone address. */
   addr: string;
@@ -428,17 +472,13 @@ export interface ArtifactRow {
   fresh: boolean;
 }
 
-/**
- * A checkout's artifacts as the dialog shows them. `fresh` is what the latest
- * stretch of work produced: the newest version of each artifact attached close
- * to the newest one of all. Everything else — superseded versions, and what an
- * earlier stretch left — is `older`, which is only read when asked for.
- */
-export interface ArtifactList {
-  fresh: ShownArtifact[];
-  /** null: not asked for. */
-  older: ShownArtifact[] | null;
-  olderCount: number;
+/** Whether the terminals of a checkout are being worked in: their screens changed within the last minute, or stood still. */
+export type TerminalActivityState = 'active' | 'frozen';
+
+/** The checkouts that have a terminal, as clone addresses, by what their terminals are doing. */
+export interface TerminalActivities {
+  active: string[];
+  frozen: string[];
 }
 
 /** What the terminals dialog of a checkout shows. */
@@ -459,57 +499,61 @@ export interface TmuxSession {
   placeholder: boolean;
 }
 
-/**
- * One version of one file of a skill, as some machines hold it. A machine is
- * named by its ssh host, and '' is the machine the dashboard runs on.
- */
-export interface SkillFileVersion {
-  /** What tells versions apart: the file's checksum and size, or 'absent'. */
-  id: string;
-  machines: string[];
-  /** When it was last changed, in seconds — the newest among those machines; null for 'absent'. */
-  mtime: number | null;
-}
-
-/** One line of a diff: unchanged, added, removed, or a gap between two hunks. */
+/** One line of a diff: unchanged, added, removed, or a gap — a run of unchanged lines left out, `text` saying how many. */
 export interface DiffLine {
   kind: ' ' | '+' | '-' | '@';
   text: string;
 }
 
-/** A file of a skill that is not the same on every machine. */
-export interface SkillFileConflict {
+/** A file of a skill that is not the same on this machine and on an ssh host. */
+export interface SkillFileDifference {
   path: string;
-  /** Newest first, 'absent' last. The first one is what the picker preselects. */
-  versions: SkillFileVersion[];
+  /** When it was last changed on each side, in seconds; null where the file does not exist. */
+  here: number | null;
+  there: number | null;
   /**
-   * How each older version differs from the newest, by version id. Only on the
-   * dialog's copy (see SkillSync.detail); null there for a binary or huge file.
+   * How the host's text turns into this machine's. Only on the dialog's copy
+   * (see SkillSync.detail); null there for a file that is not text or is too large.
    */
-  diffs?: Record<string, DiffLine[] | null>;
+  diff?: DiffLine[] | null;
 }
 
-/** Machines whose copies of a skill are identical. */
-export interface SkillVariant {
-  machines: string[];
-  /** True when these machines do not have the skill at all. */
-  missing: boolean;
-}
-
-/** A skill that is not the same on every machine. */
-export interface SkillConflict {
+/** A skill that is not the same on this machine and on one ssh host. */
+export interface SkillDifference {
   skill: string;
-  /** Every machine compared, this one ('') first. */
-  machines: string[];
-  variants: SkillVariant[];
-  /** Only the files that differ. */
-  files: SkillFileConflict[];
+  /** Whether each side has the skill at all. */
+  here: boolean;
+  there: boolean;
+  /** Which side changed one of the differing files last. */
+  newer: 'here' | 'there';
   /**
-   * The machines that hold the newest version of EVERY differing file — the
-   * plain "one copy is ahead, the rest are behind" case — or null when the
-   * newest files are spread over several machines.
+   * What the resolver preselects: copy from the side that has the newer text,
+   * or — for a skill only one side has — copy it to the side that lacks it.
+   * Never a delete, and never applied without the user's Apply.
    */
-  ahead: string[] | null;
-  /** Names this exact state of divergence: an install or a "keep" applies to it and to nothing later. */
+  recommended: 'push' | 'pull';
+  /** Only the files that differ. */
+  files: SkillFileDifference[];
+  /** Names this exact state of the two copies: a decision applies to it and to nothing later. */
   signature: string;
+}
+
+/** Every skill that differs between this machine and one ssh host: what one resolver dialog is about. */
+export interface HostSkills {
+  host: string;
+  skills: SkillDifference[];
+}
+
+/**
+ * What to do about one differing skill: copy it to the host (`push`) or from
+ * it (`pull`), delete it on one side, or leave the two copies as they are.
+ */
+export const SKILL_ACTIONS = ['push', 'pull', 'delete-there', 'delete-here', 'ignore'] as const;
+export type SkillAction = typeof SKILL_ACTIONS[number];
+
+/** One row of the resolver, decided. */
+export interface SkillDecision {
+  skill: string;
+  signature: string;
+  action: SkillAction;
 }

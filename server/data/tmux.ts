@@ -33,31 +33,63 @@ const NAMEABLE_LINES = 3;
  * includes the TAB between the fields sessions() asks for, so every session
  * was filtered out and the dialog said "No terminals" for a checkout full of them.
  */
-const TMUX = ['tmux', '-u'];
+const TMUX_FLAGS = ['-u'];
+
+/**
+ * Where tmux is on each machine seen to have it. Only a yes is remembered: a no
+ * is asked again, because the answer to it is to install tmux.
+ *
+ * A PATH and not just a yes, for an ssh host: a command over ssh gets the bare
+ * PATH, and a tmux installed by brew (or into ~/.local/bin) is not on it — the
+ * user's shell finds it, `ssh host tmux` does not. So the machine is asked once,
+ * in a login shell, where its tmux is, and every later call names that file.
+ */
+const tmuxAt = new Map<string | null, string>();
+
+/** The tmux command for `host`, flags included. Before installed() has found one, the bare name: it fails saying so. */
+const tmuxCommand = (host: string | null): string[] => [tmuxAt.get(host) ?? 'tmux', ...TMUX_FLAGS];
 
 function tmux(host: string | null, args: string[], reason: string): Promise<string> {
-  return host ? ssh(host, [...TMUX, ...args].map(shq).join(' '), { reason }) : runCmd(TMUX[0]!, [...TMUX.slice(1), ...args], { reason });
+  const [bin, ...flags] = tmuxCommand(host);
+  return host ? ssh(host, [bin!, ...flags, ...args].map(shq).join(' '), { reason }) : runCmd(bin!, [...flags, ...args], { reason });
 }
 
-/** Machines seen to have tmux. Only a yes is remembered: a no is asked again, because the answer to it is to install tmux. */
-const haveTmux = new Set<string | null>();
+/**
+ * Which tmux to call on an ssh host. A machine may have two — the system's and
+ * Homebrew's — and a client of one version cannot talk to a server of another:
+ * every command, even `new-session`, ends in "server exited unexpectedly". So
+ * the tmux whose server is ALREADY running for this user wins; the PATH's
+ * decides only when none is. Read-only, and /proc is Linux: elsewhere the loop
+ * finds nothing and the PATH answers.
+ */
+const WHERE_IS_TMUX = 'for p in $(pgrep -u "$(id -u)" -f "^tmux" 2>/dev/null); do exe=$(readlink "/proc/$p/exe" 2>/dev/null) && [ -x "$exe" ] && { echo "$exe"; exit 0; }; done; command -v tmux || true';
 
 async function installed(host: string | null): Promise<boolean> {
-  if (haveTmux.has(host)) return true;
-  const found = await tmux(host, ['-V'], 'is tmux installed').then(() => true, () => false);
-  if (found) haveTmux.add(host);
-  return found;
+  if (tmuxAt.has(host)) return true;
+  // The last line: a login shell may greet before it answers. No tmux prints nothing, and that is the answer.
+  const where = host
+    ? (await ssh(host, `exec "\${SHELL:-sh}" -lc ${shq(WHERE_IS_TMUX)}`, { reason: 'where is tmux' })).trim().split('\n').pop()!
+    : await tmux(null, ['-V'], 'is tmux installed').then(() => 'tmux', () => '');
+  // An alias or a function answers with something that is not a file; that cannot be called from here.
+  if (host ? !where.startsWith('/') : !where) return false;
+  tmuxAt.set(host, where);
+  return true;
 }
 
-/** One line per package manager: the command that installs tmux with it. The first one the machine has wins. */
+/**
+ * One line per package manager: the command that installs tmux with it. The
+ * first one the machine has wins — so the system's own come first, and brew,
+ * which a Linux machine may have next to them, only wins where it is the only
+ * one: a Mac.
+ */
 const INSTALL: [string, string][] = [
-  ['brew', 'brew install tmux'],
   ['apt-get', 'sudo apt-get install -y tmux'],
   ['dnf', 'sudo dnf install -y tmux'],
   ['yum', 'sudo yum install -y tmux'],
   ['pacman', 'sudo pacman -S --noconfirm tmux'],
   ['zypper', 'sudo zypper install -y tmux'],
   ['apk', 'sudo apk add tmux'],
+  ['brew', 'brew install tmux'],
 ];
 
 /**
@@ -107,6 +139,26 @@ export async function withSessions(host: string | null, paths: string[]): Promis
   return paths.filter((path) => all.some((pane) => belongs(pane, path)));
 }
 
+/**
+ * What the terminals of each of `paths` — checkouts on one machine — show right
+ * now, by path: the visible screen of every terminal, one after the other.
+ * Only the checkouts that have a terminal are in it. This is what is compared
+ * from one look to the next to tell a terminal at work from one standing still
+ * (terminal-activity.ts), so it is the screen alone and not the scrollback.
+ */
+export async function screens(host: string | null, paths: string[]): Promise<Map<string, string>> {
+  const all = await panes(host);
+  const shown = new Map<string, string>();
+  for (const path of paths) {
+    const mine = all.filter((pane) => belongs(pane, path));
+    if (!mine.length) continue;
+    // One tmux call per checkout, whatever the number of its terminals.
+    const capture = mine.flatMap((pane, n) => [...(n ? [';'] : []), 'capture-pane', '-p', '-t', pane.pane]);
+    shown.set(path, await tmux(host, capture, `watch the terminals of ${path}`));
+  }
+  return shown;
+}
+
 /** End every terminal of the checkout, and whatever runs in them. */
 export async function killAll(addr: string): Promise<void> {
   const { host } = parseCloneAddr(addr);
@@ -149,6 +201,33 @@ export async function terminalLogs(addr: string): Promise<string> {
   for (const session of await sessions(addr)) {
     const text = await log(host, session);
     if (text) parts.push(`## Terminal "${session.name}"\n\n\`\`\`\n${text}\n\`\`\``);
+  }
+  return parts.join('\n\n');
+}
+
+/** What each terminal showed when newLines() last read it, by machine and session. */
+const lastRead = new Map<string, string[]>();
+
+/**
+ * What the terminals of a checkout printed since this was last called for it,
+ * for the status update: under each terminal's name, the lines now on it that
+ * were not on it then. Empty when nothing is new.
+ *
+ * Compared line by line and not by position: a full-screen program redraws
+ * what it already showed, and only what reads differently is news. No session
+ * is held open for it — tmux keeps the lines, and reading them again is one
+ * command per terminal.
+ */
+export async function newLines(addr: string): Promise<string> {
+  const { host } = parseCloneAddr(addr);
+  const parts: string[] = [];
+  for (const session of await sessions(addr)) {
+    const key = `${host ?? ''}\0${session.id}`;
+    const now = (await log(host, session)).split('\n');
+    const before = new Set(lastRead.get(key) ?? []);
+    lastRead.set(key, now);
+    const fresh = now.filter((line) => line && !before.has(line));
+    if (fresh.length) parts.push(`## Terminal "${session.name}"\n\n\`\`\`\n${fresh.join('\n')}\n\`\`\``);
   }
   return parts.join('\n\n');
 }
@@ -251,7 +330,7 @@ class Attached {
     this.onData = onData;
     this.onEnd = onEnd;
     this.pane = session.pane;
-    const command = [...TMUX, '-C', 'attach-session', '-t', session.id];
+    const command = [...tmuxCommand(host), '-C', 'attach-session', '-t', session.id];
     this.child = host
       ? spawn('ssh', [...SSH_OPTIONS, '--', host, command.map(shq).join(' ')], { stdio: 'pipe' })
       : spawn(command[0]!, command.slice(1), { stdio: 'pipe' });

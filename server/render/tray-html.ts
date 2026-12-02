@@ -1,28 +1,48 @@
 // The page the tray app's window shows (tray/main.mjs loads `/tray`): the TODO
-// panel (three next steps for every PR that is checked out somewhere, from the
-// in-depth judge), the event feed, newest first, a link that opens the full
-// dashboard in the browser, and the switches for which kinds of event are
+// panel (the next step for every PR that is checked out somewhere, from the
+// in-depth judge, with a button that opens that checkout in the IDE), the event feed, newest first, a link that opens the full
+// dashboard in the browser, the stream that keeps both lists current, and the switches for which kinds of event are
 // shown and notified about.
 //
 // A page like any other: the same two scripts as the dashboard, every
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, type DashEvent, type DashEventKind, type Todo } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, type ArtifactRow, type DashEventKind, type Ide, type Notice, type TerminalActivities, type Todo } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
-import { href, toHomePath } from './row-render.ts';
+import { attr, attrs, checkoutRow, ctxFor, href, itemRow, promptGear, ROW_CSS, terminalActivitySignals } from './row-render.ts';
+import { promptHost, PROMPT_CSS } from './prompt-view.ts';
+import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
+import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
+import { artifactsCell, ARTIFACT_CSS } from './artifact-view.ts';
 
 export interface TrayView {
   /** One per PR the in-depth judge was asked about, in the order to show them. */
   todos: Todo[];
-  /** Oldest first, as the service hands them out, and already narrowed to `kinds`. */
-  events: DashEvent[];
+  /** The IDEs found on this machine: a TODO's checkout gets a button for each. */
+  ides: Ide[];
+  /** repo short name → the colour the dashboard gives it. */
+  repoColors: Record<string, string>;
+  /** Every artifact attached to a checkout: a TODO shows its checkout's. */
+  artifacts: ArtifactRow[];
+  /** The artifacts server, where their links lead. */
+  artifactsOrigin: string;
+  /** One per row something happened to and I have not marked as read, the latest first, already narrowed to `kinds`. */
+  notices: Notice[];
+  /** The same for what I did mark as read: the old notifications. */
+  old: Notice[];
   /** The kinds switched on. */
   kinds: DashEventKind[];
+  /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
+  activity: TerminalActivities;
   /** Rendered against this clock, so "5m ago" is the caller's now. */
   now: number;
   /** The page query — see pageQuery(). */
   query: string;
+  /** Which run of the server rendered this: the live stream of a later run tells the page to reload. */
+  build: string;
+  /** Whether the page keeps itself current over a stream. Off where a page must go quiet to be measured. */
+  live: boolean;
 }
 
 const TONE: Record<DashEventKind, string> = {
@@ -37,70 +57,214 @@ function ago(ms: number): string {
   return `${Math.floor(minutes / (24 * 60))}d ago`;
 }
 
-function feedItem(event: DashEvent, now: number): string {
-  const detail = [event.checks.join(', '), event.statusText].filter(Boolean).join(' — ');
-  // target=_blank: the tray shell hands every new window to the real browser.
-  return `<li class="event ${TONE[event.kind]}" data-testid="event">
-            <a href="${escapeHtml(event.url)}" target="_blank" rel="noopener">
-                <span class="event-head"><span class="event-kind">${escapeHtml(headline(event))}</span><span class="event-age">${ago(now - event.at)}</span></span>
-                <span class="event-row">${escapeHtml(`${event.repo.split('/').pop()}#${event.number}`)} ${escapeHtml(event.title)}</span>
-                ${detail ? `<span class="event-detail">${escapeHtml(detail)}</span>` : ''}
-            </a>
-        </li>`;
+/** Why a row is in the list, one line per event: what happened, when, and — for a row that is gone — what it was. */
+const SHOWN_EVENTS = 3;
+
+/**
+ * One notice: why — "New comment from @alice", newest first — and under it the
+ * row itself, exactly as its tab on the dashboard draws it (itemRow), so the
+ * status, the branch, the failing checks and the buttons are all there. An item
+ * that has left the dashboard has no row; it keeps the line it was announced with.
+ *
+ * An old notice (`old`) has no "mark as read", and draws its row only when the
+ * notifications above do not: a row is patched by its id, and the page may hold
+ * it once.
+ */
+function notice({ row, events }: Notice, view: TrayView, old = false): string {
+  const drawn = row && !(old && view.notices.some((entry) => entry.row === row));
+  const newest = events[0]!;
+  const repo = newest.repo.split('/').pop() ?? newest.repo;
+  const earlier = events.length - SHOWN_EVENTS;
+  return (
+    `<tr class="notice-why ${attr(TONE[newest.kind])}" data-testid="event">`
+        + `<td colspan="6">`
+          + events.slice(0, SHOWN_EVENTS).map((event) => (
+            // target=_blank: the tray shell hands every new window to the real browser.
+            `<a class="event-head" href="${escapeHtml(event.url)}" target="_blank" rel="noopener">`
+              + `<span class="event-kind" data-testid="event-why">${escapeHtml(headline(event))}${event.checks.length > 0 ? `: ${escapeHtml(event.checks.join(', '))}` : ''}</span>`
+              + `<span class="event-age">${ago(view.now - event.at)}</span>`
+            + `</a>`
+          )).join('')
+          + (earlier > 0 ? `<span class="event-detail">and ${earlier} earlier</span>` : '')
+          + (!drawn ? `<span class="event-row" data-testid="event-gone">${escapeHtml(`${repo}#${newest.number}`)} ${escapeHtml(newest.title)}${!row ? `<span class="event-detail"> — no longer on the dashboard</span>` : ''}</span>` : '')
+          + (!old ? (`<span class="inline-action" data-testid="mark-read" title="Move this to the old notifications"`
+            + ` data-on:click="@post('${href('/api/events-read', { upTo: newest.id, section: newest.section, repo: newest.repo, number: newest.number }, view.query)}')">mark as read</span>`) : '')
+        + `</td>`
+      + `</tr>`
+      + (drawn ? itemRow(row, ctxFor(row, view.query, view.ides), view.repoColors[repo] || '#8b949e') : '')
+  );
 }
 
-function todoItem(todo: Todo): string {
-  const where = `${todo.repo.split('/').pop()}#${todo.number}`;
-  const state = todo.state === 'running' ? '<span class="todo-state">opus is reading the checkout…</span>'
-    : todo.state === 'failed' ? '<span class="todo-state failed">in-depth judgement failed — see dev console</span>' : '';
-  const steps = todo.steps.map((step) => `<li><span class="step-title">${escapeHtml(step.title)}</span><span class="step-detail">${escapeHtml(step.detail)}</span></li>`).join('\n                ');
-  return `<li class="todo ${escapeHtml(todo.statusClass)}" data-testid="todo">
-            <a class="todo-head" href="${escapeHtml(todo.url)}" target="_blank" rel="noopener">
-                <span class="event-kind">${escapeHtml(where)} ${escapeHtml(todo.title)}</span>
-                <span class="event-detail">${escapeHtml(toHomePath(todo.clone))}</span>
-            </a>
-            ${todo.statusText ? `<p class="todo-status">${escapeHtml(todo.statusText)}</p>` : ''}
-            ${state}
-            ${steps ? `<ol class="steps">
-                ${steps}
-            </ol>` : ''}
-        </li>`;
+/**
+ * One TODO: the step the judge would take first, and under it the checkout to
+ * take it in — the very row the Checkouts tab draws (checkoutRow), so the
+ * branch, its chips, the status, the failing checks and the IDE buttons are the
+ * same here and there, and a patch to one reaches the other. Its tmux button
+ * opens the terminals dialog in this window, and what the agents attached to
+ * the checkout follows as links.
+ */
+/**
+ * An id for the checkbox of ONE step. The list is patched in place, and a patch
+ * keeps an element it can match — with the tick the user just gave it. The next
+ * step's box must be a new element, so it is named after its step.
+ */
+function stepId(subject: string, title: string): string {
+  let hash = 0;
+  for (const char of `${subject}\n${title}`) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return hash.toString(36);
 }
 
-/** The TODO panel: per checked-out PR, what the in-depth judge found and its three options for what to do next. */
-function trayTodos(todos: Todo[]): string {
-  const items = todos.map(todoItem).join('\n        ');
-  return `<ul id="todos" data-testid="todos">
-        ${items || '<li class="empty">Nothing to do yet. A pull request shows up here once its branch is checked out in a clone on this machine or on a connected ssh host.</li>'}
-    </ul>`;
+function todoItem(todo: Todo, view: TrayView): string {
+  const step = todo.steps[0];
+  const repo = todo.repo.split('/').pop() ?? todo.repo;
+  const ctx = ctxFor(todo.row, view.query, view.ides);
+  return (
+    todo.done.map((done) => (
+        `<tr class="todo-step todo-done" data-testid="todo-done-step">`
+          + `<td colspan="6">`
+            + `<input type="checkbox" checked disabled/> `
+            + `<s>${escapeHtml(done.title)}</s>`
+            + (done.auto ? ` <span class="todo-auto" title="The in-depth judge found this step carried out">found done</span>` : '')
+          + `</td>`
+        + `</tr>`
+      )).join('')
+      + `<tr class="todo-step" data-testid="todo">`
+        + `<td colspan="6">`
+          /* Ticking it finishes the step: the server answers with the list redrawn, this step crossed out above the next one. */
+          + ((step && (`<input type="checkbox" class="todo-check" id="todo-check-${attr(stepId(todo.subject, step.title))}" data-testid="todo-check" title="Done: cross this step out and show the next one"`
+            + ` data-on:change="@post('${href('/api/todo-done', { subject: todo.subject }, view.query)}')"/> `)) || '')
+          + (todo.url ? `<a class="todo-head" data-testid="todo-step" href="${escapeHtml(todo.url)}" target="_blank" rel="noopener" title="${escapeHtml(step?.detail ?? todo.title)}">${escapeHtml(step?.title ?? todo.title)}</a>` : `<span class="todo-head" data-testid="todo-step" title="${escapeHtml(step?.detail ?? todo.title)}">${escapeHtml(step?.title ?? todo.title)}</span>`)
+          + ((step && promptGear(todo.url ? { id: 'nextSteps', url: todo.url } : { id: 'nextSteps', key: ctx.key }, view.query)) || '')
+          + (todo.state === 'running' ? `<span class="todo-state" data-testid="todo-running">${step ? 'opus is checking this again…' : 'opus is reading the checkout…'}</span>` : '')
+          + (todo.state === 'failed' ? `<span class="todo-state failed">in-depth judgement failed — see dev console</span>` : '')
+        + `</td>`
+      + `</tr>`
+      + checkoutRow(todo.row, ctx, view.repoColors[repo] || '#8b949e',
+        artifactsCell(view.artifacts.filter((row) => row.addr === todo.row._checkoutPath), view.artifactsOrigin, view.query))
+  );
+}
+
+/** The TODO panel: per checked-out PR, the one step to take next and the checkout's row. */
+function trayTodos(view: TrayView): string {
+  return view.todos.length
+    ? `<table id="todos" data-testid="todos"><tbody>${view.todos.map((todo) => todoItem(todo, view)).join('')}</tbody></table>`
+    : `<p id="todos" data-testid="todos" class="empty">Nothing to do yet. A branch shows up here once it is checked out in a clone on this machine or on a connected ssh host.</p>`;
 }
 
 /** The list itself, under one id: the settings route patches it in place when a switch changes what it holds. */
-export function trayFeed(view: TrayView): string {
-  const empty = view.kinds.length
-    ? 'Nothing has happened yet. New comments, CI results and review requests show up here.'
-    : 'Every kind of event is switched off.';
-  const items = [...view.events].reverse().map((event) => feedItem(event, view.now)).join('\n        ');
-  return `<ul id="feed" data-testid="feed">
-        ${items || `<li class="empty">${empty}</li>`}
-    </ul>`;
+function trayFeed(view: TrayView): string {
+  // The newest event on the page: "mark all" never reaches past what was shown.
+  const newest = Math.max(0, ...view.notices.map((entry) => entry.events[0]!.id));
+  return (
+    `<div id="feed" data-testid="feed">`
+      + (view.notices.length ? `<p class="feed-bar"><span class="inline-action" data-testid="mark-all-read" data-on:click="@post('${href('/api/events-read', { upTo: newest }, view.query)}')">mark all as read</span></p>`
+            + `<table class="feed"><tbody>${view.notices.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">${!view.kinds.length ? 'Every kind of event is switched off.' : view.old.length ? 'Nothing new.' : 'Nothing has happened yet. New comments, CI results and review requests show up here.'}`
+            + `</p>`)
+    + `</div>`
+  );
+}
+
+/** What I marked as read, the latest first. Folded away by the page (`_old`), so under its own id: the fold is not patched. */
+function trayOld(view: TrayView): string {
+  return (
+    `<div id="feed-old" data-testid="feed-old">`
+      + (view.old.length ? `<table class="feed"><tbody>${view.old.map((entry) => notice(entry, view, true)).join('')}</tbody></table>` : `<p class="empty">Nothing marked as read yet.</p>`)
+    + `</div>`
+  );
 }
 
 function kindSwitch(kind: DashEventKind, on: boolean, query: string): string {
   const url = (value: number) => href('/api/event-settings', { kind, on: value }, query);
-  return `<label class="switch"><input type="checkbox" data-testid="kind-${kind}"${on ? ' checked' : ''}
-                data-on:change="@post(el.checked ? '${url(1)}' : '${url(0)}')"> ${escapeHtml(KIND_LABELS[kind])}</label>`;
+  return (
+    `<label class="switch">`
+      + `<input type="checkbox" data-testid="kind-${attr(kind)}"${attrs({ checked: on })}`
+        + ` data-on:change="@post(el.checked ? '${attr(url(1))}' : '${attr(url(0))}')"/>`
+      + ` ${escapeHtml(KIND_LABELS[kind])}`
+    + `</label>`
+  );
+}
+
+const todoCount = (view: TrayView): string =>
+  `<span id="todo-count">(${view.todos.filter((todo) => todo.state !== 'failed' && todo.steps.length).length})</span>`;
+const count = (notices: Notice[]): number => notices.reduce((sum, entry) => sum + entry.events.length, 0);
+const feedCount = (view: TrayView): string => `<span id="feed-count">(${count(view.notices)})</span>`;
+const oldCount = (view: TrayView): string => `<span id="old-count">(${count(view.old)})</span>`;
+
+/**
+ * Everything on the tray page that changes by itself, each piece under its own
+ * id: what `/api/tray-live` patches. Only these — a tab or a pane carries
+ * data-class / data-show state the page owns, which a patch would reset.
+ */
+export function trayLive(view: TrayView): string {
+  return `${feedCount(view)}${oldCount(view)}${todoCount(view)}${trayFeed(view)}${trayOld(view)}${trayTodos(view)}`;
 }
 
 export function buildTrayHtml(view: TrayView): string {
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-    <script src="/public/error-banner.ts"></script>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>GitHub AI Dashboard</title>
-    <style>
+  const activity = terminalActivitySignals(view.activity);
+  return '<!DOCTYPE html>\n' + (
+    `<html lang="en">`
+      + `<head>`
+        + `<script src="/public/error-banner.ts"></script>`
+        + `<meta charset="UTF-8"/>`
+        + `<meta name="viewport" content="width=device-width, initial-scale=1"/>`
+        + `<title>GitHub AI Dashboard</title>`
+        + `<style>${TRAY_CSS}</style>`
+      + `</head>`
+      + `<body data-signals="{_settings: false, _pane: 'feed', _old: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}">`
+        + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
+        + `<div hidden data-effect="$_reload && location.reload()"></div>`
+        /* A shared row's "copied!" label, cleared 1.5s after the last one — as on the dashboard. */
+        + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
+        /* The window stays current by itself: this stream patches the two lists
+            whenever they change, and a server that was restarted since the page
+            was rendered answers "reload" instead — so new markup and styles
+            arrive without restarting the tray app. Never gives up: the server
+            being down for a while is the ordinary case (a restart). */
+        + (view.live ? `<div hidden data-testid="tray-live" data-init="@get('${href('/api/tray-live', { build: view.build }, view.query)}', {retryMaxCount: Infinity})"></div>` : '')
+        + `<main id="tray">`
+          + `<header>`
+            + `<h1>GitHub AI Dashboard</h1>`
+            + `<button class="btn" data-testid="settings-toggle" data-on:click="$_settings = !$_settings">Settings</button>`
+            + `<a class="btn" data-testid="open-dashboard" href="/${attr(view.query ? `?${view.query}` : '')}" target="_blank" rel="noopener">Open dashboard</a>`
+          + `</header>`
+          + `<div id="_err" style="display:none">There are errors in dev console!!!</div>`
+          + `<div id="settings" data-testid="settings" data-show="$_settings" style="display:none">`
+            + `<p>Show and notify about:</p>`
+            + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')
+          + `</div>`
+          + `<nav>`
+            + `<button class="pane-tab active" data-testid="pane-feed" data-class:active="$_pane === 'feed'" data-on:click="$_pane = 'feed'">🔔 Notifications ${feedCount(view)}</button>`
+            + `<button class="pane-tab" data-testid="pane-todo" data-class:active="$_pane === 'todo'" data-on:click="$_pane = 'todo'">TODO ${todoCount(view)}</button>`
+          + `</nav>`
+          + `<div data-show="$_pane === 'feed'">`
+            + trayFeed(view)
+            + `<button class="old-toggle" data-testid="old-toggle" data-on:click="$_old = !$_old"><span data-text="$_old ? '▾' : '▸'">▸</span> Old notifications ${oldCount(view)}</button>`
+            + `<div data-show="$_old" style="display:none">`
+              + trayOld(view)
+            + `</div>`
+          + `</div>`
+          + `<div data-show="$_pane === 'todo'" style="display:none">`
+            /* Outside the list the stream patches: the button keeps its own busy state. */
+            + `<p class="feed-bar">`
+              + `<span class="inline-action" data-testid="todo-refresh" title="Read every checkout again: steps found carried out are ticked, and the next ones named"`
+                + ` data-indicator="_todoBusy" data-on:click="$_todoBusy || @post('${href('/api/todo-refresh', {}, view.query)}')">refresh</span>`
+            + `</p>`
+            + trayTodos(view)
+          + `</div>`
+        + `</main>`
+        + promptHost()
+        + terminalHost()
+        /* What a row's checkout button opens, as on the dashboard. */
+        + dialogHost()
+        + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
+        /* Defines the tmux-term element the terminals dialog is made of, as on the dashboard. */
+        + `<script defer src="/public/terminal.ts"></script>`
+      + `</body>`
+    + `</html>`
+  );
+}
+
+const TRAY_CSS = `
         * { box-sizing: border-box; }
         body { margin: 0; background: #0d1117; color: #e6edf3; font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
         header { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #161b22; border-bottom: 1px solid #30363d; }
@@ -111,13 +275,11 @@ export function buildTrayHtml(view: TrayView): string {
         #settings { padding: 10px 12px; background: #161b22; border-bottom: 1px solid #30363d; }
         #settings p { margin: 0 0 6px; color: #8b949e; }
         .switch { display: block; padding: 2px 0; cursor: pointer; }
-        #feed { list-style: none; margin: 0; padding: 0; }
-        .event { border-bottom: 1px solid #21262d; border-left: 3px solid #30363d; }
-        .event.blue { border-left-color: #58a6ff; } .event.red { border-left-color: #f85149; }
-        .event.green { border-left-color: #3fb950; } .event.purple { border-left-color: #bc8cff; }
-        .event a { display: block; padding: 8px 12px; color: inherit; text-decoration: none; }
-        .event a:hover { background: #161b22; }
-        .event-head { display: flex; justify-content: space-between; gap: 8px; }
+        .notice-why td { border-left: 3px solid #30363d; }
+        .notice-why.blue td { border-left-color: #58a6ff; } .notice-why.red td { border-left-color: #f85149; }
+        .notice-why.green td { border-left-color: #3fb950; } .notice-why.purple td { border-left-color: #bc8cff; }
+        .event-head { display: flex; justify-content: space-between; gap: 8px; color: inherit; text-decoration: none; }
+        .event-head:hover .event-kind { text-decoration: underline; }
         .event-kind { font-weight: 600; }
         .event-age { color: #8b949e; white-space: nowrap; }
         .event-row, .event-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -127,45 +289,30 @@ export function buildTrayHtml(view: TrayView): string {
         .pane-tab { flex: 1; font: inherit; color: #8b949e; background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 0; cursor: pointer; }
         .pane-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
         #todos { list-style: none; margin: 0; padding: 0; }
-        .todo { padding: 8px 12px 10px; border-bottom: 1px solid #21262d; border-left: 3px solid #30363d; }
-        .todo.good { border-left-color: #3fb950; } .todo.warning { border-left-color: #d29922; } .todo.bad { border-left-color: #f85149; }
-        .todo-head { display: block; color: inherit; text-decoration: none; }
-        .todo-head:hover .event-kind { text-decoration: underline; }
-        .todo-head .event-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .todo-status { margin: 4px 0 0; }
+        .todo-check { cursor: pointer; margin: 0 4px 0 0; vertical-align: -1px; }
+        .todo-done td { color: #8b949e; }
+        .todo-done input { margin: 0 4px 0 0; vertical-align: -1px; }
+        .todo-auto { font-size: 11px; color: #3fb950; }
         .todo-state { display: block; margin-top: 4px; color: #8b949e; font-style: italic; }
         .todo-state.failed { color: #f85149; font-style: normal; }
-        .steps { margin: 6px 0 0; padding-left: 20px; }
-        .steps li { margin-top: 4px; }
-        .step-title { display: block; font-weight: 600; }
-        .step-detail { display: block; color: #8b949e; }
-    </style>
-</head>
-<body data-signals="{_settings: false, _pane: 'todo', _streamError: null}">
-    <div hidden data-effect="$_streamError && console.error($_streamError)"></div>
-    <main id="tray">
-    <header>
-        <h1>GitHub AI Dashboard</h1>
-        <button class="btn" data-testid="settings-toggle" data-on:click="$_settings = !$_settings">Settings</button>
-        <a class="btn" data-testid="open-dashboard" href="/${view.query ? `?${view.query}` : ''}" target="_blank" rel="noopener">Open dashboard</a>
-    </header>
-    <div id="_err" style="display:none">There are errors in dev console!!!</div>
-    <div id="settings" data-testid="settings" data-show="$_settings" style="display:none">
-        <p>Show and notify about:</p>
-        ${DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('\n        ')}
-    </div>
-    <nav>
-        <button class="pane-tab active" data-testid="pane-todo" data-class:active="$_pane === 'todo'" data-on:click="$_pane = 'todo'">TODO (${view.todos.filter((todo) => todo.state !== 'failed' && todo.steps.length).length})</button>
-        <button class="pane-tab" data-testid="pane-feed" data-class:active="$_pane === 'feed'" data-on:click="$_pane = 'feed'">Feed (${view.events.length})</button>
-    </nav>
-    <div data-show="$_pane === 'todo'">
-    ${trayTodos(view.todos)}
-    </div>
-    <div data-show="$_pane === 'feed'" style="display:none">
-    ${trayFeed(view)}
-    </div>
-    </main>
-    <script type="module" src="/public/vendor/datastar-1.0.3.js"></script>
-</body>
-</html>`;
-}
+        #todos, table.feed { width: 100%; border-collapse: collapse; }
+        #todos td, table.feed td { padding: 2px 12px; vertical-align: top; overflow-wrap: anywhere; }
+        #todos tr.todo-step, table.feed tr.notice-why { padding: 8px 0 0; border-bottom: none; }
+        #todos tr.todo-step td, table.feed tr.notice-why td { width: 100%; }
+        #todos tr[data-testid="checkout-row"], table.feed tr:not(.notice-why) { padding: 2px 0 8px; }
+        .todo-head { color: inherit; text-decoration: none; font-weight: 600; }
+        .todo-head:hover { text-decoration: underline; }
+        #todos .title-col, table.feed .title-col { color: #8b949e; }
+        #todos .title-col a, #todos .ci-col a, table.feed .title-col a, table.feed .ci-col a { color: #58a6ff; text-decoration: none; }
+        .status-col, .branch-col { position: relative; }
+        /* This window has no correspondence lists for an archive to redraw. */
+        table.feed [data-testid="archive-btn"] { display: none; }
+        .feed-bar { margin: 0; padding: 6px 12px 0; text-align: right; }
+        .old-toggle { display: block; width: 100%; font: inherit; text-align: left; color: #8b949e; background: #161b22; border: none; border-top: 1px solid #30363d; border-bottom: 1px solid #30363d; padding: 6px 12px; cursor: pointer; }
+        .old-toggle:hover { color: #e6edf3; }
+        #feed-old { opacity: .75; }
+        .notice-why [data-testid="mark-read"] { float: right; margin-top: 2px; }
+        .ci-col, .status-col, .branch-col { font-size: 11px; }${ROW_CSS}${PROMPT_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}
+        /* One terminal fills this narrow window; the next is a swipe to the side. */
+        .term-card { min-width: 100%; }
+    `;

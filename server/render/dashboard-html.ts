@@ -1,16 +1,30 @@
-import { escapeHtml, daysClass, todayStr } from '../lib/helpers.ts';
-import type { DashItem, DashboardModel, Ide, PromptDoc, Section, SshHost, TriageState, UpdateInfo } from '../../shared/types.ts';
+import { escapeHtml, todayStr } from '../lib/helpers.ts';
+import type { ArtifactRow, DashItem, DashboardModel, Ide, HostSkills, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
-import { popupHost } from './correspondence-view.ts';
+import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
+import { artifactsCell, ARTIFACT_CSS } from './artifact-view.ts';
 import { sshBar, sshDialog, SSH_CSS } from './ssh-view.ts';
-import { settingsPanel, SETTINGS_CSS } from './settings-view.ts';
+import { skillBar, skillDialogHost, SKILLS_CSS } from './skills-view.ts';
+import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import {
-  stateBadge, cloneChips, branchName, navTab, rowAttrs, daysCell, href, ctxFor as rowCtx,
-  branchCell, ciCell, sectionHeading, correspondenceSection,
-  statusCell, correspondenceRow, infoLine, checkoutTitleCell, rowActions,
-  type CorrespondenceCtx, type RowCtx, SAVE_SCROLL, cloneBadgeSlot } from './row-render.ts';
+  attr,
+  attrs,
+  checkoutRow,
+  ctxFor as rowCtx,
+  href,
+  issueRow,
+  liveStream,
+  navTab,
+  promptGear,
+  prRow,
+  ROW_CSS,
+  type RowCtx,
+  SAVE_SCROLL,
+  sectionHeading,
+  terminalActivitySignals,
+} from './row-render.ts';
 
 /** Everything the page is rendered from: plain data the service built. Nothing here asks for more. */
 export interface PageView {
@@ -23,30 +37,34 @@ export interface PageView {
   ides: Ide[];
   /** The ssh hosts this page can connect to, and what the connected ones hold. */
   sshHosts: SshHost[];
-  /** Every editable prompt with its history, for the Settings tab. */
-  prompts: PromptDoc[];
+  /** The skills that differ between this machine and the connected hosts. */
+  skillHosts: HostSkills[];
+  /** Every artifact attached to a checkout, newest first. */
+  artifacts: ArtifactRow[];
+  /** Where the artifacts server is, as this page's browser reaches it: `http://<host>:<port>`. */
+  artifactsOrigin: string;
+  /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
+  activity: TerminalActivities;
+  /** The server's clock when the rows were read: the page's stream starts from what changed after it. */
+  now: number;
+  /** Whether the page holds a stream open to be kept current — not in an A/B container. */
+  live: boolean;
+  /** Which start of the server drew this page — see liveStream(). */
+  build: string;
   /** `test_run_id=<run>`, or '' — see pageQuery() in row-render.ts. */
   query: string;
 }
 
 /** Render the whole page. */
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, sshHosts, prompts, query }: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, live, build, query }: PageView): string {
+  const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   const date = todayStr(model.fetchedAt);
   const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
   const myPRs = inSection(model.prs, 'mine');
   const reviewPRs = inSection(model.prs, 'review');
   const assignedIssues = inSection(model.issues, 'assigned-issue');
   const createdIssues = inSection(model.issues, 'created-issue');
-  const mentionedPRs = inSection(model.correspondence, 'mentioned');
-  const commentedPRs = inSection(model.correspondence, 'commented-pr');
-  const mentionedIssues = inSection(model.correspondence, 'mentioned-issue');
-  const commentedIssues = inSection(model.correspondence, 'commented-issue');
-  const ghUsername = model.username;
-  const checkoutItems = checkouts;
-  const archivedSet = new Set(Object.keys(triage.archived));
-  const autoUnarchivedSet = new Set(triage.autoUnarchived);
-  const unimportantSet = new Set(Object.keys(triage.unimportant));
-  const markedImportantSet = new Set(triage.markedImportant);
+  const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, ides, query });
   // .split("/").pop() is `string | undefined` to the compiler, though split
   // always yields at least one element. Naming it once beats asserting 4x.
   const shortName = (repo: string): string => repo.split("/").pop() ?? repo;
@@ -61,9 +79,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   const sections: Record<string, string[]> = {
     prs: ['myPrs', 'reviewPrs'],
     issues: ['assignedIssues', 'createdIssues'],
-    correspondence: ['mentionedPrs', 'commentedPrs', 'mentionedIssues', 'commentedIssues'],
+    correspondence: CORRESPONDENCE_FOLD_KEYS,
     checkouts: ['repos'],
-    settings: [],
   };
   const TABS = Object.keys(sections);
 
@@ -112,176 +129,224 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   const tabList = `[${TABS.map((tab) => `'${tab}'`).join(', ')}]`;
   const tabSignal = `${tabList}.find(t => t === localStorage.getItem('tab')) ?? 'prs'`;
 
-  const foldHeading = (tab: string, key: string, label: string): string => sectionHeading(tab, key, label);
-
   // aria-labelledby is the other half of the tab's aria-controls: the tab names
   // its panel, the panel names its tab. Without it a screen reader lands in the
   // panel with no idea which tab produced it.
-  const tabPanel = (tab: string): string =>
-    `<div id="tab-${tab}" class="tab-panel${tab === 'prs' ? ' active' : ''}" role="tabpanel"
-          aria-labelledby="nav-tab-${tab}"
-          data-testid="tab-panel-${tab}" data-class:active="$_tab === '${tab}'">`;
+  const tabPanel = (tab: string, content: string): string => (
+    `<div id="tab-${attr(tab)}" class="tab-panel${attr(tab === 'prs' ? ' active' : '')}" role="tabpanel"`
+      + ` aria-labelledby="nav-tab-${attr(tab)}"`
+      + ` data-testid="tab-panel-${attr(tab)}" data-class:active="$_tab === '${attr(tab)}'">${content}</div>`
+  );
 
   // The SAME slot the routes compute for a row (a hash of its key), so a patch
   // lands on the cell the page painted. A position here and a hash there put
   // every patch on an id that did not exist, and nothing anywhere said so.
   const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, ides);
 
-  // Branch and CI, rendered finished when the row already has its verdict — the
-  // old dashboard fills both by patching once its stream answers, so a judged
-  // row has to paint that same end state. A `status-loading` placeholder left
-  // here is a visible diff AND a hang: settleAi waits for it to clear.
-  function prefetchedBranch(item: DashItem, i: number): string {
-    if (!item.ai) return branchCell(i, 'queued...', true);
-    return branchCell(i, branchName(i, item.ai.branch));
-  }
-
-  function prefetchedCi(item: DashItem, i: number): string {
-    if (!item.ai) return ciCell(i, null, true);
-    return ciCell(i, item.ai.failing);
-  }
-
-  function prRow(pr: DashItem, includeAuthor: boolean, includeState: boolean): string {
-    const ctx = ctxFor(pr);
-    const i = ctx.i;
-    const repoShort = shortName(pr.repo);
-    const authorSpan = includeAuthor ? ` <span class="author">@${escapeHtml(pr.author ?? '')}</span>` : '';
-    const stateSpan = includeState ? stateBadge(pr.state) : '';
-    const color = repoColor(repoShort);
-    return `            <tr data-testid="pr-row"${rowAttrs(ctx)}>
-                <td class="repo-col" style="color:${color}" data-testid="repo">${escapeHtml(repoShort)}</td>
-                <td class="title-col" id="title-${i}" data-testid="title">
-                    <a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>
-                    ${authorSpan}${stateSpan}${cloneBadgeSlot(i)}
-                </td>
-                ${prefetchedBranch(pr, i)}
-                ${statusCell(pr, ctx)}
-                ${prefetchedCi(pr, i)}
-                <td class="days-col days-${daysClass(pr.days)}" data-testid="days">${pr.days}d</td>
-            </tr>`;
-  }
-
-  function issueRow(issue: DashItem): string {
-    const ctx = ctxFor(issue);
-    const repoShort = shortName(issue.repo);
-    const color = repoColor(repoShort);
-    return `            <tr data-testid="issue-row"${rowAttrs(ctx)}>
-                <td class="repo-col" style="color:${color}" data-testid="repo">${escapeHtml(repoShort)}</td>
-                <td class="title-col" colspan="2" data-testid="title">
-                    <a href="${escapeHtml(issue.html_url)}">#${issue.number} ${escapeHtml(issue.title)}</a>
-                </td>
-                ${statusCell(issue, ctx)}
-                <td class="ci-col" data-testid="ci"></td>
-                <td class="days-col days-${daysClass(issue.days)}" data-testid="days">${issue.days}d</td>
-            </tr>`;
-  }
-
-  let updateHtml = '';
-  if (updateInfo && updateInfo.behind) {
-    const commitItems = updateInfo.commits!.map((commit: string) => {
-      const lines = commit.split('\n');
-      const title = lines[0] ?? '';
-      const body = lines.slice(1).join('\n').trim();
-      return `<li>
-            <strong>${escapeHtml(title)}</strong>
-            ${body ? `<br><span style="color:#484f58;white-space:pre-wrap">${escapeHtml(body)}</span>` : ''}
-        </li>`;
-    }).join('');
-    // `display` is an inline style rather than a class because that is what the
-    // stylesheet's `.update-popup { display: none }` needs overriding — the
-    // same override the old toggleUpdatePopup() wrote by hand.
-    updateHtml = `<div class="update-overlay" id="update-overlay" data-testid="update-overlay"
-         data-style:display="$_updateOpen ? 'block' : 'none'"
-         data-on:click="$_updateOpen = false"></div>
-    <div class="update-popup" id="update-popup" data-testid="update-popup"
-         data-style:display="$_updateOpen ? 'block' : 'none'">
-        <span style="color:#d29922;font-size:14px;font-weight:600">Update available</span>
-        <p style="color:#8b949e;margin:8px 0">${updateInfo.behind} new commit${updateInfo.behind > 1 ? 's' : ''}:</p>
-        <ul style="margin:4px 0 12px 20px;padding:0;color:#8b949e">${commitItems}</ul>
-        <span style="color:#c9d1d9">Run in the dashboard's folder:</span>
-        <code>./update.sh</code>
-    </div>`;
-  }
-
-  function checkoutRow(item: DashItem): string {
-    const ctx = ctxFor(item);
-    const i = ctx.i;
-    const repoShort = shortName(item.repo);
-    const color = repoColor(repoShort);
-    const pathAttr = escapeHtml(item._checkoutPath ?? '').replace(/"/g, '&quot;');
-    // The clean/dirty and ahead/behind chips. A judged row shows the branch as
-    // the AI pass compared it with GitHub; one not yet judged, the local view.
-    const chips = cloneChips({
-      dirty: item._checkoutDirty,
-      changedCount: item._checkoutChangedFiles,
-      divergeStatus: item.ai?.divergeStatus ?? item._checkoutDivergeStatus,
-    });
-    const skipAI = item._checkoutSkipAI;
-    // No lazy-load trigger on a skipAI row: it is on a default branch, so the
-    // verdict would be "no PR" and the cell already says so.
-    return `            <tr data-path="${pathAttr}" data-testid="checkout-row"${skipAI ? '' : rowAttrs(ctx)}>
-                <td class="repo-col" style="color:${color}" data-testid="repo">${escapeHtml(repoShort)}</td>
-                ${checkoutTitleCell(i, item)}
-                <td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>
-                ${skipAI
-                  ? `<td class="status-col" id="status-${i}" style="font-size:11px;color:#484f58" data-testid="status">no PR<br><span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span></td>`
-                  : statusCell(item, ctx)}
-                ${ciCell(i, item.ai?.failing ?? [])}
-                ${daysCell(i, item._checkoutPRDiscovered ? item.days : undefined)}
-            </tr>`;
-  }
+  // `display` is set by a style rather than a class because that is what the
+  // stylesheet's `.update-popup { display: none }` needs overriding — the
+  // same override the old toggleUpdatePopup() wrote by hand.
+  const behind = updateInfo?.behind ?? 0;
+  const ahead = updateInfo?.ahead ?? 0;
+  const updateHtml = updateInfo && behind > 0 && (
+    `<div class="update-overlay" id="update-overlay" data-testid="update-overlay"`
+        + ` data-style:display="$_updateOpen ? 'block' : 'none'"`
+        + ` data-on:click="$_updateOpen = false"></div>`
+      + `<div class="update-popup" id="update-popup" data-testid="update-popup"`
+        + ` data-style:display="$_updateOpen ? 'block' : 'none'">`
+        + `<span style="color:#d29922;font-size:14px;font-weight:600">Update available</span>`
+        + `<p style="color:#8b949e;margin:8px 0">${behind} new commit${behind > 1 ? 's' : ''}:</p>`
+        + `<ul style="margin:4px 0 12px 20px;padding:0;color:#8b949e">`
+          + updateInfo.commits!.map((commit: string) => {
+            const [title = '', ...rest] = commit.split('\n');
+            const body = rest.join('\n').trim();
+            return (
+              `<li>`
+                + `<strong>${escapeHtml(title)}</strong>`
+                + (body ? `<br/><span style="color:#484f58;white-space:pre-wrap">${escapeHtml(body)}</span>` : '')
+              + `</li>`
+            );
+          }).join('')
+        + `</ul>`
+        + `<span style="color:#c9d1d9">Run in the dashboard's folder:</span>`
+        + `<code>./update.sh</code>`
+      + `</div>`
+  );
 
   const periodLabels: Record<string, string> = { '7d': '7 days', '30d': '30 days', '90d': '3 months', 'all': 'All time' };
-  const periodOptions = ['7d', '30d', '90d', 'all'].map(value =>
-    `<option value="${value}"${value === period ? ' selected' : ''}>${periodLabels[value]}</option>`
-  ).join('');
 
-  // Everything a correspondence row needs beyond the item itself. Built once
-  // and handed to the shared renderer, which the ARCHIVE endpoint also calls to
-  // re-render a section after a row flips its hidden state.
-  const corrCtx: CorrespondenceCtx = {
-    repoColor,
-    archived: archivedSet,
-    unimportant: unimportantSet,
-    markedImportant: markedImportantSet,
-    autoUnarchived: autoUnarchivedSet,
-  };
+  /**
+   * A section's table. Issue rows have no branch and no CI, so their two
+   * columns stay — the tables must line up — but carry no heading.
+   */
+  const table = (rows: string[], detailHeadings = true, artifactsColumn = false): string => (
+    `<table>`
+        + `<thead>`
+          + `<tr>`
+            + `<th class="repo-col">Repo</th>`
+            + `<th class="title-col">Title</th>`
+            + `<th class="branch-col">${detailHeadings ? 'Branch' : ''}</th>`
+            + `<th class="status-col">AI-Status</th>`
+            + (artifactsColumn ? `<th class="artifacts-col">Artifacts ${promptGear({ id: 'artifacts' }, query)}</th>` : '')
+            + `<th class="ci-col">${detailHeadings ? 'CI' : ''}</th>`
+            + `<th class="days-col">Days</th>`
+          + `</tr>`
+        + `</thead>`
+        + `<tbody>${rows.join('')}</tbody>`
+      + `</table>`
+      + `<hr class="subdivider"/>`
+  );
 
-  const myRows = myPRs.map((pr: DashItem) => prRow(pr, false, false)).join('\n');
-  const reviewRows = reviewPRs.map((pr: DashItem) => prRow(pr, true, false)).join('\n');
-  const assignedIssueRows = assignedIssues.map(issueRow).join('\n');
-  const createdIssueRows = createdIssues.map(issueRow).join('\n');
-  const mentionedPRRows = mentionedPRs.map((pr: DashItem) => correspondenceRow(pr, ctxFor(pr), { includeAuthor: true, includeState: true }, corrCtx)).join('\n');
-  const commentedPRRows = commentedPRs.map((pr: DashItem) => correspondenceRow(pr, ctxFor(pr), { includeAuthor: true, includeState: true }, corrCtx)).join('\n');
-  const mentionedIssueRows = mentionedIssues.map((i: DashItem) => correspondenceRow(i, ctxFor(i), { includeAuthor: false, includeState: false }, corrCtx)).join('\n');
-  const commentedIssueRows = commentedIssues.map((i: DashItem) => correspondenceRow(i, ctxFor(i), { includeAuthor: false, includeState: false }, corrCtx)).join('\n');
-  const checkoutRows = (checkoutItems || []).map(checkoutRow).join('\n');
+  return '<!DOCTYPE html>\n' + (
+    `<html lang="en">`
+      + `<head>`
+        /* The whole of the browser's own code, and it is here in <head> so it is
+            installed before anything can fail. It is the app's only frontend error
+            surface (CLAUDE.md: no inline error rendering, no retry buttons) and
+            does three things Datastar has no expression for: patching
+            console.error, setting window.onerror, and a CAPTURE-phase listener for
+            script load failures. Those fire on the element, do not bubble and
+            never reach window.onerror — so without it a datastar bundle that 404s
+            renders a page where every interaction is silently dead and the banner
+            stays hidden. */
+        + `<script src="/public/error-banner.ts"></script>`
+        + `<meta charset="UTF-8"/>`
+        + `<meta name="viewport" content="width=device-width, initial-scale=1.0"/>`
+        + `<title>GitHub AI Dashboard - ${date}</title>`
+        + `<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>`
+        + `<style>${PAGE_CSS}</style>`
+      + `</head>`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
+        + ` data-effect="localStorage.setItem('tab', $_tab); ${attr(foldPersist)}">`
+        /* Every server request the page makes on its own, and the one-line
+            reactions to the things a response says that are NOT an element patch.
+            One concern per element: Datastar allows a single data-init and a
+            single data-effect each, and one-liners read better than one
+            semicolon-joined expression.
+            
+            Every URL carries ${query} — under TWIN_SERVERS, the run's data
+            directory. */
+        + `<div hidden data-testid="new-comments" data-init="@get('${href('/api/new-comments', {}, query)}')"></div>`
+        + liveStream(query, live, build)
+        + `<div hidden data-effect="$_syscall && console.log($_syscall)"></div>`
+        /* console.error is what error-banner.ts patches to raise the sticky
+            banner, and a patch can change the DOM but cannot write to the console.
+            So the row cell says "failed — see dev console" and this signal is what
+            puts something there to see. It carried a bare 'true' once, and read
+            nowhere: the instruction was a lie for as long as that lasted. */
+        + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
+        /* A dead request must be LOUD; a navigation must be SILENT.
+            Datastar owns the connection and RETRIES — ten times, with doubling
+            waits, about three minutes — before it says 'retries-failed'. So the
+            FIRST 'retrying' is reported too — once per page ($_lost): the banner
+            is sticky, and every retry of every element would otherwise add a
+            line. Waiting for 'retries-failed' alone left
+            a page whose server was gone looking healthy for 183 seconds.
+            The $_leaving guard is the
+            other half: a reload cuts every open request by definition, and firing
+            the banner there is the cry-wolf that stops people reading the banner
+            that matters. Both halves were paid for in real failures — without the
+            first 32 rows sat at "queued…" for ten minutes over an empty console;
+            without the second the banner fired on every reload and broke a
+            warm-cache run. */
+        + `<div hidden data-on:pagehide__window="${attr(SAVE_SCROLL)}, $_leaving = true"`
+          + ` data-on:beforeunload__window="${attr(SAVE_SCROLL)}, $_leaving = true"></div>`
+        + `<div hidden data-on:datastar-fetch="evt.detail.type === 'retrying' && !$_lost && !$_leaving && ($_lost = true, console.error('connection to the server lost - retrying'))"></div>`
+        + `<div hidden data-on:datastar-fetch="(evt.detail.type === 'retries-failed' || evt.detail.type === 'error') && !$_leaving && console.error('request failed (' + (evt.detail.argsRaw?.status ?? 'connection lost') + ') - reload the page')"></div>`
+        /* The server's two "it worked" answers that are not an element patch: a
+            toast clears itself 1.5s after it is shown, and a saved period reloads
+            the page. Both are driven by the RESPONSE, never chained on the request:
+            an @post resolves after a failure too. */
+        + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
+        + `<div hidden data-effect="$_reload && location.reload()"></div>`
+        /* Restores the open tab's scroll position, as switching tabs already does.
+            It is saved on every tab switch and on leaving the page (above). */
+        + `<div hidden data-init="scrollTo(0, +sessionStorage.getItem('scrollY.' + $_tab) || 0)"></div>`
+        + popupHost()
+        + dialogHost()
+        + terminalHost()
+        + promptHost()
+        + sshDialog(sshHosts, query)
+        + skillDialogHost()
+        + (updateHtml || '')
+        + `<div class="sticky-header">`
+          /* Everything in the heading is inline, so every gap between two of its parts is written out. */
+          + `<h1>`
+            + `GitHub AI Dashboard - ${date} `
+            + `${behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : ''} `
+            + `${ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : ''} `
+            + `<span class="header-links">`
+              + ` <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
+              + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a> `
+              + `<span id="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none">`
+                + `· <span class="scan-spinner"></span> <span style="color:#8b949e">scanning local repos…</span> `
+              + `</span>`
+              + `<span id="_err" style="display:none">`
+                + `· <span style="color:#f85149;cursor:pointer" data-on:click="alert('Check the browser dev console for error details')" title="Check dev console for details">There are errors in dev console!!!</span>`
+              + `</span>`
+            + `</span>`
+          + `</h1>`
+          + `<div class="nav-tabs" role="tablist" data-testid="nav-tabs">`
+            + navTab('prs', 'Pull Requests')
+            + navTab('issues', 'Issues')
+            + correspondence.tab
+            + navTab('checkouts', `Checkouts (${checkouts.length})`)
+          + `</div>`
+          + skillBar(skillHosts, query)
+        + `</div>`
+        + `<div class="fold-controls" data-testid="fold-controls">`
+          /* @setAll's filter is a regex over dotted signal paths, so folding the
+              sections of whichever tab is open is a filter, not a list — and it
+              cannot go stale when a section is added. '${$_tab}' is a TEMPLATE
+              LITERAL evaluated in the browser, not a server interpolation.
+              
+              The two anchors MUST NOT have whitespace between them. They are
+              inline, so a newline + indent collapses to one rendered space and
+              shifts "Unfold all" a few px right of where control puts it — 181
+              diff pixels, and the only red region in the visreg comparison.
+              Line-break INSIDE the tag, never between the tags. */
+          + `<a data-testid="fold-all" data-on:click="@setAll(true, {include: \`^_fold[.]\${$_tab}[.]\`})">Fold all</a>`
+          + `<a data-testid="unfold-all" data-on:click="@setAll(false, {include: \`^_fold[.]\${$_tab}[.]\`})">Unfold all</a>`
+        + `</div>`
+        + tabPanel('prs', `<h1 class="section-heading">Pull Requests</h1>`
+          + sectionHeading('prs', 'myPrs', `My Open PRs (${myPRs.length})`)
+          + table(myPRs.map((pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), false)))
+          + sectionHeading('prs', 'reviewPrs', `PRs Waiting for My Review (${reviewPRs.length})`)
+          + table(reviewPRs.map((pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), true))))
+        + tabPanel('issues', `<h1 class="section-heading">Issues</h1>`
+          + sectionHeading('issues', 'assignedIssues', `Issues Assigned to Me (${assignedIssues.length})`)
+          + table(assignedIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))), false)
+          + sectionHeading('issues', 'createdIssues', `Issues I Created (${createdIssues.length})`)
+          + table(createdIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))), false))
+        + tabPanel('correspondence', `<h1 class="section-heading">`
+            + `Correspondence `
+            + `<select class="period-select" data-testid="period-select"`
+              + ` data-on:change="@post(\`${href('/api/period', {}, query)}&period=\${evt.target.value}\`)">`
+              + ['7d', '30d', '90d', 'all'].map((value) => `<option value="${attr(value)}"${attrs({ selected: value === period })}>${periodLabels[value] || ''}</option>`).join('')
+            + `</select>`
+          + `</h1>`
+          + correspondence.archiveInfo
+          + correspondence.unimportantInfo
+          + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
+        + tabPanel('checkouts', `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>`
+          + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
+          + table(checkouts.map((item) => checkoutRow(item, ctxFor(item), repoColor(shortName(item.repo)),
+            artifactsCell(artifacts.filter((row) => row.addr === item._checkoutPath), artifactsOrigin, query, item._checkoutPath))), true, true))
+        + `<p class="footer">Generated ${date}</p>`
+        /* Deferred, so it runs once the document is parsed and every data-*
+            attribute above is already in the DOM. Vendored rather than CDN-loaded:
+            the A/B containers have no guaranteed egress, and it is the only file
+            besides error-banner.ts that the browser loads at all. */
+        + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
+        /* Defines the tmux-term element the terminals dialog is made of. Small:
+            it fetches xterm.js itself, the first time a terminal is shown. */
+        + `<script defer src="/public/terminal.ts"></script>`
+      + `</body>`
+    + `</html>`
+  );
+}
 
-  const hiddenSet = new Set([...archivedSet, ...unimportantSet]);
-  const visibleMentionedPRs = mentionedPRs.filter((pr: DashItem) => !hiddenSet.has(pr.html_url)).length;
-  const visibleCommentedPRs = commentedPRs.filter((pr: DashItem) => !hiddenSet.has(pr.html_url)).length;
-  const visibleMentionedIssues = mentionedIssues.filter((issue: DashItem) => !hiddenSet.has(issue.html_url)).length;
-  const visibleCommentedIssues = commentedIssues.filter((issue: DashItem) => !hiddenSet.has(issue.html_url)).length;
-  const totalCorrespondence = visibleMentionedPRs + visibleCommentedPRs + visibleMentionedIssues + visibleCommentedIssues;
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-    <!-- The whole of the browser's own code, and it is here in <head> so it is
-         installed before anything can fail. It is the app's only frontend error
-         surface (CLAUDE.md: no inline error rendering, no retry buttons) and
-         does three things Datastar has no expression for: patching
-         console.error, setting window.onerror, and a CAPTURE-phase listener for
-         script load failures. Those fire on the element, do not bubble and
-         never reach window.onerror — so without it a datastar bundle that 404s
-         renders a page where every interaction is silently dead and the banner
-         stays hidden. -->
-    <script src="/public/error-banner.ts"></script>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GitHub AI Dashboard - ${date}</title>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <style>
+const PAGE_CSS = `
         body {
             font-family: 'JetBrains Mono', monospace;
             font-size: 12px;
@@ -306,22 +371,12 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         tr:hover { background-color: #161b22; }
         a { color: #58a6ff; text-decoration: none; }
         a:hover { text-decoration: underline; }
-        .status-good { color: #3fb950; }
-        .status-warning { color: #d29922; }
-        .status-bad { color: #f85149; }
-        .days-good { color: #3fb950; }
-        .days-warning { color: #d29922; }
-        .days-bad { color: #f85149; }
+${ROW_CSS}
         .ci-col { font-size: 11px; vertical-align: top; }
-        .ci-link { color: #f85149; font-size: 11px; }
         .repo-col { font-weight: 500; width: 5%; }
-        .author { color: #8b949e; font-size: 11px; }
         .title-col { width: 18%; }
         .status-col { font-size: 11px; width: 37%; position: relative; }
         .branch-col { font-size: 11px; width: 24%; position: relative; }
-        .branch-name { cursor: pointer; color: #8b949e; }
-        .branch-name:hover { color: #58a6ff; }
-        .copy-toast { position: absolute; bottom: 100%; left: 0; background: #1a3a1a; border: 1px solid #3fb950; border-radius: 4px; padding: 2px 8px; color: #3fb950; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
         .ci-col { width: 8%; }
         .days-col { text-align: right; width: 4%; }
         .footer { color: #484f58; font-size: 11px; margin-top: 20px; }
@@ -329,35 +384,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         .header-links a { color: #484f58; text-decoration: none; }
         .header-links a:hover { color: #58a6ff; }
 
-        .chip { font-size: 10px; border: 1px solid; border-radius: 3px; padding: 1px 5px; margin-left: 6px; display: inline-block; }
-        .status-text { white-space: pre-wrap; }
-        .status-text.loading { color: #d29922; }
-        .copy-prompt { cursor: pointer; color: #8b949e; font-size: 10px; position: relative; padding: 2px 8px; margin-right: 6px; font-family: inherit; display: inline-block; }
-        .copy-prompt:hover { color: #c9d1d9; border-color: #8b949e; }
-        .action-btn { cursor: pointer; color: #8b949e; font-size: 10px; margin-right: 6px; background: #21262d; border: 1px solid #30363d; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
-        .action-btn:hover { color: #c9d1d9; border-color: #8b949e; }
-        .action-btn-accent { color: #58a6ff; border-color: #58a6ff; }
-        .action-btn-accent:hover { color: #79c0ff; border-color: #79c0ff; background: #1a2233; }
-        .inline-action { cursor: pointer; color: #3fb950; font-size: 10px; margin-right: 6px; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
-        .inline-action:hover { color: #56d364; border-color: #56d364; background: #223d22; }
-        .clone-badge { font-size: 10px; color: #3fb950; padding: 1px 5px; margin-right: 6px; display: inline-block; }
-        .prompt-tooltip { display: none; position: absolute; left: 0; top: 100%; background: #161b22; border: 1px solid #30363d; border-radius: 4px; padding: 6px 8px; color: #8b949e; font-size: 11px; white-space: pre-wrap; width: max-content; max-width: 600px; max-height: 80vh; overflow-y: auto; z-index: 10; margin-top: 4px; }
-        .copy-prompt:hover .prompt-tooltip { display: block; }
-        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
-        .status-text.loading { animation: pulse 1.5s ease-in-out infinite; }
 
-        @media (max-width: 900px) {
-            table { table-layout: auto; }
-            thead { display: none; }
-            tr { display: flex; flex-wrap: wrap; border-bottom: 1px solid #21262d; padding: 6px 0; }
-            td { border-bottom: none; }
-            .repo-col { width: auto; }
-            .title-col { width: 100%; order: 1; }
-            .branch-col { width: 100%; order: 2; }
-            .status-col { width: 100%; order: 3; }
-            .ci-col { width: auto; order: 4; }
-            .days-col { width: auto; order: 5; margin-left: auto; }
-        }
         .update-btn { background: none; border: 1px solid #d29922; color: #d29922; padding: 2px 8px; border-radius: 3px; font-family: inherit; font-size: 11px; cursor: pointer; margin-left: 12px; }
         .update-btn:hover { background: #d29922; color: #0d1117; }
         .push-btn { background: none; border: 1px solid #f85149; color: #f85149; padding: 2px 8px; border-radius: 3px; font-family: inherit; font-size: 11px; cursor: pointer; margin-left: 12px; }
@@ -375,17 +402,10 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         .nav-tab:hover { color: #c9d1d9; }
         .nav-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
         .tab-panel { display: none; }
-        .tab-panel.active { display: block; }${SETTINGS_CSS}
-        .correspondence-citations { margin-top: 4px; font-size: 11px; }
-        .correspondence-citations .corr-entry { margin-bottom: 4px; line-height: 1.5; }
-        .correspondence-citations .corr-author { color: #d29922; font-weight: 500; }
-        .correspondence-citations a { color: #8b949e; text-decoration: underline; }
-        .correspondence-citations a:hover { color: #c9d1d9; }
+        .tab-panel.active { display: block; }${SKILLS_CSS}${PROMPT_CSS}
         .action-btn-archive { color: #f85149; border-color: #f85149; position: relative; }
         .action-btn-archive.action-btn-disabled { color: #484f58; border-color: #484f58; cursor: default; pointer-events: none; }
         .action-btn-archive:hover { color: #ff7b72; border-color: #ff7b72; background: #2d1b1b; }
-        .archive-tooltip { display: none; position: absolute; left: 0; bottom: 100%; background: #161b22; border: 1px solid #f85149; border-radius: 4px; padding: 4px 8px; color: #f85149; font-weight: 700; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
-        .action-btn-archive:hover .archive-tooltip { display: block; }
         #archive-info { color: #8b949e; font-size: 11px; margin: 4px 0 12px 0; }
         #archive-info a { color: #58a6ff; cursor: pointer; }
         #archive-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 199; }
@@ -396,239 +416,6 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         #archive-popup .unarchive-btn:hover { color: #56d364; border-color: #56d364; background: #223d22; }
 ${DIALOG_CSS}
 ${TERMINAL_CSS}
+${ARTIFACT_CSS}
 ${SSH_CSS}
-    </style>
-</head>
-<body data-signals="{_tab: ${tabSignal}, _fold: {${foldSignals}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _dialogFor: '', _dialogReady: false, _logAt: '', _logText: '', _newClone: false, clonePath: '', _sshOpen: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null}"
-      data-effect="localStorage.setItem('tab', $_tab); ${foldPersist}">
-    <!-- Every server request the page makes on its own, and the one-line
-         reactions to the things a response says that are NOT an element patch.
-         One concern per element: Datastar allows a single data-init and a
-         single data-effect each, and one-liners read better than one
-         semicolon-joined expression.
-
-         Every URL carries ${query} — under TWIN_SERVERS, the run's data
-         directory. -->
-    <div hidden data-testid="new-comments" data-init="@get('${href('/api/new-comments', {}, query)}')"></div>
-    <div hidden data-effect="$_syscall && console.log($_syscall)"></div>
-    <!-- console.error is what error-banner.ts patches to raise the sticky
-         banner, and a patch can change the DOM but cannot write to the console.
-         So the row cell says "failed — see dev console" and this signal is what
-         puts something there to see. It carried a bare 'true' once, and read
-         nowhere: the instruction was a lie for as long as that lasted. -->
-    <div hidden data-effect="$_streamError && console.error($_streamError)"></div>
-    <!-- A dead request must be LOUD; a navigation must be SILENT.
-         Datastar owns the connection and RETRIES — ten times, with doubling
-         waits, about three minutes — before it says 'retries-failed'. So the
-         FIRST 'retrying' is reported too — once per page ($_lost): the banner
-         is sticky, and every retry of every element would otherwise add a
-         line. Waiting for 'retries-failed' alone left
-         a page whose server was gone looking healthy for 183 seconds.
-         The $_leaving guard is the
-         other half: a reload cuts every open request by definition, and firing
-         the banner there is the cry-wolf that stops people reading the banner
-         that matters. Both halves were paid for in real failures — without the
-         first 32 rows sat at "queued…" for ten minutes over an empty console;
-         without the second the banner fired on every reload and broke a
-         warm-cache run. -->
-    <div hidden data-on:pagehide__window="${SAVE_SCROLL}, $_leaving = true"
-                data-on:beforeunload__window="${SAVE_SCROLL}, $_leaving = true"></div>
-    <div hidden data-on:datastar-fetch="evt.detail.type === 'retrying' && !$_lost && !$_leaving && ($_lost = true, console.error('connection to the server lost - retrying'))"></div>
-    <div hidden data-on:datastar-fetch="(evt.detail.type === 'retries-failed' || evt.detail.type === 'error') && !$_leaving && console.error('request failed (' + (evt.detail.argsRaw?.status ?? 'connection lost') + ') - reload the page')"></div>
-    <!-- The server's two "it worked" answers that are not an element patch: a
-         toast clears itself 1.5s after it is shown, and a saved period reloads
-         the page. Both are driven by the RESPONSE, never chained on the request:
-         an @post resolves after a failure too. -->
-    <div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>
-    <div hidden data-effect="$_reload && location.reload()"></div>
-    <!-- Restores the open tab's scroll position, as switching tabs already does.
-         It is saved on every tab switch and on leaving the page (above). -->
-    <div hidden data-init="scrollTo(0, +sessionStorage.getItem('scrollY.' + $_tab) || 0)"></div>
-    ${popupHost()}
-    ${dialogHost()}
-    ${terminalHost()}
-    ${sshDialog(sshHosts, query)}
-    ${updateHtml}
-    <div class="sticky-header">
-    <h1>
-        GitHub AI Dashboard - ${date}
-        ${updateInfo && updateInfo.behind ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : ''}
-        ${updateInfo && updateInfo.ahead ? `<button class="push-btn">${updateInfo.ahead} unpushed commit${updateInfo.ahead > 1 ? 's' : ''} — push!</button>` : ''}
-        <span class="header-links">
-            <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>
-            · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a>
-            <span id="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none">
-                · <span class="scan-spinner"></span> <span style="color:#8b949e">scanning local repos…</span>
-            </span>
-            <span id="_err" style="display:none">
-                · <span style="color:#f85149;cursor:pointer" data-on:click="alert('Check the browser dev console for error details')" title="Check dev console for details">There are errors in dev console!!!</span>
-            </span>
-        </span>
-    </h1>
-    <div class="nav-tabs" role="tablist" data-testid="nav-tabs">
-        ${navTab('prs', 'Pull Requests')}
-        ${navTab('issues', 'Issues')}
-        ${navTab('correspondence', `Correspondence (${totalCorrespondence})`)}
-        ${navTab('checkouts', `Checkouts (${(checkoutItems || []).length})`)}
-        ${navTab('settings', 'Settings')}
-    </div>
-    </div>
-    <div class="fold-controls" data-testid="fold-controls">
-        <!-- @setAll's filter is a regex over dotted signal paths, so folding the
-             sections of whichever tab is open is a filter, not a list — and it
-             cannot go stale when a section is added. '\${$_tab}' is a TEMPLATE
-             LITERAL evaluated in the browser, not a server interpolation.
-
-             The two anchors MUST NOT have whitespace between them. They are
-             inline, so a newline + indent collapses to one rendered space and
-             shifts "Unfold all" a few px right of where control puts it — 181
-             diff pixels, and the only red region in the visreg comparison.
-             Line-break INSIDE the tag, never between the tags. -->
-        <a data-testid="fold-all"
-           data-on:click="@setAll(true, {include: \`^_fold[.]\${$_tab}[.]\`})">Fold all</a><a data-testid="unfold-all"
-           data-on:click="@setAll(false, {include: \`^_fold[.]\${$_tab}[.]\`})">Unfold all</a>
-    </div>
-
-    ${tabPanel('prs')}
-    <h1 class="section-heading">Pull Requests</h1>
-
-    ${foldHeading('prs', 'myPrs', `My Open PRs (${myPRs.length})`)}
-    <table>
-        <thead>
-            <tr>
-                <th class="repo-col">Repo</th>
-                <th class="title-col">Title</th>
-                <th class="branch-col">Branch</th>
-                <th class="status-col">AI-Status</th>
-                <th class="ci-col">CI</th>
-                <th class="days-col">Days</th>
-            </tr>
-        </thead>
-        <tbody>
-${myRows}
-        </tbody>
-    </table>
-    <hr class="subdivider">
-
-    ${foldHeading('prs', 'reviewPrs', `PRs Waiting for My Review (${reviewPRs.length})`)}
-    <table>
-        <thead>
-            <tr>
-                <th class="repo-col">Repo</th>
-                <th class="title-col">Title</th>
-                <th class="branch-col">Branch</th>
-                <th class="status-col">AI-Status</th>
-                <th class="ci-col">CI</th>
-                <th class="days-col">Days</th>
-            </tr>
-        </thead>
-        <tbody>
-${reviewRows}
-        </tbody>
-    </table>
-    <hr class="subdivider">
-    </div>
-
-    ${tabPanel('issues')}
-    <h1 class="section-heading">Issues</h1>
-
-    ${foldHeading('issues', 'assignedIssues', `Issues Assigned to Me (${assignedIssues.length})`)}
-    <table>
-        <thead>
-            <tr>
-                <th class="repo-col">Repo</th>
-                <th class="title-col">Title</th>
-                <th class="branch-col"></th>
-                <th class="status-col">AI-Status</th>
-                <th class="ci-col"></th>
-                <th class="days-col">Days</th>
-            </tr>
-        </thead>
-        <tbody>
-${assignedIssueRows}
-        </tbody>
-    </table>
-    <hr class="subdivider">
-
-    ${foldHeading('issues', 'createdIssues', `Issues I Created (${createdIssues.length})`)}
-    <table>
-        <thead>
-            <tr>
-                <th class="repo-col">Repo</th>
-                <th class="title-col">Title</th>
-                <th class="branch-col"></th>
-                <th class="status-col">AI-Status</th>
-                <th class="ci-col"></th>
-                <th class="days-col">Days</th>
-            </tr>
-        </thead>
-        <tbody>
-${createdIssueRows}
-        </tbody>
-    </table>
-    <hr class="subdivider">
-    </div>
-
-    ${tabPanel('correspondence')}
-    <h1 class="section-heading">Correspondence
-        <select class="period-select" data-testid="period-select"
-            data-on:change="@post(\`${href('/api/period', {}, query)}&period=\${evt.target.value}\`)">
-            ${periodOptions}
-        </select>
-    </h1>
-    ${infoLine('archive', archivedSet.size, '/api/correspondence-archive/popup', query)}
-    ${infoLine('unimportant', unimportantSet.size, '/api/correspondence-unimportant/popup', query)}
-
-    ${correspondenceSection('mentionedPrs', `@${escapeHtml(ghUsername ?? '')} mentioned in PRs (${visibleMentionedPRs})`, mentionedPRRows)}
-    <hr class="subdivider">
-
-    ${correspondenceSection('commentedPrs', `@${escapeHtml(ghUsername ?? '')}'s comments in PRs (${visibleCommentedPRs})`, commentedPRRows)}
-    <hr class="subdivider">
-
-    ${correspondenceSection('mentionedIssues', `@${escapeHtml(ghUsername ?? '')} mentioned in Issues (${visibleMentionedIssues})`, mentionedIssueRows)}
-    <hr class="subdivider">
-
-    ${correspondenceSection('commentedIssues', `@${escapeHtml(ghUsername ?? '')}'s comments in Issues (${visibleCommentedIssues})`, commentedIssueRows)}
-    <hr class="subdivider">
-
-    </div>
-
-    ${tabPanel('checkouts')}
-    <h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>
-
-    ${foldHeading('checkouts', 'repos', `Git Repositories (${(checkoutItems || []).length})`)}
-    <table>
-        <thead>
-            <tr>
-                <th class="repo-col">Repo</th>
-                <th class="title-col">Title</th>
-                <th class="branch-col">Branch</th>
-                <th class="status-col">AI-Status</th>
-                <th class="ci-col">CI</th>
-                <th class="days-col">Days</th>
-            </tr>
-        </thead>
-        <tbody>
-${checkoutRows}
-        </tbody>
-    </table>
-    <hr class="subdivider">
-    </div>
-
-    ${tabPanel('settings')}
-    ${settingsPanel(prompts, query)}
-    </div>
-
-    <p class="footer">Generated ${date}</p>
-
-    <!-- Deferred, so it runs once the document is parsed and every data-*
-         attribute above is already in the DOM. Vendored rather than CDN-loaded:
-         the A/B containers have no guaranteed egress, and it is the only file
-         besides error-banner.ts that the browser loads at all. -->
-    <script type="module" src="/public/vendor/datastar-1.0.3.js"></script>
-    <!-- Defines the tmux-term element the terminals dialog is made of. Small:
-         it fetches xterm.js itself, the first time a terminal is shown. -->
-    <script defer src="/public/terminal.ts"></script>
-</body>
-</html>`;
-}
+    `;

@@ -94,6 +94,42 @@ function addClone(index: CloneIndex, remoteRepo: string, clone: Clone): void {
   index.set(key, [...(index.get(key) || []), clone]);
 }
 
+/** One checkout as it is right now: which repo it is a clone of, its branch and what is changed in it. null when it has no GitHub origin. */
+async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clone } | null> {
+  const gitDir = join(dir, '.git');
+  const originUrl = readOriginUrl(gitDir);
+  const remoteRepo = originUrl && extractRepoFromRemote(originUrl);
+  if (!originUrl || !remoteRepo) return null;
+  const currentBranch = readCurrentBranch(gitDir);
+  const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
+  const clone: Clone = {
+    path: dir,
+    originUrl,
+    currentBranch,
+    dirty: !!status,
+    changedFiles: status ? status.split('\n') : [],
+    localHead: currentBranch ? readRef(gitDir, `refs/heads/${currentBranch}`) : null,
+    trackingHead: currentBranch ? readRef(gitDir, `refs/remotes/origin/${currentBranch}`) : null,
+  };
+  return { remoteRepo, clone };
+}
+
+/**
+ * Look again at the clones of ONE repo that `index` already lists: their
+ * branch and what is changed in them. For an index that is kept current as
+ * checkouts come and go (home-watch.ts) — there the only thing that can be
+ * stale about a known clone is its working tree, and a walk of the whole home
+ * directory to refresh a handful of clones is the slow way.
+ */
+export async function refreshRepo(index: CloneIndex, repo: string): Promise<void> {
+  const key = repo.toLowerCase();
+  const known = index.get(key);
+  if (!known) return;
+  const fresh = await Promise.all(known.filter((clone) => existsSync(join(clone.path, '.git'))).map((clone) => readClone(clone.path)));
+  // A clone whose origin was pointed elsewhere since is no longer one of this repo's.
+  index.set(key, fresh.filter((found) => found?.remoteRepo.toLowerCase() === key).map((found) => found!.clone));
+}
+
 export async function buildCloneIndex(): Promise<CloneIndex> {
   const home = homedir();
   const index: CloneIndex = new Map();
@@ -103,24 +139,7 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
   findGitRepos(home, SKIP_HOME_DIRS, dirs);
 
   // Awaited in walk order, so the index lists a repo's clones in that order.
-  const found = await Promise.all(dirs.map(async (dir) => {
-    const gitDir = join(dir, '.git');
-    const originUrl = readOriginUrl(gitDir);
-    const remoteRepo = originUrl && extractRepoFromRemote(originUrl);
-    if (!originUrl || !remoteRepo) return null;
-    const currentBranch = readCurrentBranch(gitDir);
-    const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
-    const clone: Clone = {
-      path: dir,
-      originUrl,
-      currentBranch,
-      dirty: !!status,
-      changedFiles: status ? status.split('\n') : [],
-      localHead: currentBranch ? readRef(gitDir, `refs/heads/${currentBranch}`) : null,
-      trackingHead: currentBranch ? readRef(gitDir, `refs/remotes/origin/${currentBranch}`) : null,
-    };
-    return { remoteRepo, clone };
-  }));
+  const found = await Promise.all(dirs.map(readClone));
   for (const repo of found) if (repo) addClone(index, repo.remoteRepo, repo.clone);
 
   console.log(`Clone index: ${dirs.length} repos scanned, ${index.size} unique remotes`);
@@ -144,15 +163,14 @@ export interface HostWalk {
  * READ-ONLY, deliberately: `--no-optional-locks` keeps even `git status` from
  * refreshing the index of a machine that only asked to be looked at.
  */
-const HOST_WALK_SCRIPT = `
-cd "$HOME" || exit 1
-printf '%s' "$HOME"
-find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} \\) -prune \\) 2>/dev/null \\
-  | LC_ALL=C sort \\
-  | awk '{ d = $0; sub(/\\/\\.git$/, "", d); n = split(d, part, "/"); p = ""; nested = 0
-          for (i = 2; i < n; i++) { p = p "/" part[i]; if (p in seen) { nested = 1; break } }
-          if (!nested) { seen[d] = 1; print d } }' \\
-  | while IFS= read -r d; do
+/**
+ * Lists the `.git` of every checkout under $HOME, one per line. Exported for
+ * host-watch.ts, which runs it on the host to notice a checkout appear or go.
+ */
+export const HOST_FIND_GITS = `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} \\) -prune \\) 2>/dev/null`;
+
+/** Reads checkout directories, one per line, and prints one record for each that has an origin. */
+const HOST_RECORDS = `while IFS= read -r d; do
       url=$(git -C "$d" config --get remote.origin.url 2>/dev/null) || continue
       branch=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null)
       head=; tracking=
@@ -162,16 +180,21 @@ find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' 
       fi
       status=$(git -C "$d" --no-optional-locks status --porcelain) || exit 1
       printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$branch" "$head" "$tracking" "$status"
-    done
+    done`;
+
+const HOST_WALK_SCRIPT = `
+cd "$HOME" || exit 1
+printf '%s' "$HOME"
+${HOST_FIND_GITS} \\
+  | LC_ALL=C sort \\
+  | awk '{ d = $0; sub(/\\/\\.git$/, "", d); n = split(d, part, "/"); p = ""; nested = 0
+          for (i = 2; i < n; i++) { p = p "/" part[i]; if (p in seen) { nested = 1; break } }
+          if (!nested) { seen[d] = 1; print d } }' \\
+  | ${HOST_RECORDS}
 `;
 
-/**
- * buildCloneIndex() for a machine reached over ssh: one connection, one
- * script. The script goes in on stdin to `sh`, not as the command line —
- * the command line is read by whatever shell that user logs in with.
- */
-export async function walkHost(host: string): Promise<HostWalk> {
-  const out = await ssh(host, 'sh', { stdin: HOST_WALK_SCRIPT, reason: `clone walk: ${host}`, timeout: 120000, display: `ssh ${host} <clone walk>` });
+/** What a host's script printed, as its home directory and its clones by repo. */
+function parseHostRecords(host: string, out: string): { home: string; index: CloneIndex; count: number } {
   const [home = '', ...records] = out.split('\x1e');
   const index: CloneIndex = new Map();
   for (const record of records) {
@@ -189,8 +212,36 @@ export async function walkHost(host: string): Promise<HostWalk> {
       trackingHead: tracking || null,
     });
   }
-  console.log(`Clone index of ${host}: ${records.length} repos scanned, ${index.size} unique remotes`);
-  return { host, home: home.trim(), index };
+  return { home: home.trim(), index, count: records.length };
+}
+
+/**
+ * buildCloneIndex() for a machine reached over ssh: one connection, one
+ * script. The script goes in on stdin to `sh`, not as the command line —
+ * the command line is read by whatever shell that user logs in with.
+ */
+export async function walkHost(host: string): Promise<HostWalk> {
+  const out = await ssh(host, 'sh', { stdin: HOST_WALK_SCRIPT, reason: `clone walk: ${host}`, timeout: 120000, display: `ssh ${host} <clone walk>` });
+  const { home, index, count } = parseHostRecords(host, out);
+  console.log(`Clone index of ${host}: ${count} repos scanned, ${index.size} unique remotes`);
+  return { host, home, index };
+}
+
+/**
+ * refreshRepo() for a host: look again at the clones of ONE repo its walk
+ * already lists — one command, a `git status` in each of those and nowhere
+ * else. For a host whose checkouts are followed as they come and go
+ * (host-watch.ts). Still read-only.
+ */
+export async function refreshHostRepo(walk: HostWalk, repo: string): Promise<void> {
+  const key = repo.toLowerCase();
+  const known = walk.index.get(key);
+  if (!known?.length) return;
+  // The directories ride a here-document: a path is data, and never a word of the script.
+  const dirs = known.map((clone) => parseCloneAddr(clone.path).path);
+  const script = `cd "$HOME" || exit 1\nprintf '%s' "$HOME"\n${HOST_RECORDS} <<'GHD_CLONES'\n${dirs.join('\n')}\nGHD_CLONES\n`;
+  const out = await ssh(walk.host, 'sh', { stdin: script, reason: `clones of ${repo}: ${walk.host}`, timeout: 60000, display: `ssh ${walk.host} <clones of ${repo}>` });
+  walk.index.set(key, parseHostRecords(walk.host, out).index.get(key) ?? []);
 }
 
 /** `dir/repo`, or `dir/repo_2`, `dir/repo_3`, ... — the first one `taken` does not claim. */

@@ -4,11 +4,13 @@
 // that data goes when it was opened from no row.
 //
 // The fixed part is not written down twice. Each caller builds its real prompt
-// and this view of it with the same function (haikuFrame, deepFrame, nameFrame),
+// and this view of it with the same function (haikuFrame, deepFrame, nameFrame,
+// artifactsSection),
 // so what the dialog shows cannot drift from what is sent.
 import { haikuFrame, type HaikuData } from './ai-status.ts';
 import { DEEP_FORMAT, deepFrame, type DeepData } from './deep-judge.ts';
 import { nameFrame } from './tmux.ts';
+import { artifactsSection } from './skill-install.ts';
 import { describe, prompts } from './prompts.ts';
 import type { PromptDoc, PromptId, PromptPart } from '../../shared/types.ts';
 
@@ -24,6 +26,8 @@ export interface PromptData { haiku?: HaikuData; deep?: DeepData & { username: s
 function frame(id: PromptId, of: PromptData): string {
   if (id === 'deepJudge' || id === 'nextSteps') return deepFrame(id, SLOT, of.deep);
   if (id === 'terminalName') return nameFrame(SLOT, of.screen);
+  // Not a prompt this server sends: the part of the installed skill the user's text sits in.
+  if (id === 'artifacts') return artifactsSection(SLOT);
   return haikuFrame(id, SLOT, of.haiku);
 }
 

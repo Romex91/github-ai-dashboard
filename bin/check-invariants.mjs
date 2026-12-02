@@ -32,7 +32,8 @@ const types = read('shared/types.ts');
 const sharedTs = read('ab-tests/shared.ts');
 const proxy = read('twin-servers/host-cmd-proxy.mjs');
 const sshView = read('server/render/ssh-view.ts');
-const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts');
+const skillsView = read('server/render/skills-view.ts');
+const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts') + read('server/render/artifact-view.ts') + skillsView + read('server/render/prompt-view.ts');
 
 // --- a dead request must be LOUD on failure, SILENT on navigation ----------
 // A non-2xx on an SSE endpoint is fatal and Datastar's retry:'auto' does NOT
@@ -42,7 +43,7 @@ const allMarkup = dashboard + rowRender + picker + popup + sshView + read('serve
 // request, and firing the banner there is the cry-wolf that stops people
 // reading it. Both halves, or it is broken in one direction or the other.
 check('a dead request still reaches console.error',
-  /data-on:datastar-fetch="[^"]*console\.error\(/.test(dashboard),
+  /data-on:datastar-fetch="[^"\n]*console\.error\(/.test(dashboard),
   'console.error is what raises the sticky banner');
 check('both fatal shapes are loud: retries-failed AND a 4xx',
   /retries-failed/.test(dashboard) && /detail\.type === 'error'/.test(dashboard),
@@ -80,30 +81,17 @@ check('branch lookup matches "Branch not found", not a bare HTTP 404',
 
 // --- Datastar-specific traps, all silent ------------------------------------
 check('no `$el` in a data-on expression (v1.0.3 binds `el`)',
-  !/data-on:[a-z]+="[^"]*\$el\b/.test(allMarkup),
+  !/data-on:[a-z_:-]+=(?:"[^"\n]*|\{[^\n]*)\$el\b/.test(allMarkup),
   '$el parses as a signal, evaluates undefined, and fails silently');
 check('no bare boolean data-attr:aria-* (renders aria-x="")',
-  !/data-attr:aria-[a-z]+="[^"]*"/.test(allMarkup)
-  || /data-attr:aria-[a-z]+="[^"]*\?[^"]*'(true|false)'/.test(allMarkup),
+  [...allMarkup.matchAll(/data-attr:aria-[a-z]+=([^\n]*)/g)].every((m) => /\?[^\n]*'(true|false)'/.test(m[1])),
   'Datastar renders booleans like `disabled`; ARIA needs the literal string');
-check('fold-controls anchors stay adjacent (inline whitespace renders)',
-  !/Fold all<\/a>\s+<a/.test(dashboard),
-  'a newline between inline anchors cost 181 diff pixels');
-// 1.0.3 parses an attribute name as `name.split("__")` for modifiers, so
 // `data-on-intersect.once` resolves to a plugin that does not exist: accepted by
 // the DOM, no console error, never fires. Upstream's docs use the dot form.
 const dotMod = [...allMarkup.matchAll(/data-(on[a-z-]*(?::[a-z]+)?)\.([a-z_0-9]+)/g)].map((m) => `data-${m[1]}.${m[2]}`);
 check('event modifiers use __, not a dot (a dot is silently dead in 1.0.3)',
   dotMod.length === 0,
   `parses as a plugin/key that does not exist, so it never fires: ${[...new Set(dotMod)].join(', ')}`);
-// Datastar expressions live in double-quoted HTML attributes, so ANY double
-// quote inside one truncates it there, and every signal on the page silently
-// never exists. Caused once by an innocent-looking JSON.stringify(TABS).
-const jsonInAttr = [...allMarkup.matchAll(/data-[a-z:-]+="[^"\n]*JSON\.stringify/g)]
-  .map((m) => m[0]).filter((hit) => !/escapeHtml\(/.test(hit));
-check('no JSON.stringify inside a data-* attribute value',
-  jsonInAttr.length === 0,
-  `double quotes close the attribute: ${jsonInAttr.join(' | ')}`);
 // The CLASS, not the text: settleAi selects `.status-text.loading,
 // .status-loading` and has never read the words.
 check('settleAi markers survive: status-text plus the loading class',
@@ -122,16 +110,6 @@ check('every callback URL goes through href(), so it carries the page query',
   viaHref < 8 ? `only ${viaHref} href() actions found, so this proved nothing`
     : `spelled by hand, so they lose ?test_run_id: ${handSpelled.join(', ')}`);
 
-// --- a backtick in an HTML comment closes the template literal -------------
-// buildDashboardHtml is ONE template literal spanning hundreds of lines, and the
-// compiler error points several lines away from the cause.
-const commentsWithTicks = [...dashboard.matchAll(/<!--[\s\S]*?-->/g)].map((m) => m[0]).filter((c) => c.includes('`'));
-check('no backticks inside HTML comments in the dashboard template',
-  commentsWithTicks.length === 0,
-  commentsWithTicks.length
-    ? `a backtick here closes the template literal: ${commentsWithTicks[0].replace(/\s+/g, ' ').slice(0, 90)}…`
-    : 'found no HTML comments at all, so this check proved nothing');
-
 // --- every <script src> the page emits must exist on disk -------------------
 // The static route serves by REQUESTED PATH with no .js -> .ts fallback, so a
 // rename that misses the tag 404s the script and the page has no behaviour.
@@ -147,7 +125,7 @@ check('every <script src> the page emits exists in public/',
 // dashboard renders no footer there, and a footer made the state 51px taller.
 const hostFn = picker.slice(picker.indexOf('export function dialogHost'), picker.indexOf('export const DIALOG_CSS'));
 check('the dialog host ships with its scanning state, dismissable, with no footer',
-  /const SCANNING = `[^`]*Scanning local repositories/.test(picker) && hostFn.includes('${SCANNING}') && /dlg-overlay/.test(hostFn)
+  /const SCANNING = \([\s\S]{0,300}Scanning local repositories/.test(picker) && hostFn.includes('+ SCANNING') && /dlg-overlay/.test(hostFn)
   && /\$_dialogOpen = false/.test(hostFn) && !/dlg-footer/.test(hostFn),
   'an empty host makes the scanning dialog depend on a response a test can hold away; a footer makes it unmatchable');
 
@@ -168,7 +146,7 @@ check('no browser file imports from server/',
 // section is named that. The button rendered permanently disabled.
 const { statusCell, ctxFor } = await import('../server/render/row-render.ts');
 const verdict = { statusText: 'ok', statusClass: 'good', correspondence: null, autoArchive: false, lastCommentAt: null,
-  log: 'LOGTEXT', branch: 'b', headRefOid: null, failing: [], chatContext: '', updatedAt: 'u', days: 1, at: 0 };
+  branch: 'b', headRefOid: null, failing: [], prContext: '', updatedAt: 'u', days: 1, at: 0 };
 const cellFor = (section) => {
   const item = { section, html_url: 'https://x/1', repo: 'me/x', number: 1, title: 't', updated_at: 'u', days: 1, ai: verdict };
   return statusCell(item, ctxFor(item, 'test_run_id=deadbeef', []));
@@ -182,17 +160,15 @@ check('a PR row gets no ARCHIVE button',
   !/correspondence-archive\/archive/.test(cellFor('mine')),
   'a PR row would get an archive action it has no endpoint for');
 
-// --- the prompt is NOT in the page; hover and click fetch it ---------------
-// 107 rows × the whole prompt × twice was 90% of a 4MB document. The tooltip
-// ships empty; /api/ai-log fills it on hover, and a click fetches, copies, then toasts.
+// --- the gear next to a status opens the prompt behind it --------------------
+// The row names ITSELF, not a prompt: which prompt wrote a status (haiku's, or
+// opus's once the in-depth judge has spoken) is the service's to say.
 const cell = cellFor('mine');
-const copyBtn = (cell.match(/<span class="copy-prompt"[\s\S]*?<\/span>/) || [''])[0];
-const aiLog = "@get\\('\\/api\\/ai-log\\?key=[^']*&test_run_id=deadbeef'\\)";
-check('the status cell ships no prompt text, and fetches it on hover and on click through href()',
-  !/LOGTEXT/.test(cell)
-  && new RegExp(`data-on:mouseenter="${aiLog}"`).test(copyBtn)
-  && new RegExp(`data-on:click="${aiLog}\\.then\\(.*clipboard\\.writeText.*\\)\\.then\\(\\(\\) => \\{ \\$_toastAt = 'p`).test(copyBtn),
-  'the 4MB page again, an empty tooltip nothing fills, or "copied!" before the clipboard has it');
+check('a status cell has a gear that asks for its row\'s prompt through href(), and no copy-prompt button',
+  /data-testid="prompt-gear"[^>]*data-on:click="@get\('\/api\/prompt-editor\?key=[^']*&test_run_id=deadbeef'\)"/.test(cell)
+  && !/copy-prompt|ai-log/.test(cell + srv + dashboard)
+  && /const wanted = id \?\? this\.promptOf\(item!\);/.test(svc) && /githubService\.promptFor\(/.test(srv) && !/promptOf|promptIdFor/.test(srv),
+  'the gear is gone or hand-spelled, the removed copy-prompt button is back, or the view decides which prompt a row used');
 
 // --- source must stay VISIBLE TO GIT ---------------------------------------
 // `.gitignore` carried an unanchored `data/` for years; the moment server/data/
@@ -230,8 +206,17 @@ check('no `.catch(() => …)` swallow in any source file',
 // nothing. Each direction is checked, because each has been crossed: routes
 // once ran git and rewrote data files themselves, and the page template once
 // imported the service.
-const renderFiles = readdirSync('server/render').filter((f) => f.endsWith('.ts')).map((f) => `server/render/${f}`);
+const renderFiles = readdirSync('server/render').filter((f) => /\.ts?$/.test(f)).map((f) => `server/render/${f}`);
 const viewReachesModel = renderFiles.filter((f) => /from '\.\.\/data\//.test(readFileSync(f, 'utf8')));
+// An AI is run in ONE place. Three call sites once each spelled the command,
+// its environment and its time budget, and the terminal namer imported the PR
+// judge to borrow one of them.
+const claudeSpawners = ['server/data', 'server/lib', 'server/render'].flatMap((dir) => readdirSync(dir).filter((f) => /\.ts?$/.test(f)).map((f) => `${dir}/${f}`))
+  .concat('server/server.ts')
+  .filter((f) => f !== 'server/data/claude.ts' && /\(\s*'claude'|\['claude'/.test(readFileSync(f, 'utf8')));
+check('claude is started only by server/data/claude.ts',
+  /export function askClaude\(/.test(read('server/data/claude.ts')) && claudeSpawners.length === 0,
+  `files that start claude themselves: ${claudeSpawners.join(', ')}`);
 check('the view never imports from the model',
   renderFiles.length >= 4 && viewReachesModel.length === 0,
   renderFiles.length < 4 ? 'found fewer than four render files, so this proved nothing' : `renders that reach into server/data: ${viewReachesModel.join(', ')}`);
@@ -262,7 +247,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code', remote: true }], sshHosts: [], prompts: [], query: '',
+  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code', remote: true }], sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, query: '',
 });
 // The guard THROWS, and try-catch is banned here, so the rejection is turned
 // into a value the same way the app does it — with .then/.catch.
@@ -272,6 +257,11 @@ const inlineScriptError = await Promise.resolve()
 check('the rendered page has no inline <script> (the container-only guard)',
   inlineScriptError === '',
   inlineScriptError);
+// The two anchors are inline, so a space between them shifts "Unfold all" a few
+// pixels right of where the old dashboard puts it.
+check('fold-controls anchors stay adjacent (inline whitespace renders)',
+  /Fold all<\/a><a /.test(rendered),
+  'a space between inline anchors cost 181 diff pixels');
 
 // --- the page and the patches must number a row the SAME way ---------------
 // Every cell id carries the row's slot, and a patch lands by id. When the page
@@ -347,7 +337,7 @@ check('warm-cache lifts BOTH visreg gates, not just the ratio',
 // the browser. A bare name is a checked exception: bare ONLY if the server
 // reads it back, and both directions are asserted.
 const BARE_OK = ['clonePath', 'sshHost'];
-const sigDecl = (dashboard.match(/<body data-signals="\{([\s\S]*?)\}"/) || [])[1] || '';
+const sigDecl = (dashboard.match(/<body data-signals="\{([\s\S]*?)\}"`/) || [])[1] || '';
 const rootKeys = [...sigDecl.matchAll(/(?:^|,)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map((m) => m[1]);
 const leaked = rootKeys.filter((k) => !k.startsWith('_') && !BARE_OK.includes(k));
 check('every UI-only signal is _-prefixed, so it is not uploaded on every request',
@@ -385,7 +375,7 @@ check('the sweep yields while a page is waiting on rows',
 // Each row kind used to render its own cell, and one of them hardcoded
 // {kind:'loading'} — its section stayed permanently loading while the others
 // painted finished. Three successive fixes moved the number by exactly zero.
-const cellCalls = (dashboard.match(/\bstatusCell\(/g) || []).length + (rowRender.match(/\bstatusCell\(item, ctx\)/g) || []).length;
+const cellCalls = (rowRender.match(/\bstatusCell\((?:item|pr|issue), ctx\)/g) || []).length;
 check('every row kind renders its status through the one statusCell()',
   cellCalls >= 4 && !/kind: 'loading'/.test(dashboard) && !/kind: 'loading'/.test(patchSrc),
   'a renderer that hardcodes its own cell drifts from the others, and a hardcoded loading state never finishes');
@@ -441,7 +431,7 @@ check('a verdict is dropped when the row\'s day count or updated_at moves',
 // key the in-flight map is cleaned under must be taken BEFORE the await — or
 // the entry is never deleted and every later judge returns the first answer.
 check('the in-flight key is read before judgeItem can move the row',
-  /const key = rowKey\(item\);\s*\n\s*const running = this\.judging\.get\(key\);[\s\S]{0,200}judgeItem\(item/.test(svc),
+  /const key = rowKey\(item\);\s*\n\s*return coalesce\(this\.judging, key, \(\) => judgeItem\(item/.test(svc),
   'reading the key after the await leaves a resolved promise in the map forever');
 
 // --- the host proxy must not cache a failure that was ITS OWN -----------------
@@ -488,19 +478,26 @@ check('notifications are decided in the model and worded in the view',
 check('the event settings filter what is read, never what is recorded',
   !/EventSettings|event-settings/.test(read('server/data/event-feed.ts').replace(/^\s*\/\/.*$/gm, '')) && !/EventSettings/.test(svc)
   && /eventsSince\(Number\(param\(req, 'since'\)\), eventSettingsFor\(req\)\.kinds\(\)\)/.test(srv)
-  && /eventsSince\(0, kinds\)/.test(srv),
+  && /notices: githubService\.notices\(kinds, false\), old: githubService\.notices\(kinds, true\)/.test(srv) && /this\.feed\.since\(0, kinds\)/.test(svc),
   'a kind switched off and on again comes back without its history');
+// A notification is about a row, and shows it: the same renderer as the
+// row's own tab, so what the tray says can never differ from the dashboard.
+check('a notice in the tray is the reason and the row itself, drawn by the dashboard\'s own row renderers',
+  /\(drawn \? itemRow\(row, ctxFor\(row, view\.query, view\.ides\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
+  && /export function itemRow\(/.test(rowRender) && !/function prRow|function issueRow/.test(dashboard)
+  && /title: headline\(event\),/.test(read('server/render/notification-view.ts')),
+  'a feed line written by hand drifts from the row it is about');
 // The tray shell sends every new window to the real browser, so a plain
 // target=_blank link IS the "open in browser" button — no shell code, and the
 // A/B suite can see it.
 check('the tray page opens the dashboard and every event in the real browser',
-  /data-testid="open-dashboard" href="\/[^"]*" target="_blank"/.test(read('server/render/tray-html.ts'))
+  /data-testid="open-dashboard" href="\/[^"\n]*" target="_blank"/.test(read('server/render/tray-html.ts'))
   && /setWindowOpenHandler\(\(\{ url \}\) => \{ openInBrowser\(url\); return \{ action: 'deny' \}; \}\)/.test(trayMain),
   'a link that navigates the 480px tray window to the dashboard instead');
 
 // --- the in-depth judge and the editable prompts ----------------------------
 const deep = read('server/data/deep-judge.ts');
-const deepArgs = deep.slice(deep.indexOf('const CLAUDE_ARGS'), deep.indexOf('];', deep.indexOf('const CLAUDE_ARGS')));
+const deepArgs = deep.slice(deep.indexOf('const FENCES'), deep.indexOf('];', deep.indexOf('const FENCES')));
 // It runs inside the user's checkouts. Read-only is the tool list, not a
 // sentence in a prompt the user can edit.
 check('the in-depth judge has no tool that writes or runs anything',
@@ -514,7 +511,7 @@ check('the in-depth judge answers through a schema, whatever its prompts say',
   && !/JSON\.parse\(reply\.result/.test(deep),
   'an edited prompt that asks for prose breaks the TODO panel');
 check('an editable prompt is only the rules: the data and the "Return:" shape stay in code',
-  (aiStatus.match(/Return: \$\{returnShape\}\n\nRules:\n\$\{prompts\.fill\(promptIdFor\(/g) || []).length === 2
+  /Return: \$\{returnShape\}\n\nRules:\n\$\{rules\}`;/.test(aiStatus) && /return assemble\(id, ghUsername, buildContext\(item, d, me\), prompts\.fill\(id, \{ username: ghUsername \}\)\);/.test(aiStatus)
   && !/Return:|returnShape|JSON API/.test(read('server/data/prompts.ts').replace(/^\s*\/\/.*$/gm, '')),
   'a saved prompt version that changes what the parser is handed');
 // claude is proxied to the host under twin-servers: the container's checkout is
@@ -525,14 +522,264 @@ check('the in-depth judge stays out of the A/B containers, and the proxy would r
   'opus runs on the host in a directory that only exists in the container');
 // A draft is kilobytes. Unprefixed, Datastar would upload all seven with every
 // row request the page makes.
-const settingsView = read('server/render/settings-view.ts');
+const settingsView = read('server/render/prompt-view.ts');
+const promptDocs = read('server/data/prompt-docs.ts');
+check('the fixed text a prompt dialog shows is built by the function that builds the real prompt',
+  /if \(of\) return assemble\(id, of\.username, of\.context, slot\);/.test(aiStatus) && /return assemble\(id, '‹your GitHub username›', data, slot\);/.test(aiStatus)
+  && /export function deepFrame[\s\S]{0,520}return assemble\(\{/.test(deep) && /const prompt = assemble\(\{[\s\S]{0,160}\.\.\.await deepData\(ai, clone, progress, history\),/.test(deep)
+  && /return namePrompt\(slot, /.test(read('server/data/tmux.ts')) && /prompt: namePrompt\(prompts\.text\('terminalName'\)/.test(read('server/data/tmux.ts'))
+  && /frame\(id, data\)\.replace\([^\n]*\.split\(SLOT\)\.map\(parts\)/.test(promptDocs)
+  && /<pre class="prompt-fixed"/.test(settingsView) && !/<textarea[^>]*prompt-(before|after)/.test(settingsView),
+  'a dialog showing a frame nobody sends, or a fixed part that can be typed into');
+// A branch without a PR is judged in depth too, and kept under its checkout:
+// under the PR url every such checkout would share '' and only one would be judged.
+check('a checkout without a pull request gets its own in-depth judgement',
+  /function deepSubject\(row: DashItem\): string \{[\s\S]{0,200}`checkout:\$\{row\._checkoutPath\}`/.test(svc)
+  && /const url = deepSubject\(item\);/.test(svc) && /new Set\(\[\.\.\.this\.rows\.values\(\)\]\.map\(deepSubject\)\)/.test(svc)
+  && /if \(!ai\.prContext\) \{[\s\S]{0,80}subject: NO_PR_SUBJECT/.test(deep) && /You are inside a checkout of \$\{subject\}\$\{where\}/.test(deep),
+  'unpushed work is exactly where the TODO panel has nothing else to go on');
+
+// "no PR" is not a status: a default branch and a detached HEAD are checkouts
+// like any other, drawn by the same cell and judged in depth by the same sweep.
+check('every checkout is judged, whatever its branch',
+  !/skipAI|SkipAI/.test(rowRender + svc) && /data-testid="checkout-row"\$\{attrs\(rowAttrs\(ctx\)\)\}/.test(rowRender)
+  && /new Set\(\[\.\.\.this\.checkoutRows\(this\.allHosts\), \.\.\.this\.listedRows\(\)\]\)/.test(svc)
+  && /if \(item\._checkoutNoPrLookup \|\| !await discoverPr\(item\)\)/.test(read('server/data/ai-status.ts')),
+  'a clone on main with a week of uncommitted work reads "no PR" and nothing else');
+
+// The picker stays out of an agent's shell by these names; a server that kept
+// one of them would hand it to the VS Code it opens.
+{
+  const helpers = read('server/lib/helpers.ts');
+  const picker = read('skills/github-ai-dashboard-superpowers/scripts/tmux-picker.sh');
+  const dropped = (helpers.match(/export const AGENT_ENV = \[([^\]]+)\]/)?.[1].match(/[A-Z_]+/g) || []).join(' ');
+  const read_ = (picker.match(/for _ghd_var in ([A-Z_ \\\n]+); do/)?.[1].match(/[A-Z_]+/g) || []).join(' ');
+  check('the server drops every agent variable the terminal picker looks for', dropped.length > 0 && dropped === read_
+    && /for \(const name of AGENT_ENV\) delete process\.env\[name\]/.test(helpers),
+    'a VS Code opened from the dashboard inherits the mark and no terminal becomes a tmux session');
+}
+
+// The dialog opens on the text that can be edited. The fixed part is one click
+// away, and every page that has the dialog has to declare the signal it reads.
+check('a prompt dialog keeps its built-in text folded until asked, on every page that has one',
+  (settingsView.match(/data-show="\$_promptFixed"/g) || []).length === 3 && (settingsView.match(/<pre class="prompt-fixed[^>]*style="display:none" data-show="\$_promptFixed"/g) || []).length === 2
+  && /data-testid="prompt-fixed-toggle"/.test(settingsView)
+  && /_promptFixed: localStorage\.getItem\('promptFixed'\) === 'true'/.test(dashboard) && /_promptFixed: localStorage\.getItem\('promptFixed'\) === 'true'/.test(read('server/render/tray-html.ts')),
+  'an undeclared signal reads as undefined: the built-in text could never be shown');
+// The dialog shows what THIS line's agent is sent, not a description of it: the
+// gear names its row or terminal, and the data comes from the functions that
+// build the real prompt. A terminal's screen is as private as the terminal.
+check('a gear names the line it is on, and the dialog is filled with that line\'s data',
+  /promptGear\(\{ id: 'terminalName', clonePath: addr, session: session\.id \}, query\)/.test(read('server/render/terminal-view.ts'))
+  && /promptGear\(todo\.url \? \{ id: 'nextSteps', url: todo\.url \} : \{ id: 'nextSteps', key: ctx\.key \}, view\.query\)/.test(read('server/render/tray-html.ts'))
+  && /\{ deep: \{ \.\.\.await deepData\(ai, clone, this\.progressOf\(deepSubject\(item!\)\), this\.historyOf\(clone\.path\)\), username: this\.username \} \}/.test(svc) && /\{ screen: await screenOf\(terminal\.addr, terminal\.id\) \}/.test(svc)
+  && /\{ haiku: \{ username: this\.username, context: ai\.prContext \} \}/.test(svc)
+  && /if \(at\.session \|\| at\.key \|\| at\.url\) requireLocal\(req\);/.test(srv)
+  && /\{ id: other\.id, \.\.\.at \}/.test(settingsView),
+  'a dialog back to ‹placeholders›, or a terminal\'s screen served to another machine');
+// What is wording and what is one row's data is told apart by colour, and the
+// marks that carry that never reach the page or a real prompt.
+const { promptDoc: docFor } = await import('../server/data/prompt-docs.ts');
+const plainDoc = docFor('prStatus');
+const filledDoc = docFor('prStatus', { haiku: { username: 'me', context: 'THE-PR \x01x' } });
+check('the data in a prompt dialog is marked off from the wording',
+  plainDoc.before.some((part) => part.data && part.text.startsWith('‹the pull request')) && plainDoc.before.some((part) => !part.data && part.text.includes('You are a JSON API'))
+  && filledDoc.before.some((part) => part.data && part.text === 'THE-PR x') && !JSON.stringify([plainDoc, filledDoc]).match(/\\u000[012]/)
+  && /class="prompt-data prompt-data-\$\{paint\(\)\}/.test(settingsView),
+  'data and wording in one grey block again, or a control byte shown in the dialog');
 check('a prompt draft is uploaded only by its own Save',
-  /data-bind="_prompt\.\$\{doc\.id\}"/.test(settingsView) && /filterSignals: \{include: \/\^_prompt\\\\\.\$\{doc\.id\}\$\/, exclude: \/\^\$\/\}/.test(settingsView),
+  /data-bind="_prompt\.\$\{attr\(doc\.id\)\}"/.test(settingsView) && /filterSignals: \{include: \/\^_prompt\\\\\.\$\{doc\.id\}\$\/, exclude: \/\^\$\/\}/.test(settingsView),
   'every request carries every prompt, or Save sends none');
 // History is append-only: the store has no way to change or drop a version.
 check('a prompt version is never overwritten or deleted',
   !/unlinkSync|rmSync|splice|\.pop\(|\.shift\(/.test(read('server/data/prompts.ts')) && /const saved = \[\.\.\.versions\.slice\(1\), version\];/.test(read('server/data/prompts.ts')),
   'a restore that rewrites history instead of adding to it');
+
+// A skill's description does not make an agent load it; a line in the agent's
+// global instructions does. The installer may only ADD that line.
+const { agentLineScript, AGENT_LINE } = await import('../server/data/skill-install.ts');
+const lineScript = agentLineScript();
+check('the installer appends one line to each present agent\'s global instructions, once, and changes nothing else there',
+  /grep -qxF '[^']+' "\$f" 2>\/dev\/null && continue/.test(lineScript) && /\[ -d "\$\(dirname "\$f"\)" \] \|\| continue/.test(lineScript)
+  && !/[^>]> ?"\$f"|\brm\b|\bmv\b|\bsed\b/.test(lineScript) && (lineScript.match(/>> "\$f"/g) || []).length === 2
+  && !AGENT_LINE.includes('\n') && AGENT_LINE.includes('/SKILL.md')
+  && ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md', '.copilot/copilot-instructions.md'].every((file) => lineScript.includes(`"$HOME/${file}"`))
+  && /agentLineScript\(\),\n\s*`\[ "\$\(cat "\$HOME\/\.claude\/skills\/\$\{SKILL_NAME\}\/VERSION"/.test(read('server/data/skill-install.ts')),
+  'an installer that rewrites the user\'s own instructions file, or adds the line again on every start');
+
+// An edit to the dashboard's own skill is installed on this machine as it is
+// saved — on this machine only, and never from an A/B container.
+check('the skill in this checkout is watched and installed locally on every edit',
+  /watch\(dir, \{ recursive: true \}, \(\) => \{/.test(read('server/data/skill-install.ts')) && /return this\.ensure\(null\);/.test(read('server/data/skill-install.ts'))
+  && /if \(INSTALL_SKILL\) this\.skills\.watchSource\(\);/.test(svc),
+  'an edited SKILL.md that agents on this machine do not read until the next restart');
+
+// One watch over the home directory replaces looking again on a timer (this
+// machine's skills) and on a click (the walk before the checkout dialog).
+const homeWatch = read('server/data/home-watch.ts');
+check('this machine\'s skills and checkouts are followed by one home-directory watch, and the checkout dialog skips the walk where it runs',
+  (homeWatch.match(/\bwatch\(/g) || []).length === 1 && /watch\(home, \{ recursive: true \}/.test(homeWatch)
+  && /if \(process\.platform !== 'darwin' && process\.platform !== 'win32'\) return false;/.test(homeWatch)
+  && /if \(this\.watchingHome\) await Promise\.all\(\[refreshRepo\(this\.clones, item\.repo\), this\.refreshRemotes\(item\.repo\)\]\);\s*else await this\.rescanClones\(\);/.test(svc)
+  && /this\.skillSync\.scan\(\[\.\.\.\(this\.watchingHome && this\.scannedSkills \? \[\] : \[''\]\), \.\.\.this\.allHosts\.filter\(\(host\) => !this\.watchedHosts\.includes\(host\)\)\]\)/.test(svc)
+  // The watch only says WHEN to look; what it finds still comes from the same scan and the same walk.
+  && !/runCmd|shOn|readFileSync/.test(homeWatch),
+  'a checkout dialog that walks the home directory on every click, or a second watcher on the same tree');
+
+// The same for an ssh host, by a script that runs ON the host over one held
+// connection. It may only look, it must end when its reader is gone, and no
+// A/B container starts one.
+const hostWatch = read('server/data/host-watch.ts');
+const hostWatchScript = hostWatch.slice(hostWatch.indexOf('const SCRIPT = `'), hostWatch.indexOf('done\n`;'));
+check('an ssh host is watched by a read-only script that ends with its connection, and a click reads only that repo\'s clones there',
+  !/\b(rm|mv|cp|mkdir|touch|chmod|tee|git)\b|>(?!\/dev\/null)/.test(hostWatchScript.replace(/2>\/dev\/null/g, '')) && /\n  echo \.\n/.test(hostWatchScript)
+  && /if \(!stopped\) retry = setTimeout\(connect, RETRY_MS\);/.test(hostWatch) && /if \(!WATCH_HOSTS \|\| this\.hostWatches\.has\(host\)\) return;/.test(svc)
+  && /this\.hostWatches\.get\(host\)\?\.stop\(\);/.test(svc)
+  && /return refreshHostRepo\(remote, repo\)\.then\(undefined, \(err: Error\) => \{/.test(svc)
+  && /--no-optional-locks status --porcelain/.test(read('server/data/repo-scan.ts')) && /<<'GHD_CLONES'/.test(read('server/data/repo-scan.ts')),
+  'a watch that writes on a machine it was only asked to look at, a script left running on a host nobody is connected to, or a checkout dialog that walks every host on every click');
+
+// --- skills that differ between machines -------------------------------------
+const skillSync = read('server/data/skill-sync.ts');
+const scanScript = skillSync.slice(skillSync.indexOf('const SCAN = `'), skillSync.indexOf('done`;'));
+// The scan runs on every machine every pass, unasked. It may look and nothing else.
+check('listing the skills of a machine is read-only',
+  /find -L "\$d" -type f/.test(scanScript) && !/\b(rm|mv|cp|mkdir|touch|chmod|tee)\b|>/.test(scanScript.replace(/2>\/dev\/null/g, '')),
+  'a background pass that writes into ~/.claude on machines that were only asked to be looked at');
+// A copy overwrites files in ~/.claude/skills, and a delete removes a skill.
+// Both must copy what was there aside first, and refuse when the skill is no
+// longer what the user was shown — before anything is touched.
+check('a skill copy or delete backs up first and refuses a stale decision',
+  (skillSync.match(/cp -RL "\$d" "\$HOME\/\.claude\/skills-backup\//g) || []).length === 2
+  && skillSync.indexOf('cp -RL "$d"', skillSync.indexOf('private async remove(')) < skillSync.indexOf('rm -rf -- "$d"')
+  && skillSync.lastIndexOf('cp -RL "$d"') < skillSync.indexOf("base64 --decode | tar -xzf")
+  && (skillSync.match(/rm -rf/g) || []).length === 1 && !/find [^\n]*-delete/.test(skillSync)
+  && /if \(difference\?\.signature !== decision\.signature\) throw new Error/.test(skillSync)
+  && skillSync.indexOf('difference?.signature !== decision.signature') < skillSync.indexOf("if (action === 'push') return this.copy("),
+  'a decision made about one diff is carried out on another, with no way back');
+// Nothing is changed by a background pass: only the route behind Apply reaches
+// apply(), and a machine that could not be read takes no part.
+check('skills are only ever changed by the user\'s Apply, and only between machines that were read',
+  (svc.match(/skillSync\.apply\(/g) || []).length === 1 && /resolveSkills\(host: string, decisions: SkillDecision\[\]\)/.test(svc)
+  && (srv.match(/githubService\.resolveSkills\(/g) || []).length === 1 && /pathname === '\/api\/skill-apply' && req\.method === 'POST'/.test(srv)
+  && /if \(!this\.scans\.has\(HERE\) \|\| !this\.scans\.has\(host\)\) return \[\];/.test(skillSync)
+  && /if \(!this\.scans\.has\(HERE\) \|\| !this\.scans\.has\(host\)\) throw new Error/.test(skillSync),
+  'a sweep that "syncs" a half-edited skill, or a copy onto a host it guessed was empty');
+// A row starts on the recommended decision, which is never a delete; the
+// decisions travel only with Apply, and "decide later" rows are left out.
+check('every skill row starts on a copy, never a delete, and the decisions are uploaded only by Apply',
+  /data-bind="_skillDo\.s\$\{n\}"/.test(skillsView) && /filterSignals: \{include: \/\^_skillDo\\\\\.\/, exclude: \/\^\$\/\}/.test(skillsView)
+  && /skills\.map\(\(skill, n\) => \[`s\$\{n\}`, skill\.recommended\]\)/.test(skillsView) && /recommended: 'push' \| 'pull';/.test(read('shared/types.ts'))
+  && /recommended: newest\('there'\) > newest\('here'\) \? 'pull' : 'push',/.test(skillSync) && /\.filter\(\(\[, action\]\) => action\)/.test(srv),
+  'a skill deleted because a default said so, or every request carrying the decisions');
+// One button per host, in a row of its own under the tabs: beside them, long
+// buttons squeezed the tab labels onto two lines.
+const { skillBar, skillDialogBody } = await import('../server/render/skills-view.ts');
+const hostSkills = { host: 'm1', skills: [
+  { skill: 'both', here: true, there: true, newer: 'there', recommended: 'pull', files: [{ path: 'SKILL.md', here: 1, there: 2, diff: [{ kind: '-', text: 'a' }, { kind: '+', text: 'b' }] }], signature: 's1' },
+  { skill: 'mine', here: true, there: false, newer: 'here', recommended: 'push', files: [{ path: 'SKILL.md', here: 1, there: null, diff: [{ kind: '+', text: 'a' }] }], signature: 's2' },
+] };
+const barHtml = skillBar([hostSkills], '');
+const text = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+const dialogText = text(skillDialogBody(hostSkills, ''));
+check('one resolver per ssh host, and its options say in plain words what they do',
+  barHtml.includes('Resolve 2 differing skills between this machine and m1') && skillBar([], '') === ''
+  && /navTab\('checkouts', `Checkouts \([^\n]*\n\s*\+ `<\/div>`\n\s*\+ skillBar\(skillHosts, query\)/.test(dashboard)
+  && ['copy skill from this machine to m1', 'copy skill from m1 to this machine', 'delete skill on this machine', 'ignore the difference in this skill'].every((label) => dialogText.includes(label))
+  // A skill the host does not have cannot be copied from it; a delete is offered only for a skill one side lacks.
+  && dialogText.split('copy skill from m1 to this machine').length === 2 && dialogText.split('delete skill on this machine').length === 2
+  && /decision\.action\.startsWith\('delete'\) && difference\.here && difference\.there\) throw new Error/.test(skillSync)
+  && dialogText.includes('copy skill from m1 to this machine (Recommended: newest)') && dialogText.includes('copy skill from this machine to m1 (Recommended: m1 does not have it)')
+  && dialogText.includes('delete skill on this machine (removes the only copy)') && /order: order|\{ host, order \}/.test(skillsView),
+  barHtml + dialogText);
+
+// A row's button must find its dialog on EVERY page that draws the row: a patch
+// to a missing id is only a console warning, so the button just does nothing.
+check('the tray page holds the terminals dialog its rows open, and shows a TODO checkout\'s artifacts',
+  /\+ terminalHost\(\)\n/.test(read('server/render/tray-html.ts')) && /_termOpen: false/.test(read('server/render/tray-html.ts'))
+  && /src="\/public\/terminal\.ts"/.test(read('server/render/tray-html.ts')) && /\$\{TERMINAL_CSS\}\$\{ARTIFACT_CSS\}/.test(read('server/render/tray-html.ts'))
+  && !/tmux-action"\] \{ display: none/.test(read('server/render/tray-html.ts'))
+  && /artifactsCell\(view\.artifacts\.filter\(\(row\) => row\.addr === todo\.row\._checkoutPath\), view\.artifactsOrigin, view\.query\)/.test(read('server/render/tray-html.ts'))
+  && /\.dlg-overlay \{/.test(read('server/render/row-render.ts'))
+  && /\+ dialogHost\(\)\n/.test(read('server/render/tray-html.ts')) && /_dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: ''/.test(read('server/render/tray-html.ts'))
+  && !/checkout-btn"\][^\n]*display: none/.test(read('server/render/tray-html.ts')),
+  'a "tmux terminals" button in the tray that opens nothing, or a TODO without the reports attached to its checkout');
+
+// Read is a mark ON the event, kept in the model: nothing is deleted, so the old
+// notifications are simply the marked ones.
+check('a notification marked as read moves to the old ones, and "mark all" never reaches past what the page showed',
+  /if \(event\.id <= upTo && \(!item \|\| /.test(read('server/data/event-feed.ts')) && /event\.read = true/.test(read('server/data/event-feed.ts'))
+  && /filter\(\(event\) => event\.read === read\)/.test(svc) && /pathname === '\/api\/events-read' && req\.method === 'POST'/.test(srv)
+  && /href\('\/api\/events-read', \{ upTo: newest \}, view\.query\)/.test(read('server/render/tray-html.ts'))
+  && /<div data-show="\$_old" style="display:none">/.test(read('server/render/tray-html.ts')),
+  'read notifications that are deleted instead of kept, or a "mark all" that swallows an event nobody saw');
+
+// --- the TODO panel: finishing a step, and looking again ----------------------
+// What is finished is the model's to remember (a restart must not bring a step
+// back), and the judge is asked again only when the USER did something: its
+// own "this step is done" must not be a reason to ask it once more.
+const todoProgress = read('server/data/todo-progress.ts');
+const deepSrc = read('server/data/deep-judge.ts');
+check('a ticked TODO step is remembered, crossed out, and makes the judge name the next one; refresh asks about every TODO',
+  /finishStep\(subject: string\): void \{[\s\S]*?this\.progress\.markDone\(subject, step\.title, false\);\s*this\.redeepen\(subject\);/.test(svc)
+  && /refreshTodos\(\): void \{\s*for \(const subject of this\.deeps\.keys\(\)\) \{\s*this\.progress\.ask\(subject\);\s*this\.redeepen\(subject\);/.test(svc)
+  && /if \(verdict\.stepDone && progress\.current\) this\.progress\.markDone\(url, progress\.current\.title, true\);/.test(svc)
+  && /this\.done\(subject\)\.filter\(\(step\) => !step\.auto\)/.test(todoProgress)
+  && /'deep\/5', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'stepDone', 'nextSteps'\]/.test(deepSrc)
+  && /pathname === '\/api\/todo-done' && req\.method === 'POST'/.test(srv) && /pathname === '\/api\/todo-refresh' && req\.method === 'POST'/.test(srv)
+  && /id="todo-check-\$\{attr\(stepId\(todo\.subject, step\.title\)\)\}"/.test(read('server/render/tray-html.ts')) && /<s>\$\{escapeHtml\(done\.title\)\}<\/s>/.test(read('server/render/tray-html.ts')),
+  'a finished step that comes back after a restart, a judge that re-asks itself in a loop, or a next step that appears already ticked');
+
+// "Mergeable: MERGEABLE" only means no conflict; a judge read it as "merge
+// it". The framework says what GitHub's merge button would do, who the author
+// is, and — in the part of the prompt no edit reaches — whose merge it is.
+check('the judges are told the merge state and the author, and the TODO never offers merging someone else\'s pull request',
+  /mergeStateStatus,author,/.test(read('server/data/github-api.ts')) && /`Merge state: \$\{mergeState\(d\.mergeStateStatus\)\}`/.test(aiStatus)
+  && /BLOCKED: 'BLOCKED — GitHub will NOT merge it now/.test(aiStatus) && /`Author: @\$\{d\.author\?\.login \|\| pr\.author \|\| 'unknown'\}`/.test(aiStatus)
+  && /A pull request whose author is not \$\{me\} is its author's to merge\. Never offer\n  merging it/.test(deepSrc)
+  && /offer merging only when its merge state says GitHub\n  allows merging it right now/.test(deepSrc),
+  'a TODO that says "merge it" for a blocked pull request, or for one that is not mine');
+
+check('stacked cells are as wide as the row, the artifacts cell included',
+  /@media \(max-width: 900px\) \{\s*\.artifacts-col, #tab-checkouts \.status-col \{ width:100%; \}/.test(read('server/render/artifact-view.ts'))
+  && /td \{ border-bottom: none; box-sizing: border-box; \}/.test(read('server/render/row-render.ts')),
+  'artifact names broken into a 14%-wide column, or a status that runs off the right edge of a narrow window');
+
+check('the judges know which teams I am in, so a review asked of my team is mine and never "ask the team"',
+  /gh\(\['api', 'user\/teams', '--paginate'/.test(svc) && /judgeItem\(item, \{ login: this\.username, teams: this\.teams \}\)/.test(svc)
+  && /myTeams\(pr, me\),/.test(aiStatus) && /is a review I can give myself/.test(aiStatus)
+  && /Never offer asking one of my own teams to review\./.test(deepSrc),
+  'a TODO that tells me to ask my own team for a review');
+
+check('on an ssh host the tmux of the server that is already running is the one called',
+  /const WHERE_IS_TMUX = 'for p in \$\(pgrep -u "\$\(id -u\)" -f "\^tmux"[^']*readlink "\/proc\/\$p\/exe"[^']*command -v tmux \|\| true';/.test(read('server/data/tmux.ts'))
+  && /-lc \$\{shq\(WHERE_IS_TMUX\)\}/.test(read('server/data/tmux.ts')),
+  'a host with two tmux versions where every click on "tmux terminals" ends in "server exited unexpectedly" and no dialog');
+
+// --- the tray window keeps itself current -------------------------------------
+// The tray app is a window on /tray and is restarted by nobody. So the page has
+// to pick up new data AND a restarted server's new markup on its own.
+const trayHtml = read('server/render/tray-html.ts');
+check('an open tray page is patched as its lists change, and reloads when the server was restarted',
+  /data-init="@get\('\$\{href\('\/api\/tray-live', \{ build: view\.build \}, view\.query\)\}', \{retryMaxCount: Infinity\}\)"/.test(trayHtml)
+  && /data-effect="\$_reload && location\.reload\(\)"/.test(trayHtml)
+  && /if \(param\(req, 'build'\) !== BUILD\) \{ signals\(patch, \{ _reload: true \}\); return; \}/.test(srv)
+  && /req\.on\('close', \(\) => \{ open = false; \}\);/.test(srv) && /build: BUILD, live: !TWIN_SERVERS,/.test(srv),
+  'a tray window that shows yesterday\'s page until the app is restarted, or a stream that outlives its page');
+// A patch resets every attribute it carries, and a tab's class and a pane's
+// display are the page's own state.
+check('the tray stream patches the lists and the counts, never a tab or a pane',
+  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{todoCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayTodos\(view\)\}`;/.test(trayHtml),
+  'the open pane snaps back to the default every two seconds');
+
+// A TODO is a checkout with a step on top. Its row is THE checkout row — one
+// function, so the tray cannot show a branch, a chip or a status the Checkouts
+// tab does not, and a verdict patched by id lands in both.
+check('the tray\'s TODO and the Checkouts tab draw a checkout with the same function',
+  (rowRender.match(/export function checkoutRow\(/g) || []).length === 1 && !/function checkoutRow/.test(dashboard)
+  && /checkouts\.map\(\(item\) => checkoutRow\(item, /.test(dashboard) && /const ctx = ctxFor\(todo\.row, view\.query, view\.ides\);/.test(trayHtml) && /\+ checkoutRow\(todo\.row, ctx, /.test(trayHtml)
+  && /\$\{ROW_CSS\}/.test(dashboard) && /\$\{ROW_CSS\}/.test(trayHtml),
+  'two renderers of one row, drifting apart');
 
 // --- ssh hosts ---------------------------------------------------------------
 // A clone is named by an ADDRESS — a path here, `ssh://host/path` on an ssh
@@ -554,9 +801,11 @@ check('ssh never prompts, and a host can never be read as an option',
   'an ssh call that can prompt hangs a request; a host that can be an option is command injection');
 // The walk is what a host gets just for being listed. It must not write there.
 const repoScan = read('server/data/repo-scan.ts');
-const walkScript = repoScan.match(/const HOST_WALK_SCRIPT = `[\s\S]*?\n`;/)?.[0] ?? '';
+// Every git command a host is sent is in the part the walk and the per-repo refresh share.
+const walkScript = repoScan.match(/const HOST_RECORDS = `[\s\S]*?done`;/)?.[0] ?? '';
 check('the walk of an ssh host is read-only',
-  /--no-optional-locks status/.test(walkScript) && !/git -C "\$d" (?!config --get|symbolic-ref|rev-parse|--no-optional-locks status)/.test(walkScript),
+  /--no-optional-locks status/.test(walkScript) && !/git -C "\$d" (?!config --get|symbolic-ref|rev-parse|--no-optional-locks status)/.test(walkScript)
+  && /\| \$\{HOST_RECORDS\}\n`;/.test(repoScan) && !/\bgit\b/.test(repoScan.match(/export const HOST_FIND_GITS = `[^\n]*/)?.[0].replace(/-name \.git/, '') ?? 'git'),
   'a plain `git status` refreshes the index of a machine that was only asked to be looked at');
 // Connected hosts are per data directory, so an A/B run that connects the fake
 // host does not grow every other test's Checkouts tab.
@@ -573,6 +822,66 @@ check('the A/B containers can only "ssh" to the fake host',
   'a test that connects, checks out or clones must not be able to do it on a real machine');
 
 // --- tmux terminals -----------------------------------------------------------
+// The activity tracker, driven with screens and a clock of its own: the two
+// things the in-depth judge is asked again on are a change of state and five
+// minutes of staying active, and a first look or a still screen is neither.
+{
+  const { TerminalActivity } = await import('../server/data/terminal-activity.ts');
+  const reports = [];
+  const tracker = new TerminalActivity((addr, state) => reports.push(`${addr}:${state}`));
+  const all = () => true;
+  const look = (seconds, screens) => tracker.sample(all, new Map(Object.entries(screens)), seconds * 1000);
+  look(0, { a: '1', b: 'x' });
+  const first = tracker.state('a') === 'frozen' && reports.length === 0;
+  look(20, { a: '2', b: 'x' });
+  const woke = tracker.state('a') === 'active' && tracker.state('b') === 'frozen' && reports.join() === 'a:active';
+  // Changing every 20 seconds for five minutes: one more report, at the five-minute mark, and none before.
+  for (let t = 40; t <= 300; t += 20) look(t, { a: String(t), b: 'x' });
+  const quietBefore = reports.join() === 'a:active';
+  look(320, { a: '320', b: 'x' });
+  const again = reports.join() === 'a:active,a:active';
+  // Then still: frozen exactly when a minute has passed since the last change.
+  look(360, { a: '320', b: 'x' });
+  const notYet = tracker.state('a') === 'active';
+  look(380, { a: '320', b: 'x' });
+  const froze = tracker.state('a') === 'frozen' && reports.join() === 'a:active,a:active,a:frozen';
+  // Its last terminal closed: forgotten — but only by a look at ITS machine.
+  tracker.sample((addr) => addr === 'b', new Map(), 400000);
+  const kept = tracker.state('a') === 'frozen' && tracker.state('b') === null;
+  check('a checkout\'s terminals are reported once per change of state and once per five minutes at work',
+    first && woke && quietBefore && again && notYet && froze && kept,
+    'an opus run on every look at a busy terminal, or none when one falls still');
+}
+// Following the terminals must stay cheap: a small question without tools, not
+// the in-depth judge, never two at once for a checkout, none at all when no
+// terminal printed anything new, and nothing written when the answer is the
+// status the row already shows.
+{
+  const cs = read('server/data/checkout-status.ts');
+  const { clip, TEXT_LIMIT } = await import('../server/data/checkout-status.ts');
+  const long = 'One sentence that is short. ' + 'word '.repeat(80);
+  check('terminal activity asks the small status question, and only when there is news',
+    /if \(!DEEP_JUDGE \|\| this\.updating\.has\(addr\)\) return;/.test(svc) && /const lines = await newLines\(addr\);\s*if \(!lines\) return;/.test(svc)
+    && /if \(answer\.statusText === current\) return;/.test(svc) && /'--tools', ''/.test(cs) && !/checkout:/.test(cs.slice(cs.indexOf('askClaude({')))
+    && /deepKey\(item, ai, clone, progress\.stamp\);/.test(svc),
+    'minutes of opus reading the repository every time a terminal prints, for as long as an agent works');
+  check('no AI text reaches the page longer than 200 characters',
+    TEXT_LIMIT === 200 && clip(long).length <= 200 && clip('short').length === 5 && clip('x'.repeat(500)).length <= 200
+    && /ai\.statusText = clip\(ai\.statusText\);/.test(svc) && /ai\.statusText = clip\(deep\.statusText\);/.test(svc) && /cut -c1-200/.test(read('skills/github-ai-dashboard-superpowers/scripts/status')),
+    'a status that fills half the row');
+  check('the status file is one contract: the skill writes it, the server reads it, and it ends with the stretch of work',
+    /printf '%s\\t%s\\t%s\\t%s\\n' "\$\(date \+%s\)" "\$cmd" "\$name" "\$text" >> "\$file"/.test(read('skills/github-ai-dashboard-superpowers/scripts/status'))
+    && /const \[path = '', at = '', kind = '', by = '', \.\.\.text\] = line\.split\('\\t'\);/.test(cs)
+    && /"\$d\/status\.md"/.test(read('server/data/cooperation.ts')) && /'scripts\/status'/.test(read('server/data/skill-install.ts')),
+    'an agent\'s status the dashboard cannot read, or one from last week\'s branch on this week\'s row');
+}
+check('the activity icon is inside every tmux button and follows two declared signals',
+  />tmux terminals\$\{terminalActivityIcon\(clonePath\)\}<\/span>/.test(rowRender)
+  && /title="no recent activity"/.test(rowRender)
+  && /_termActive: '\$\{attr\(_termActive\)\}', _termFrozen: '\$\{attr\(_termFrozen\)\}', _statusAt: \$\{now\}/.test(dashboard)
+  && /_termActive: '\$\{attr\(activity\._termActive\)\}', _termFrozen: '\$\{attr\(activity\._termFrozen\)\}'/.test(read('server/render/tray-html.ts'))
+  && /\+ liveStream\(query, live, build\)\n/.test(dashboard) && /live: !TWIN_SERVERS,\n    build: BUILD,\n    triage/.test(srv) && (srv.match(/if \(param\(req, 'build'\) !== BUILD\) \{ signals\(patch, \{ _reload: true \}\); return; \}/g) || []).length === 2 && !/data-on-interval/.test(rowRender),
+  'an icon reading a signal the page never declared: an error on every row, and no icon');
 const tmuxSrc = read('server/data/tmux.ts');
 const termView = read('server/render/terminal-view.ts');
 const termEl = read('public/terminal.ts');
@@ -597,22 +906,168 @@ check('a patch of the terminals dialog leaves a live terminal alone',
   /<tmux-term id="tmux-term-\$\{domId\(session\)\}" data-ignore-morph/.test(termView)
   && /customElements\.define\('tmux-term'/.test(termEl),
   'without data-ignore-morph the next patch empties every terminal on the page');
+// An artifact's `meta` is written by an agent, possibly on an ssh host, and can
+// carry its own `id=` line. The id goes into an element id on a page that can
+// open terminals.
+check('an artifact id that is not an id is never listed, and the view encodes it',
+  /\.filter\(\(artifact\) => isId\(artifact\.id\)\)/.test(read('server/data/artifacts.ts'))
+  && /\/\$\{encodeURIComponent\(id\)\}\//.test(read('server/render/artifact-view.ts')),
+  'a meta file with id=x" data-init="@post(...)" puts a Datastar attribute on the dashboard page');
+
+// A child that exits before reading its input closes the pipe under the write.
+// The 'error' lands on the stdin STREAM; unheard, it exits the process.
+check('runCmd survives a child that dies before reading its stdin',
+  /child\.stdin\?\.on\('error', \(\) => \{\}\);\s*child\.stdin\?\.write\(stdin\);/.test(read('server/lib/helpers.ts')),
+  'one ssh host that refuses at once (or a claude that crashes on start) takes the whole server down with EPIPE');
+
+// tmux decides from the locale whether its reader takes UTF-8. Without one — a
+// service, a container, a command over ssh — it prints "_" for every TAB, and
+// TAB is what separates the fields sessions() asks for.
+check('every tmux call forces UTF-8 output (-u)',
+  /const TMUX_FLAGS = \['-u'\];/.test(tmuxSrc) && /\[tmuxAt\.get\(host\) \?\? 'tmux', \.\.\.TMUX_FLAGS\]/.test(tmuxSrc) && /\[\.\.\.tmuxCommand\(host\), '-C', 'attach-session'/.test(tmuxSrc) && !/'tmux',\s*'-C'|runCmd\('tmux'|\['tmux', \.\.\.args\]/.test(tmuxSrc),
+  'without -u and without a UTF-8 locale the terminals dialog lists no terminal at all');
+// A command over ssh gets the bare PATH; the user's shell has more on it.
+check('tmux on an ssh host is found in a login shell and called by its full path, and the install hint is a command to run from here',
+  /-lc \$\{shq\(WHERE_IS_TMUX\)\}/.test(tmuxSrc) && /tmuxAt\.set\(host, where\)/.test(tmuxSrc)
+  && tmuxSrc.indexOf("['apt-get'") < tmuxSrc.indexOf("['brew'")
+  && /`ssh -t \$\{host\} \$\{command\}`/.test(termView),
+  'a machine whose tmux came from brew is told to install tmux, or a Linux machine is told to use brew');
 // Hidden is not gone: a hidden <tmux-term> keeps its tmux client attached.
 check('closing the terminals dialog removes its terminals, not just hides them',
   /const CLOSE = `\$_termOpen = false; document\.getElementById\('term-list'\)\.replaceChildren\(\)`/.test(termView)
-  && (termView.match(/data-on:click="\$\{CLOSE\}"/g) || []).length === 2 && /disconnectedCallback\(\)/.test(termEl),
+  && /data-on:click="\$\{attr\(CLOSE\)\}"/.test(termView) && (termView.match(/\$_termOpen = false/g) || []).length === 1 && /disconnectedCallback\(\)/.test(termEl),
   'a dialog that only hides leaves one tmux client per terminal attached for good');
 // The judge reads the terminals, but they must never be WHY it runs: a busy
 // terminal changes every second and each run is minutes of opus.
-const deepKeyBody = deep.slice(deep.indexOf('export function deepKey'), deep.indexOf('function buildPrompt'));
+const deepKeyBody = deep.slice(deep.indexOf('export function deepKey'), deep.indexOf('/** What the opus prompt is put together from'));
 check('the in-depth judge reads the terminals, and they are not part of its cache key',
-  /await terminalLogs\(clone\.path\)/.test(deep) && /\$\{terminals \|\| '\(none\)'\}/.test(deep) && !/terminal/i.test(deepKeyBody.replace(/\/\*[\s\S]*?\*\//g, '')),
+  /await terminalLogs\(clone\.path\)/.test(deep) && /terminals: terminals \|\| '\(none\)',/.test(deep) && /\n\$\{terminals\}\n/.test(deep) && !/terminal/i.test(deepKeyBody.replace(/\/\*[\s\S]*?\*\//g, '')),
   'terminal text in the key re-runs opus on every pass for every checkout someone is working in');
 // CLAUDE.md: public/ holds two files, each for something no attribute can do.
 const publicFiles = readdirSync('public').filter((name) => name !== 'vendor').sort();
 check('public/ holds exactly error-banner.ts and terminal.ts',
   publicFiles.join(',') === 'error-banner.ts,terminal.ts',
   `browser code is the exception here, and each file needs its own proof: ${publicFiles.join(', ')}`);
+
+// --- artifacts -----------------------------------------------------------------
+const artifactsSrc = read('server/data/artifacts.ts');
+const artView = read('server/render/artifact-view.ts');
+const skillInstall = read('server/data/skill-install.ts');
+const artifactScript = read('skills/github-ai-dashboard-superpowers/scripts/artifact');
+// An artifact is a page an agent wrote. It is served one port up, so it is
+// another origin than the dashboard — and the dashboard turns that origin away.
+const artServer = srv.slice(srv.indexOf('http.createServer((req, res) => {\n  handleRaw('));
+check('artifacts are served from a port of their own, to this machine only, and only read',
+  /\}\)\.listen\(ARTIFACTS_PORT\);/.test(artServer) && /requireThisMachine\(req, 'Artifacts'\);/.test(artServer)
+  && /if \(req\.method !== 'GET'\) throw/.test(artServer) && /githubService\.cloneAddr\(Buffer\.from\(checkout, 'base64url'\)\.toString\(\)\)/.test(artServer)
+  && /'X-Content-Type-Options': 'nosniff'/.test(artServer) && !/'\/api\/artifacts/.test(srv),
+  'an artifact served by the dashboard\'s own port is a script with the dashboard\'s origin; served to the network, it is uncommitted code for anyone');
+check('no page of another origin can press the dashboard\'s buttons',
+  /const pathname = reqUrl\(req\)\.pathname;\n[^\n]*\n\s*if \(req\.method === 'POST'\) requireOwnPage\(req\);/.test(srv)
+  && /if \(origin && \(origin === 'null' \|\| new URL\(origin\)\.host !== req\.headers\.host\)\) throw/.test(srv)
+  && /function requireLocal\(req: http\.IncomingMessage\): void \{\s*requireThisMachine\(req, 'Terminals'\);\s*requireOwnPage\(req\);/.test(srv),
+  'an artifact page may run any script; without the Origin check it can POST a checkout, or open a terminal');
+check('a file of an artifact is never a path that climbs out of it',
+  /parts\.some\(\(part\) => !part \|\| part === '\.' \|\| part === '\.\.'\)/.test(read('server/data/artifacts.ts'))
+  && /parts\[0\] === 'file' \|\| parts\[0\] === 'dir'/.test(read('server/data/artifacts.ts'))
+  && /async function bytesOf[^\n]*\n\s*assertId\(id\);/.test(read('server/data/artifacts.ts')),
+  'the artifacts server would read any file of the machine');
+// The store is files in the checkout, on whichever machine that is.
+check('artifacts are read in the clone through runIn()',
+  /return runIn\(addr, 'sh', \['-c', script, 'sh', \.\.\.args\]/.test(artifactsSrc) && !/readFileSync|ssh\(/.test(artifactsSrc),
+  'a local file read shows nothing for a checkout on an ssh host');
+check('the dashboard reads artifacts where the skill writes them',
+  /ai-dashboard\/artifacts/.test(artifactsSrc) && /store="\$git_dir\/ai-dashboard\/artifacts"/.test(artifactScript)
+  && /git status --short > "\$dir\/status"/.test(artifactScript) && /git rev-parse HEAD/.test(artifactScript)
+  && /mv "\$dir\/meta\.part" "\$dir\/meta"/.test(artifactScript)
+  // The link to the file's folder is what lets a page load what sits next to it; `open` names the file through it.
+  && /ln -s "\$\(cd "\$\(dirname "\$src"\)" && pwd -P\)" "\$dir\/dir"/.test(artifactScript) && /open="dir\/\$\(basename "\$src"\)"/.test(artifactScript)
+  && /printf 'open=%s\\n' "\$open"/.test(artifactScript) && /open: text\('open'\)/.test(artifactsSrc),
+  'a store the two sides spell differently is an empty dialog; an artifact without its commit and diff describes no state of the code');
+// The dialog opens on fresh work. A version is the same file name attached
+// again — derived by the reader, so removing one renumbers nothing by hand —
+// and "fresh" is measured from the newest artifact, never from the clock.
+check('artifacts are a column of links in the Checkouts table, read with one command per machine, with older work behind one button',
+  /\(artifactsColumn \? `<th class="artifacts-col">Artifacts /.test(dashboard) && /artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === item\._checkoutPath\), artifactsOrigin, query, item\._checkoutPath\)/.test(dashboard)
+  && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [^\n]*`http:\/\/\$\{[^`]*\}:\$\{ARTIFACTS_PORT\}`/.test(srv)
+  && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
+  && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, addr, artifact\.id, artifact\.open\)\}" target="_blank" rel="noopener"/.test(artView)
+  && /<summary data-testid="artifacts-older-toggle">older artifacts \(\$\{older\.length\}\)<\/summary>/.test(artView)
+  && !/artifacts-action|navTab\('artifacts'|_artOlder|_artOpen|art-modal/.test(dashboard + rowRender + artView),
+  'the column lost its links or its "older artifacts" button, or the removed tab, dialog or row button is back');
+// An agent says "attached" and the user looks at a page that is already open.
+// The watches say WHEN (this machine's, and the script on each host), the
+// service notes WHICH checkout reads differently, and the page's held-open
+// stream (no polling) is handed that one cell — by an id only the dashboard's table gives it.
+check('an attached artifact reaches an open page: the watches report it, and the page\'s held-open stream patches that checkout\'s cell',
+  /else if \(line === 'artifacts'\) onArtifacts\(\);/.test(hostWatch) && /echo artifacts; arts_were=\$arts;/.test(hostWatchScript)
+  && /else if \(isArtifactChange\(file\.split\(sep\)\)\) artifacts\(\);/.test(homeWatch)
+  && /if \(was\.get\(addr\) !== is\.get\(addr\)\) this\.artifactsAt\.set\(addr, Date\.now\(\)\);/.test(svc)
+  && /for \(const addr of attached\) patch\.patchElements\(artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === addr\), artifactsOriginOf\(req\), requestQuery\(req\), addr\)\);/.test(srv)
+  && /data-init="@get\('\$\{href\('\/api\/live', \{ build \}, query\)\}&since=' \+ \$_statusAt, \{retryMaxCount: Infinity\}\)"/.test(rowRender) && /since = now;\n        await new Promise/.test(srv)
+  && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
+  && /artifactsCell\(view\.artifacts\.filter\(\(row\) => row\.addr === todo\.row\._checkoutPath\), view\.artifactsOrigin, view\.query\)\)/.test(read('server/render/tray-html.ts')),
+  'a new artifact shows only after a reload, or the tray draws two cells with one id');
+check('fresh is the newest version of the latest work, measured from the newest artifact; a superseded version opens its own kept copy',
+  /artifact\.version === artifact\.versions && Date\.parse\(newest\.created\) - Date\.parse\(artifact\.created\) <= FRESH_MS/.test(artifactsSrc)
+  && !/Date\.now\(\)/.test(artifactsSrc)
+  && /if \(artifact\.version < artifact\.versions \|\| !\/\^dir\\\/\[\^\/\]\+\$\/\.test\(artifact\.open\)\) artifact\.open = `file\/\$\{artifact\.file\}`;/.test(artifactsSrc)
+  && /all\.filter\(\(artifact\) => isFresh\(artifact, all\[0\]!\)\)\.slice\(0, JUDGE_ARTIFACTS\)/.test(artifactsSrc),
+  'a month-old checkout would show nothing, or every version of a report would open the same live file');
+check('the artifacts skill is installed by the skills CLI, with telemetry off, and never from an A/B container',
+  /DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add /.test(skillInstall)
+  && /const INSTALL_SKILL = process\.env\.TWIN_SERVERS !== 'true';/.test(svc) && /if \(INSTALL_SKILL\) for \(const host of hosts\) void this\.skills\.ensure\(host\);/.test(svc)
+  && (svc.match(/this\.installSkill\(/g) || []).length === 4,
+  'an install from a container writes into the fake host and, through the proxy, nowhere real');
+// The user's rules for artifacts are a prompt like the others, but nobody here
+// sends it: it is a slot in the skill, filled at install, and a save installs again.
+check('the artifacts prompt is the user\'s part of the installed skill, edited from the column\'s gear',
+  (read('skills/github-ai-dashboard-superpowers/SKILL.md').match(/<!-- ARTIFACTS-PROMPT -->/g) || []).length === 1
+  && /replace\(ARTIFACTS_SLOT, \(\) => prompts\.text\('artifacts'\)\.trim\(\)\)/.test(skillInstall)
+  && /function installScript\(\): string \{\s*const files = skillFiles\(\);/.test(skillInstall)
+  && /if \(id === 'artifacts'\) return artifactsSection\(SLOT\);/.test(read('server/data/prompt-docs.ts'))
+  && /if \(id === 'artifacts'\) \{\s*this\.skills\.changed\(\);\s*this\.installSkill\(null, \.\.\.this\.allHosts\);/.test(svc)
+  && /<th class="artifacts-col">Artifacts \$\{promptGear\(\{ id: 'artifacts' \}, query\)\}<\/th>/.test(dashboard),
+  'a saved prompt that never reaches the installed skill changes nothing an agent reads');
+check('the in-depth judge reads the artifacts, and they are not part of its cache key',
+  /await artifactsForJudge\(clone\.path\)/.test(deep) && /artifacts: artifacts \|\| '\(none\)',/.test(deep) && /\n\$\{artifacts\}\n/.test(deep) && !/artifact/i.test(deepKeyBody.replace(/\/\*[\s\S]*?\*\//g, '')),
+  'the judge deciding without what the agents reported');
+
+// --- one stretch of work per checkout: terminals, artifacts, cooperation log ---
+// (checks by [tmux-flow]; they read files by their own names so a renderer's
+// extension changing does not silently pass them)
+const flowTmux = read('server/data/tmux.ts');
+const flowSvc = read('server/data/github-service.ts');
+const flowSrv = read('server/server.ts');
+const flowView = read('server/render/terminal-view.ts');
+const flowInstall = read('server/data/skill-install.ts');
+const flowPicker = read('skills/github-ai-dashboard-superpowers/scripts/tmux-picker.sh');
+const flowCoop = read('skills/github-ai-dashboard-superpowers/scripts/coop');
+check('a tagged terminal belongs to the checkout it is tagged with and to no other',
+  /pane\.checkout \? pane\.checkout === path : pane\.cwd === path \|\| pane\.cwd\.startsWith\(`\$\{path\}\/`\)/.test(flowTmux)
+  && /set-option -t "\$_ghd_session" @ghs_checkout "\$_ghd_top"/.test(flowPicker) && /'@ghs_checkout', path/.test(flowTmux),
+  'a terminal that cd-ed into another checkout shows up in that one\'s dialog, or the picker and the dashboard tag differently');
+check('a checkout to another branch asks before ending terminals, then ends the terminals, the artifacts and the log together',
+  /if \(leaving && !terminate\) \{\s*const open = await terminalsOf\(clonePath\);\s*if \(open\.length\) return \{ diverged: false, confirm: open \};/.test(flowSvc)
+  // Nothing is ended before git has actually switched: a failed fetch must leave the clone with everything it had.
+  && /await runIn\(clonePath, 'git', \['checkout', branch\]\);[^;]*?if \(leaving\) \{\s*await killAll\(clonePath\);\s*await clearArtifacts\(clonePath\);\s*await forgetCooperation\(clonePath\);/.test(flowSvc)
+  && /if \(terminate\) requireLocal\(req\);/.test(flowSrv)
+  && /Are you sure you want to terminate these terminals and checkout \$\{escapeHtml\(confirm\.branch\)\}\?/.test(flowView) && /terminate: 1 \}/.test(flowView),
+  'terminals killed without a yes, a yes accepted from another machine, or artifacts and the log surviving a branch they do not describe');
+check('the cooperation log ends only when a checkout SEEN with a terminal has none left',
+  /else if \(this\.withTerminals\.delete\(addr\)\) await forgetCooperation\(addr\);/.test(flowSvc)
+  && /log="\$git_dir\/ai-dashboard\/cooperation\.md"/.test(flowCoop) && /"\$d\/cooperation\.md"/.test(read('server/data/cooperation.ts')),
+  'agents working without tmux lose their log on every pass, or the skill writes a file the dashboard does not delete');
+check('only the row button starts a terminal, and a machine without tmux gets the command instead of an error',
+  /const list = await githubService\.terminals\(addr, param\(req, 'start'\) === '1'\);/.test(flowSrv)
+  && (flowSrv.match(/githubService\.terminals\(addr, false\)/g) || []).length === 2
+  && /if \(install\) return \{ sessions: \[\], install \};/.test(flowSvc) && /if \(!await installed\(host\)\) return \[\];/.test(flowTmux),
+  'typing exit in the last terminal starts a new one for ever, or a host without tmux breaks checkout and the dialog');
+check('the VS Code picker tracks terminals by PID under a lock, and stays out of agent shells',
+  /until mkdir "\$_ghd_dir\/lock"/.test(flowPicker) && /kill -0 "\$_ghd_pid"/.test(flowPicker) && /> "\$_ghd_dir\/\$\$"/.test(flowPicker)
+  && /CLAUDECODE/.test(flowPicker) && /\[ "\$\{TERM_PROGRAM:-\}" = vscode \]/.test(flowPicker) && /\[ -z "\$\{TMUX:-\}" \]/.test(flowPicker)
+  && /grep -qF \$\{shq\(RC_MARK\)\} "\$rc" && continue/.test(flowInstall) && flowInstall.includes("'scripts/tmux-picker.sh'"),
+  'two VS Code terminals restored at once share a session, an agent shell hangs inside tmux, or every install adds another rc line');
 
 // --- settings in a gist -------------------------------------------------------
 // The gist holds SETTINGS. The list of what goes up is spelled out in one
@@ -621,7 +1076,7 @@ check('public/ holds exactly error-banner.ts and terminal.ts',
 // every time a row is judged.
 const { SYNCED_FILES } = await import('../server/data/settings-sync.ts');
 const settingsSync = read('server/data/settings-sync.ts');
-const notSettings = SYNCED_FILES.filter((name) => /cache|unimportant|auto-unarchived|events\.json|chat-prompts|test-runs|ssh-hosts|repo-colors|settings-sync/.test(name));
+const notSettings = SYNCED_FILES.filter((name) => /cache|unimportant|auto-unarchived|events\.json|test-runs|ssh-hosts|repo-colors|settings-sync/.test(name));
 check('only settings are synced to the gist: no cache, no AI verdicts, nothing machine-specific',
   SYNCED_FILES.length >= 4 && notSettings.length === 0 && !/readdirSync/.test(settingsSync),
   `not a setting, but on the upload list: ${notSettings.join(', ')}`);

@@ -1,0 +1,95 @@
+// ONE watch over the home directory, for the two things the dashboard used to
+// find out by looking again on a timer or on a click:
+//
+// - a skill under ~/.claude/skills was edited, added or removed — so the
+//   comparison with the ssh hosts (skill-sync.ts) is redone when it happens,
+//   not within fifteen minutes;
+// - a git checkout appeared, went away or switched branch — so the clone index
+//   (repo-scan.ts) is already right when the checkout dialog asks for it, and
+//   the dialog does not have to walk the home directory first.
+//
+// One recursive watch and not one per folder: where a new checkout will appear
+// is not known in advance. The operating system reports every change under the
+// home directory; almost all of them are dropped here by their path, before
+// anything is done about them.
+//
+// macOS and Windows only. There the system watches a whole tree as one thing.
+// On Linux a recursive watch is one inotify watch per directory, and a home
+// directory has more directories than the system allows watches — so there
+// watchHome() says no, and its caller keeps looking for itself.
+import { existsSync, readdirSync, realpathSync, watch } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, relative, sep } from 'node:path';
+import { SKIP_HOME_DIRS } from './repo-scan.ts';
+
+/** An editor saves in several writes, and a clone creates thousands of files: wait for them to stop. */
+const SKILLS_SETTLE_MS = 500;
+const REPOS_SETTLE_MS = 1000;
+/** `artifact add` writes a few files, one after the other. */
+const ARTIFACTS_SETTLE_MS = 300;
+
+const SKILLS = join('.claude', 'skills');
+
+/**
+ * Where skills live, from the home directory: ~/.claude/skills itself, and the
+ * real folder of every skill that is a link there (the skills CLI keeps them in
+ * ~/.agents/skills). A change is reported under the real path, never the link's.
+ */
+function skillRoots(home: string): string[] {
+  const dir = join(home, SKILLS);
+  if (!existsSync(dir)) return [SKILLS];
+  const linked = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isSymbolicLink() && existsSync(join(dir, entry.name)))
+    .map((entry) => relative(home, realpathSync(join(dir, entry.name))))
+    // A skill linked from outside the home directory is outside this watch.
+    .filter((path) => !path.startsWith('..'));
+  return [SKILLS, ...linked];
+}
+
+/**
+ * Is this the `.git` of a checkout the clone walk would list, or its HEAD (the
+ * branch it is on)? The walk skips hidden folders and the ones in
+ * SKIP_HOME_DIRS, so a change under those is not about a checkout it knows.
+ */
+function isCheckoutChange(parts: string[]): boolean {
+  const git = parts.indexOf('.git');
+  if (git < 1) return false;
+  const inside = parts.slice(git + 1);
+  if (inside.length > 1 || (inside.length === 1 && inside[0] !== 'HEAD')) return false;
+  return !parts.slice(0, git).some((part) => part.startsWith('.') || SKIP_HOME_DIRS.has(part));
+}
+
+/** Is this inside a checkout's artifact store — `<checkout>/.git/ai-dashboard/artifacts`, where `scripts/artifact` of the skill writes? */
+function isArtifactChange(parts: string[]): boolean {
+  const git = parts.indexOf('.git');
+  return git >= 1 && parts[git + 1] === 'ai-dashboard' && parts[git + 2] === 'artifacts';
+}
+
+/** Run `act` once the calls have stopped for `ms`. */
+function settled(ms: number, act: () => void): () => void {
+  let timer: NodeJS.Timeout | undefined;
+  return () => { clearTimeout(timer); timer = setTimeout(act, ms); };
+}
+
+/**
+ * Watch the home directory. `onSkills` runs after a skill changed, `onRepos`
+ * after a checkout appeared, left or switched branch, `onArtifacts` after
+ * something was attached to a checkout or cleared from it. Returns false — and
+ * watches nothing — where a whole home directory cannot be watched.
+ */
+export function watchHome(onSkills: () => void, onRepos: () => void, onArtifacts: () => void): boolean {
+  if (process.platform !== 'darwin' && process.platform !== 'win32') return false;
+  const home = homedir();
+  let roots = skillRoots(home);
+  const skills = settled(SKILLS_SETTLE_MS, () => { roots = skillRoots(home); onSkills(); });
+  const repos = settled(REPOS_SETTLE_MS, onRepos);
+  const artifacts = settled(ARTIFACTS_SETTLE_MS, onArtifacts);
+  watch(home, { recursive: true }, (_event, file) => {
+    if (!file) return;
+    if (roots.some((root) => file === root || file.startsWith(root + sep))) skills();
+    else if (!file.includes('.git')) return;
+    else if (isArtifactChange(file.split(sep))) artifacts();
+    else if (isCheckoutChange(file.split(sep))) repos();
+  }).on('error', (err) => console.error('home watch: it stopped, so skills and checkouts are no longer followed as they change —', err.message));
+  return true;
+}

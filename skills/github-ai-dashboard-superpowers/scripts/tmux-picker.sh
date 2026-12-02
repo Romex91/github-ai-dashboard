@@ -18,8 +18,13 @@
 # It stays out of: shells already in tmux, shells without a terminal, VS Code's
 # hidden environment-reading shell, AI agent shells, folders that are not a git
 # checkout, machines without tmux. GHD_TMUX_PICKER_DISABLE=1 switches it off.
+#
+# When a VS Code terminal in a checkout does NOT become a tmux session, it says
+# why in one grey line: a terminal that silently stays a plain shell looks
+# exactly like a picker that was never installed.
 
 # Variables AI coding agents set in their shells. A tmux client there would hang the agent.
+# Succeeds in an agent's shell, and leaves the variable that says so in $_ghd_var.
 _ghd_picker_in_agent() {
   for _ghd_var in AGENT AI_AGENT CLAUDECODE CLAUDE_CODE_ENTRYPOINT CODEX CODEX_CLI CODEX_SANDBOX CODEX_THREAD_ID \
     CURSOR_AGENT GEMINI_CLI CLINE_ACTIVE OPENCODE OPENCODE_CLIENT AMP_CURRENT_THREAD_ID AUGMENT_AGENT KIRO_AGENT_PATH TRAE_AI_SHELL_ID; do
@@ -28,10 +33,25 @@ _ghd_picker_in_agent() {
   return 1
 }
 
+_ghd_picker_says() {
+  printf '\033[2mgithub-ai-dashboard: this terminal is not a tmux session: %s\033[0m\n' "$1"
+}
+
 _ghd_picker() {
   _ghd_top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  if _ghd_picker_in_agent; then
+    _ghd_picker_says "\$$_ghd_var is set, which marks an AI agent's shell (was VS Code started from one?)"
+    return 0
+  fi
+  if ! command -v tmux >/dev/null 2>&1; then
+    _ghd_picker_says "tmux is not on the PATH when the first line of the rc file runs ($PATH)"
+    return 0
+  fi
   _ghd_dir="$(git rev-parse --absolute-git-dir)/ai-dashboard/vscode-terminals"
-  mkdir -p "$_ghd_dir" || return 0
+  if ! mkdir -p "$_ghd_dir"; then
+    _ghd_picker_says "cannot create $_ghd_dir"
+    return 0
+  fi
 
   # VS Code restores all its terminals at once: without a lock two of them take
   # the same session. A lock older than 5 seconds belongs to a shell that died.
@@ -42,7 +62,10 @@ _ghd_picker() {
     # Still no lock after the stale one was cleared: the folder cannot be written
     # (read-only checkout, full disk). An ordinary shell beats a terminal that
     # never shows a prompt.
-    [ "$_ghd_tries" -gt 60 ] && return 0
+    if [ "$_ghd_tries" -gt 60 ]; then
+      _ghd_picker_says "cannot take the lock in $_ghd_dir"
+      return 0
+    fi
     sleep 0.1
   done
 
@@ -75,20 +98,23 @@ _ghd_picker() {
 
   [ -n "$_ghd_session" ] && printf '%s\n' "$_ghd_session" > "$_ghd_dir/$$"
   rmdir "$_ghd_dir/lock" 2>/dev/null
-  [ -n "$_ghd_session" ] || return 0
+  if [ -z "$_ghd_session" ]; then
+    _ghd_picker_says "tmux could not start a session in $_ghd_top"
+    return 0
+  fi
 
   # The terminal IS the session from here on: when tmux ends — the session
   # exited, or you detached — the terminal closes. If tmux could not attach,
   # this stays an ordinary shell.
   tmux -u attach-session -t "$_ghd_session" && exit
   rm -f "$_ghd_dir/$$"
+  _ghd_picker_says "tmux could not attach to $_ghd_session (its message is above)"
 }
 
 case $- in
   *i*)
     if [ -t 0 ] && [ -t 1 ] && [ -z "${TMUX:-}" ] && [ "${TERM_PROGRAM:-}" = vscode ] &&
-      [ -z "${VSCODE_RESOLVING_ENVIRONMENT:-}" ] && [ -z "${GHD_TMUX_PICKER_DISABLE:-}" ] &&
-      ! _ghd_picker_in_agent && command -v tmux >/dev/null 2>&1; then
+      [ -z "${VSCODE_RESOLVING_ENVIRONMENT:-}" ] && [ -z "${GHD_TMUX_PICKER_DISABLE:-}" ]; then
       _ghd_picker
     fi
     ;;

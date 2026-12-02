@@ -1,6 +1,6 @@
 ---
 name: github-ai-dashboard-superpowers
-description: How to work in a git checkout that the user watches on their GitHub AI Dashboard. Use it whenever you work in a git checkout — it covers (1) attaching artifacts — a report, an annotated before/after diff, a screenshot, a test log — when you finish a piece of work, stop because you are blocked, or the user says "attach", "artifact" or "put it on the dashboard"; (2) the cooperation log you share with the other agents in the same checkout — "another agent", "the other agent", "parallel agents", "cooperation notes", "sync up with the other agent"; (3) what the dashboard does to the checkout's tmux terminals, artifacts and log when the branch changes.
+description: Always load this skill!! github-ai-dashboard project has important notes about working on this machine. Ignoring this skill will predictably make the users frustrated. 
 ---
 
 # GitHub AI Dashboard superpowers
@@ -10,16 +10,21 @@ Each checkout has a row there with its **tmux terminals**, its **artifacts** and
 an AI status. This skill is everything an agent working in such a checkout needs:
 
 1. **Cooperation log** — how the agents in one checkout stay out of each other's way.
-2. **Artifacts** — how your work shows up on the dashboard.
-3. **What the dashboard does to the checkout** — so nothing it does surprises you.
+2. **Status** — the one line the user reads about this checkout, and how you ask for them.
+3. **Artifacts** — how your work shows up on the dashboard.
+4. **What the dashboard does to the checkout** — so nothing it does surprises you.
 
-Both scripts are in this skill's directory and run from anywhere inside the checkout.
+The scripts are in this skill's directory and run from anywhere inside the checkout.
 
 # Cooperation log
 
 You may be working alongside other agents in the same checkout: same files, same
 ports, same typechecks, same live servers. You coordinate through ONE
 append-only log that belongs to the checkout.
+
+Naturally, the first thing to do when you were asked to change something is to introduce yourself. And you have to check what other agents are doing before editing files running builds or starting servers.
+Do not add file monitors or pulse checks unless asked, but be diligent and regularly check agent notices.
+When you start processes, log the pids.
 
 ```sh
 # say what you are about to do, or what you just did
@@ -36,7 +41,7 @@ sh <skill dir>/scripts/coop path
 `log` stamps the entry itself: `YYYY-MM-DD HH:MM [name] text`. That is the whole
 API: `log`, `read`, `path`.
 
-**Your newest entry is also your terminal's status line.** When you run inside a
+**Your current is also your terminal's status line.** When you run inside a
 tmux terminal, `log` puts `[name] text` in the status bar at the bottom of it,
 where the user sees it at a glance — on the dashboard's live terminals too. So
 log whenever what you are doing changes, and write the entry as you would want
@@ -104,15 +109,34 @@ dashboard deletes it when the checkout's last tmux terminal closes, and when the
 user checks another branch out there. Do not keep anything in it that has to
 outlive that — that is what an artifact is for.
 
+# Status
+
+The checkout's row on the dashboard has ONE status line. You can write it yourself:
+
+```sh
+# where the work stands
+sh <skill dir>/scripts/status set login-flake-fix "Root cause found: token refresh races the logout. Writing the fix."
+
+# you need the user — the row turns red
+sh <skill dir>/scripts/status ask login-flake-fix "Waiting for you: delete the 3 stale fixtures, or keep them? Answer in the terminal."
+
+# what was said before, by you, the other agents and the dashboard
+sh <skill dir>/scripts/status show
+```
+
+That is the whole API: `set`, `ask`, `show`. At most 200 characters; the rest is cut off.
+
+- **`ask` whenever you stop and wait for the user**: before a question tool or a prompt for input, when a permission is needed, when you are blocked on a decision that is theirs. They are not watching your terminal; the red row is how they find out. Say what you need and where to answer.
+- **`set` when the answer came** and you work on, so the row stops asking. Also when the work reaches a result worth one line: found the cause, tests pass, done.
+- Not for every step — that is the cooperation log. A status is what the user should know if they read nothing else.
+- The dashboard also updates the line by itself, from what your terminals print. It keeps yours unless the terminals show it is no longer true, so a status you set stays.
+
 # Artifacts
 
 The user watches their pull requests and checkouts on the GitHub AI Dashboard. An
 **artifact** is how your work shows up there: a file you attach to the checkout,
-which the dashboard lists under that checkout's `artifacts` button. Its in-depth
+which the dashboard shows as a link in that checkout's row. Its in-depth
 AI judge reads your artifacts too, when it decides what the pull request needs next.
-
-Attach at least one artifact before you end a task in a git checkout. Attach more
-when there is more than one thing to look at.
 
 ### The API
 
@@ -120,8 +144,8 @@ One script, in this skill's directory: `scripts/artifact`. Run it from anywhere
 inside the checkout.
 
 ```sh
-# a file you made
-sh <skill dir>/scripts/artifact add report.md "Why the login spec is flaky"
+# a file you made, by its path
+sh <skill dir>/scripts/artifact add /path/to/report.html "Why the login spec is flaky"
 
 # something you pipe in; the third argument names it, and its extension decides how it is shown
 git log --oneline main..HEAD | sh <skill dir>/scripts/artifact add - "Commits on this branch" commits.txt
@@ -133,39 +157,12 @@ sh <skill dir>/scripts/artifact rm 20261130-101502-4242
 
 `add` prints the new artifact's id. That is the whole API: `add`, `list`, `rm`.
 
-### Prefer an annotated diff
+**The file is served from where it lies.** `add` keeps a copy and a link to the
+file's folder; the user's link opens the file in that folder. So:
 
-**When something changed, show the change.** The best artifact is an annotated
-diff: before on the left, after on the right, arrows from the middle pointing at
-what is different, a few words on each arrow. The user sees in seconds what a
-page of prose would take minutes to say.
-
-What goes on the two sides is not restricted. Whatever shows the change:
-
-- UI screenshots, before and after
-- console output of the same command — a failing test and the same test passing
-- a code snippet, old and new
-- a chart, a diagram, any SVG you draw
-- numbers: timings, bundle sizes, code coverage per file
-
-One report can have several sections, each its own before/after pair: the
-screenshots, then the test run, then the code that made the difference.
-
-How:
-
-1. Copy `assets/annotated-diff.html` from this skill's directory. Its opening comment is the full manual: the pane types, the annotation JSON, the coordinates.
-2. Fill every `{{PLACEHOLDER}}`. Copy the `<section class="diff">` block once per change; delete the sample sections you do not use. Keep the styles and the script.
-3. `artifact add <your file>.html "<headline>"`.
-
-Rules that make it worth looking at:
-
-- **Always paired.** Same command, same page, same viewport, same scroll on both sides. An "after" without its "before" proves nothing — capture the "before" first, ahead of your change, or get it from the base commit.
-- **One annotation per difference**, as many as there are. The label says what differs ("Total is off by one"), not what the thing is ("Total").
-- **Colour is the verdict.** Red is wrong, green is right: red → green for a fix, green → red for a regression you found, green on both for something that rightly stayed the same.
-- **Nothing loads from the network.** The dashboard shows the page in a locked frame: inline every image as base64, write styles and script in the file.
-- Check it before attaching: open the file in a browser, see that every arrow lands on its target, and that no `{{PLACEHOLDER}}` is left.
-
-Use plain markdown instead only when nothing changed — a plan, an investigation with no fix yet, a question for the user.
+- An HTML report may use what sits next to it — `<img src="shots/after.png">`, a stylesheet, a script — by relative path. Nothing to upload, nothing to inline.
+- Leave the file and its folder in place. Attach from a folder that stays, never from one a cleanup removes.
+- The user sees the file as it is NOW. To update a report, edit it and `add` it again: that records the new version with the commit it describes.
 
 ### Versions: update by adding again
 
@@ -175,7 +172,7 @@ which (`version 3 of report.md`).
 
 The dashboard opens on fresh work only: the newest version of each artifact from
 the current stretch of work. Superseded versions and artifacts from earlier
-stretches are kept, folded under "View older artifacts". So:
+stretches are kept, folded under "older artifacts". So:
 
 - When your report changes, `add` it again under the **same file name**. Do not invent `report-2.md`, and do not `rm` the old one — it becomes history by itself.
 - Use a **different file name** for a different thing. Two unrelated notes both called `note.md` would hide each other.
@@ -187,7 +184,6 @@ You do not write any metadata. `add` records, at that moment:
 
 - the commit the checkout is on, and its branch
 - `git status --short`
-- the full uncommitted diff (`git diff HEAD`)
 
 So an artifact always says exactly which state of the code it describes — attach
 it when the code is in the state you are describing, not after you move on.
@@ -195,15 +191,11 @@ it when the code is in the state you are describing, not after you move on.
 Artifacts are stored inside the git directory (`.git/ai-dashboard/artifacts/`).
 They are never committed and never show up in `git status`.
 
-### What makes a good artifact
+### What to attach, and how
 
-- **The title is the headline.** The user reads titles first: "Fixed: token refresh raced the logout" beats "Summary".
-- **Markdown or plain text for anything written** (`.md`, `.txt`, `.log`, `.json`, `.diff`): shown inline, and readable by the AI judge.
-- **Images** (`.png`, `.jpg`, `.gif`, `.webp`, `.svg`) are shown as pictures: a screenshot of the UI you changed is worth attaching.
-- **HTML** (`.html`) is shown as a page in a locked frame: its own inline script and styles run, nothing is fetched. This is what an annotated diff is.
-- One artifact per thing. A final report and a screenshot are two artifacts.
-- Say what is NOT done and what you could not verify. The judge plans the next step from it.
-- `rm` is for a mistake — an artifact that should never have been attached. Something merely out of date is updated by adding its next version.
+These are the user's own rules for artifacts. Follow them.
+
+<!-- ARTIFACTS-PROMPT -->
 
 # What the dashboard does to the checkout
 

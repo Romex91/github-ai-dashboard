@@ -2,7 +2,7 @@
 // dashboard, and a desktop notification for every event the server reports.
 //
 // It is a SHELL and nothing more. The window shows a page the server renders —
-// `/tray`, from server/render/tray-html.ts — at the size in window.json, which
+// `/tray`, from server/render/tray-html.tsx — at the size in window.json, which
 // abtests.config.ts registers as the `tray` viewport. So what this window shows
 // is A/B-tested like every other page, and nothing here draws content. What
 // counts as an event, and how it is worded, is the server's too

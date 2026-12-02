@@ -12,6 +12,8 @@ interface CacheEntry {
   autoArchive?: boolean;
   /** Only on an answer of the in-depth judge (deep-judge.ts). */
   nextSteps?: NextStep[];
+  /** The in-depth judge's: the step I was on shows as carried out. */
+  stepDone?: boolean;
   timestamp?: string;
 }
 

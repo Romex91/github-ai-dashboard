@@ -1,0 +1,43 @@
+#!/bin/sh
+# status — the status line of the git checkout you are working in, as the
+# GitHub AI Dashboard shows it in that checkout's row.
+#
+#   status set <your-name> "<where the work stands>"       say it yourself
+#   status ask <your-name> "<what you need from the user>"  the same, shown as NEEDING THE USER
+#   status show [lines]                                    the last statuses (default 10), yours and the dashboard's
+#
+# At most 200 characters; the rest is cut off.
+# The statuses are <git dir>/ai-dashboard/status.md, one per line:
+# <seconds since 1970> TAB <set|ask> TAB <who> TAB <text>. Never committed. The
+# dashboard deletes the file with the cooperation log.
+set -eu
+
+usage() {
+  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || { echo "status: not inside a git checkout" >&2; exit 1; }
+file="$git_dir/ai-dashboard/status.md"
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+  set|ask)
+    [ $# -eq 2 ] || usage
+    name=$(printf %s "$1" | tr -c 'A-Za-z0-9._-' '-')
+    text=$(printf %s "$2" | tr '\n\r\t' '   ' | cut -c1-200)
+    [ -n "$name" ] && [ -n "$text" ] || usage
+    mkdir -p "$git_dir/ai-dashboard"
+    # One write per status: two agents setting one at once cannot interleave a line.
+    printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$cmd" "$name" "$text" >> "$file"
+    ;;
+  show)
+    [ -f "$file" ] || { echo "status: none set in this checkout yet"; exit 0; }
+    tail -n "${1:-10}" "$file"
+    ;;
+  *)
+    usage
+    ;;
+esac

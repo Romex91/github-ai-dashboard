@@ -72,7 +72,38 @@ const SECTION_TYPE: Partial<Record<Section, string>> = {
 
 const labelsOf = (d: Details): string => (d.labels || []).map((l: any) => l.name).join(', ') || 'none';
 
-function buildContextForPR(pr: DashItem, d: Details): string {
+/**
+ * GitHub's own word on whether the merge button works right now, spelled out:
+ * the bare word is easy to pass over, and "Mergeable: MERGEABLE" two lines up
+ * only means there is no conflict — a judge read that as "ready to merge".
+ */
+const MERGE_STATES: Record<string, string> = {
+  CLEAN: 'CLEAN — GitHub allows merging it right now',
+  HAS_HOOKS: 'HAS_HOOKS — GitHub allows merging it right now',
+  UNSTABLE: 'UNSTABLE — it can be merged, but a check that is not required is failing or still running',
+  BLOCKED: 'BLOCKED — GitHub will NOT merge it now: a required review or a required check is missing. It cannot be merged until that is there',
+  BEHIND: 'BEHIND — GitHub will NOT merge it now: the branch must first be updated with its base branch',
+  DIRTY: 'DIRTY — GitHub will NOT merge it now: it conflicts with its base branch',
+  DRAFT: 'DRAFT — GitHub will NOT merge it now: it is a draft',
+};
+const mergeState = (status: string | undefined): string => MERGE_STATES[status ?? ''] ?? 'UNKNOWN — GitHub has not said whether it can be merged';
+
+/** Who the judges answer to: my GitHub login and every team I am in, as `org/slug`. */
+export interface Me { login: string; teams: string[] }
+
+/**
+ * My teams in the pull request's organisation, said outright. GitHub asks a
+ * TEAM for a review and CODEOWNERS names a team as an owner; a judge that does
+ * not know I am in it offers "ask the team to review" — asking me to ask myself.
+ */
+function myTeams(pr: DashItem, me: Me): string {
+  const org = `${pr.repo.split('/')[0]!.toLowerCase()}/`;
+  const teams = me.teams.filter((team) => team.toLowerCase().startsWith(org));
+  if (!teams.length) return `Me: @${me.login}. I am in no team of this organisation.`;
+  return `Me: @${me.login}. I am a member of these teams: ${teams.map((team) => `@${team}`).join(', ')}. A review requested from one of them, or required from one of them as a code owner (CODEOWNERS), is a review I can give myself — it is waiting on ME, not on somebody else.`;
+}
+
+function buildContextForPR(pr: DashItem, d: Details, me: Me): string {
   const timeline = buildTimeline(d);
   const checks: string[] = (d.statusCheckRollup || []).map((c: any) =>
     `  ${c.state || c.conclusion || c.status || ''} ${c.name || c.context || ''} ${c.detailsUrl || c.targetUrl || ''}`);
@@ -95,6 +126,8 @@ function buildContextForPR(pr: DashItem, d: Details): string {
   return [
     `Title: ${pr.title}`,
     `Repo: ${pr.repo}`,
+    `Author: @${d.author?.login || pr.author || 'unknown'}`,
+    myTeams(pr, me),
     `Type: ${SECTION_TYPE[pr.section] || 'Unknown'}`,
     pr.state ? `PR State: ${pr.state}` : null,
     `Draft: ${d.isDraft || false}`,
@@ -103,6 +136,7 @@ function buildContextForPR(pr: DashItem, d: Details): string {
     `Latest reviews: ${[...reviewState].map(([login, state]) => `${login}: ${state}`).join(', ') || 'none'}`,
     needReReview.length ? `IMPORTANT! Need to re-request review from: ${needReReview.map((login) => '@' + login).join(', ')} (all their comments are in outdated threads)` : null,
     `Mergeable: ${d.mergeable || 'UNKNOWN'}`,
+    `Merge state: ${mergeState(d.mergeStateStatus)}`,
     `Labels: ${labelsOf(d)}`,
     `Days since last update: ${pr.days}`,
     `\n# CI Checks:\n${checks.join('\n') || '  (none)'}`,
@@ -131,8 +165,8 @@ function buildContextForIssue(issue: DashItem, d: Details): string {
   ].join('\n');
 }
 
-function buildContext(item: DashItem, d: Details): string {
-  return item.isIssue ? buildContextForIssue(item, d) : buildContextForPR(item, d);
+function buildContext(item: DashItem, d: Details, me: Me): string {
+  return item.isIssue ? buildContextForIssue(item, d) : buildContextForPR(item, d, me);
 }
 
 const CORRESPONDENCE_SECTIONS: Section[] = ['mentioned', 'commented-pr', 'mentioned-issue', 'commented-issue'];
@@ -164,9 +198,10 @@ Rules:
 ${rules}`;
 }
 
-function buildPrompt(item: DashItem, d: Details, ghUsername: string): string {
+function buildPrompt(item: DashItem, d: Details, me: Me): string {
   const id = promptIdFor(item);
-  return assemble(id, ghUsername, buildContext(item, d), prompts.fill(id, { username: ghUsername }));
+  const ghUsername = me.login;
+  return assemble(id, ghUsername, buildContext(item, d, me), prompts.fill(id, { username: ghUsername }));
 }
 
 /** What a haiku judge was sent about one row, around the editable text. */
@@ -180,7 +215,7 @@ export function haikuFrame(id: PromptId, slot: string, of?: HaikuData): string {
   if (of) return assemble(id, of.username, of.context, slot);
   const data = id === 'issueStatus' || id === 'issueCorrespondence'
     ? '‹the issue: title, repo, labels, assignees, days since the last update, every comment with its reactions, the body›'
-    : '‹the pull request: title, repo, author, branch, draft state, review decision, reviewers, mergeability, labels, CI checks, every comment and review in order, the body, the diff›';
+    : '‹the pull request: title, repo, author, branch, draft state, review decision, reviewers, mergeability and merge state, labels, CI checks, every comment and review in order, the body, the diff›';
   return assemble(id, '‹your GitHub username›', data, slot);
 }
 
@@ -236,12 +271,14 @@ function ciState(rollup: any[], failing: number): CiState {
  * and return the verdict. The ONE pipeline: the background sweep and a live
  * row request both come here.
  */
-export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiVerdict> {
+export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
+  const ghUsername = me.login;
   const at = Date.now();
   let divergeStatus: DivergeStatus | null | undefined;
   if (item.section === 'checkout') {
-    divergeStatus = await checkoutDivergence(item);
-    if (!await discoverPr(item)) {
+    // A default branch or a detached HEAD has no PR to look for, and nothing on GitHub to measure it against.
+    if (!item._checkoutNoPrLookup) divergeStatus = await checkoutDivergence(item);
+    if (item._checkoutNoPrLookup || !await discoverPr(item)) {
       return {
         statusText: 'no PR', statusClass: 'warning', correspondence: null, autoArchive: false, lastCommentAt: null, commentStamps: [],
         branch: item._checkoutBranch ?? '', headRefOid: null, failing: [], ci: 'none', nextSteps: null, divergeStatus, prContext: '',
@@ -286,7 +323,7 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
   ].filter((stamp) => stamp.at).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const lastCommentAt = commentStamps.at(-1)?.at ?? null;
 
-  const prompt = buildPrompt(item, details, ghUsername);
+  const prompt = buildPrompt(item, details, me);
   const cacheKey = hashPrompt(prompt);
   let entry = readCacheEntry(cacheKey);
   if (!entry) {
@@ -313,7 +350,7 @@ export async function judgeItem(item: DashItem, ghUsername: string): Promise<AiV
     lastCommentAt,
     commentStamps,
     branch, headRefOid, failing, ci, nextSteps: null, divergeStatus,
-    prContext: buildContext(item, details),
+    prContext: buildContext(item, details, me),
     updatedAt: item.updated_at, days: item.days, at,
   };
 }

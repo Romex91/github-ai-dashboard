@@ -124,7 +124,6 @@ export function desktopOnlyViewports() {
 }
 
 const MUTATING_ENDPOINTS = [
-  '/api/artifacts/remove',           // delete an artifact from a checkout's git directory
   '/api/terminals',                  // create, kill or rename a tmux session, or type into one
   '/api/open-ide',
   '/api/repo-sync',                  // mutate a local clone's working tree/branch

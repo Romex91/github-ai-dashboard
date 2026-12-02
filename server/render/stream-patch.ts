@@ -74,9 +74,10 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   if (item.isIssue) return;
   const ai = item.ai;
   const chips = item.section === 'checkout'
-    ? cloneChips({ dirty: item._checkoutDirty, changedCount: item._checkoutChangedFiles, divergeStatus: ai?.divergeStatus })
+    ? cloneChips({ dirty: item._checkoutDirty, changedCount: item._checkoutChangedFiles, divergeStatus: ai?.divergeStatus ?? item._checkoutDivergeStatus })
     : '';
-  const branch = ai?.branch ?? '';
+  // A checkout on no branch is judged too: its cell keeps what checkoutRow() painted, "(detached)" and its chips.
+  const branch = ai?.branch || (item.section === 'checkout' ? item._checkoutBranch ?? '(detached)' : '');
   if (hasDetailCells(item)) {
     patch.patchElements(branchCell(ctx.i, branch ? branchName(ctx.i, branch) + chips : chips));
     patch.patchElements(ciCell(ctx.i, ai?.failing ?? []));
@@ -99,6 +100,15 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
 /** Everything a judged row changes on the page. */
 export function patchVerdict(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   patchDetails(patch, item, ctx);
+  patch.patchElements(statusCell(item, ctx));
+}
+
+/**
+ * A row whose status was written again — the in-depth judge, after the row was
+ * first judged. Only the status cell: its other cells are as they were, and
+ * patchDetails would start the row's clone scan a second time.
+ */
+export function patchStatus(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   patch.patchElements(statusCell(item, ctx));
 }
 

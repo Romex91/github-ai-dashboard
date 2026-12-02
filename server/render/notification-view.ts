@@ -39,9 +39,10 @@ export function notificationsJson(events: DashEvent[]): string {
   return JSON.stringify({
     notifications: events.map((event) => ({
       id: event.id,
-      // The short repo name: a notification title is cut at around 40 characters.
-      title: `${headline(event)} · ${event.repo.split('/').pop()}#${event.number}`,
-      body: [event.title, event.checks.join(', '), event.statusText].filter(Boolean).join('\n'),
+      // Why, then the row it is about — repo, number, title, failing checks, status — as text:
+      // the operating system draws a notification, so this is as much of the row as it can carry.
+      title: headline(event),
+      body: [`${event.repo.split('/').pop()} #${event.number} ${event.title}`, event.checks.join(', '), event.statusText].filter(Boolean).join('\n'),
       url: event.url,
     })),
   });

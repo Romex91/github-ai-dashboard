@@ -122,7 +122,7 @@ export async function fetchIssueDetails(repo: string, number: number) {
 
 export async function fetchPRSummary(repo: string, number: number) {
   const raw = await gh(['pr', 'view', String(number), '--repo', repo,
-    '--json', 'reviewDecision,statusCheckRollup,comments,reviews,reviewRequests,latestReviews,updatedAt,isDraft,mergeable,labels,body,headRefName,headRefOid'], { reason: `PR summary for ${repo}#${number}` });
+    '--json', 'reviewDecision,statusCheckRollup,comments,reviews,reviewRequests,latestReviews,updatedAt,isDraft,mergeable,mergeStateStatus,author,labels,body,headRefName,headRefOid'], { reason: `PR summary for ${repo}#${number}` });
   return JSON.parse(raw);
 }
 

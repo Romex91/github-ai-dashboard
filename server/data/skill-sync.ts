@@ -1,37 +1,35 @@
 // The diverging-skills tracker: keeps ~/.claude/skills the same on this
-// machine and on every ssh host the dashboard is connected to.
+// machine and on the ssh hosts the dashboard is connected to.
 //
 // A skill is a directory with a SKILL.md. Each pass lists every file of every
-// skill on every machine — path, checksum, time of last change — and a skill
-// whose files are not identical everywhere is a CONFLICT, which the page shows
-// as a button in the nav.
+// skill on every machine — path, checksum, time of last change. The comparison
+// is always between TWO copies: this machine's and one host's. A skill whose
+// files are not identical on the two is a DIFFERENCE, and the page shows one
+// button per host that has any.
 //
-// Resolving is per FILE, and the newest version of each file is the default:
+// The user decides per skill, in that host's dialog, and applies the decisions
+// together: copy the skill one way or the other, delete the only copy of a
+// skill the other side does not have, or
+// leave the two copies as they are (which hides the difference until either
+// copy changes again).
 //
-// - Usually one machine was edited and the rest still hold the old copy. Then
-//   one machine has the newest version of every file that differs (`ahead`),
-//   and approving means "install that copy everywhere".
-// - When two machines were each edited, no copy is ahead. The picker lists
-//   every differing file with its versions, newest preselected, each older one
-//   with its diff; the user flips the files where the older text should win,
-//   and the combination is installed everywhere — including on the machines
-//   that contributed to it.
-//
-// Either way the result is ONE set of files, installed on every machine that
-// does not already have exactly that. What a machine had before is copied to
-// ~/.claude/skills-backup first, so an approval can be undone by hand.
-//
-// A skill missing from a machine is the same case as an old copy: every file
-// is 'absent' there, and absent is older than anything.
+// A copy makes the receiving side identical to the sending one — the files
+// that differ are replaced, and a file only the receiver had is removed.
+// Whatever a machine had is copied to ~/.claude/skills-backup first, before a
+// copy and before a delete, so every decision can be undone by hand.
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { runCmd, shOn, shq } from '../lib/helpers.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
-import type { DiffLine, SkillConflict, SkillFileConflict, SkillFileVersion, SkillVariant } from '../../shared/types.ts';
+import { SKILL_ACTIONS, type DiffLine, type SkillDecision, type SkillDifference, type SkillFileDifference } from '../../shared/types.ts';
 
 const ABSENT = 'absent';
+/** This machine, as a machine name. */
+const HERE = '';
+/** A file larger than this is not read for the dialog: it is not something to read a diff of. */
+const DIFF_BYTES = 256 * 1024;
 /** A copy of a large skill over a slow link. */
 const INSTALL_TIMEOUT = 5 * 60 * 1000;
 /** Lines of unchanged text shown around a change. */
@@ -116,7 +114,9 @@ function lineDiff(from: string, to: string): DiffLine[] | null {
   const shown: DiffLine[] = [];
   all.forEach((line, at) => {
     if (near[at]) shown.push(line);
-    else if (near[at - 1]) shown.push({ kind: '@', text: '' });
+    // A run of unchanged lines far from any change is one gap, which says how
+    // many it stands for — so the reader of the diff can still number the lines.
+    else if (at === 0 || near[at - 1]) shown.push({ kind: '@', text: String(near.indexOf(true, at) < 0 ? all.length - at : near.indexOf(true, at) - at) });
   });
   return shown;
 }
@@ -126,7 +126,7 @@ export class SkillSync {
   private scans = new Map<string, Skills>();
   private readonly ignoredFile: string;
 
-  /** `dir` is where the "keep them different" decisions are saved. */
+  /** `dir` is where the "ignore the difference" decisions are saved. */
   constructor(dir: string) {
     this.ignoredFile = join(dir, 'skills-ignored.json');
   }
@@ -134,7 +134,7 @@ export class SkillSync {
   /**
    * List the skills of these machines again. Never rejects: a machine that
    * cannot be read drops out of the comparison and says why in the log —
-   * guessing that it has no skills would offer to install all of them on it.
+   * guessing that it has no skills would offer to copy all of them onto it.
    */
   async scan(machines: string[]): Promise<void> {
     await Promise.all(machines.map((machine) => runOn(machine, SCAN, { reason: 'list the skills' }).then(
@@ -151,77 +151,48 @@ export class SkillSync {
     this.scans.delete(machine);
   }
 
+  /** `host/skill` → the signature of the difference the user chose to leave. */
   private ignored(): Record<string, string> {
     return readJson(this.ignoredFile, {});
   }
 
-  /** Leave this exact divergence alone. Any later change to the skill, on any machine, brings the conflict back. */
-  ignore(skill: string, signature: string): void {
-    writeJson(this.ignoredFile, { ...this.ignored(), [skill]: signature });
-  }
-
-  private compare(skill: string, machines: string[]): SkillConflict | null {
-    const copies = machines.map((machine) => this.scans.get(machine)!.get(skill) ?? new Map<string, FileStat>());
-    const paths = [...new Set(copies.flatMap((copy) => [...copy.keys()]))].sort();
-    const files: SkillFileConflict[] = [];
-    for (const path of paths) {
-      const versions = new Map<string, SkillFileVersion>();
-      machines.forEach((machine, at) => {
-        const stat = copies[at]!.get(path);
-        const id = stat?.id ?? ABSENT;
-        const version = versions.get(id) ?? { id, machines: [], mtime: null };
-        version.machines.push(machine);
-        if (stat) version.mtime = Math.max(version.mtime ?? 0, stat.mtime);
-        versions.set(id, version);
-      });
-      if (versions.size === 1) continue;
-      // Newest first; absent is older than anything.
-      files.push({ path, versions: [...versions.values()].sort((a, b) => (b.mtime ?? -1) - (a.mtime ?? -1)) });
-    }
+  private compare(skill: string, host: string): SkillDifference | null {
+    const here = this.scans.get(HERE)!.get(skill) ?? new Map<string, FileStat>();
+    const there = this.scans.get(host)!.get(skill) ?? new Map<string, FileStat>();
+    const files: SkillFileDifference[] = [...new Set([...here.keys(), ...there.keys()])].sort()
+      .filter((path) => here.get(path)?.id !== there.get(path)?.id)
+      .map((path) => ({ path, here: here.get(path)?.mtime ?? null, there: there.get(path)?.mtime ?? null }));
     if (!files.length) return null;
-    const prints = copies.map((copy) => files.map((file) => copy.get(file.path)?.id ?? ABSENT).join(' '));
-    const variants = new Map<string, SkillVariant>();
-    machines.forEach((machine, at) => {
-      const variant = variants.get(prints[at]!) ?? { machines: [], missing: copies[at]!.size === 0 };
-      variant.machines.push(machine);
-      variants.set(prints[at]!, variant);
-    });
-    const newest = files.map((file) => file.versions[0]!.id).join(' ');
+    const newest = (side: 'here' | 'there'): number => Math.max(...files.map((file) => file[side] ?? -1));
+    const print = (copy: Map<string, FileStat>): string => files.map((file) => copy.get(file.path)?.id ?? ABSENT).join(' ');
     return {
       skill,
-      machines,
-      variants: [...variants.values()],
+      here: here.size > 0,
+      there: there.size > 0,
+      newer: newest('there') > newest('here') ? 'there' : 'here',
+      // A side without the skill has no file times at all, so it is never the newer one: one rule covers both cases.
+      recommended: newest('there') > newest('here') ? 'pull' : 'push',
       files,
-      ahead: variants.get(newest)?.machines ?? null,
-      signature: createHash('md5').update(JSON.stringify([...variants.keys()].sort())).digest('hex').slice(0, 12),
+      signature: createHash('md5').update(`${print(here)}\n${print(there)}`).digest('hex').slice(0, 12),
     };
   }
 
-  /** The machines among `wanted` that were scanned, in that order. */
-  private scanned(wanted: string[]): string[] {
-    return wanted.filter((machine) => this.scans.has(machine));
-  }
-
-  /** One skill's conflict as it stands right now — scanned afresh, because the user is about to act on it. null when it no longer differs. */
-  private async current(skill: string, wanted: string[]): Promise<SkillConflict | null> {
-    await this.scan(wanted);
-    const machines = this.scanned(wanted);
-    return machines.length < 2 ? null : this.compare(skill, machines);
-  }
-
-  /** Every skill that differs between these machines, by name — without the ones the user chose to keep different. */
-  conflicts(wanted: string[]): SkillConflict[] {
-    const machines = this.scanned(wanted);
-    if (machines.length < 2) return [];
+  /**
+   * Every skill that differs between this machine and `host`, by name —
+   * without the ones the user chose to leave. No command runs. Nothing when
+   * either side could not be read.
+   */
+  differences(host: string): SkillDifference[] {
+    if (!this.scans.has(HERE) || !this.scans.has(host)) return [];
     const ignored = this.ignored();
-    const skills = [...new Set(machines.flatMap((machine) => [...this.scans.get(machine)!.keys()]))].sort();
-    return skills
-      .map((skill) => this.compare(skill, machines))
-      .filter((conflict): conflict is SkillConflict => !!conflict && ignored[conflict.skill] !== conflict.signature);
+    return [...new Set([...this.scans.get(HERE)!.keys(), ...this.scans.get(host)!.keys()])].sort()
+      .map((skill) => this.compare(skill, host))
+      .filter((difference): difference is SkillDifference => !!difference && ignored[`${host}/${difference.skill}`] !== difference.signature);
   }
 
   /** The contents of some files of one machine's skills directory, by path. One command for all of them. */
   private async read(machine: string, paths: string[]): Promise<Map<string, Buffer>> {
+    if (!paths.length) return new Map();
     const script = `cd "$HOME/.claude/skills" || exit 1\n${paths.map((path, at) => `echo @@FILE ${at}; base64 < ${shq(path)}`).join('\n')}`;
     const out = await runOn(machine, script, { reason: 'read skill files' });
     const contents = new Map<string, Buffer>();
@@ -232,101 +203,77 @@ export class SkillSync {
     return contents;
   }
 
-  /** The versions of `files` named by `pick` (one id per file), each read from the first machine that has it. */
-  private async contents(skill: string, files: SkillFileConflict[], pick: (file: SkillFileConflict) => string[]): Promise<Map<string, Buffer>> {
-    const wanted = new Map<string, { path: string; key: string }[]>();
-    for (const file of files) {
-      for (const id of pick(file)) {
-        if (id === ABSENT) continue;
-        const machine = file.versions.find((version) => version.id === id)!.machines[0]!;
-        wanted.set(machine, [...(wanted.get(machine) ?? []), { path: `${skill}/${file.path}`, key: `${file.path}\0${id}` }]);
+  /**
+   * The differences with `host` for its dialog: as they stand right now —
+   * scanned afresh, because the user is about to act on them — and with every
+   * differing file's diff, the host's text against this machine's.
+   */
+  async detail(host: string): Promise<SkillDifference[]> {
+    await this.scan([HERE, host]);
+    const differences = this.differences(host);
+    // The size is the second half of a file's id; a big file is not read at all.
+    const small = (machine: string, skill: string, path: string): boolean => {
+      const stat = this.scans.get(machine)!.get(skill)?.get(path);
+      return !!stat && Number(stat.id.split('-')[1]) <= DIFF_BYTES;
+    };
+    const wanted = (machine: string, side: 'here' | 'there'): string[] => differences.flatMap((difference) =>
+      difference.files.filter((file) => file[side] !== null && small(machine, difference.skill, file.path)).map((file) => `${difference.skill}/${file.path}`));
+    const [mine, theirs] = await Promise.all([this.read(HERE, wanted(HERE, 'here')), this.read(host, wanted(host, 'there'))]);
+    /** '' for a file that is not there, null for one that is not text or was not read. */
+    const text = (contents: Map<string, Buffer>, exists: boolean, path: string): string | null => {
+      if (!exists) return '';
+      const bytes = contents.get(path);
+      return !bytes || bytes.includes(0) ? null : bytes.toString('utf8');
+    };
+    for (const difference of differences) {
+      for (const file of difference.files) {
+        const path = `${difference.skill}/${file.path}`;
+        const from = text(theirs, file.there !== null, path);
+        const to = text(mine, file.here !== null, path);
+        file.diff = from === null || to === null ? null : lineDiff(from, to);
       }
     }
-    const found = new Map<string, Buffer>();
-    await Promise.all([...wanted].map(async ([machine, entries]) => {
-      const read = await this.read(machine, entries.map((entry) => entry.path));
-      for (const entry of entries) found.set(entry.key, read.get(entry.path)!);
-    }));
-    return found;
+    return differences;
+  }
+
+  /** Copy the skill folder aside on `machine`, then remove it. A skill that is a link loses the link, not what it points at. */
+  private async remove(machine: string, skill: string, stamp: string): Promise<void> {
+    const script = `set -e
+d="$HOME/.claude/skills/${skill}"
+[ -e "$d" ] || exit 0
+mkdir -p "$HOME/.claude/skills-backup"
+cp -RL "$d" "$HOME/.claude/skills-backup/${skill}-${stamp}"
+if [ -L "$d" ]; then rm -f -- "$d"; else rm -rf -- "$d"; fi`;
+    await runOn(machine, script, { reason: `delete the skill /${skill}` });
   }
 
   /**
-   * One conflict for the dialog: as it stands right now, and with the diff of
-   * every older version against the newest. null when the skill no longer differs.
+   * Make `to`'s copy of the skill identical to `from`'s. Only the files that
+   * differ travel — every other file is the same on both already — and a file
+   * only `to` had is removed.
    */
-  async detail(skill: string, wanted: string[]): Promise<SkillConflict | null> {
-    const conflict = await this.current(skill, wanted);
-    if (!conflict) return null;
-    const contents = await this.contents(skill, conflict.files, (file) => file.versions.map((version) => version.id));
-    const text = (file: SkillFileConflict, id: string): string | null => {
-      if (id === ABSENT) return '';
-      const bytes = contents.get(`${file.path}\0${id}`)!;
-      return bytes.includes(0) ? null : bytes.toString('utf8');
-    };
-    for (const file of conflict.files) {
-      const newest = text(file, file.versions[0]!.id);
-      file.diffs = Object.fromEntries(file.versions.slice(1).map((version) => {
-        const older = text(file, version.id);
-        return [version.id, newest === null || older === null ? null : lineDiff(older, newest)];
-      }));
-    }
-    return conflict;
-  }
-
-  /**
-   * Make the skill identical everywhere: for each differing file the version
-   * `picks` names — one id per file of the conflict, in its order; the newest
-   * where it names none — installed on every machine
-   * that does not already hold exactly that combination.
-   *
-   * `signature` is the conflict the user was looking at. If the skill changed
-   * since, on any machine, this refuses: the approval was for something else.
-   *
-   * Returns the machines that were changed.
-   */
-  async install(skill: string, signature: string, picks: (string | undefined)[], wanted: string[]): Promise<string[]> {
-    if (!SAFE_NAME.test(skill)) throw new Error(`Not a skill name: ${skill}`);
-    const conflict = await this.current(skill, wanted);
-    if (!conflict) return [];
-    if (conflict.signature !== signature) throw new Error(`The skill /${skill} changed on some machine since this dialog opened. Close it and open it again.`);
-    const chosen = new Map<string, string>();
-    for (const [at, file] of conflict.files.entries()) {
-      const id = picks[at] ?? file.versions[0]!.id;
-      if (!file.versions.some((version) => version.id === id)) throw new Error(`No such version of ${file.path}: ${id}`);
-      chosen.set(file.path, id);
-    }
-    if (chosen.get('SKILL.md') === ABSENT) throw new Error('A skill without its SKILL.md is not a skill. To remove a skill, delete its folder on each machine.');
-    const targets = conflict.machines.filter((machine) => {
-      const copy = this.scans.get(machine)!.get(skill);
-      return conflict.files.some((file) => (copy?.get(file.path)?.id ?? ABSENT) !== chosen.get(file.path));
-    });
-    if (!targets.length) return [];
-
-    // The chosen files, as an archive. Only the files that differ travel: every
-    // other file of the skill is the same everywhere already.
-    const contents = await this.contents(skill, conflict.files, (file) => [chosen.get(file.path)!]);
+  private async copy(difference: SkillDifference, from: string, to: string, stamp: string): Promise<void> {
+    const { skill } = difference;
+    const source = this.scans.get(from)!.get(skill)!;
+    const sent = difference.files.filter((file) => source.has(file.path));
+    const dropped = difference.files.filter((file) => !source.has(file.path)).map((file) => file.path);
+    const contents = await this.read(from, sent.map((file) => `${skill}/${file.path}`));
     const stage = join(tmpdir(), `skill-sync-${randomBytes(6).toString('hex')}`);
-    const kept = conflict.files.filter((file) => chosen.get(file.path) !== ABSENT);
-    for (const file of kept) {
-      const id = chosen.get(file.path)!;
-      const version = file.versions.find((entry) => entry.id === id)!;
-      const stat = this.scans.get(version.machines[0]!)!.get(skill)!.get(file.path)!;
-      const to = join(stage, skill, file.path);
-      mkdirSync(dirname(to), { recursive: true });
-      writeFileSync(to, contents.get(`${file.path}\0${id}`)!);
-      chmodSync(to, parseInt(stat.mode, 8));
-      // The time it was last changed travels with it, so "newest" still means something after the install.
-      utimesSync(to, version.mtime!, version.mtime!);
+    for (const file of sent) {
+      const stat = source.get(file.path)!;
+      const at = join(stage, skill, file.path);
+      mkdirSync(dirname(at), { recursive: true });
+      writeFileSync(at, contents.get(`${skill}/${file.path}`)!);
+      chmodSync(at, parseInt(stat.mode, 8));
+      // The time it was last changed travels with it, so "newer" still means something after the copy.
+      utimesSync(at, stat.mtime, stat.mtime);
     }
     mkdirSync(join(stage, skill), { recursive: true });
     const archive = join(stage, 'skill.tgz');
     // COPYFILE_DISABLE: macOS tar otherwise adds a ._ twin for every file with extended attributes.
-    await runCmd('tar', ['-czf', archive, '-C', stage, skill], { env: { ...process.env, COPYFILE_DISABLE: '1' }, reason: 'pack the chosen skill files' });
+    await runCmd('tar', ['-czf', archive, '-C', stage, skill], { env: { ...process.env, COPYFILE_DISABLE: '1' }, reason: 'pack the skill files' });
     const packed = readFileSync(archive).toString('base64');
     rmSync(stage, { recursive: true });
-
-    const dropped = conflict.files.filter((file) => chosen.get(file.path) === ABSENT).map((file) => file.path);
-    const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
     // What was there is copied aside first. Then only the differing files are
     // touched — through the folder's real path, so a skill that is a symlink
     // into another directory stays one.
@@ -341,8 +288,43 @@ fi
 cd "$d"
 ${dropped.map((path) => `rm -f -- ${shq(path)}`).join('\n')}
 base64 --decode | tar -xzf - --strip-components 1`;
-    await Promise.all(targets.map((machine) => runOn(machine, script, { stdin: packed, timeout: INSTALL_TIMEOUT, reason: `install the skill /${skill}` })));
-    await this.scan(wanted);
-    return targets;
+    await runOn(to, script, { stdin: packed, timeout: INSTALL_TIMEOUT, reason: `copy the skill /${skill}` });
+  }
+
+  /**
+   * Carry out the user's decisions about the skills that differ between this
+   * machine and `host`.
+   *
+   * Each decision names the difference it was made about (`signature`). The
+   * two machines are read again first, and if any of those skills changed
+   * since, on either side, this refuses before touching anything: the decision
+   * was about something else.
+   */
+  async apply(host: string, decisions: SkillDecision[]): Promise<void> {
+    await this.scan([HERE, host]);
+    if (!this.scans.has(HERE) || !this.scans.has(host)) throw new Error(`Could not list the skills on ${this.scans.has(HERE) ? host : 'this machine'}; nothing was changed. See the server log.`);
+    const todo = decisions.map((decision) => {
+      if (!SAFE_NAME.test(decision.skill)) throw new Error(`Not a skill name: ${decision.skill}`);
+      if (!SKILL_ACTIONS.includes(decision.action)) throw new Error(`Not something to do with a skill: ${decision.action}`);
+      const difference = this.compare(decision.skill, host);
+      if (difference?.signature !== decision.signature) throw new Error(`The skill /${decision.skill} changed on this machine or on ${host} since this dialog opened. Nothing was changed. Close it and open it again.`);
+      // A delete is for a skill only one side has. Two copies that differ are settled by copying one over the other.
+      if (decision.action.startsWith('delete') && difference.here && difference.there) throw new Error(`Both this machine and ${host} have the skill /${decision.skill}; copy it one way instead of deleting it.`);
+      if ((decision.action === 'push' || decision.action === 'delete-here') && !difference.here) throw new Error(`This machine does not have the skill /${decision.skill}.`);
+      if ((decision.action === 'pull' || decision.action === 'delete-there') && !difference.there) throw new Error(`${host} does not have the skill /${decision.skill}.`);
+      return { ...decision, difference };
+    });
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+    const ignored = this.ignored();
+    await Promise.all(todo.map(({ skill, action, difference }) => {
+      if (action === 'push') return this.copy(difference, HERE, host, stamp);
+      if (action === 'pull') return this.copy(difference, host, HERE, stamp);
+      if (action === 'delete-there') return this.remove(host, skill, stamp);
+      if (action === 'delete-here') return this.remove(HERE, skill, stamp);
+      ignored[`${host}/${skill}`] = difference.signature;
+      return undefined;
+    }));
+    writeJson(this.ignoredFile, ignored);
+    await this.scan([HERE, host]);
   }
 }

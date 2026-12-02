@@ -103,34 +103,68 @@ A terminal is a shell, so every `/api/terminals` route calls `requireLocal()` in
 `server/server.ts`: this machine only, this page only. Keep that on any route
 you add there.
 
-The same holds for `/api/artifacts`: an artifact carries the checkout's
-uncommitted diff. Artifacts are WRITTEN by agents, not by this server — by
+An artifact is a page an agent wrote, so the dashboard's own port never serves
+one. `server/server.ts` opens a second listener one port up (`ARTIFACTS_PORT`),
+this machine only, GET only: another origin, where an artifact may run its
+scripts and load what lies next to it. The other half is `requireOwnPage()` on
+every POST of the dashboard — without it that page could press any button here.
+Do not add a route on the main port that returns an artifact's bytes.
+
+Artifacts are WRITTEN by agents, not by this server — by
 `skills/github-ai-dashboard-superpowers/scripts/artifact`, a skill the dashboard installs on
 this machine and on every connected ssh host (`server/data/skill-install.ts`) —
 into `<git dir>/ai-dashboard/artifacts/` of the checkout. `server/data/artifacts.ts`
-only reads that directory. If you change the layout, change the script and the
+only reads that directory (`dir` in it is a link to the folder the file was
+attached from; the link in the Checkouts table opens the file through it). SKILL.md has one slot, `<!-- ARTIFACTS-PROMPT -->`: the installer fills it with
+the `artifacts` prompt (`prompts.ts`), which the user edits from the gear on the
+Artifacts column, and a save installs the skill again. If you change the layout, change the script and the
 reader together; the installed copy updates itself, because its version is a
 hash of the skill's files.
 
 That skill, `github-ai-dashboard-superpowers`, is the ONE place for everything an
 agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
-`<git dir>/ai-dashboard/cooperation.md`) and the VS Code terminal picker
+`<git dir>/ai-dashboard/cooperation.md`), the checkout's status line (`scripts/status`) and the VS Code terminal picker
 (`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
-add a second skill; add a section. Three things share a contract across the
+add a second skill; add a section. Four things share a contract across the
 skill and the server, so change both sides together:
 
 - a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it);
 - the cooperation log's path (`scripts/coop` writes it, `server/data/cooperation.ts` deletes it);
+- the status file (`<git dir>/ai-dashboard/status.md`: `scripts/status` and `server/data/checkout-status.ts` both write its lines, the latter reads them, `cooperation.ts` deletes it);
 - a checkout to another branch ends the stretch of work: terminals, artifacts
   and the log go together, in `GithubService.sync`, and only after the user
   agreed in the terminals dialog.
 
+### The server tells the page; the page never polls
+
+Anything that changes after a page was rendered reaches it over SSE (server-sent
+events: one HTTP response the server keeps open and writes Datastar patches to).
+The dashboard holds `/api/live` (`liveStream()` in `row-render.ts`), the tray
+holds `/api/tray-live`.
+
+- No polling: no `data-on-interval`, no `setInterval` + fetch, no "ask again in
+  N seconds". If the page must learn about something, the server writes it to
+  a stream when it happens.
+- This is a local service: an open connection costs nothing. Add a kind of
+  update to the page's stream, or open another stream, whichever is simpler.
+- The same on the server side where it can be had: learn about a change from a
+  watch (`home-watch.ts`, `host-watch.ts`) rather than by looking again on a
+  timer. A timer is only the net under a watch that cannot exist.
+- A stream is off under TWIN_SERVERS (`live: !TWIN_SERVERS`): an A/B capture
+  waits for the page to go quiet, and a stream never does.
+- A patch sent twice must be harmless: a stream that reconnects starts again
+  from the `since` its page was rendered with.
+
 Consequences worth knowing before you change something:
 
-- **Coverage is near-empty on purpose.** Datastar expressions are compiled by
-  `Function()` and istanbul cannot see them. `shaka-perf audit
-  --categories=code_coverage` still runs and must keep running, but do not read
-  the percentage as a signal about this app. See `server/lib/coverage.ts`.
+- **Markup is a template string.** `server/render` is plain `.ts`: every
+  renderer returns a string built from template literals, and Node runs it as
+  it is — no JSX, no compile step, no runtime package.
+  - Nothing is escaped for you. Every piece of data goes through `escapeHtml()`
+    on its way into text, and through `attr()` (`row-render.ts`) on its way into
+    a `"…"` attribute. An attribute that is only sometimes there is `attrs({…})`.
+  - Whitespace between two tags IS a text node. A long element is broken into
+    lines with `+`, never with a line break inside the string.
 - **`el`, not `$el`,** inside a `data-on:` expression. `$el` parses as a signal
   named "el", evaluates to undefined, and fails silently.
 - **Every callback URL goes through `href()`** in `row-render.ts`, which appends

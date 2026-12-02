@@ -1,4 +1,5 @@
-// The in-depth judge: claude opus, run INSIDE a checkout of a PR's branch.
+// The in-depth judge: claude opus, run INSIDE a checkout of a PR's branch — or
+// of a branch that has no PR yet, where the checkout is all there is to judge.
 //
 // The haiku judge (ai-status.ts) sees a digest of the PR. This one also sees
 // the code — every file of the checkout, on this machine or on an ssh host —
@@ -27,9 +28,10 @@ const STEPS = 3;
 const ANSWER = {
   type: 'object',
   additionalProperties: false,
-  required: ['statusText', 'statusClass', 'nextSteps'],
+  required: ['statusText', 'statusClass', 'stepDone', 'nextSteps'],
   properties: {
     statusText: { type: 'string' },
+    stepDone: { type: 'boolean' },
     statusClass: { type: 'string', enum: ['good', 'warning', 'bad'] },
     nextSteps: {
       type: 'array',
@@ -58,25 +60,42 @@ const FENCES = [
 export interface DeepVerdict {
   statusText: string;
   statusClass: string;
+  /** The step I was on (Progress.current) shows as carried out. False when there was none. */
+  stepDone: boolean;
   nextSteps: NextStep[];
+  /** When opus gave this answer, in ms — not when it was read back from the cache: a status an agent wrote since is newer than it. */
+  at: number;
+}
+
+/** Where I am on a subject's TODO: what the judge is told so it neither repeats a step nor misses that one was finished. */
+export interface Progress {
+  /** The step the TODO panel is showing now, or null before the first answer. */
+  current: NextStep | null;
+  /** Titles of the steps already finished, the latest first. */
+  done: string[];
+  /** TodoProgress.stamp(): changes when I tick a step or ask again. */
+  stamp: string;
 }
 
 /**
  * What an answer depends on. The same key is the same question, so it is not
  * asked twice: the PR's head, its last comment and its checks, the checkout's
- * own head and whether it has uncommitted work, and the two prompt texts.
+ * own head and whether it has uncommitted work, the two prompt texts — and
+ * what I did on the TODO panel: a step I ticked, or my asking again (`stamp`).
  *
  * NOT the row's age and not which files are dirty — both change with nothing
- * to re-judge, and every miss here is minutes of opus. NOT the terminals
- * either, for the same reason twice over: a terminal someone is working in
- * changes every second. They are read when a judgement runs, and what makes
- * one run is still the PR or the checkout moving. The artifacts the same way:
- * an agent attaches one when it stops, and by then the checkout has moved.
+ * to re-judge, and every miss here is minutes of opus. NOT what the terminals
+ * show either, for the same reason twice over: a terminal someone is working
+ * in changes every second. They are read when a judgement runs, and what makes one
+ * run is still the PR or the checkout moving; in between, the small status
+ * update follows the terminals (checkout-status.ts). The artifacts the same way: an agent attaches one when it stops, and by then
+ * the checkout has moved.
  */
-export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone): string {
+export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone, stamp: string): string {
   return createHash('md5').update(JSON.stringify([
     // The number is the fixed wording's: raise it when assemble() changes what is asked, or old answers stay.
-    'deep/2', item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
+    // (Not raised for the 200-character limit: fifty opus runs to shorten texts that are clipped on the way out anyway.)
+    'deep/5', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
     clone.path, clone.localHead, clone.dirty,
     prompts.text('deepJudge'), prompts.text('nextSteps'),
   ])).digest('hex');
@@ -84,6 +103,7 @@ export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone): string {
 
 /** What the opus prompt is put together from: the two editable texts, and the data of one checkout. */
 interface Parts {
+  subject: string;
   where: string;
   judge: string;
   steps: string;
@@ -91,16 +111,22 @@ interface Parts {
   terminals: string;
   artifacts: string;
   pr: string;
+  current: string;
+  done: string;
+  /** My GitHub login, with its @. */
+  me: string;
 }
 
 /** The whole opus prompt: the fixed frame around `parts`. */
-function assemble({ where, judge, steps, checkout, terminals, artifacts, pr }: Parts): string {
-  return `You are inside a checkout of this pull request's branch${where}
+function assemble({ subject, where, judge, steps, checkout, terminals, artifacts, pr, current, done, me }: Parts): string {
+  return `You are inside a checkout of ${subject}${where}
 You can read any file in it. You cannot change anything and cannot run commands.
 
 # What to judge
 
 ${judge}
+
+The status: at most 200 characters, a hard limit. What matters most first.
 
 # Next steps
 
@@ -108,7 +134,34 @@ ${steps}
 
 Give exactly ${STEPS} options, the one to start on right now first.
 A title is all I read on my TODO list: an order of at most 8 words that starts
-with a verb and names the thing to touch. Everything else goes in the detail.
+with a verb and names the thing to touch. Everything else goes in the detail,
+which is at most 200 characters too.
+
+About merging. I am ${me}; the pull request below names its author and its
+merge state.
+- A pull request whose author is not ${me} is its author's to merge. Never offer
+  merging it, in any wording, and never offer anything whose point is to get it
+  merged by me.
+- My own pull request: offer merging only when its merge state says GitHub
+  allows merging it right now. When it says it will NOT, the option is whatever
+  that state says is missing, not the merge.
+
+About reviews. The pull request below names the teams I am in. A review that
+one of my teams is asked for, or must give as a code owner, is mine to give:
+the option is to give that review, saying what you found that it should say.
+Never offer asking one of my own teams to review.
+
+The step I am on now:
+
+${current}
+
+Say in stepDone whether the checkout, its terminals and the pull request show
+that this step has been carried out. With no step, say false. A step that is
+done is not offered again.
+
+Steps I have already finished, the latest first. Do not offer them again:
+
+${done}
 
 # The checkout
 
@@ -136,22 +189,60 @@ ${pr}
 `;
 }
 
+const PR_SUBJECT = "this pull request's branch";
+const NO_PR_SUBJECT = 'a branch that has no pull request';
+/** The editable texts speak of a pull request. This is what they are about when there is none. */
+const NO_PR = `There is none: this checkout has no pull request. Wherever the instructions
+above say "this pull request", read "this checkout". Judge the work in it:
+what the branch changes compared with the repository's default branch, what is
+still uncommitted, and what the terminals and artifacts show. If there is work
+here, the status says how far it is from a pull request that could be opened,
+and the next steps lead there. If it is a default branch or a detached HEAD
+with nothing of mine in it, say so in a few words and keep the steps small.`;
+
 /** What the opus judge is sent about one checkout, around the two editable texts. */
-export interface DeepData { where: string; checkout: string; terminals: string; artifacts: string; pr: string }
+export interface DeepData { subject: string; where: string; checkout: string; terminals: string; artifacts: string; pr: string; current: string; done: string }
 
 /** Read it off the checkout as it is NOW: its terminals and artifacts are looked at here. */
-export async function deepData(ai: AiVerdict, clone: Clone): Promise<DeepData> {
+export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, history: string): Promise<DeepData> {
   const { host, path } = parseCloneAddr(clone.path);
   const [terminals, artifacts] = [await terminalLogs(clone.path), await artifactsForJudge(clone.path)];
+  const where = `${host ? ` on the machine ${host}` : ''}: ${path}`;
+  // The statuses its row has shown, the agents' own among them: the new one continues them and does not start over.
+  const dirty = `Uncommitted changes: ${clone.dirty ? clone.changedFiles.join(', ') : 'none'}
+
+Statuses shown for this checkout before, oldest first (a name other than "dashboard" is an agent working there):
+${history || '(none)'}`;
+  const todo = {
+    current: progress.current ? `${progress.current.title}\n${progress.current.detail}` : '(none yet)',
+    done: progress.done.length ? progress.done.map((title) => `- ${title}`).join('\n') : '(none)',
+  };
+  // No pull request: the haiku judge was shown nothing, so the checkout is the whole subject.
+  if (!ai.prContext) {
+    return {
+      subject: NO_PR_SUBJECT,
+      where,
+      checkout: `Branch: ${clone.currentBranch ?? '(none: a detached HEAD)'}
+Local HEAD: ${clone.localHead}
+Pushed: ${!clone.trackingHead ? 'no, the branch is not on the remote' : clone.trackingHead === clone.localHead ? 'yes, the remote branch is at the same commit' : `the remote branch is at ${clone.trackingHead} (DIFFERENT from the local HEAD)`}
+${dirty}`,
+      terminals: terminals || '(none)',
+      artifacts: artifacts || '(none)',
+      pr: NO_PR,
+      ...todo,
+    };
+  }
   return {
-    where: `${host ? ` on the machine ${host}` : ''}: ${path}`,
+    subject: PR_SUBJECT,
+    where,
     checkout: `Branch: ${clone.currentBranch}
 Local HEAD: ${clone.localHead}
 PR head on GitHub: ${ai.headRefOid}${clone.localHead === ai.headRefOid ? ' (the same commit)' : ' (DIFFERENT from the local HEAD)'}
-Uncommitted changes: ${clone.dirty ? clone.changedFiles.join(', ') : 'none'}`,
+${dirty}`,
     terminals: terminals || '(none)',
     artifacts: artifacts || '(none)',
     pr: ai.prContext,
+    ...todo,
   };
 }
 
@@ -167,25 +258,29 @@ export function deepFrame(id: 'deepJudge' | 'nextSteps', slot: string, of?: Deep
   return assemble({
     judge: id === 'deepJudge' ? slot : other('deepJudge'),
     steps: id === 'nextSteps' ? slot : other('nextSteps'),
+    me: of ? `@${of.username}` : '@{username}',
     ...data,
   });
 }
 
 /** Where a checkout's data goes, when the dialog was not opened from a row. */
 const PLACEHOLDERS: DeepData = {
+  subject: PR_SUBJECT,
   where: ': ‹the path of the checkout, and its machine when it is an ssh host›',
   checkout: '‹its branch, its local HEAD, the PR head on GitHub, its uncommitted files›',
   terminals: '‹the last lines of every tmux terminal open in the checkout›',
   artifacts: '‹the fresh artifacts attached to the checkout›',
   pr: '‹the pull request, as the haiku judge was shown it›',
+  current: '‹the step the TODO panel shows for this checkout now›',
+  done: '‹the steps already finished there›',
 };
 
 /** Ask opus, from inside `clone`. Answers from the cache when this exact question was asked before. */
-export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string): Promise<DeepVerdict> {
+export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string): Promise<DeepVerdict> {
   const cached = readCacheEntry(key);
-  if (cached?.nextSteps) return { statusText: cached.statusText, statusClass: cached.statusClass, nextSteps: cached.nextSteps };
+  if (cached?.nextSteps) return { statusText: cached.statusText, statusClass: cached.statusClass, stepDone: cached.stepDone ?? false, nextSteps: cached.nextSteps, at: Date.parse(cached.timestamp ?? '') || 0 };
   const prompt = assemble({
-    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill('nextSteps', { username }), ...await deepData(ai, clone),
+    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill('nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history),
   });
   const raw = await askClaude({
     model: 'opus', prompt, checkout: clone.path, flags: FENCES, timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}`,
@@ -196,7 +291,8 @@ export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, userna
   if (reply.is_error || !answer || answer.nextSteps?.length !== STEPS) {
     throw new Error(`in-depth judge gave no usable answer in ${clone.path}: ${String(reply.result ?? raw).slice(0, 500)}`);
   }
-  const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, nextSteps: answer.nextSteps };
-  writeCacheEntry(key, { ...verdict, timestamp: new Date().toISOString() });
+  const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, stepDone: answer.stepDone === true, nextSteps: answer.nextSteps, at: Date.now() };
+  const { at, ...kept } = verdict;
+  writeCacheEntry(key, { ...kept, timestamp: new Date(at).toISOString() });
   return verdict;
 }

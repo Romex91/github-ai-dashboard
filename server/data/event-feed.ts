@@ -13,7 +13,7 @@
 // reader's data directory's setting (event-settings.ts), applied on the way
 // out — so switching a kind back on brings its history with it.
 import { readJson, writeJson } from '../lib/json-file.ts';
-import type { AiVerdict, CiState, DashEvent, DashEventKind, DashItem } from '../../shared/types.ts';
+import type { AiVerdict, CiState, DashEvent, DashEventKind, DashItem, ReadMark } from '../../shared/types.ts';
 
 /** How many events are held. A reader that was away for longer has the dashboard. */
 const EVENTS_KEPT = 200;
@@ -55,7 +55,8 @@ export class EventFeed {
     const saved = readJson<Saved>(file, { baselines: {}, events: [] });
     const cutoff = Date.now() - BASELINE_KEPT_MS;
     for (const [key, baseline] of Object.entries(saved.baselines)) if (baseline.at > cutoff) this.baselines.set(key, baseline);
-    this.events = saved.events;
+    // An event saved before there was a read mark is unread.
+    this.events = saved.events.map((event) => ({ ...event, read: event.read ?? false }));
   }
 
   private save(): void {
@@ -102,6 +103,7 @@ export class EventFeed {
         by: null,
         comments: 0,
         checks: [],
+        read: false,
         ...change,
       });
     }
@@ -129,6 +131,17 @@ export class EventFeed {
     // it differently with nothing having happened.
     if (!found.length && before.statusClass !== ai.statusClass && before.updatedAt !== ai.updatedAt) found.push({ kind: 'status' });
     return found;
+  }
+
+  /**
+   * Mark as read. A read event stays held like any other — it only moves from
+   * the notifications to the old ones.
+   */
+  markRead({ upTo, item }: ReadMark): void {
+    for (const event of this.events) {
+      if (event.id <= upTo && (!item || (event.section === item.section && event.repo === item.repo && event.number === item.number))) event.read = true;
+    }
+    this.save();
   }
 
   /** The events after `id` whose kind is one of `kinds`, oldest first. */

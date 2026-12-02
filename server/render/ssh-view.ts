@@ -6,36 +6,41 @@
 // disconnecting changes which rows exist, so the answer to either is a whole
 // new document — the same `$_reload` the period selector uses.
 import { escapeHtml } from '../lib/helpers.ts';
-import { chip, href } from './row-render.ts';
+import { attr, chip, closeCross, href } from './row-render.ts';
 import type { SshHost } from '../../shared/types.ts';
+
+const cloneCount = (entry: SshHost): string => `${entry.clones} clone${entry.clones === 1 ? '' : 's'}`;
 
 /** The line next to the Checkouts heading: the button, then one chip per connected host. */
 export function sshBar(hosts: SshHost[]): string {
   const chips = hosts.filter((entry) => entry.connected).map((entry) => entry.error
     ? `<span title="${escapeHtml(entry.error)}">${chip(`${escapeHtml(entry.host)} · unreachable`, 'red')}</span>`
-    : chip(`${escapeHtml(entry.host)} · ${entry.clones} clone${entry.clones === 1 ? '' : 's'}`, 'blue')).join(' ');
-  return `<span id="ssh-bar" data-testid="ssh-bar">`
-    + `<button class="period-select" data-testid="ssh-open" data-on:click="$_sshOpen = true">ssh hosts…</button>`
-    + (chips ? ` ${chips}` : '')
-    + `</span>`;
+    : chip(`${escapeHtml(entry.host)} · ${cloneCount(entry)}`, 'blue')).join(' ');
+  return (
+    `<span id="ssh-bar" data-testid="ssh-bar">`
+      + `<button class="period-select" data-testid="ssh-open" data-on:click="$_sshOpen = true">ssh hosts…</button>`
+      + (chips ? ` ${chips}` : '')
+    + `</span>`
+  );
 }
 
 function hostRow(entry: SshHost, query: string, n: number): string {
-  const state = !entry.connected ? ''
-    : entry.error ? chip('unreachable', 'red')
-      : chip(`${entry.clones} clone${entry.clones === 1 ? '' : 's'}`, 'blue');
   // One busy flag for the whole dialog: a connect walks the host's home
   // directory, which takes seconds, and a second click was a second walk.
   const action = entry.connected ? 'disconnect' : 'connect';
   const label = entry.connected ? 'Disconnect' : 'Connect';
-  return `<li class="ssh-row" data-testid="ssh-row">`
-    + `<span class="ssh-name">${escapeHtml(entry.host)}</span>${state}`
-    + `<button class="dlg-btn${entry.connected ? '' : ' dlg-btn-primary'}" data-testid="ssh-${action}"`
-    + ` data-indicator="_sshBusy${n}" data-attr:disabled="$_sshBusy"`
-    + ` data-text="$_sshBusy${n} ? '${entry.connected ? 'Disconnecting…' : 'Connecting…'}' : '${label}'"`
-    + ` data-on:click="$_sshBusy = true; @post('${href(`/api/ssh/${action}`, { host: entry.host }, query)}').finally(() => { $_sshBusy = false })">${label}</button>`
-    + (entry.error ? `<div class="ssh-error">${escapeHtml(entry.error)}</div>` : '')
-    + `</li>`;
+  return (
+    `<li class="ssh-row" data-testid="ssh-row">`
+      + `<span class="ssh-name">${escapeHtml(entry.host)}</span>`
+      + (entry.connected ? (entry.error ? chip('unreachable', 'red') : chip(cloneCount(entry), 'blue')) : '')
+      + `<button class="${attr(['dlg-btn', !entry.connected && 'dlg-btn-primary'].filter(Boolean).join(' '))}" data-testid="ssh-${attr(action)}"`
+        + ` data-indicator="_sshBusy${n}" data-attr:disabled="$_sshBusy"`
+        + ` data-text="$_sshBusy${n} ? '${attr(entry.connected ? 'Disconnecting…' : 'Connecting…')}' : '${attr(label)}'"`
+        + ` data-on:click="$_sshBusy = true; @post('${href(`/api/ssh/${action}`, { host: entry.host }, query)}').finally(() => { $_sshBusy = false })">${label}</button>`
+      + (entry.error ? `<div class="ssh-error">${escapeHtml(entry.error)}</div>` : '')
+      + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error">The artifacts skill is not installed there: ${escapeHtml(entry.skillError)}</div>` : '')
+    + `</li>`
+  );
 }
 
 /**
@@ -46,25 +51,23 @@ function hostRow(entry: SshHost, query: string, n: number): string {
  */
 export function sshDialog(hosts: SshHost[], query: string): string {
   const connect = `$sshHost.trim() && !$_sshBusy && ($_sshBusy = true, @post('${href('/api/ssh/connect', {}, query)}').finally(() => { $_sshBusy = false }))`;
-  return `<div id="ssh-dialog" data-testid="ssh-dialog" style="display:none" data-show="$_sshOpen">
-  <div class="dlg-overlay" data-testid="ssh-overlay" data-on:click="$_sshOpen = false"></div>
-  <div class="ssh-modal" data-testid="ssh-modal">
-    <div class="dlg-title">SSH hosts</div>
-    <div class="dlg-subtitle">Clones on a connected host are listed with the local ones: on the Checkouts tab, on a PR's row and in its checkout dialog.</div>
-    ${hosts.length
-      ? `<ul class="dlg-clone-list">${hosts.map((entry, n) => hostRow(entry, query, n)).join('')}</ul>`
-      : '<div class="dlg-empty">No hosts in ~/.ssh/config.</div>'}
-    <div class="dlg-clone-input-row">
-      <input class="dlg-clone-input" data-testid="ssh-host-input" placeholder="user@host, or an alias from ~/.ssh/config"
-             data-bind="sshHost" data-on:keydown="evt.key === 'Enter' && ${connect}" />
-      <button class="dlg-btn dlg-btn-primary" data-testid="ssh-connect-typed"
-              data-attr:disabled="!$sshHost.trim() || $_sshBusy" data-on:click="${connect}">Connect</button>
-    </div>
-    <div class="dlg-footer">
-      <button class="dlg-btn" data-testid="ssh-close" data-on:click="$_sshOpen = false">Close</button>
-    </div>
-  </div>
-</div>`;
+  return (
+    `<div id="ssh-dialog" data-testid="ssh-dialog" style="display:none" data-show="$_sshOpen">`
+      + `<div class="dlg-overlay" data-testid="ssh-overlay" data-on:click="$_sshOpen = false"></div>`
+      + `<div class="ssh-modal" data-testid="ssh-modal">`
+        + closeCross('ssh-close', '$_sshOpen = false', { corner: true })
+        + `<div class="dlg-title">SSH hosts</div>`
+        + `<div class="dlg-subtitle">Clones on a connected host are listed with the local ones: on the Checkouts tab, on a PR's row and in its checkout dialog.</div>`
+        + (hosts.length ? `<ul class="dlg-clone-list">${hosts.map((entry, n) => hostRow(entry, query, n)).join('')}</ul>` : `<div class="dlg-empty">No hosts in ~/.ssh/config.</div>`)
+        + `<div class="dlg-clone-input-row">`
+          + `<input class="dlg-clone-input" data-testid="ssh-host-input" placeholder="user@host, or an alias from ~/.ssh/config"`
+            + ` data-bind="sshHost" data-on:keydown="evt.key === 'Enter' && ${attr(connect)}"/>`
+          + `<button class="dlg-btn dlg-btn-primary" data-testid="ssh-connect-typed"`
+            + ` data-attr:disabled="!$sshHost.trim() || $_sshBusy" data-on:click="${attr(connect)}">Connect</button>`
+        + `</div>`
+      + `</div>`
+    + `</div>`
+  );
 }
 
 export const SSH_CSS = `

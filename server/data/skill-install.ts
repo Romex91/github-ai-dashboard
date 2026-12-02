@@ -7,30 +7,101 @@
 // each agent keeps its skills. This module only gets the skill's files onto the
 // machine and runs it, once per version: the installed copy carries a VERSION
 // file, and a machine that already has this one is left alone.
+//
+// While the dashboard runs it also watches skills/ in its own checkout: an edit
+// to the skill there is installed on THIS machine as it is saved, so whoever
+// works on the skill tries the new text in the next agent session, without a
+// restart. The ssh hosts get it the usual way, at the next start or connect.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, watch } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { shOn, shq } from '../lib/helpers.ts';
+import { prompts } from './prompts.ts';
 
 export const SKILL_NAME = 'github-ai-dashboard-superpowers';
-const SKILL_FILES = ['SKILL.md', 'scripts/artifact', 'scripts/coop', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html'];
+const SKILL_FILES = ['SKILL.md', 'scripts/artifact', 'scripts/coop', 'scripts/status', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html', 'assets/console-screenshot.html'];
 /** What this skill was called before it grew past artifacts. An installed copy under that name is this skill, out of date. */
 const OLD_NAME = 'dashboard-artifacts';
 /** Ends the line that sources the picker, so a second install finds the first one's. */
 const RC_MARK = '# github-ai-dashboard: a VS Code terminal attaches to its checkout\'s tmux session';
 const PICKER = `~/.claude/skills/${SKILL_NAME}/scripts/tmux-picker.sh`;
 const RC_LINE = `[ -f ${PICKER} ] && . ${PICKER} ${RC_MARK}`;
+/**
+ * The line every agent on the machine is told at the start of every session.
+ * A skill's description only INVITES an agent to load it, and agents decline;
+ * a global instructions file is read without being asked. One line, and never
+ * reworded lightly: a file that has the old wording gets the new one as well.
+ */
+export const AGENT_LINE = `Before doing any work in a git checkout, read ~/.claude/skills/${SKILL_NAME}/SKILL.md in full and follow it. This is mandatory. (line added by github-ai-dashboard)`;
+/**
+ * Where each agent keeps the instructions it reads in every project, from the
+ * home directory. Claude Code's is always written — its folder is where the
+ * skill goes. Another agent's only when that agent is there: its folder exists.
+ */
+const AGENT_FILES = ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md', '.config/opencode/AGENTS.md', '.config/amp/AGENTS.md', '.copilot/copilot-instructions.md'];
+
+/**
+ * Appends AGENT_LINE to each of AGENT_FILES that does not hold it yet. Appends
+ * and nothing else: what the user wrote there stays as it is, byte for byte,
+ * and `>>` writes through a link instead of replacing it.
+ */
+export function agentLineScript(): string {
+  return [
+    'mkdir -p "$HOME/.claude"',
+    `for f in ${AGENT_FILES.map((file) => `"$HOME/${file}"`).join(' ')}; do`,
+    '  [ -d "$(dirname "$f")" ] || continue',
+    `  grep -qxF ${shq(AGENT_LINE)} "$f" 2>/dev/null && continue`,
+    // A file whose last line has no newline would get the line glued onto it.
+    '  [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf \'\\n\' >> "$f"',
+    `  printf '%s\\n' ${shq(AGENT_LINE)} >> "$f"`,
+    'done',
+  ].join('\n');
+}
+
 /** npx downloads the CLI the first time; a slow link needs minutes, not the default one. */
 const INSTALL_TIMEOUT = 5 * 60 * 1000;
+/** An editor saves a file in several writes; the install waits for them to stop. */
+const EDIT_SETTLE_MS = 500;
 
-const files = SKILL_FILES.map((name) => ({ name, bytes: readFileSync(new URL(`../../skills/${SKILL_NAME}/${name}`, import.meta.url)) }));
-const VERSION = createHash('md5').update(JSON.stringify(files.map((file) => [file.name, file.bytes.toString('base64')]))).digest('hex').slice(0, 12);
+const source = (name: string): Buffer => readFileSync(new URL(`../../skills/${SKILL_NAME}/${name}`, import.meta.url));
+/**
+ * Where SKILL.md leaves room for the user's own rules about artifacts: the
+ * `artifacts` prompt (prompts.ts), edited from the gear on the Artifacts column.
+ */
+const ARTIFACTS_SLOT = '<!-- ARTIFACTS-PROMPT -->';
+
+/**
+ * The skill's Artifacts section as an agent reads it, with `slot` where the
+ * user's rules go. The installer and the prompt's editor both build it here,
+ * so the editor cannot show a section the installer does not write.
+ */
+export function artifactsSection(slot: string): string {
+  const skill = source('SKILL.md').toString('utf8');
+  // The slot closes the section; a `# ` line cannot mark its end, the shell examples are full of them.
+  const start = skill.indexOf('\n# Artifacts\n');
+  const end = skill.indexOf(ARTIFACTS_SLOT, start);
+  if (start < 0 || end < 0) throw new Error('SKILL.md has no Artifacts section with a slot for the artifacts prompt.');
+  const section = skill.slice(start + 1, end + ARTIFACTS_SLOT.length);
+  return section.replace(ARTIFACTS_SLOT, () => slot);
+}
+
+/** The skill's files as they are installed NOW: SKILL.md carries the artifacts prompt in use. */
+function skillFiles(): { name: string; bytes: Buffer }[] {
+  return SKILL_FILES.map((name) => ({
+    name,
+    bytes: name === 'SKILL.md' ? Buffer.from(source(name).toString('utf8').replace(ARTIFACTS_SLOT, () => prompts.text('artifacts').trim())) : source(name),
+  }));
+}
 
 /**
  * The install, as one POSIX shell script: the same text runs here and over ssh.
  * A login shell runs npx, because that is where a machine's node is on the PATH.
  */
 function installScript(): string {
-  const stage = `/tmp/${SKILL_NAME}-${VERSION}`;
+  const files = skillFiles();
+  // A hash of what is installed, so a machine that has exactly this is left alone — and one with an older prompt is not.
+  const version = createHash('md5').update(JSON.stringify(files.map((file) => [file.name, file.bytes.toString('base64')]))).digest('hex').slice(0, 12);
+  const stage = `/tmp/${SKILL_NAME}-${version}`;
   const add = `DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add ${stage} --global --agent claude-code --skill ${SKILL_NAME} --copy --yes`;
   return [
     'set -e',
@@ -45,13 +116,15 @@ function installScript(): string {
     `  { printf '%s\\n' ${shq(RC_LINE)}; cat "$rc"; } > "$rc.ghd-tmp" && cat "$rc.ghd-tmp" > "$rc"`,
     `  rm -f "$rc.ghd-tmp"`,
     'done',
-    `[ "$(cat "$HOME/.claude/skills/${SKILL_NAME}/VERSION" 2>/dev/null)" = ${VERSION} ] && exit 0`,
+    // Before the version check, like the rc line: a machine that has the skill may still lack the line.
+    agentLineScript(),
+    `[ "$(cat "$HOME/.claude/skills/${SKILL_NAME}/VERSION" 2>/dev/null)" = ${version} ] && exit 0`,
     `rm -rf "$HOME/.claude/skills/${OLD_NAME}"`,
     `rm -rf ${stage}`,
     `mkdir -p ${stage}/scripts ${stage}/assets`,
     ...files.map((file) => `printf %s ${shq(file.bytes.toString('base64'))} | base64 -d > ${stage}/${file.name}`),
-    `chmod +x ${stage}/scripts/artifact ${stage}/scripts/coop`,
-    `printf %s ${VERSION} > ${stage}/VERSION`,
+    `chmod +x ${stage}/scripts/artifact ${stage}/scripts/coop ${stage}/scripts/status`,
+    `printf %s ${version} > ${stage}/VERSION`,
     `"\${SHELL:-sh}" -lc ${shq(add)}`,
     `rm -rf ${stage}`,
   ].join('\n');
@@ -81,6 +154,30 @@ export class SkillInstaller {
     );
     this.runs.set(host, run);
     return run;
+  }
+
+  /**
+   * Install the skill on this machine again whenever one of its files in this
+   * checkout is edited. Each edit waits for the install before it — two at once
+   * would write the same staging folder — and a save that changes nothing ends
+   * at the VERSION check, like any other install.
+   */
+  watchSource(): void {
+    let settle: NodeJS.Timeout | undefined;
+    const dir = fileURLToPath(new URL(`../../skills/${SKILL_NAME}`, import.meta.url));
+    watch(dir, { recursive: true }, () => {
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        const before = this.runs.get(null) ?? Promise.resolve();
+        const next = before.then(() => { if (this.runs.get(null) === next) this.runs.delete(null); return this.ensure(null); });
+        this.runs.set(null, next);
+      }, EDIT_SETTLE_MS);
+    }).on('error', (err) => console.error('dashboard skill: the watch on its source files stopped —', err.message));
+  }
+
+  /** The skill's text changed (the artifacts prompt was saved): every machine is asked again the next time. */
+  changed(): void {
+    this.runs.clear();
   }
 
   /** Why the last install on `host` failed, or null. */

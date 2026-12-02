@@ -2,7 +2,7 @@
 # artifact — attach something you made to the git checkout you are working in.
 # The GitHub AI Dashboard lists a checkout's artifacts next to its row.
 #
-#   artifact add <file> "<title>"            attach a file
+#   artifact add <path> "<title>"            attach a file, by its path
 #   artifact add - "<title>" [name.ext]      attach what is piped in (default name: note.md)
 #   artifact list                            what is attached to this checkout
 #   artifact rm <id>                         take one back
@@ -10,17 +10,21 @@
 # Adding under a file name this checkout already has an artifact for makes a
 # new VERSION of it: the dashboard shows the newest and folds the older ones.
 #
+# The dashboard shows each artifact as a link and serves the file from where it
+# lies: an HTML report finds the images, styles and scripts next to it, by their
+# relative paths. So leave the file and its folder in place.
+#
 # An artifact is a directory under <git dir>/ai-dashboard/artifacts/<id>/:
-#   meta              title, file, created, commit, branch — one key=value per line
-#   file/<name>       the artifact itself
+#   meta              title, file, open, source, created, commit, branch — one key=value per line
+#   file/<name>       a copy of the file, as it was when attached
+#   dir               a link to the folder the file is in (not for piped input)
 #   status            `git status --short` at the moment it was attached
-#   uncommitted.diff  `git diff HEAD` at that moment
 # It lives inside the git directory, so it is never committed and never shows
 # up as a change.
 set -eu
 
 usage() {
-  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -49,13 +53,28 @@ case "$cmd" in
     id="$(date -u +%Y%m%d-%H%M%S)-$$"
     dir="$store/$id"
     mkdir -p "$dir/file"
-    if [ "$src" = - ]; then cat > "$dir/file/$name"; else cp "$src" "$dir/file/$name"; fi
+    open="file/$name"
+    # What the dashboard writes on the link: where the file is, from the checkout's root.
+    source=$name
+    if [ "$src" = - ]; then
+      cat > "$dir/file/$name"
+    else
+      cp "$src" "$dir/file/$name"
+      # The dashboard's artifacts server reads through this link, so the file
+      # is served from its own folder, with everything next to it.
+      ln -s "$(cd "$(dirname "$src")" && pwd -P)" "$dir/dir"
+      open="dir/$(basename "$src")"
+      source="$(cd "$(dirname "$src")" && pwd -P)/$(basename "$src")"
+      top=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)
+      case "$source" in "$top"/*) source=${source#"$top"/} ;; esac
+    fi
     git status --short > "$dir/status" 2>/dev/null || :
-    git diff HEAD > "$dir/uncommitted.diff" 2>/dev/null || :
     # Written last: the dashboard lists an artifact once its meta exists.
     {
       printf 'title=%s\n' "$title"
       printf 'file=%s\n' "$name"
+      printf 'open=%s\n' "$open"
+      printf 'source=%s\n' "$source"
       printf 'created=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       printf 'commit=%s\n' "$(git rev-parse HEAD 2>/dev/null || echo none)"
       printf 'branch=%s\n' "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo none)"

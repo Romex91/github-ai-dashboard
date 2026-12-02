@@ -14,7 +14,7 @@
 // replaces exactly `#status-12`. A fragment without its id has nowhere to land.
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide, type RowClone } from '../../shared/types.ts';
+import { parseCloneAddr, rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide, type RowClone, type TerminalActivities } from '../../shared/types.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -57,8 +57,8 @@ export function pageQuery(testRunId = ''): string {
 }
 
 /** A callback URL: `path?a=1&b=2` plus the page query. Safe inside a single-quoted data-* expression. */
-export function href(path: string, params: Record<string, string | number>, query: string): string {
-  const parts = Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(String(v)).replace(/'/g, '%27')}`);
+export function href(path: string, params: Record<string, string | number | undefined>, query: string): string {
+  const parts = Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(String(v)).replace(/'/g, '%27')}`);
   if (query) parts.push(query);
   return `${path}?${parts.join('&')}`;
 }
@@ -78,6 +78,20 @@ function pickerGet(key: string, query: string): string {
   return `@get('${href('/api/repo-picker', {}, query)}', {headers: {'x-row-key': '${encodeURIComponent(key).replace(/'/g, '%27')}'}})`;
 }
 
+/** A value on its way into a double-quoted attribute: the one character that would end it is spelled out. */
+export const attr = (value: string | number): string => String(value).replaceAll('"', '&#34;');
+
+/**
+ * Attributes from an object, each as ` name="value"`. `true` is the bare name;
+ * `false`, null and undefined leave the attribute out — which is what makes
+ * this the way to write an attribute that is only sometimes there.
+ */
+export function attrs(of: Record<string, string | number | boolean | null | undefined>): string {
+  return Object.entries(of)
+    .map(([name, value]) => (value === null || value === undefined || value === false ? '' : value === true ? ` ${name}` : ` ${name}="${attr(value)}"`))
+    .join('');
+}
+
 /** A string as a JavaScript literal that is safe inside a `data-*="..."` attribute. */
 export function jsString(value: string): string {
   return escapeHtml(JSON.stringify(value));
@@ -90,13 +104,13 @@ export function jsString(value: string): string {
  * the first time it scrolls into view. `data-idx` is read by ab-tests/shared.ts
  * settleAi, which walks every visible row through the viewport.
  */
-export function rowAttrs(ctx: RowCtx): string {
-  return ` data-idx="${ctx.i}" data-on-intersect__once="@get('${href('/api/ai-row', { key: ctx.key }, ctx.query)}')"`;
+export function rowAttrs(ctx: RowCtx): { 'data-idx': number; 'data-on-intersect__once': string } {
+  return { 'data-idx': ctx.i, 'data-on-intersect__once': `@get('${href('/api/ai-row', { key: ctx.key }, ctx.query)}')` };
 }
 
-export const GREY_CHIP: ChipColors = { color: '#8b949e', bg: '#1c2128', border: '#30363d' };
+const GREY_CHIP: ChipColors = { color: '#8b949e', bg: '#1c2128', border: '#30363d' };
 
-export const CHIP_PALETTE: Record<string, ChipColors> = {
+const CHIP_PALETTE: Record<string, ChipColors> = {
   green:  { color: '#3fb950', bg: '#1a3a1a', border: '#238636' },
   yellow: { color: '#d29922', bg: '#3d1f00', border: '#9e6a03' },
   blue:   { color: '#58a6ff', bg: '#0c2d6b', border: '#1f6feb' },
@@ -106,9 +120,9 @@ export const CHIP_PALETTE: Record<string, ChipColors> = {
   grey:   GREY_CHIP,
 };
 
-export const STATE_TONES: Record<string, ChipTone> = { open: 'green', merged: 'purple', closed: 'red' };
+const STATE_TONES: Record<string, ChipTone> = { open: 'green', merged: 'purple', closed: 'red' };
 
-export const DIVERGE_LABELS: Record<string, [string, ChipTone]> = {
+const DIVERGE_LABELS: Record<string, [string, ChipTone]> = {
   ahead: ['ahead of remote', 'blue'],
   behind: ['behind remote', 'yellow'],
   diverged: ['diverged', 'red'],
@@ -127,29 +141,27 @@ export const DIVERGE_LABELS: Record<string, [string, ChipTone]> = {
  */
 export function chip(label: string, tone: string, extraClass?: string): string {
   const p = CHIP_PALETTE[tone] ?? GREY_CHIP;
-  return `<span class="chip${extraClass ? ' ' + extraClass : ''}" style="color:${p.color};background:${p.bg};border-color:${p.border}">${label}</span>`;
+  return `<span class="chip${attr(extraClass ? ' ' + extraClass : '')}" style="color:${attr(p.color)};background:${attr(p.bg)};border-color:${attr(p.border)}">${label}</span>`;
 }
 
 /** The open/merged/closed badge. Leads with a space: it follows inline text. */
-export function stateBadge(state?: string): string {
+function stateBadge(state?: string): string {
   if (!state) return '';
   return ` ${chip(state, STATE_TONES[state] ?? 'grey')}`;
 }
 
-export interface CloneChipInput {
+interface CloneChipInput {
   dirty?: boolean;
   changedCount?: number;
   changedFiles?: unknown[];
   divergeStatus?: DivergeStatus | null;
 }
 
-/** The clean/N-changed chip plus the ahead/behind chip, in that order. */
-export function cloneChips(clone: CloneChipInput): string {
+/** The clean/N-changed chip plus the ahead/behind chip, in that order. `dirtyLabel` words the first when the terse row form will not do. */
+export function cloneChips(clone: CloneChipInput, dirtyLabel = (count: number) => `${count} changed`): string {
   const count = clone.changedFiles ? clone.changedFiles.length : (clone.changedCount ?? 0);
-  let html = clone.dirty ? chip(`${count} changed`, 'yellow') : chip('clean', 'green');
-  const label = clone.divergeStatus ? DIVERGE_LABELS[clone.divergeStatus] : undefined;
-  if (label) html += chip(label[0], label[1]);
-  return html;
+  const diverge = clone.divergeStatus ? DIVERGE_LABELS[clone.divergeStatus] : undefined;
+  return (clone.dirty ? chip(dirtyLabel(count), 'yellow') : chip('clean', 'green')) + (diverge ? chip(...diverge) : '');
 }
 
 /**
@@ -164,8 +176,7 @@ export function cloneChips(clone: CloneChipInput): string {
  * stylesheet for exactly that reason.
  */
 export function toastSlot(at: string): string {
-  return `<span class="copy-toast" data-testid="copy-toast" style="display:none"`
-    + ` data-show="$_toastAt === '${at}'" data-text="$_toastText"></span>`;
+  return `<span class="copy-toast" data-testid="copy-toast" style="display:none" data-show="$_toastAt === '${attr(at)}'" data-text="$_toastText"></span>`;
 }
 
 /**
@@ -185,13 +196,15 @@ function showToast(at: string, text: string): string {
  * error banner's console.error patch), so the call is written inline.
  */
 export function branchName(index: number, branch: string): string {
-  return `<span class="branch-name" data-testid="branch-name" title="Click to copy"`
-    + ` data-on:click="navigator.clipboard.writeText(el.textContent); ${showToast(`b${index}`, 'copied!')}"`
-    + `>${escapeHtml(branch)}</span>${toastSlot(`b${index}`)}`;
+  return (
+    `<span class="branch-name" data-testid="branch-name" title="Click to copy"`
+        + ` data-on:click="navigator.clipboard.writeText(el.textContent); ${attr(showToast(`b${index}`, 'copied!'))}">${escapeHtml(branch)}</span>`
+      + toastSlot(`b${index}`)
+  );
 }
 
 export function branchCell(index: number, inner: string, loading = false): string {
-  return `<td class="branch-col${loading ? ' status-loading' : ''}" id="branch-${index}" data-testid="branch">${inner}${cloneSlot('chips', index, '')}</td>`;
+  return `<td class="branch-col${attr(loading ? ' status-loading' : '')}" id="branch-${index}" data-testid="branch">${inner}${cloneSlot('chips', index, '')}</td>`;
 }
 
 export function ciCell(index: number, failing?: FailingCheck[] | null, loading = false): string {
@@ -200,23 +213,28 @@ export function ciCell(index: number, failing?: FailingCheck[] | null, loading =
     const name = escapeHtml((check.name || check.context || 'ci').replace(/^ci\/circleci:\s*/i, ''));
     const url = check.detailsUrl || check.targetUrl || '';
     return url ? `<a class="ci-link" href="${escapeHtml(url)}">${name}</a>` : `<span class="ci-link">${name}</span>`;
-  }).join('<br>');
+  }).join(`<br/>`);
   return `<td class="ci-col" id="ci-${index}" data-testid="ci">${inner}</td>`;
 }
 
 export function daysCell(index: number, days?: number): string {
   if (days === undefined) return `<td class="days-col" id="days-${index}" data-testid="days"></td>`;
-  return `<td class="days-col days-${daysClass(days)}" id="days-${index}" data-testid="days">${days}d</td>`;
+  return `<td class="days-col days-${attr(daysClass(days))}" id="days-${index}" data-testid="days">${days}d</td>`;
 }
 
 export function citations(index: number, entries?: CorrespondenceEntry[] | null): string {
-  const inner = (entries ?? []).map(entry => {
-    const author = escapeHtml(entry.author ?? '');
-    const text = escapeHtml(entry.text ?? '');
-    const body = entry.url ? `<a href="${escapeHtml(entry.url)}" target="_blank">${text}</a>` : text;
-    return `<div class="corr-entry"><span class="corr-author">@${author}:</span> ${body}</div>`;
-  }).join('');
-  return `<div class="correspondence-citations" id="corr-${index}" data-testid="citations">${inner}</div>`;
+  return (
+    `<div class="correspondence-citations" id="corr-${index}" data-testid="citations">`
+      + (entries ?? []).map(entry => {
+        const text = escapeHtml(entry.text ?? '');
+        return (
+          `<div class="corr-entry">`
+            + `<span class="corr-author">@${escapeHtml(entry.author ?? '')}:</span> ${entry.url ? `<a href="${escapeHtml(entry.url)}" target="_blank">${text}</a>` : text}`
+          + `</div>`
+        );
+      }).join('')
+    + `</div>`
+  );
 }
 
 /**
@@ -227,12 +245,6 @@ export function citations(index: number, entries?: CorrespondenceEntry[] | null)
  * stayed disabled forever and clicking it timed out.
  */
 export const CORRESPONDENCE_SECTIONS = ['mentioned', 'commented-pr', 'mentioned-issue', 'commented-issue'];
-
-/** A row is in exactly one of three states. That is the whole vocabulary. */
-export type StatusPhase =
-  | { kind: 'loading' }
-  | { kind: 'done'; text: string; statusClass: string }
-  | { kind: 'failed'; text: string };
 
 /**
  * The AI-Status cell for a row, in whichever state the row is in. First paint
@@ -245,61 +257,48 @@ export type StatusPhase =
 export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string {
   const { i, key, query } = ctx;
   const ai = item.ai;
-  const phase: StatusPhase = failed || (!ai && item.aiFailed) ? { kind: 'failed', text: 'failed — see dev console' }
-    : ai ? { kind: 'done', text: ai.statusText, statusClass: ai.statusClass }
-      : { kind: 'loading' };
-  const cls = phase.kind === 'done' ? ` status-${phase.statusClass}` : phase.kind === 'failed' ? ' status-bad' : '';
-  const textCls = phase.kind === 'loading' ? 'status-text loading' : 'status-text';
-  const text = phase.kind === 'loading' ? 'loading...' : phase.text;
+  // A row is in exactly one of three states: failed, judged, or still loading.
+  const isFailed = failed || (!ai && !!item.aiFailed);
+  const cls = isFailed ? ' status-bad' : ai ? ` status-${ai.statusClass}` : '';
+  const text = isFailed ? 'failed — see dev console' : ai ? ai.statusText : 'loading...';
+  const textCls = isFailed || ai ? 'status-text' : 'status-text loading';
+  const isCorrespondence = CORRESPONDENCE_SECTIONS.includes(item.section);
   // Control enables ARCHIVE once the row HAS an answer; a judged row is already in that state.
-  const corr = CORRESPONDENCE_SECTIONS.includes(item.section) ? { enabled: !!ai && !failed } : undefined;
-  const archiveBtn = corr
-    ? `<span class="action-btn action-btn-archive${corr.enabled ? '' : ' action-btn-disabled'}" id="archive-btn-${i}" data-testid="archive-btn"${
-        corr.enabled
-          ? ` data-on:click="@post('${href('/api/correspondence-archive/archive', { key }, query)}')"`
-          : ''
-      }>ARCHIVE${corr.enabled ? '<span class="archive-tooltip">YOU WILL NOT SEE UPDATES FOR THIS PR!!!</span>' : ''}</span>`
-    : '';
+  const canArchive = !!ai && !failed;
+  const archiveBtn = !isCorrespondence ? ''
+    : canArchive
+      ? `<span class="action-btn action-btn-archive" id="archive-btn-${i}" data-testid="archive-btn"`
+          + ` data-on:click="@post('${href('/api/correspondence-archive/archive', { key }, query)}')">ARCHIVE<span class="archive-tooltip">YOU WILL NOT SEE UPDATES FOR THIS PR!!!</span></span>`
+      : `<span class="action-btn action-btn-archive action-btn-disabled" id="archive-btn-${i}" data-testid="archive-btn">ARCHIVE</span>`;
   const showCheckout = item.section === 'mine' || item.section === 'review';
-  return `<td class="status-col${cls}" id="status-${i}" data-testid="status">
-                    <span class="${textCls}" data-testid="status-text">${escapeHtml(text)}</span>
-                    ${corr ? citations(i, ai?.correspondence) : ''}
-                    <br>
-                    <span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span>
-                    ${archiveBtn}
-                    ${showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogFor = ${jsString(key)}; $_dialogReady = false; $_dialogOpen = true; ${pickerGet(key, query)}">checkout</span>` : ''}
-                    ${copyPrompt(ctx)}
-                    ${toastSlot(`p${i}`)}
-                </td>`;
+  // The gaps are spelled out: these are inline, and a space between two of them is a few pixels the page has always had.
+  return (
+    `<td class="status-col${attr(cls)}" id="status-${i}" data-testid="status">`
+      + `<span class="${attr(textCls)}" data-testid="status-text">${escapeHtml(text)}</span>${promptGear({ key }, query)}`
+      + (isCorrespondence ? citations(i, ai?.correspondence) : '')
+      + `<br/>`
+      + `<span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span> `
+      + `${archiveBtn} `
+      + (showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogFor = ${attr(jsString(key))}; $_dialogReady = false; $_dialogOpen = true; ${attr(pickerGet(key, query))}">checkout</span>` : '')
+      + toastSlot(`p${i}`)
+    + `</td>`
+  );
 }
 
-/** The hover preview of a row's prompt. Empty on the page; /api/ai-log fills it on demand. */
-export function promptTooltip(i: number, log: string): string {
-  return `<div class="prompt-tooltip" id="prompt-tooltip-${i}">${escapeHtml(log)}</div>`;
-}
+/** What a gear sits next to: a row (`key`, or its PR's `url` on the tray), or one terminal of a checkout. */
+export type PromptAt = { key?: string; url?: string; clonePath?: string; session?: string };
 
 /**
- * "copy prompt for debugging". The prompt is NOT shipped with the row — 107 of
- * them, twice each, was 90% of a 4MB page. Hovering fetches it into the
- * tooltip; a click fetches it again, copies it, and only then says "copied!".
- *
- * The copy takes its text from the `$_logText` signal, not from the tooltip: a
- * signal travels as JSON and arrives byte-exact, where element text loses every
- * carriage return. It also carries the AI's answer after the prompt.
- *
- * An `@get` resolves whether or not it worked, so the click checks that the
- * signal holds THIS row's log before copying: a failed fetch used to put an
- * empty string on the clipboard and say "copied!".
+ * The gear next to an agent's output: opens the prompt that agent was given
+ * (prompt-view.ts), around the data it was given. `of` names the prompt
+ * and what the gear sits next to; a row alone is enough — which prompt wrote
+ * its status is the service's to say.
  */
-function copyPrompt({ i, key, query }: RowCtx): string {
-  const fetchLog = `@get('${href('/api/ai-log', { key }, query)}')`;
-  return `<span class="copy-prompt" data-testid="copy-prompt" data-on:mouseenter="${fetchLog}" data-on:click="${fetchLog}.then(() => $_logAt === 'p${i}' && $_logText && navigator.clipboard.writeText($_logText).then(() => { ${showToast(`p${i}`, 'copied!')} }))">
-                        copy prompt for debugging
-                        ${promptTooltip(i, '')}
-                    </span>`;
+export function promptGear(of: { id?: string } & PromptAt, query: string): string {
+  return `<span class="prompt-gear" data-testid="prompt-gear" role="button" title="customize AI prompt" data-on:click="@get('${href('/api/prompt-editor', of, query)}')">⚙</span>`;
 }
 
-/** The tmux / IDE buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
+/** The tmux / artifacts / IDE buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
 export function rowActions(item: DashItem, ctx: RowCtx): string {
   if (item._checkoutPath) return inlineActions(ctx, item._checkoutPath);
   return cloneDecorations(ctx, item.clones ?? []).actions;
@@ -312,6 +311,10 @@ export function rowActions(item: DashItem, ctx: RowCtx): string {
  */
 export const hasDetailCells = (item: DashItem): boolean =>
   item.section === 'mine' || item.section === 'review' || item.section === 'checkout';
+
+/** `30 Nov 2026, 13:10`, in the server's time zone. */
+export const dayAndTime = (ms: number): string =>
+  new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /**
  * `~/foo` rather than `/Users/me/foo`; shorter and not machine-specific. A
@@ -326,7 +329,7 @@ export function toHomePath(addr: string): string {
 
 /** A slot the scan fills: empty on the page, replaced by id — so a second answer can never stack on the first. */
 function cloneSlot(kind: 'badges' | 'chips', i: number, inner: string): string {
-  return `<span id="clone-${kind}-${i}">${inner}</span>`;
+  return `<span id="clone-${attr(kind)}-${i}">${inner}</span>`;
 }
 
 /** The empty badge slot every scannable row's title cell ships with. */
@@ -349,37 +352,94 @@ export function cloneDecorations(ctx: RowCtx, clones: RowClone[]): { badges: str
   if (clones.length <= 1) {
     const [clone] = clones;
     return {
-      badges: cloneSlot('badges', i, clone ? cloneBadge(clone.path, toHomePath(clone.path)) : ''),
+      badges: cloneSlot('badges', i, clone ? `<br/>${cloneBadge(clone.path, toHomePath(clone.path))}` : ''),
       chips: cloneSlot('chips', i, clone ? cloneChips(clone) : ''),
       actions: clone ? inlineActions(ctx, clone.path) : '',
     };
   }
   // `position:relative` so each line's toast sits above ITS buttons — the cell
   // is the offset parent otherwise, and every line's toast would share a spot.
-  const lines = clones.map((clone) =>
+  const lines = clones.map((clone) => (
     `<span class="clone-row" data-testid="clone-row" style="position:relative;display:block;margin-top:3px">`
-    + cloneBadge(clone.path, toHomePath(clone.path)).replace(/^<br>/, '')
-    + cloneChips(clone)
-    + ` ${inlineActions(ctx, clone.path)}</span>`).join('');
+      + cloneBadge(clone.path, toHomePath(clone.path))
+      + cloneChips(clone)
+      + ` ${inlineActions(ctx, clone.path)}`
+    + `</span>`
+  )).join('');
   return { badges: cloneSlot('badges', i, ''), chips: cloneSlot('chips', i, ''), actions: lines };
 }
 
+/** A clone as the two activity signals name it: a word, so a list of them can be searched for it. */
+const activityWord = (clonePath: string): string => `t${rowSlot(clonePath)}`;
+
 /**
- * A row's tmux / open-in-IDE buttons for the clone at `clonePath`.
+ * The page's two activity signals: every checkout whose terminals are being
+ * worked in, and every one whose terminals stand still, each as one string of
+ * words with a space on both sides of each. A string and not an object: a
+ * checkout that gets its first terminal after the page was rendered would be
+ * a key the page never declared, and reading one of those is an error.
+ */
+export function terminalActivitySignals({ active, frozen }: TerminalActivities): { _termActive: string; _termFrozen: string } {
+  const words = (addrs: string[]): string => ` ${addrs.map(activityWord).join(' ')} `;
+  return { _termActive: words(active), _termFrozen: words(frozen) };
+}
+
+/**
+ * What the terminals of the clone are doing, INSIDE its tmux button: a slowly
+ * turning circle while they change, a snowflake once they have stood still for
+ * a minute, nothing when the clone has no terminal. Both are on the page and
+ * the signals pick one, so the icon follows the terminals without the row
+ * being drawn again.
+ */
+function terminalActivityIcon(clonePath: string): string {
+  const word = activityWord(clonePath);
+  return (
+    `<span class="term-activity" data-testid="term-active" title="the terminals are changing" style="display:none" data-show="$_termActive.includes(' ${attr(word)} ')"><span class="term-active"></span></span>`
+      + `<span class="term-activity term-frozen" data-testid="term-frozen" title="no recent activity" style="display:none" data-show="$_termFrozen.includes(' ${attr(word)} ')">❄</span>`
+  );
+}
+
+/**
+ * How an open page stays current: ONE stream, held open for as long as the
+ * page is shown, that the server writes to when something changes — the
+ * activity icons, a status that was rewritten, an artifact an agent attached.
+ * `since` is the moment the page's rows were read: the stream starts there.
+ * `build` names the server that drew the page: a restarted one answers the
+ * stream with "fetch yourself anew", so no page is left on old markup.
+ *
+ * Not in an A/B container (`live` is false): a capture waits for the page to
+ * go quiet, and a stream never does.
+ */
+export function liveStream(query: string, live: boolean, build: string): string {
+  return live ? `<div hidden data-testid="live-stream" data-init="@get('${href('/api/live', { build }, query)}&since=' + $_statusAt, {retryMaxCount: Infinity})"></div>` : '';
+}
+
+/**
+ * A row's tmux / artifacts / open-in-IDE buttons for the clone at `clonePath`.
  *
  * The tmux button opens the terminals dialog for that clone (terminal-view.ts).
  */
-export function inlineActions({ query, ides }: RowCtx, clonePath: string): string {
-  const tmux = `<span class="inline-action" data-testid="tmux-action"`
-    + ` data-on:click="@get('${href('/api/terminals', { clonePath }, query)}')">tmux terminal</span>`;
+function inlineActions({ query, ides }: RowCtx, clonePath: string): string {
+  return (
+    `<span class="inline-action" data-testid="tmux-action" data-on:click="@get('${href('/api/terminals', { clonePath, start: 1 }, query)}')">tmux terminals${terminalActivityIcon(clonePath)}</span>`
+      + ideActions(ides, clonePath, query)
+  );
+}
+
+/** One open-in-IDE button per detected IDE, for the clone at `clonePath`: on its row and in its terminals dialog. */
+export function ideActions(ides: Ide[], clonePath: string, query: string): string {
   // A clone on an ssh host only gets the IDEs that can open a folder over ssh.
   const remote = parseCloneAddr(clonePath).host !== null;
-  const ideButtons = ides.filter((ide) => !remote || ide.remote).map(ide =>
-    `<span class="inline-action" data-testid="ide-action"`
-    + ` data-on:click="@post('${href('/api/open-ide', { cmd: ide.cmd, clonePath }, query)}')"`
-    + `>${escapeHtml(ide.name)}</span>`,
-  ).join('');
-  return `${tmux}${ideButtons}`;
+  return ides.filter((ide) => !remote || ide.remote).map(ide =>
+    `<span class="inline-action" data-testid="ide-action" data-on:click="@post('${href('/api/open-ide', { cmd: ide.cmd, clonePath }, query)}')">${escapeHtml(ide.name)}</span>`).join('');
+}
+
+/**
+ * THE way a dialog is closed: a plain cross. `corner` pins it to the top right
+ * of a dialog that has no header row to sit in.
+ */
+export function closeCross(testid: string, onClick: string, { corner = false, extra = {} }: { corner?: boolean; extra?: Record<string, string> } = {}): string {
+  return `<span class="${attr(corner ? 'dlg-x dlg-x-corner' : 'dlg-x')}" data-testid="${attr(testid)}" title="Close" data-on:click="${attr(onClick)}"${attrs(extra)}>×</span>`;
 }
 
 export function inlineActionsCell(index: number, inner: string): string {
@@ -393,14 +453,102 @@ export function inlineActionsCell(index: number, inner: string): string {
  * prepend onto an already-painted cell produced.
  */
 export function checkoutTitleCell(i: number, item: DashItem): string {
-  const link = item._checkoutPRDiscovered && item.title
-    ? `<div id="pr-link-${i}" data-testid="pr-link">`
-      + `<a href="${escapeHtml(item.html_url)}">#${item.number} ${escapeHtml(item.title)}</a>${item.state ? chip(item.state, STATE_TONES[item.state] ?? 'grey') : ''}</div>`
-    : '';
-  return `<td class="title-col" id="title-${i}" data-testid="title">
-                    ${link}${escapeHtml(item._checkoutDisplayPath ?? '')}
-                </td>`;
+  return (
+    `<td class="title-col" id="title-${i}" data-testid="title">`
+      + (item._checkoutPRDiscovered && item.title ? (`<div id="pr-link-${i}" data-testid="pr-link">`
+          + `<a href="${escapeHtml(item.html_url)}">#${item.number} ${escapeHtml(item.title)}</a>${item.state ? chip(item.state, STATE_TONES[item.state] ?? 'grey') : ''}`
+        + `</div>`) : '')
+      + escapeHtml(item._checkoutDisplayPath ?? '')
+    + `</td>`
+  );
 }
+
+/**
+ * A checkout's row: repo, the PR found for it and its path, branch with the
+ * clean/dirty and ahead/behind chips, the status with the row's buttons, the
+ * failing checks, the days — and, on the Checkouts tab, what is attached to it
+ * (`artifactsCell`, drawn by artifact-view.ts). ONE function for the Checkouts tab and the tray's
+ * TODO list — the same cells under the same ids, so the same patches reach both.
+ */
+export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, artifactsCell = ''): string {
+  const i = ctx.i;
+  // A judged row shows the branch as the AI pass compared it with GitHub; one not yet judged, the local view.
+  const chips = cloneChips({
+    dirty: item._checkoutDirty,
+    changedCount: item._checkoutChangedFiles,
+    divergeStatus: item.ai?.divergeStatus ?? item._checkoutDivergeStatus,
+  });
+  return (
+    `<tr data-path="${escapeHtml(item._checkoutPath ?? '')}" data-testid="checkout-row"${attrs(rowAttrs(ctx))}>`
+      + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(item.repo.split('/').pop() ?? item.repo)}</td>`
+      + checkoutTitleCell(i, item)
+      + `<td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>`
+      + statusCell(item, ctx)
+      + artifactsCell
+      + ciCell(i, item.ai?.failing ?? [])
+      + daysCell(i, item._checkoutPRDiscovered ? item.days : undefined)
+    + `</tr>`
+  );
+}
+
+/**
+ * What a row looks like wherever it is drawn: the colours of a status, a chip
+ * and a button, and the stacked layout a narrow page gets. Column widths are
+ * the page's own.
+ */
+export const ROW_CSS = `
+        /* What every dialog a row's button opens is laid over, on any page that draws rows. */
+        .dlg-overlay { position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:299; }
+        .author { color: #8b949e; font-size: 11px; }
+        .correspondence-citations { margin-top: 4px; font-size: 11px; }
+        .correspondence-citations .corr-entry { margin-bottom: 4px; line-height: 1.5; }
+        .correspondence-citations .corr-author { color: #d29922; font-weight: 500; }
+        .correspondence-citations a { color: #8b949e; text-decoration: underline; }
+        .correspondence-citations a:hover { color: #c9d1d9; }
+        .archive-tooltip { display: none; position: absolute; left: 0; bottom: 100%; background: #161b22; border: 1px solid #f85149; border-radius: 4px; padding: 4px 8px; color: #f85149; font-weight: 700; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
+        .action-btn-archive:hover .archive-tooltip { display: block; }
+        .status-good { color: #3fb950; }
+        .status-warning { color: #d29922; }
+        .status-bad { color: #f85149; }
+        .days-good { color: #3fb950; }
+        .days-warning { color: #d29922; }
+        .days-bad { color: #f85149; }
+        .ci-link { color: #f85149; font-size: 11px; }
+        .branch-name { cursor: pointer; color: #8b949e; }
+        .branch-name:hover { color: #58a6ff; }
+        .copy-toast { position: absolute; bottom: 100%; left: 0; background: #1a3a1a; border: 1px solid #3fb950; border-radius: 4px; padding: 2px 8px; color: #3fb950; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
+        .chip { font-size: 10px; border: 1px solid; border-radius: 3px; padding: 1px 5px; margin-left: 6px; display: inline-block; }
+        .status-text { white-space: pre-wrap; }
+        .status-text.loading { color: #d29922; }
+        .action-btn { cursor: pointer; color: #8b949e; font-size: 10px; margin-right: 6px; background: #21262d; border: 1px solid #30363d; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
+        .action-btn:hover { color: #c9d1d9; border-color: #8b949e; }
+        .action-btn-accent { color: #58a6ff; border-color: #58a6ff; }
+        .action-btn-accent:hover { color: #79c0ff; border-color: #79c0ff; background: #1a2233; }
+        .dlg-x { cursor:pointer;color:#8b949e;font-size:18px;line-height:1;padding:0 2px;user-select:none; }
+        .dlg-x:hover { color:#e6edf3; }
+        .dlg-x-corner { position:absolute;top:10px;right:12px; }
+        .inline-action { cursor: pointer; color: #3fb950; font-size: 10px; margin-right: 6px; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
+        .inline-action:hover { color: #56d364; border-color: #56d364; background: #223d22; }
+        .term-activity { margin-left: 5px; vertical-align: middle; }
+        .term-frozen { color: #79c0ff; font-size: 12px; line-height: 1; }
+        .term-active { display: inline-block; width: 10px; height: 10px; box-sizing: border-box; border: 2px solid #3fb950; border-right-color: transparent; border-radius: 50%; animation: term-turn 6s linear infinite; }
+        @keyframes term-turn { to { transform: rotate(360deg); } }
+        .clone-badge { font-size: 10px; color: #3fb950; padding: 1px 5px; margin-right: 6px; display: inline-block; }
+        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .status-text.loading { animation: pulse 1.5s ease-in-out infinite; }
+        @media (max-width: 900px) {
+            table { table-layout: auto; }
+            thead { display: none; }
+            tr { display: flex; flex-wrap: wrap; border-bottom: 1px solid #21262d; padding: 6px 0; }
+            td { border-bottom: none; box-sizing: border-box; }
+            .repo-col { width: auto; }
+            .title-col { width: 100%; order: 1; }
+            .branch-col { width: 100%; order: 2; }
+            .status-col { width: 100%; order: 3; }
+            .artifacts-col { width: 100%; order: 4; }
+            .ci-col { width: auto; order: 5; }
+            .days-col { width: auto; order: 6; margin-left: auto; }
+        }`;
 
 /**
  * One tab in the tablist. Lives here, not in dashboard-html.ts, because the
@@ -426,17 +574,70 @@ export function navTab(tab: string, label: string, isDefault = tab === 'prs'): s
   // ("Unexpected token ';'"), so Enter did nothing and only the console said so.
   const select = `${SAVE_SCROLL}, $_tab = '${tab}',`
     + ` scrollTo(0, +sessionStorage.getItem('scrollY.${tab}') || 0)`;
-  return `<span class="nav-tab${isDefault ? ' active' : ''}" role="tab" id="nav-tab-${tab}"
-            data-testid="nav-tab-${tab}" aria-controls="tab-${tab}" tabindex="0"
-            data-class:active="$_tab === '${tab}'"
-            data-attr:aria-selected="$_tab === '${tab}' ? 'true' : 'false'"
-            data-on:keydown="(evt.key === 'Enter' || evt.key === ' ') && (evt.preventDefault(), ${select})"
-            data-on:click="${select}">${label}</span>`;
+  return (
+    `<span class="nav-tab${attr(isDefault ? ' active' : '')}" role="tab" id="nav-tab-${attr(tab)}"`
+      + ` data-testid="nav-tab-${attr(tab)}" aria-controls="tab-${attr(tab)}" tabindex="0"`
+      + ` data-class:active="$_tab === '${attr(tab)}'"`
+      + ` data-attr:aria-selected="$_tab === '${attr(tab)}' ? 'true' : 'false'"`
+      + ` data-on:keydown="(evt.key === 'Enter' || evt.key === ' ') && (evt.preventDefault(), ${attr(select)})"`
+      + ` data-on:click="${attr(select)}">${label}</span>`
+  );
 }
 
 /** The correspondence tab, with its live count. Patched when the count moves. */
 export function correspondenceTab(visibleCount: number): string {
   return navTab('correspondence', `Correspondence (${visibleCount})`);
+}
+
+/**
+ * A pull request's row. Branch and CI are drawn finished when the row already
+ * has its verdict — the old dashboard fills both by patching once its stream
+ * answers, so a judged row has to paint that same end state. A `status-loading`
+ * placeholder left here is a visible diff AND a hang: settleAi waits for it to clear.
+ */
+export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAuthor: boolean): string {
+  const i = ctx.i;
+  return (
+    `<tr data-testid="pr-row"${attrs(rowAttrs(ctx))}>`
+      + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(pr.repo.split('/').pop() ?? pr.repo)}</td>`
+      + `<td class="title-col" id="title-${i}" data-testid="title">`
+        + `<a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>`
+        + ` ${includeAuthor ? `<span class="author">@${escapeHtml(pr.author ?? '')}</span>` : ''}${cloneBadgeSlot(i)}`
+      + `</td>`
+      + (pr.ai ? branchCell(i, branchName(i, pr.ai.branch)) : branchCell(i, 'queued...', true))
+      + statusCell(pr, ctx)
+      + (pr.ai ? ciCell(i, pr.ai.failing) : ciCell(i, null, true))
+      + `<td class="days-col days-${attr(daysClass(pr.days))}" data-testid="days">${pr.days}d</td>`
+    + `</tr>`
+  );
+}
+
+export function issueRow(issue: DashItem, ctx: RowCtx, repoColor: string): string {
+  return (
+    `<tr data-testid="issue-row"${attrs(rowAttrs(ctx))}>`
+      + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(issue.repo.split('/').pop() ?? issue.repo)}</td>`
+      + `<td class="title-col" colspan="2" data-testid="title">`
+        + `<a href="${escapeHtml(issue.html_url)}">#${issue.number} ${escapeHtml(issue.title)}</a>`
+      + `</td>`
+      + statusCell(issue, ctx)
+      + `<td class="ci-col" data-testid="ci"></td>`
+      + `<td class="days-col days-${attr(daysClass(issue.days))}" data-testid="days">${issue.days}d</td>`
+    + `</tr>`
+  );
+}
+
+/**
+ * Any row, as its own tab draws it, for a page that shows rows of every kind
+ * in one list: the tray's notifications. A correspondence row comes without
+ * the triage state of a data directory — nothing here is archived or hidden.
+ */
+export function itemRow(item: DashItem, ctx: RowCtx, repoColor: string): string {
+  if (item.section === 'checkout') return checkoutRow(item, ctx, repoColor);
+  if (item.section === 'mine' || item.section === 'review') return prRow(item, ctx, repoColor, item.section === 'review');
+  if (item.section === 'assigned-issue' || item.section === 'created-issue') return issueRow(item, ctx, repoColor);
+  const none = new Set<string>();
+  return correspondenceRow(item, ctx, { includeAuthor: true, includeState: true },
+    { repoColor: () => repoColor, archived: none, unimportant: none, markedImportant: none, autoUnarchived: none });
 }
 
 /** What a correspondence row needs that is not on the item itself. */
@@ -461,27 +662,27 @@ export function correspondenceRow(
   const isImportant = corr.markedImportant.has(url);
   const hidden = isArchived || isUnimportant;
 
-  const author = opts.includeAuthor ? ` <span class="author">@${escapeHtml(item.author ?? '')}</span>` : '';
-  const state = opts.includeState ? stateBadge(item.state) : '';
-  // Both follow the title text inline, so both keep the gap explicitly.
+  // Author, state and both badges follow the title text inline, so each keeps its gap explicitly.
   const unarchivedBadge = corr.autoUnarchived.has(url) ? ' ' + chip('unarchived: new comments', 'yellow', 'unarchived-badge') : '';
   const importantBadge = isImportant ? ' ' + chip('marked as important', 'blue', 'important-badge') : '';
-  const attrs = isArchived ? ' data-archived="1"' : isUnimportant ? ' data-unimportant="1"' : '';
-  const mi = isImportant ? ' data-marked-important="1"' : '';
 
   // A hidden row never intersects, so it never asks for a verdict — which is
   // also what makes RESTORING one work: the server patches the row back with
   // display cleared, it scrolls into view, and it asks for itself.
-  return `            <tr id="row-${ctx.i}" data-url="${escapeHtml(url).replace(/"/g, '&quot;')}"${attrs}${mi}${hidden ? ' style="display:none"' : ''} data-testid="correspondence-row"${rowAttrs(ctx)}>
-                <td class="repo-col" style="color:${corr.repoColor(repoShort)}" data-testid="repo">${escapeHtml(repoShort)}</td>
-                <td class="title-col" colspan="2" data-testid="title">
-                    <a href="${escapeHtml(url)}">#${item.number} ${escapeHtml(item.title)}</a>
-                    ${author}${state}${unarchivedBadge}${importantBadge}
-                </td>
-                ${statusCell(item, ctx)}
-                <td class="ci-col" data-testid="ci"></td>
-                <td class="days-col days-${daysClass(item.days)}" data-testid="days">${item.days}d</td>
-            </tr>`;
+  return (
+    `<tr id="row-${ctx.i}" data-url="${escapeHtml(url)}"${attrs({ 'data-archived': isArchived ? '1' : undefined })}${attrs({ 'data-unimportant': isUnimportant ? '1' : undefined })}`
+      + `${attrs({ 'data-marked-important': isImportant ? '1' : undefined })}${attrs({ style: hidden ? 'display:none' : undefined })} data-testid="correspondence-row"${attrs(rowAttrs(ctx))}>`
+      + `<td class="repo-col" style="color:${attr(corr.repoColor(repoShort))}" data-testid="repo">${escapeHtml(repoShort)}</td>`
+      + `<td class="title-col" colspan="2" data-testid="title">`
+        + `<a href="${escapeHtml(url)}">#${item.number} ${escapeHtml(item.title)}</a>`
+        + (opts.includeAuthor ? ` <span class="author">@${escapeHtml(item.author ?? '')}</span>` : '')
+        + `${opts.includeState ? stateBadge(item.state) : ''}${unarchivedBadge}${importantBadge}`
+      + `</td>`
+      + statusCell(item, ctx)
+      + `<td class="ci-col" data-testid="ci"></td>`
+      + `<td class="days-col days-${attr(daysClass(item.days))}" data-testid="days">${item.days}d</td>`
+    + `</tr>`
+  );
 }
 
 /**
@@ -494,9 +695,11 @@ export function correspondenceRow(
  * for the life of the page ("mentioned in PRs (2)" against control's "(1)").
  */
 export function sectionHeading(tab: string, key: string, label: string): string {
-  return `<h2 id="section-${key}" data-testid="section-${key}"
-         data-class:folded="$_fold.${tab}.${key}"
-         data-on:click="$_fold.${tab}.${key} = !$_fold.${tab}.${key}">${label}</h2>`;
+  return (
+    `<h2 id="section-${attr(key)}" data-testid="section-${attr(key)}"`
+      + ` data-class:folded="$_fold.${attr(tab)}.${attr(key)}"`
+      + ` data-on:click="$_fold.${attr(tab)}.${attr(key)} = !$_fold.${attr(tab)}.${attr(key)}">${label}</h2>`
+  );
 }
 
 /**
@@ -508,30 +711,32 @@ export function sectionHeading(tab: string, key: string, label: string): string 
  * fragment carries them.
  */
 export function correspondenceSection(key: string, label: string, rowsHtml: string): string {
-  return `<div id="corr-${key}">
-    ${sectionHeading('correspondence', key, label)}
-    <table>
-        <thead>
-            <tr>
-                <th class="repo-col">Repo</th>
-                <th class="title-col" colspan="2">Title</th>
-                <th class="status-col">AI-Status</th>
-                <th class="ci-col"></th>
-                <th class="days-col">Days</th>
-            </tr>
-        </thead>
-        <tbody>
-${rowsHtml}
-        </tbody>
-    </table>
-</div>`;
+  return (
+    `<div id="corr-${attr(key)}">`
+      + sectionHeading('correspondence', key, label)
+      + `<table>`
+        + `<thead>`
+          + `<tr>`
+            + `<th class="repo-col">Repo</th>`
+            + `<th class="title-col" colspan="2">Title</th>`
+            + `<th class="status-col">AI-Status</th>`
+            + `<th class="ci-col"></th>`
+            + `<th class="days-col">Days</th>`
+          + `</tr>`
+        + `</thead>`
+        + `<tbody>${rowsHtml}</tbody>`
+      + `</table>`
+    + `</div>`
+  );
 }
 
 /** The "N archived — manage" / "N unimportant — manage" line. */
 export function infoLine(prefix: 'archive' | 'unimportant', count: number, endpoint: string, query = ''): string {
-  return `<div id="${prefix}-info" data-testid="${prefix}-info" style="display:${count > 0 ? '' : 'none'}">
-        <span id="${prefix}-count">${count}</span> ${prefix === 'archive' ? 'archived' : 'unimportant'} — <a data-testid="manage-${prefix}" data-on:click="@get('${href(endpoint, {}, query)}')">manage</a>
-    </div>`;
+  return (
+    `<div id="${attr(prefix)}-info" data-testid="${attr(prefix)}-info" style="display:${attr(count > 0 ? '' : 'none')}">`
+      + `<span id="${attr(prefix)}-count">${count}</span> ${prefix === 'archive' ? 'archived' : 'unimportant'} — <a data-testid="manage-${attr(prefix)}" data-on:click="@get('${href(endpoint, {}, query)}')">manage</a>`
+    + `</div>`
+  );
 }
 
 /**
@@ -553,18 +758,22 @@ export function infoLine(prefix: 'archive' | 'unimportant', count: number, endpo
  * exact path (holdRepoScanOpen) to hold the picker in its scanning state.
  */
 export function scanTrigger({ i, key, query }: RowCtx): string {
-  return `<div id="scan-${i}" data-testid="scan-trigger" hidden`
-    + ` data-init="$_scans = $_scans + 1; $_scanning = true; @post('${href('/api/repo-scan', { key }, query)}').finally(() => { $_scans = $_scans - 1; $_scanning = $_scans > 0 })"></div>`;
+  return (
+    `<div id="scan-${i}" data-testid="scan-trigger" hidden`
+      + ` data-init="$_scans = $_scans + 1; $_scanning = true; @post('${href('/api/repo-scan', { key }, query)}').finally(() => { $_scans = $_scans - 1; $_scanning = $_scans > 0 })"></div>`
+  );
 }
 
 /**
- * The clone path badge under a row's title, added once a scan finds one.
+ * The clone path badge, added once a scan finds a clone.
  *
- * The leading `<br>` is load-bearing: the badge belongs on its OWN line under
- * the title. Without it the badge sits inline after the title, every row below
- * shifts up, and the narrow viewports — where a title already wraps — diverge
- * by ~2.4M pixels while desktop stays close enough to pass.
+ * Under a row's title the caller puts a `<br>` in front, and that `<br>` is
+ * load-bearing: the badge belongs on its OWN line. Without it the badge sits
+ * inline after the title, every row below shifts up, and the narrow viewports —
+ * where a title already wraps — diverge by ~2.4M pixels while desktop stays
+ * close enough to pass. (The caller adds it, rather than this function adding
+ * it and the other caller cutting it back off the string.)
  */
-export function cloneBadge(path: string, homePath: string): string {
-  return `<br><span class="clone-badge" data-testid="clone-badge" title="${escapeHtml(path)}">${escapeHtml(homePath)}</span>`;
+function cloneBadge(path: string, homePath: string): string {
+  return `<span class="clone-badge" data-testid="clone-badge" title="${escapeHtml(path)}">${escapeHtml(homePath)}</span>`;
 }

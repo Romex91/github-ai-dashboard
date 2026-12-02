@@ -48,6 +48,8 @@ On Ubuntu the icon has a menu instead of a click, and needs the AppIndicator ext
 
 A PR whose branch is checked out in a clone — on this machine or on a connected ssh host — gets a second opinion. Claude Opus runs inside that checkout, reads the code, and writes the row's status plus three concrete options for what to do next. The tray window lists them under **TODO**.
 
+- **Tick a TODO's checkbox** when you have done its step. The step is crossed out, the next one takes its place at once, and Opus is asked again for what comes after.
+- **refresh** at the top of the TODO list reads every checkout again. A step Opus finds already carried out is ticked for you ("found done").
 - It is read-only: the agent can read and search files, and has no tool that edits a file or runs a command.
 - It takes a few minutes per PR, two at a time. The quick status shows first and is replaced when Opus answers.
 - It runs again only when something changed: a new commit on the PR or in the checkout, a new comment, a CI result, or an edited prompt.
@@ -75,16 +77,19 @@ Agents working in the same checkout keep one shared log, so they stay out of eac
 
 ## Artifacts
 
-An **artifact** is something an AI agent working in a checkout leaves for you to look at: a report, a plan, a test log, a screenshot, a static HTML page. Every row with a checkout has an **artifacts** button that lists them, newest first.
+An **artifact** is something an AI agent working in a checkout leaves for you to look at: a report, a plan, a test log, a screenshot, an HTML page. The **Checkouts** tab has an **Artifacts** column: each checkout's fresh artifacts as links, and a **older artifacts** button for the rest.
 
+- **Every artifact is a link** that opens in a new tab. The link reads as the file's path from the checkout's root. Hover it for the title, time, commit and branch; **copy path** copies where its file is.
+- **The artifacts server.** Links do not point at the dashboard's port but one port up (7778 for a dashboard on 7777). An artifact is a page an agent wrote, so it gets an address of its own: it can run its scripts and load the images and styles next to it, and the dashboard refuses requests coming from it. A checkout on an ssh host is read over that connection; nothing listens on the host.
 - Agents learn how from the `github-ai-dashboard-superpowers` skill (in `skills/`). The dashboard installs it by itself with [`npx skills add`](https://github.com/vercel-labs/skills) for Claude Code: on this machine at start, and on every ssh host when it is connected. A host where that fails says why in the **ssh hosts…** dialog; it needs node there.
-- The agent's side is one script: `artifact add <file> "<title>"`, `artifact list`, `artifact rm <id>`. You can run it yourself: `sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/artifact add notes.md "My notes"`.
-- **Versions.** Attaching a file under a name the checkout already has an artifact for is the next version of it. The dialog opens on fresh work only: the newest version of each artifact, attached within 12 hours of the newest one. Everything else — superseded versions, earlier work — is kept under **View older artifacts**.
-- Each artifact records the commit and branch it was attached at, and the uncommitted diff of that moment — the **diff** link on it.
-- **Annotated diffs.** The skill tells agents to prefer, whenever something changed, a before/after page with arrows pointing at the differences: screenshots, console output, code, a chart, coverage numbers — anything, in as many sections as the change needs. The template is `skills/github-ai-dashboard-superpowers/assets/annotated-diff.html`.
-- Text is shown inline, images as pictures, HTML in a locked frame: the page's own inline script runs (that is what draws the arrows), and it can load or call nothing.
+- The agent's side is one script: `artifact add <path> "<title>"`, `artifact list`, `artifact rm <id>`. You can run it yourself: `sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/artifact add notes.md "My notes"`.
+- **Your rules for artifacts.** The gear (⚙) in the head of the Artifacts column opens what agents are told to attach and how: an editor with version history, inside the fixed part of the skill around it. Saving installs the skill again on this machine and every connected ssh host; agents read it the next time they load the skill.
+- **Served from where the file lies.** `add` keeps a copy of the file and a link to its folder. The link opens the file in that folder, so a report finds what sits next to it — and shows the file as it is now. Move or delete the folder and the link breaks.
+- **Versions.** Attaching a file under a name the checkout already has an artifact for is the next version of it. Fresh means the newest version of each artifact, attached within 12 hours of the newest one. Everything else — superseded versions, earlier work — is under **older artifacts**; a superseded version opens its kept copy.
+- Each artifact records the commit and branch it was attached at, and how many files were uncommitted.
+- **Annotated diffs.** The skill tells agents to prefer, whenever something changed, a before/after page with arrows pointing at the differences. It is the report of the `shaka-perf-find-bugs` skill, ported: paired screenshots, annotations in the gap between them, a verdict under each side, and buttons that copy it into a PR as markdown plus one image. Console output becomes a screenshot through `console-screenshot.html`. Both templates are in `skills/github-ai-dashboard-superpowers/assets/`.
 - The in-depth judgement reads the five newest fresh artifacts of the checkout, never a superseded version.
-- They are files inside the checkout's `.git/ai-dashboard/artifacts/`: never committed, never in `git status`, and gone with the clone. **remove** deletes one; checking out another branch from the dashboard deletes them all.
+- They are files inside the checkout's `.git/ai-dashboard/artifacts/`: never committed, never in `git status`, and gone with the clone. `artifact rm` deletes one; checking out another branch from the dashboard deletes them all.
 - Like terminals, artifacts are served only to the machine the dashboard runs on.
 
 ## Editing the prompts
@@ -119,17 +124,24 @@ on them: AI status, checkout, pull, a new clone, tmux terminals, open in IDE.
 - A host that cannot be reached shows a red `unreachable` chip, and its clones
   leave the page until it answers again.
 
+## Agents are told to read the dashboard's skill
+
+A skill's description only invites an agent to load it. So when the dashboard installs its skill on a machine, it also appends one line to the global instructions of every agent it finds there, telling it to read the skill before working in a git checkout: `~/.claude/CLAUDE.md`, and — where that agent's folder exists — `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.config/opencode/AGENTS.md`, `~/.config/amp/AGENTS.md`, `~/.copilot/copilot-instructions.md`. The line is added once; nothing else in those files is touched. Delete it and it comes back at the next start.
+
 ## The same skills on every machine
 
-The dashboard compares `~/.claude/skills` on this machine and on every connected ssh host, every 15 minutes. When a skill is not the same everywhere, a button appears under the tabs: **Resolve conflict in skill /name between dev1, dev2 and this machine**. A skill that one machine does not have at all counts too.
+The dashboard compares `~/.claude/skills` on this machine with every connected ssh host. It follows the files as they change: a watch on this machine's home folder, and a small read-only script kept running on each host over one ssh connection. The same two also notice a git checkout appearing, leaving or switching branch, which is why the checkout dialog opens without scanning every machine first. A host that is asleep is simply skipped until it is back. For each host where something differs, a button appears under the tabs: **Resolve 3 differing skills between this machine and dev1**. A skill that one side does not have at all counts too.
 
-The dialog lists every file that differs, with its versions newest first and the diff against each older one.
+The dialog lists those skills. Click one to see the diff of every file that differs, the host's text on the left and this machine's on the right. Under each skill you pick what to do:
 
-- **One machine was edited, the rest are behind.** The dialog says which machine is ahead. One click installs its copy on the others.
-- **The skill was edited in more than one place.** The newest version of each file is preselected. Flip the files where the older text should win, then install the combination everywhere.
-- **Keep them different** hides the conflict until that skill changes again on some machine.
+- **copy skill from this machine to `dev1`**, or the other way round. The receiving side ends up identical to the sending one.
+- **delete skill on `dev1`**, or on this machine. Offered only for a skill the other side does not have.
+- **ignore the difference in this skill** hides it until the skill changes again on either side.
+- **decide later** skips the skill this time.
 
-Nothing is installed without that click. Before a machine's files are replaced, its copy is saved to `~/.claude/skills-backup/<name>-<time>` on that machine. Only the files that differ are touched.
+Every skill starts on the recommended choice, marked in green: copy from the side with the newest text, or copy to the side that does not have the skill. A delete is never preselected.
+
+**Apply** carries out everything you decided, once. Nothing is changed without it. Before a machine's copy is replaced or deleted, it is saved to `~/.claude/skills-backup/<name>-<time>` on that machine.
 
 ## Settings on several machines
 

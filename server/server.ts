@@ -15,21 +15,21 @@ import { EventSettings } from './data/event-settings.ts';
 import { prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
 import { buildDashboardHtml } from './render/dashboard-html.ts';
-import type { DashItem, Scan, UpdateInfo } from '../shared/types.ts';
+import type { DashItem, Scan, SkillAction, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
-import { inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, type RowCtx } from './render/row-render.ts';
+import { inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { terminalDialog, terminalDialogClosed, terminalFrame } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
-import { ARTIFACT_CSP, artifactDialog, artifactMime } from './render/artifact-view.ts';
+import { artifactMime, artifactsCell } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
-import { sseOnError, patchVerdict, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
+import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
 import { repoPicker } from './render/repo-picker-view.ts';
 import { notificationsJson } from './render/notification-view.ts';
-import { buildTrayHtml, trayFeed, trayLive, type TrayView } from './render/tray-html.ts';
+import { buildTrayHtml, trayLive, type TrayView } from './render/tray-html.ts';
 import { promptDialog, promptMeta } from './render/prompt-view.ts';
-import { skillDialogBody, skillPicks } from './render/skills-view.ts';
+import { skillDialogBody, skillDecisions } from './render/skills-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
 // repo root — DATA_DIR and the /public static route are both resolved from it.
@@ -37,10 +37,14 @@ const PROJECT_DIR = new URL('..', import.meta.url).pathname;
 const PORT = process.env.PORT || 7777;
 const DATA_DIR = join(PROJECT_DIR, 'data');
 const TWIN_SERVERS = process.env.TWIN_SERVERS === 'true';
+/** Where artifacts are served — see the second listener at the end of this file. */
+const ARTIFACTS_PORT = Number(PORT) + 1;
 /** This run of the server. A tray page rendered by an earlier one reloads itself. */
 const BUILD = String(Date.now());
 /** How often an open tray page's lists are compared with what it was last sent. */
 const TRAY_LIVE_MS = 2000;
+/** How often the dashboard page's stream looks for something to send. It reads memory only. */
+const LIVE_MS = 1000;
 
 // req.url is `string | undefined` on IncomingMessage; it is only undefined for
 // a malformed request line, which never reaches a handler. One place to say so.
@@ -75,10 +79,13 @@ const sshFor = (req: http.IncomingMessage) => new SshHosts(dataDirOf(req));
 const hostsOf = (req: http.IncomingMessage) => sshFor(req).connected();
 /** Which kinds of event this request's data directory wants — per directory, like the period. */
 const eventSettingsFor = (req: http.IncomingMessage) => new EventSettings(dataDirOf(req));
+/** The artifacts server as this request's browser reaches it: the same machine it reached this page on, one port up. */
+const artifactsOriginOf = (req: http.IncomingMessage) => `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${ARTIFACTS_PORT}`;
 /** The tray window: the TODO panel, and every event still held of the kinds switched on. */
 function trayView(req: http.IncomingMessage): TrayView {
   const kinds = eventSettingsFor(req).kinds();
-  return { todos: githubService.todos(), ides: githubService.ides, events: githubService.eventsSince(0, kinds), kinds, now: Date.now(), query: requestQuery(req),
+  return { todos: githubService.todos(), ides: githubService.ides, repoColors: githubService.repoColors, notices: githubService.notices(kinds, false), old: githubService.notices(kinds, true), kinds,
+    artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
   };
@@ -222,12 +229,26 @@ function handlePost(req: http.IncomingMessage, res: http.ServerResponse, handler
  * page that opened the stream was ever told.
  */
 function requireLocal(req: http.IncomingMessage): void {
+  requireThisMachine(req, 'Terminals');
+  requireOwnPage(req);
+}
+
+/** The request comes from the machine the dashboard runs on. */
+function requireThisMachine(req: http.IncomingMessage, what: string): void {
   // The A/B containers are reached through Docker's bridge, never loopback.
   if (!TWIN_SERVERS && !/^(?:::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress ?? '')) {
-    throw new Error('Terminals are only served to the machine the dashboard runs on.');
+    throw new Error(`${what} are only served to the machine the dashboard runs on.`);
   }
+}
+
+/**
+ * The request was not sent by another site's page: a browser names the page
+ * that made it as its Origin. The nearest such page is an artifact — written
+ * by an agent, served one port up, free to run any script.
+ */
+function requireOwnPage(req: http.IncomingMessage): void {
   const origin = req.headers.origin;
-  if (origin && new URL(origin).host !== req.headers.host) throw new Error('Terminals are only served to the dashboard\'s own page.');
+  if (origin && (origin === 'null' || new URL(origin).host !== req.headers.host)) throw new Error('This dashboard only takes requests from its own page.');
 }
 
 /** The whole body of a request, as bytes. */
@@ -309,8 +330,13 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     model,
     checkouts: githubService.checkoutRows(hosts),
     sshHosts: githubService.sshHosts(hosts, configuredHosts()),
-    skillConflicts: githubService.skillConflicts(hosts),
+    skillHosts: githubService.skillDifferences(hosts),
     artifacts: githubService.artifactRows(hosts),
+    artifactsOrigin: artifactsOriginOf(req),
+    activity: githubService.terminalActivity(hosts),
+    now: Date.now(),
+    live: !TWIN_SERVERS,
+    build: BUILD,
     triage: triage.state(),
     period,
     updateInfo: testUpdateInfo(req) ?? githubService.updateInfo,
@@ -328,6 +354,8 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
  */
 function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   const pathname = reqUrl(req).pathname;
+  // Every button on the page is a POST, and none of them asks who is pressing.
+  if (req.method === 'POST') requireOwnPage(req);
 
   if (pathname === '/' && req.method === 'GET') {
     handleGet(req, res, () => renderDashboard(req));
@@ -391,11 +419,42 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let open = true;
       req.on('close', () => { open = false; });
       let sent = '';
+      let sentActivity = '';
       while (open) {
-        const html = trayLive(trayView(req));
+        const view = trayView(req);
+        const html = trayLive(view);
         if (html !== sent) patch.patchElements(html);
         sent = html;
+        // The icon next to each tmux button follows the terminals, between two redraws of the lists as well.
+        const activity = JSON.stringify(terminalActivitySignals(view.activity));
+        if (activity !== sentActivity) patch.patchSignals(activity);
+        sentActivity = activity;
         await new Promise((resolve) => { setTimeout(resolve, TRAY_LIVE_MS); });
+      }
+    });
+  } else if (pathname === '/api/live' && req.method === 'GET') {
+    // Held open for as long as the dashboard page is shown: which checkouts'
+    // terminals are at work, and every status written and artifact attached
+    // since what the page shows — each sent once, when it happens. A page from
+    // before this server started is told to fetch itself anew, as the tray is.
+    sendPatches(req, res, async (patch) => {
+      if (param(req, 'build') !== BUILD) { signals(patch, { _reload: true }); return; }
+      let open = true;
+      req.on('close', () => { open = false; });
+      let since = Number(param(req, 'since'));
+      let sentActivity = '';
+      while (open) {
+        const hosts = hostsOf(req);
+        const now = Date.now();
+        const activity = JSON.stringify(terminalActivitySignals(githubService.terminalActivity(hosts)));
+        if (activity !== sentActivity) patch.patchSignals(activity);
+        sentActivity = activity;
+        for (const row of githubService.restatedSince(since, triageFor(req).period(), hosts)) patchStatus(patch, row, rowCtx(req, row));
+        const attached = githubService.artifactsChangedSince(since, hosts);
+        const artifacts = attached.length ? githubService.artifactRows(hosts) : [];
+        for (const addr of attached) patch.patchElements(artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr));
+        since = now;
+        await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
       }
     });
   } else if (pathname === '/api/notifications' && req.method === 'GET') {
@@ -429,43 +488,27 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   } else if (pathname === '/api/event-settings' && req.method === 'POST') {
     handlePost(req, res, () => {
       eventSettingsFor(req).set(param(req, 'kind'), param(req, 'on') === '1');
-      // The switch decides which events the list holds, so the list is redrawn.
-      return sendPatches(req, res, (patch) => { patch.patchElements(trayFeed(trayView(req))); });
+      // The switch decides which events the lists hold, so they are redrawn.
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
-  } else if (pathname === '/api/artifacts' && req.method === 'GET') {
-    // A row's artifacts button. Local only, like a terminal: what it shows is
-    // source code — the diffs — and not the titles the rest of the page holds.
-    requireLocal(req);
-    const addr = githubService.cloneAddr(param(req, 'clonePath'));
-    const query = requestQuery(req);
-    sendPatches(req, res, (patch) => runWithCmdLog(logTo(patch), async () => {
-      // `older=1` is the dialog's own "View older artifacts".
-      patch.patchElements(artifactDialog({ addr, list: await artifacts.shown(addr, param(req, 'older') === '1'), query }));
-      signals(patch, { _artOpen: true });
-    }));
-  } else if (pathname === '/api/artifacts/remove' && req.method === 'POST') {
-    handlePost(req, res, async () => {
-      requireLocal(req);
-      const addr = githubService.cloneAddr(param(req, 'clonePath'));
-      await artifacts.remove(addr, param(req, 'id'));
-      const left = await artifacts.shown(addr, param(req, 'older') === '1');
-      return sendPatches(req, res, (patch) => { patch.patchElements(artifactDialog({ addr, list: left, query: requestQuery(req) })); });
+  } else if (pathname === '/api/todo-done' && req.method === 'POST') {
+    // The checkbox on a TODO: its step is finished. The list is redrawn with the next one.
+    handlePost(req, res, () => {
+      githubService.finishStep(param(req, 'subject'));
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
-  } else if (pathname === '/api/artifacts/raw' && req.method === 'GET') {
-    // An artifact's file, or the diff kept with it, for an <img>, a frame or a
-    // tab. An agent wrote it, so wherever it is opened it is no part of this
-    // origin and can reach no network — see ARTIFACT_CSP.
-    requireLocal(req);
-    const addr = githubService.cloneAddr(param(req, 'clonePath'));
-    handleRaw(req, res, async () => {
-      const part = param(req, 'part') === 'diff' ? 'diff' : 'file';
-      const { artifact, bytes } = await artifacts.raw(addr, param(req, 'id'), part);
-      res.writeHead(200, {
-        'Content-Type': part === 'diff' ? 'text/plain; charset=utf-8' : artifactMime(artifact.file),
-        'Content-Security-Policy': ARTIFACT_CSP,
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(bytes);
+  } else if (pathname === '/api/todo-refresh' && req.method === 'POST') {
+    // The TODO pane's refresh: every checkout is read again. The answers arrive over the page's stream.
+    handlePost(req, res, () => {
+      githubService.refreshTodos();
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+    });
+  } else if (pathname === '/api/events-read' && req.method === 'POST') {
+    // "mark as read" on one notice (it names its item), or on all of them.
+    handlePost(req, res, () => {
+      const section = param(req, 'section');
+      githubService.markRead({ upTo: Number(param(req, 'upTo')), ...(section && { item: { section, repo: param(req, 'repo'), number: Number(param(req, 'number')) } }) });
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
   } else if (pathname === '/api/terminals' && req.method === 'GET') {
     // A row's tmux button (`start`: a checkout with no terminal gets its first
@@ -475,11 +518,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     const query = requestQuery(req);
     sendPatches(req, res, (patch) => runWithCmdLog(logTo(patch), async () => {
       const list = await githubService.terminals(addr, param(req, 'start') === '1');
-      patch.patchElements(terminalDialog({ addr, list, query }));
+      patch.patchElements(terminalDialog({ addr, list, query, ides: githubService.ides }));
       signals(patch, { _termOpen: true });
       // Naming asks claude, which takes seconds: the dialog is up first, and
       // the names follow on the same response.
-      if (list.sessions.length && await tmux.namePlaceholders(addr)) patch.patchElements(terminalDialog({ addr, list: await githubService.terminals(addr, false), query }));
+      if (list.sessions.length && await tmux.namePlaceholders(addr)) patch.patchElements(terminalDialog({ addr, list: await githubService.terminals(addr, false), query, ides: githubService.ides }));
     }));
   } else if (pathname.startsWith('/api/terminals/') && req.method === 'POST' && ['new', 'kill', 'rename'].includes(pathname.slice('/api/terminals/'.length))) {
     handlePost(req, res, async () => {
@@ -490,7 +533,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       else if (action === 'kill') await tmux.killSession(addr, param(req, 'id'));
       else await tmux.nameSession(addr, param(req, 'id'));
       const list = await githubService.terminals(addr, false);
-      return sendPatches(req, res, (patch) => { patch.patchElements(terminalDialog({ addr, list, query: requestQuery(req) })); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(terminalDialog({ addr, list, query: requestQuery(req), ides: githubService.ides })); });
     });
   } else if (pathname === '/api/terminals/stream' && req.method === 'GET') {
     // One terminal, live, for as long as the page keeps the request open. Not a
@@ -580,7 +623,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         // terminals dialog asks, showing what would be ended.
         if (result.confirm) {
           patch.patchElements(terminalDialog({
-            addr: param(req, 'clone'), list: { sessions: result.confirm, install: null }, query: requestQuery(req),
+            addr: param(req, 'clone'), list: { sessions: result.confirm, install: null }, query: requestQuery(req), ides: githubService.ides,
             confirm: { key: ctx.key, branch: param(req, 'branch') },
           }));
           signals(patch, { _dialogOpen: false, _termOpen: true });
@@ -603,30 +646,25 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       githubService.openIde(param(req, 'cmd'), param(req, 'clonePath'));
       return sendPatches(req, res);
     });
-  } else if (pathname === '/api/skill-conflict' && req.method === 'GET') {
-    // A click on a "Resolve conflict in skill …" button: the picker for that skill.
+  } else if (pathname === '/api/skill-host' && req.method === 'GET') {
+    // A click on a host's "Resolve … differing skills" button: every one of them, to decide about.
     sendPatches(req, res, async (patch) => {
-      const hosts = hostsOf(req);
-      const conflict = await githubService.skillConflict(param(req, 'skill'), hosts);
-      // Resolved since the page was rendered — on a machine, or in another tab. The button is stale, so the page is.
-      if (!conflict) { signals(patch, { _reload: true }); return; }
-      patch.patchElements(skillDialogBody(conflict, githubService.skillConflicts(hosts), requestQuery(req)));
-      // Cleared first: a merge would keep the last skill's picks for files this one does not have.
-      signals(patch, { _skillPick: null });
-      signals(patch, { _skillPick: skillPicks(conflict), _skillOpen: true });
+      const found = await githubService.hostSkills(param(req, 'host'));
+      patch.patchElements(skillDialogBody(found, requestQuery(req)));
+      // Cleared first: a merge would keep the last host's decisions for rows this one does not have.
+      signals(patch, { _skillDo: null });
+      signals(patch, { _skillDo: skillDecisions(found), _skillOpen: true });
     });
-  } else if (pathname === '/api/skill-install' && req.method === 'POST') {
+  } else if (pathname === '/api/skill-apply' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
-      const picked = data._skillPick ?? {};
-      const picks = Object.keys(picked).map((key) => [Number(key.slice(1)), picked[key]] as const)
-        .reduce<(string | undefined)[]>((all, [at, id]) => { all[at] = String(id); return all; }, []);
-      await githubService.resolveSkill(param(req, 'skill'), param(req, 'signature'), picks, hostsOf(req));
-      // The nav button is gone, and the next conflict moves up.
-      return reloadPage(req, res);
-    });
-  } else if (pathname === '/api/skill-keep' && req.method === 'POST') {
-    handlePost(req, res, () => {
-      githubService.keepSkill(param(req, 'skill'), param(req, 'signature'));
+      // `order` says which skill, and which state of it, each decided position is.
+      const order = param(req, 'order').split(',').map((entry) => entry.split(':'));
+      const decided = Object.entries((data._skillDo ?? {}) as Record<string, string>).filter(([, action]) => action);
+      await githubService.resolveSkills(param(req, 'host'), decided.map(([position, action]) => {
+        const [skill, signature] = order[Number(position.slice(1))] ?? [];
+        return { skill: skill ?? '', signature: signature ?? '', action: action as SkillAction };
+      }));
+      // The nav button's count changed, or the button is gone.
       return reloadPage(req, res);
     });
   } else if (pathname === '/api/ssh/connect' && req.method === 'POST') {
@@ -731,6 +769,29 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, () => {
   console.log(`GitHub AI Dashboard server running at http://localhost:${PORT}`);
 });
+
+/**
+ * The artifacts server: every artifact of every checkout, as files under
+ * `/<checkout>/<artifact id>/<path inside the artifact>` — see artifactUrl().
+ *
+ * A port of its own because an artifact is a page an agent wrote. Here it may
+ * run what it likes and load what lies next to it; it is another origin than
+ * the dashboard, whose routes turn its requests away (requireOwnPage).
+ *
+ * This machine only: what it serves is source code. A checkout on an ssh host
+ * is read over that connection, so nothing listens there.
+ */
+http.createServer((req, res) => {
+  handleRaw(req, res, async () => {
+    requireThisMachine(req, 'Artifacts');
+    if (req.method !== 'GET') throw new Error('The artifacts server only reads.');
+    const [checkout = '', id = '', ...path] = reqUrl(req).pathname.split('/').slice(1).map(decodeURIComponent);
+    const addr = githubService.cloneAddr(Buffer.from(checkout, 'base64url').toString());
+    const bytes = await artifacts.file(addr, id, path.join('/'));
+    res.writeHead(200, { 'Content-Type': artifactMime(path.at(-1)!), 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+    res.end(bytes);
+  });
+}).listen(ARTIFACTS_PORT);
 
 // Prefetch, but do NOT gate the port on it. `await`ing this before listen() made
 // a broken `gh` reject during module evaluation, which exits the process before

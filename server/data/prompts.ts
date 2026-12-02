@@ -4,7 +4,9 @@
 // weigh it, what to suggest. What is not editable is everything around them:
 // the data an agent is shown and the shape of its answer are put there by the
 // code that calls it (ai-status.ts, deep-judge.ts, tmux.ts), so no edit
-// can break the parsing of a reply. prompt-docs.ts shows that fixed part next
+// can break the parsing of a reply. One text is not sent by this server at
+// all: `artifacts` is the user's part of the skill that skill-install.ts puts
+// on every machine, where the agents working in a checkout read it. prompt-docs.ts shows that fixed part next
 // to the editor.
 //
 // History works like a document's version history: a save ADDS a version and
@@ -21,8 +23,12 @@ interface Definition {
   title: string;
   usedBy: string;
   placeholders: string[];
+  /** What a save sets off, as the dialog says it next to its button. */
+  onSave: string;
   builtIn: string;
 }
+
+const JUDGES_AGAIN = 'Saving judges again every row this prompt is behind.';
 
 const CORRESPONDENCE_USED_BY = 'haiku — judges every row of the Correspondence tab that is';
 
@@ -31,6 +37,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     title: 'Pull request status',
     usedBy: 'haiku — judges every PR I opened or was asked to review',
     placeholders: [],
+    onSave: JUDGES_AGAIN,
     builtIn: `- statusText should contain the most important details about the PR: ongoing discussions, unfixed issues, pending tasks, or if it's time to ping reviewers. Pick details that are most important for me.
 - ALWAYS prefix usernames with @ in statusText (e.g. @alice, @bob). Never write bare usernames.
 - Check approval requirements: reviewDecision "APPROVED" means all branch protection requirements are met. "REVIEW_REQUIRED" means approvals are still needed — mention pending reviewers by name.
@@ -43,6 +50,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     title: 'Pull request correspondence',
     usedBy: `${CORRESPONDENCE_USED_BY} a PR I was mentioned in or commented on`,
     placeholders: ['username'],
+    onSave: JUDGES_AGAIN,
     builtIn: `- correspondence: Your primary focus. Return a "correspondence" array of ALL relevant conversation starting from the first time {username} appears, in chronological order. Very important to extract ALL citations so outside readers understand what happened without opening the PR.
 - statusText: if there was a response, or conversation is just hanging waiting somebody. What is the current state of the discussion involving {username}?
 - Consider emoji reactions as implicit response (e.g. thumbs-up on a comment means acknowledgment). Mention reactions in statusText.
@@ -56,6 +64,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     title: 'Issue status',
     usedBy: 'haiku — judges every issue assigned to me or created by me',
     placeholders: ['username'],
+    onSave: JUDGES_AGAIN,
     builtIn: `- ALWAYS start statusText with "Waiting on @username:" or "Action needed by @username:" identifying who must act next based on the comment thread
 - If no comments exist, use the assignee(s). If no assignee, use the issue author.
 - bad: I ({username}) need to take action and haven't yet
@@ -67,6 +76,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     title: 'Issue correspondence',
     usedBy: `${CORRESPONDENCE_USED_BY} an issue I was mentioned in or commented on`,
     placeholders: ['username'],
+    onSave: JUDGES_AGAIN,
     builtIn: `- correspondence: Your primary focus. Return a "correspondence" array of ALL relevant conversation starting from the first time {username} appears, in chronological order. Very important to extract ALL citations so outside readers understand what happened without opening the issue.
 - statusText: if there was a response, or conversation is just hanging waiting somebody. What is the current state of the discussion involving {username}?
 - Consider emoji reactions as implicit response (e.g. thumbs-up on a comment means acknowledgment). Mention reactions in statusText.
@@ -80,6 +90,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     title: 'In-depth judgement of a checked-out PR',
     usedBy: 'opus — runs read-only inside a checkout (local or ssh) of a PR\'s branch and writes that row\'s status',
     placeholders: ['username'],
+    onSave: JUDGES_AGAIN,
     builtIn: `Judge where this pull request really stands. I am @{username}.
 
 - Do not trust the description or the comments: open the files the diff touches and the code around them, and check the claims against the code.
@@ -95,22 +106,79 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     title: 'Next steps for the TODO panel',
     usedBy: 'opus — the same run as the in-depth judgement; its three suggestions fill the tray\'s TODO panel',
     placeholders: ['username'],
-    builtIn: `Suggest what @{username} could do next on this pull request.
+    onSave: JUDGES_AGAIN,
+    builtIn: `Suggest what @{username} could do next on this pull request. Order the options by who is waiting, not by size.
 
-- Each option must be something I can start on right now: name the file and function to change, the person to ask and what to ask them, or the check to rerun.
-- The options are alternatives of different size, not a sequence: the smallest thing that unblocks the PR, the thorough fix, and one option that is not code (ask, split the PR, close it).
-- Put the option you would pick first.
-- Never suggest "review the code" or "investigate": you have just done that, say what you found.`,
+1. Unblocking others comes first. Go through every comment and review thread and check whether someone is waiting for a reply from @{username}: a direct question, a review comment on my code that nobody answered, a decision only I can make, a re-review I was asked for. If so, the first option is that reply: name the person, say what they asked, and say what to answer, from what you found in the code.
+   - When several people wait, the most blocking one goes first: someone who cannot merge or cannot continue without my answer, before a nit; the one waiting longest, before a fresh one.
+2. Then a pending review. If @{username} is a requested reviewer here and has not reviewed the current head, the next option is to give that review: say which files matter and what you found in them that the review should say.
+3. Only then my own work on it: the smallest thing that moves the PR, then the thorough fix.
+
+- Each option must be something I can start on right now: name the person to answer and what to say, the file and function to change, or the check to rerun.
+- If nobody is waiting on me and no review is pending, say so in the first option's detail and go straight to point 3.
+- Never suggest "read the comments", "review the code" or "investigate": you have just done that, say what you found.`,
   },
   terminalName: {
     title: 'Name of a tmux terminal',
     usedBy: 'haiku — names a terminal opened from a row\'s tmux button, from what is on its screen',
     placeholders: [],
+    onSave: 'Saving changes how the next terminal is named.',
     builtIn: `Name this terminal session after what is being done in it, so I can tell it from its neighbours at a glance.
 
 - Say the task, not the tool: "fix-flaky-login-spec", not "running-rspec".
 - If an AI agent is working in it, name what the agent was asked to do.
 - If nothing has happened yet, call it "idle-shell".`,
+  },
+  artifacts: {
+    title: 'What agents attach as artifacts',
+    usedBy: 'every AI agent working in a checkout — it is part of the github-ai-dashboard-superpowers skill they read, and decides what turns up in the Artifacts column',
+    placeholders: [],
+    onSave: 'Saving installs the skill again, on this machine and on every connected ssh host. Agents read it when they next load the skill.',
+    builtIn: `Attach at least one artifact before you end a task in a git checkout. Attach more
+when there is more than one thing to look at.
+
+### Attach an annotated diff
+
+**When something changed, show the change.** Not a description of it, and not a text diff: two screenshots side by side, before on the left and after on the right, with arrows from the gap between them pointing at what is different.
+
+How:
+
+1. Capture the "before" FIRST, ahead of your change — or from the base commit. Then the "after": same page or command, same viewport, same scroll.
+2. Copy \`assets/annotated-diff.html\` from this skill's directory and fill every \`{{PLACEHOLDER}}\`. Keep its markup, styles and script; do not restyle or restructure it (except for adding items to lists, and copying the stage once per pair you show).
+3. \`artifact add <path to your file>.html "<headline>"\`.
+
+Screenshot rules:
+
+1. Always paired — an "after" without its "before" proves nothing.
+2. Same step, same viewport, same scroll position on both sides.
+3. Mobile viewport (390px wide) when the change shows there; it takes less space. A desktop-only change may use full-desktop shots. If the element is below the fold, capture with a taller viewport instead of scrolling.
+4. Inline as base64 PNG; crop with the template's img height/margin, not by editing the PNG.
+5. Not a web page — a command, a test run, a code change? Run the same command on both sides, render each output with \`assets/console-screenshot.html\` (its comment says how), screenshot that, and use the PNGs exactly where browser screenshots would go.
+
+Annotation rules:
+
+1. Use the \`annotations\` JSON list. Escape \`"\` as \`\\"\` and \`\\\` as \`\\\\\` inside its strings.
+2. One entry per difference the screenshots show, as many as there are; delete the sample entries you do not use.
+3. Each entry draws an arrow from the center to \`left\` and \`right\` \`x\`,\`y\`: \`"ok": true\` draws it green, \`false\` red.
+4. A fix is red before and green after. A regression you found is green before and red after. Something correct on both sides is green on both, with one entry-level \`note\`.
+5. Put \`x\`,\`y\` on the element's edge that faces the center, so the arrow does not cross the element.
+6. Add a ring (\`"ring"\`, its radius in pixels) only for a large element — a block, a popup, a whole section. Leave it out for words, icons, buttons and spots where something is missing.
+7. \`label\` explains the difference in a few words, such as "Focus jumps to top", not just the element's name.
+8. \`left.note\` and \`right.note\` are one or two clarifying words each, such as "stays" or "jumps up".
+
+Under the stage: the two revisions, why it changed in 70 words at most, what is not done or not verified, the relevant sources. Check the page in a browser before attaching: every arrow lands on its target and no \`{{PLACEHOLDER}}\` is left.
+
+Use plain markdown instead only when nothing changed — a plan, an investigation with no fix yet, a question for the user.
+
+### What makes a good artifact
+
+- **The title is the headline.** The user reads titles first: "Fixed: token refresh raced the logout" beats "Summary".
+- **Markdown or plain text for anything written** (\`.md\`, \`.txt\`, \`.log\`, \`.json\`, \`.diff\`): readable by the AI judge as well as by the user.
+- **Images** (\`.png\`, \`.jpg\`, \`.gif\`, \`.webp\`, \`.svg\`): a screenshot of the UI you changed is worth attaching.
+- **HTML** (\`.html\`) opens as a page of its own, with whatever sits next to it. This is what an annotated diff is.
+- One artifact per thing. A final report and a screenshot are two artifacts.
+- Say what is NOT done and what you could not verify. The judge plans the next step from it.
+- \`rm\` is for a mistake — an artifact that should never have been attached. Something merely out of date is updated by adding its next version.`,
   },
 };
 
@@ -167,9 +235,9 @@ export class PromptStore {
 }
 
 /** What a prompt is called, who reads it, and the `{name}` placeholders it may use. */
-export function describe(id: PromptId): Pick<Definition, 'title' | 'usedBy' | 'placeholders'> {
-  const { title, usedBy, placeholders } = DEFINITIONS[id];
-  return { title, usedBy, placeholders };
+export function describe(id: PromptId): Pick<Definition, 'title' | 'usedBy' | 'placeholders' | 'onSave'> {
+  const { title, usedBy, placeholders, onSave } = DEFINITIONS[id];
+  return { title, usedBy, placeholders, onSave };
 }
 
 /** A URL or a signal named a prompt: make sure it is one. */

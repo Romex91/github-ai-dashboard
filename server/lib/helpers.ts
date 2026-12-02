@@ -25,6 +25,19 @@ export interface RunCmdOptions {
 
 export const CMD_TIMEOUT = 60000;
 
+/**
+ * The variables AI coding agents set in their shells: the same names
+ * `scripts/tmux-picker.sh` reads to stay out of an agent's shell.
+ */
+export const AGENT_ENV = ['AGENT', 'AI_AGENT', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CODEX', 'CODEX_CLI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID',
+  'CURSOR_AGENT', 'GEMINI_CLI', 'CLINE_ACTIVE', 'OPENCODE', 'OPENCODE_CLIENT', 'AMP_CURRENT_THREAD_ID', 'AUGMENT_AGENT', 'KIRO_AGENT_PATH', 'TRAE_AI_SHELL_ID'];
+
+// A server an agent restarted inherits that agent's shell, and hands it on to
+// everything it starts: a VS Code opened from the dashboard would open every
+// terminal as "an agent's shell", and none would become a tmux session. The
+// server is nobody's agent, so it drops the marks once, before any command runs.
+for (const name of AGENT_ENV) delete process.env[name];
+
 type CmdLogSink = (entry: CmdLogEntry) => void;
 const cmdLogStorage = new AsyncLocalStorage<{ onLog: CmdLogSink }>();
 

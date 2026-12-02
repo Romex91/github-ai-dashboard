@@ -28,7 +28,7 @@ abTest('Empty tmux terminals dialog', {
   await switchTab(page, annotate, 'checkouts');
   await settleAi(page);
 
-  await annotate('opening the tmux terminals of the first checkout, which starts its first terminal');
+  await annotate('opening the first checkout\'s tmux terminals');
   await page.locator('#tab-checkouts [data-testid="tmux-action"]').first().click();
   const cards = page.locator('[data-testid="term-card"]');
   await cards.first().waitFor({ state: 'visible', timeout: UI_ROUNDTRIP_TIMEOUT_MS });

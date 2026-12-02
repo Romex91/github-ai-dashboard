@@ -5,54 +5,48 @@
 // `[data-action="cancel"]`. They are kept byte-identical to the old markup so
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
-import { chip, cloneChips, href, jsString, toHomePath } from './row-render.ts';
+import { attr, chip, cloneChips, closeCross, href, jsString, toHomePath } from './row-render.ts';
 import { parseCloneAddr, type ScannedClone } from '../../shared/types.ts';
 
 function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, n: number): string {
-  const dirtyCount = clone.changedFiles?.length ?? 0;
-  const chips = cloneChips({
-    dirty: clone.dirty,
-    changedCount: dirtyCount,
-    divergeStatus: clone.divergeStatus,
-  }).replace(
-    // The dialog spells the dirty chip out; the row version is terser.
-    `${dirtyCount} changed`, `dirty: ${dirtyCount} file${dirtyCount !== 1 ? 's' : ''}`,
-  );
+  // The dialog spells the dirty chip out; the row version is terser.
+  const chips = cloneChips(clone, (count) => `dirty: ${count} file${count !== 1 ? 's' : ''}`);
 
   let actions: string;
   if (clone.divergeStatus === 'diverged') {
-    actions = '<span style="color:#f85149;font-size:10px">Local and remote branches are diverged — resolve manually</span>';
+    actions = `<span style="color:#f85149;font-size:10px">Local and remote branches are diverged — resolve manually</span>`;
   } else if (clone.dirty && (clone.divergeStatus === 'behind' || !clone.onPRBranch)) {
-    actions = '<span style="color:#f85149;font-size:10px">dirty — commit or stash first</span>';
+    actions = `<span style="color:#f85149;font-size:10px">dirty — commit or stash first</span>`;
   } else if (clone.divergeStatus === 'behind' || !clone.onPRBranch) {
     const label = !clone.onPRBranch ? 'Checkout branch' : 'Pull latest';
     const action = !clone.onPRBranch ? 'checkout' : 'pull';
     // While the request is in flight the button is disabled and says so: a
     // checkout takes seconds, and a second click was a second checkout.
     const busy = `$_sync${n}`;
-    actions = `<button class="dlg-btn dlg-btn-primary" data-testid="dlg-sync" data-sync="${action}"`
-      + ` data-indicator="_sync${n}" data-attr:disabled="${busy}"`
-      + ` data-text="${busy} ? '${action === 'checkout' ? 'Checking out…' : 'Pulling…'}' : '${label}'"`
-      + ` data-clone="${escapeHtml(clone.path)}" data-branch="${escapeHtml(branch)}"`
-      + ` data-on:click="@post('${href('/api/repo-sync', { key, action, clone: clone.path, branch }, query)}')">${label}</button>`;
+    actions = (
+      `<button class="dlg-btn dlg-btn-primary" data-testid="dlg-sync" data-sync="${attr(action)}"`
+        + ` data-indicator="_sync${n}" data-attr:disabled="${attr(busy)}"`
+        + ` data-text="${attr(busy)} ? '${attr(action === 'checkout' ? 'Checking out…' : 'Pulling…')}' : '${attr(label)}'"`
+        + ` data-clone="${escapeHtml(clone.path)}" data-branch="${escapeHtml(branch)}"`
+        + ` data-on:click="@post('${href('/api/repo-sync', { key, action, clone: clone.path, branch }, query)}')">${label}</button>`
+    );
   } else {
     actions = chip('ready', 'green');
   }
 
-  const dirtyFiles = clone.dirty
-    ? `<div class="dlg-dirty-files">${escapeHtml((clone.changedFiles ?? []).join('\n'))}</div>`
-    : '';
-
-  return `<li class="dlg-clone-row" style="flex-wrap:wrap" data-testid="dlg-clone-row">`
-    + `<span class="dlg-clone-path" title="${escapeHtml(clone.path)}">${escapeHtml(toHomePath(clone.path))}</span>`
-    + `<span class="dlg-clone-branch">(${escapeHtml(clone.currentBranch ?? '')})</span>`
-    + (clone.onPRBranch ? chip('on branch', 'blue') : '')
-    + chips
-    + `<div class="dlg-actions" style="width:100%;margin-top:4px">${actions}</div>`
-    + `</li>${dirtyFiles}`;
+  return (
+    `<li class="dlg-clone-row" style="flex-wrap:wrap" data-testid="dlg-clone-row">`
+        + `<span class="dlg-clone-path" title="${escapeHtml(clone.path)}">${escapeHtml(toHomePath(clone.path))}</span>`
+        + `<span class="dlg-clone-branch">(${escapeHtml(clone.currentBranch ?? '')})</span>`
+        + (clone.onPRBranch ? chip('on branch', 'blue') : '')
+        + chips
+        + `<div class="dlg-actions" style="width:100%;margin-top:4px">${actions}</div>`
+      + `</li>`
+      + (clone.dirty ? `<div class="dlg-dirty-files">${escapeHtml(clone.changedFiles.join('\n'))}</div>` : '')
+  );
 }
 
-export interface PickerData {
+interface PickerData {
   /** rowKey(item): what every button in the dialog quotes back. */
   key: string;
   isIssue?: boolean;
@@ -68,8 +62,10 @@ export interface PickerData {
   query: string;
 }
 
-const SCANNING = `<div class="dlg-title">Scanning local repositories…</div>
-    <div style="padding:12px 0"><span class="dlg-spinner"></span> Looking for matching clones</div>`;
+const SCANNING = (
+  `<div class="dlg-title">Scanning local repositories…</div>`
+    + `<div style="padding:12px 0"><span class="dlg-spinner"></span> Looking for matching clones</div>`
+);
 
 /** The whole dialog, for patching into #dialog-host. */
 export function repoPicker(data: PickerData): string {
@@ -81,7 +77,7 @@ export function repoPicker(data: PickerData): string {
   const clones = data.clones.length === 0
     ? `<div class="dlg-empty">No ${data.cloneTargets.length > 1 ? '' : 'local '}clone of ${escapeHtml(data.repo)} found.</div>`
     : `<div class="dlg-section">${anyRemote ? 'Clones' : 'Local clones'} of ${escapeHtml(data.repo)}</div>`
-      + `<ul class="dlg-clone-list">${data.clones.map((c, n) => cloneRow(c, branch, data.key, data.query, n)).join('')}</ul>`;
+        + `<ul class="dlg-clone-list">${data.clones.map((c, n) => cloneRow(c, branch, data.key, data.query, n)).join('')}</ul>`;
 
   // Revealing the clone input is local UI state, so it is a signal and a
   // data-show — not a round-trip, and not an imperative style.display write.
@@ -94,33 +90,36 @@ export function repoPicker(data: PickerData): string {
   // With ssh hosts connected there is a choice of machine, and choosing one is
   // only a write to the same `clonePath` the input is bound to: the path in the
   // input says where the clone goes, and stays editable.
-  const targets = data.cloneTargets.length > 1
-    ? `<div class="dlg-clone-targets" data-testid="dlg-clone-targets" style="margin-top:8px">Clone on: ${data.cloneTargets.map((addr) => {
-      const host = onHost(addr);
-      const chosen = host ? `$clonePath.startsWith(${jsString(`ssh://${host}/`)})` : `!$clonePath.startsWith('ssh://')`;
-      return `<button class="dlg-btn" data-testid="dlg-clone-target" data-class:dlg-btn-primary="${chosen}"`
-        + ` data-on:click="$clonePath = ${jsString(addr)}">${escapeHtml(host ?? 'this machine')}</button>`;
-    }).join(' ')}</div>`
-    : '';
-  const newCloneArea = branch ? `
-      <div id="dlg-new-clone-area" data-show="$_newClone">
-        ${targets}
-        <div class="dlg-clone-input-row">
-          <input class="dlg-clone-input" id="dlg-clone-path" data-testid="dlg-clone-path"
-                 data-indicator="_cloning" data-bind="clonePath" value="${escapeHtml(data.cloneTargets[0] ?? '')}"
-                 data-effect="$_newClone && queueMicrotask(() => { el.focus(); el.select(); })"
-                 data-on:keydown="evt.key === 'Enter' && $clonePath.trim() && !$_cloning && @post('${href('/api/repo-clone', { key: data.key }, data.query)}')" />
-          <button class="dlg-btn dlg-btn-primary" id="dlg-clone-confirm" data-testid="dlg-clone-confirm"
-                  data-indicator="_cloning" data-attr:disabled="!$clonePath.trim() || $_cloning"
-                  data-text="$_cloning ? 'Cloning…' : 'Clone'"
-                  data-on:click="@post('${href('/api/repo-clone', { key: data.key }, data.query)}')">Clone</button>
-        </div>
-      </div>` : '';
+  const targets = data.cloneTargets.length > 1 && (
+    `<div class="dlg-clone-targets" data-testid="dlg-clone-targets" style="margin-top:8px">`
+      + `Clone on: ${data.cloneTargets.map((addr) => {
+        const host = onHost(addr);
+        const chosen = host ? `$clonePath.startsWith(${jsString(`ssh://${host}/`)})` : `!$clonePath.startsWith('ssh://')`;
+        return `<button class="dlg-btn" data-testid="dlg-clone-target" data-class:dlg-btn-primary="${attr(chosen)}" data-on:click="$clonePath = ${attr(jsString(addr))}">${escapeHtml(host ?? 'this machine')}</button>`;
+      }).join(' ')}`
+    + `</div>`
+  );
+  const clone = `@post('${href('/api/repo-clone', { key: data.key }, data.query)}')`;
+  const newCloneArea = branch && (
+    `<div id="dlg-new-clone-area" data-show="$_newClone">`
+      + (targets || '')
+      + `<div class="dlg-clone-input-row">`
+        + `<input class="dlg-clone-input" id="dlg-clone-path" data-testid="dlg-clone-path"`
+          + ` data-indicator="_cloning" data-bind="clonePath" value="${escapeHtml(data.cloneTargets[0] ?? '')}"`
+          + ` data-effect="$_newClone && queueMicrotask(() => { el.focus(); el.select(); })"`
+          + ` data-on:keydown="evt.key === 'Enter' && $clonePath.trim() && !$_cloning && ${attr(clone)}"/>`
+        + `<button class="dlg-btn dlg-btn-primary" id="dlg-clone-confirm" data-testid="dlg-clone-confirm"`
+          + ` data-indicator="_cloning" data-attr:disabled="!$clonePath.trim() || $_cloning"`
+          + ` data-text="$_cloning ? 'Cloning…' : 'Clone'"`
+          + ` data-on:click="${attr(clone)}">Clone</button>`
+      + `</div>`
+    + `</div>`
+  );
 
-  const newCloneBtn = branch
-    ? `<button class="dlg-btn" id="dlg-new-clone-btn" data-testid="dlg-new-clone"
-               data-show="!$_newClone" data-on:click="$_newClone = true">New clone…</button>`
-    : '';
+  const newCloneBtn = branch && (
+    `<button class="dlg-btn" id="dlg-new-clone-btn" data-testid="dlg-new-clone"`
+      + ` data-show="!$_newClone" data-on:click="$_newClone = true">New clone…</button>`
+  );
 
   // Both states are in the dialog, and the page picks one: the result shows only
   // once it has ARRIVED (`$_dialogReady`, set by the server after this patch)
@@ -128,22 +127,22 @@ export function repoPicker(data: PickerData): string {
   // Until then it is the scanning state — otherwise the dialog reopens on the
   // previous row's clones, with working buttons, for as long as the walk takes.
   const mine = `$_dialogReady && $_dialogFor === ${jsString(data.key)}`;
-  return `<div id="dialog-host" data-testid="dialog-host" data-show="$_dialogOpen">
-  <div class="dlg-overlay" data-testid="dlg-overlay" data-on:click="$_dialogOpen = false"></div>
-  <div class="dlg-modal" data-testid="dlg-modal">
-    <div data-show="!(${mine})">${SCANNING}</div>
-    <div style="display:none" data-show="${mine}">
-    <div class="dlg-title">${escapeHtml(`${type} #${data.number} — ${data.title}`)}</div>
-    ${data.aiStatus ? `<div class="dlg-subtitle">${escapeHtml(data.aiStatus)}</div>` : ''}
-    ${clones}
-    ${newCloneArea}
-    <div class="dlg-footer">
-      ${newCloneBtn}
-      <button class="dlg-btn" data-action="cancel" data-testid="dlg-cancel" data-on:click="$_dialogOpen = false">Cancel</button>
-    </div>
-    </div>
-  </div>
-</div>`;
+  return (
+    `<div id="dialog-host" data-testid="dialog-host" data-show="$_dialogOpen">`
+      + `<div class="dlg-overlay" data-testid="dlg-overlay" data-on:click="$_dialogOpen = false"></div>`
+      + `<div class="dlg-modal" data-testid="dlg-modal">`
+        + `<div data-show="!(${attr(mine)})">${SCANNING}</div>`
+        + `<div style="display:none" data-show="${attr(mine)}">`
+          + closeCross('dlg-cancel', '$_dialogOpen = false', { corner: true, extra: { 'data-action': 'cancel' } })
+          + `<div class="dlg-title">${escapeHtml(`${type} #${data.number} — ${data.title}`)}</div>`
+          + (data.aiStatus ? `<div class="dlg-subtitle">${escapeHtml(data.aiStatus)}</div>` : '')
+          + clones
+          + newCloneArea
+          + (newCloneBtn ? `<div class="dlg-footer">${newCloneBtn}</div>` : '')
+        + `</div>`
+      + `</div>`
+    + `</div>`
+  );
 }
 
 /**
@@ -164,20 +163,21 @@ export function repoPicker(data: PickerData): string {
  * the script took to arrive. Same pattern as toastSlot() and #scan-status.
  */
 export function dialogHost(): string {
-  return `<div id="dialog-host" data-testid="dialog-host" style="display:none" data-show="$_dialogOpen">
-  <div class="dlg-overlay" data-testid="dlg-overlay" data-on:click="$_dialogOpen = false"></div>
-  <div class="dlg-modal" data-testid="dlg-modal">
-    ${SCANNING}
-    <!-- NO footer while scanning. The footer belongs to the scan RESULT, and
-         rendering it early makes this state 51px taller than the same state on
-         the pre-Datastar dashboard. Dismissing still works: the overlay behind
-         the modal clears $_dialogOpen, exactly as it does there. -->
-  </div>
-</div>`;
+  return (
+    `<div id="dialog-host" data-testid="dialog-host" style="display:none" data-show="$_dialogOpen">`
+      + `<div class="dlg-overlay" data-testid="dlg-overlay" data-on:click="$_dialogOpen = false"></div>`
+      + `<div class="dlg-modal" data-testid="dlg-modal">`
+        + SCANNING
+        /* NO footer while scanning. The footer belongs to the scan RESULT, and
+            rendering it early makes this state 51px taller than the same state on
+            the pre-Datastar dashboard. Dismissing still works: the overlay behind
+            the modal clears $_dialogOpen, exactly as it does there. */
+      + `</div>`
+    + `</div>`
+  );
 }
 
 export const DIALOG_CSS = `
-        .dlg-overlay { position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:299; }
         .dlg-modal { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;z-index:300;max-width:1200px;width:90%;max-height:80vh;overflow-y:auto;font-size:12px;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
         .dlg-title { font-size:14px;font-weight:600;color:#c9d1d9;margin:0 0 4px 0; }
         .dlg-subtitle { font-size:11px;color:#8b949e;margin:0 0 12px 0; }
