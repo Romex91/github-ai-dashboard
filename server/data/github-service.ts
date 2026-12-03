@@ -1,5 +1,5 @@
 // The model. Everything that shells out — gh, git, claude, the terminal, the
-// IDE — lives behind this class and the modules under server/data/, and what
+// VS Code — lives behind this class and the modules under server/data/, and what
 // comes out is plain data: DashItem rows, verdicts on them, scans, sync results.
 // No request ever waits on a CLI call unless the process has only just started.
 //
@@ -25,7 +25,10 @@ import { judgeItem, promptIdFor } from './ai-status.ts';
 import { claudeVersion } from './claude.ts';
 import { deepData, deepJudge, deepKey, type DeepVerdict, type Progress } from './deep-judge.ts';
 import { promptDoc } from './prompt-docs.ts';
-import { createSession, installCommand, killAll, newLines, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
+import { guessRule, type BadOutput } from './bad-output.ts';
+import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
+import { models } from './models.ts';
+import { createSession, inVscode, installCommand, killAll, newLines, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
 import { statusLines, updateStatus, writeStatus, type StatusLine } from './checkout-status.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom } from './cooperation.ts';
@@ -34,13 +37,13 @@ import { EventFeed } from './event-feed.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { clear as clearArtifacts, count as countArtifacts, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
-import { detectIDEs, ideArgs, ideEnv, type DetectedIde } from '../lib/ide-detect.ts';
+import { hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
-  cloneAddr, parseCloneAddr, rowKey, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
+  cloneAddr, parseCloneAddr, rowKey, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -153,6 +156,8 @@ interface Lists {
   username: string;
   /** `org/slug` of every team I am in. */
   teams: string[];
+  /** The stacks of myPRs and reviewPRs on GitHub. Absent in lists saved before stacks were read. */
+  stacks?: RemoteStacks;
 }
 
 /** The date the four correspondence queries are bounded by. */
@@ -183,9 +188,11 @@ async function fetchLists(since: string): Promise<Lists> {
     // Every team I am in: a review asked of one of them is asked of me (ai-status.ts, myTeams).
     gh(['api', 'user/teams', '--paginate', '--jq', '.[] | "\\(.organization.login)/\\(.slug)"'], { reason: 'get my GitHub teams' }).then((out) => out.split('\n').filter(Boolean)),
   ]);
+  // After the PR lists: only their repos are asked, one call each.
+  const stacks = await fetchStacks([...myPRs, ...reviewPRs]);
   return {
     teams, myPRs, reviewPRs, mentionedPRs, username,
-    assignedIssues, mentionedIssues, createdIssues, commentedPRs, commentedIssues,
+    assignedIssues, mentionedIssues, createdIssues, commentedPRs, commentedIssues, stacks,
   };
 }
 
@@ -289,8 +296,8 @@ function applyDeep(ai: AiVerdict, deep: DeepVerdict): void {
   ai.nextSteps = deep.nextSteps.map((step) => ({ title: step.title, detail: step.detail }));
 }
 
-/** Days since a checkout was last worked on, or undefined for none and for one with no commit. */
-const editDays = (clone?: Clone): number | undefined => (clone?.lastEditAt ? daysSince(new Date(clone.lastEditAt).toISOString()) : undefined);
+/** When a checkout was last worked on, or undefined for none and for one with no commit. */
+const editAt = (clone?: Clone): number | undefined => clone?.lastEditAt ?? undefined;
 
 /** A clone a row can be used from directly: on the PR's branch and not behind it. Anything else needs the picker. */
 const usable = (c: ScannedClone): boolean => c.onPRBranch && c.divergeStatus !== 'behind' && c.divergeStatus !== 'diverged';
@@ -360,8 +367,8 @@ export class GithubService {
   private feed = new EventFeed(new URL('../../data/events.json', import.meta.url).pathname);
   /** Live row requests in flight. The sweep stands down while a page is waiting on rows. */
   live = 0;
-  /** The IDEs the host has, for the row buttons. */
-  ides: DetectedIde[] = [];
+  /** VS Code is installed here: the rows get an open-in-VS Code button. */
+  vscode = false;
   private ghVersion = 'unknown';
   private claudeVersion = 'unknown';
   private scanQueue: Promise<unknown> = Promise.resolve();
@@ -373,8 +380,8 @@ export class GithubService {
 
   /** What the host has. Awaited before the port opens; the versions arrive when they arrive. */
   async init(): Promise<void> {
-    this.ides = await detectIDEs();
-    console.log(`Detected IDEs: ${this.ides.map((ide) => ide.name).join(', ') || 'none'}`);
+    this.vscode = await hasVsCode();
+    console.log(`VS Code ${this.vscode ? 'found' : 'not found'}`);
     // Not awaited: a broken gh must render as an error on the page, not refuse the port.
     void runCmd('gh', ['--version']).then((v) => { this.ghVersion = v.match(/\d+\.\d+\.\d+/)?.[0] || v.trim(); });
     void claudeVersion().then((version) => { this.claudeVersion = version; });
@@ -507,7 +514,10 @@ export class GithubService {
     if (!lists || this.fetchedAt === null) {
       throw new Error(`github-service: no data for period=${period}; the refresh did not complete`);
     }
-    return { username: lists.username, fetchedAt: this.fetchedAt, ...this.sections(period) };
+    const sections = this.sections(period);
+    // GitHub's stacks came with the lists; this machine's are read now, from its checkouts' files.
+    const stacks = prStacks(sections.prs.filter((row) => row.section === 'mine' || row.section === 'review'), lists.stacks ?? {}, this.clones);
+    return { username: lists.username, fetchedAt: this.fetchedAt, ...sections, stacks };
   }
 
   private sections(period: PeriodValue) {
@@ -537,7 +547,7 @@ export class GithubService {
     Object.assign(row, fresh);
     dropStaleVerdict(row);
     // A pull request checked out somewhere: its Days follow the work in that checkout too. Known once the row is judged — the branch is the verdict's.
-    if (row.ai?.branch) row._lastEditDays = editDays(this.cloneOn(row.repo, row.ai.branch));
+    if (row.ai?.branch) row._lastEditAt = editAt(this.cloneOn(row.repo, row.ai.branch));
     return row;
   }
 
@@ -745,6 +755,21 @@ export class GithubService {
     }
     this.remotes.delete(host);
     throw new Error(`Cannot connect to ${host}:\n${error}`);
+  }
+
+  /**
+   * A connected host marked unreachable, tried again now instead of at its
+   * watch's next try: the watch, and the walk that lists its checkouts. It
+   * stays connected either way; still away, it throws what ssh said.
+   */
+  async reconnectHost(host: string): Promise<void> {
+    if (!this.remotes.has(host)) throw new Error(`Not connected to ssh host ${host}. Reload the page.`);
+    this.hostWatches.get(host)?.retryNow();
+    await this.walkRemote(host);
+    const error = this.remotes.get(host)?.error;
+    if (error) throw new Error(`Still cannot reach ${host}:\n${error}`);
+    await Promise.all([this.skillSync.scan([host]), this.scanArtifacts()]);
+    this.installSkill(host);
   }
 
   /** The ssh hosts as the Checkouts tab lists them: the connected ones first, then the rest this machine knows. */
@@ -1013,10 +1038,16 @@ export class GithubService {
       sessions = await terminalsOf(addr);
     }
     await this.noteTerminals(addr, sessions.length > 0);
-    return { sessions, install: null };
+    const held = sessions.length ? await inVscode(addr) : new Set<string>();
+    return { sessions: sessions.map((session) => ({ ...session, vscode: held.has(session.id) })), install: null };
   }
 
   /** Every artifact here and on each of `hosts`, newest first — the Artifacts tab. */
+  /** One checkout's row, as the Checkouts tab holds it. */
+  checkoutOf(addr: string): DashItem | null {
+    return [...this.rows.values()].find((row) => row.section === 'checkout' && row._checkoutPath === addr) ?? null;
+  }
+
   artifactRows(hosts: string[]): ArtifactRow[] {
     return this.artifacts.filter(({ addr }) => { const { host } = parseCloneAddr(addr); return host === null || hosts.includes(host); });
   }
@@ -1046,7 +1077,7 @@ export class GithubService {
           _checkoutChangedFiles: clone.changedFiles.length,
           _checkoutNoPrLookup: !clone.currentBranch || DEFAULT_BRANCHES.includes(clone.currentBranch),
           _checkoutDivergeStatus: !clone.trackingHead ? 'no-remote' : clone.localHead === clone.trackingHead ? 'synced' : null,
-          _lastEditDays: editDays(clone),
+          _lastEditAt: editAt(clone),
         };
         const key = rowKey(fresh);
         const row = this.rows.get(key);
@@ -1064,7 +1095,7 @@ export class GithubService {
           _checkoutDirty: fresh._checkoutDirty,
           _checkoutChangedFiles: fresh._checkoutChangedFiles,
           _checkoutDivergeStatus: fresh._checkoutDivergeStatus,
-          _lastEditDays: fresh._lastEditDays,
+          _lastEditAt: fresh._lastEditAt,
         });
         if (row._checkoutPRDiscovered) row.days = daysSince(row.updated_at);
         dropStaleVerdict(row);
@@ -1099,7 +1130,7 @@ export class GithubService {
         item.ai = ai; delete item.aiFailed;
         this.judgedAt.set(key, Date.now());
         this.saveVerdicts();
-        if (item.html_url && ai.branch && item.section !== 'checkout') item._lastEditDays = editDays(this.cloneOn(item.repo, ai.branch));
+        if (item.html_url && ai.branch && item.section !== 'checkout') item._lastEditAt = editAt(this.cloneOn(item.repo, ai.branch));
         this.deepen(item, ai); this.restate(item); this.feed.note(key, item, ai, this.username); return ai;
       },
       (err: unknown) => { item.aiFailed = true; throw err; },
@@ -1352,10 +1383,47 @@ export class GithubService {
   }
 
   /**
+   * The `bad` button next to a gear: the same prompt the gear opens, the output
+   * it sits next to, and opus's guess at a rule against what is wrong with it.
+   * `found` hears which prompt it is before opus is asked, so the dialog can name it while opus reads.
+   */
+  async badRule(id: PromptId | undefined, item: DashItem | undefined, terminal: { addr: string; id: string } | undefined, found: (title: string, guesser: ModelPick) => void): Promise<{ id: PromptId; title: string; guesser: ModelPick; rule: string }> {
+    const doc = await this.promptFor(id, item, terminal);
+    const output = await this.outputOf(doc.id, item, terminal);
+    const guesser = models.pick('badRule');
+    found(doc.title, guesser);
+    return { id: doc.id, title: doc.title, guesser, rule: await guessRule(doc, output, guesser.model) };
+  }
+
+  /** What the agent behind `id` answered, for the row or terminal a `bad` sat next to. */
+  private async outputOf(id: PromptId, item?: DashItem, terminal?: { addr: string; id: string }): Promise<BadOutput> {
+    if (id === 'terminalName') {
+      const session = terminal && (await terminalsOf(terminal.addr)).find((entry) => entry.id === terminal.id);
+      if (!session) throw new Error('That terminal is gone. Reload the page.');
+      return { label: 'terminal name', text: session.name };
+    }
+    const ai = item?.ai;
+    if (!ai) throw new Error('This row has no AI answer yet. Wait for it, then press "bad" again.');
+    if (id === 'nextSteps') {
+      if (!ai.nextSteps?.length) throw new Error('This PR has no TODO steps yet.');
+      return { label: 'TODO item', text: ai.nextSteps.map((step, at) => `${at + 1}. ${step.title}\n   ${step.detail}`).join('\n') };
+    }
+    const quotes = (ai.correspondence ?? []).map((entry) => `@${entry.author}: ${entry.text}`);
+    return { label: 'status', text: [`[${ai.statusClass}] ${ai.statusText}`, ...quotes].join('\n') };
+  }
+
+  /**
    * A prompt was edited: every verdict it produced is now the answer to a
    * question nobody asks any more. Drop them and judge again — the cache is
    * keyed on the prompt, so only the rows this prompt is behind cost anything.
    */
+  /** A model picked for `job`: saved, and what the old one wrote is judged again. Terminal names, checkout status updates and `bad` guesses are asked anew each time: nothing to redo for those. */
+  modelChanged(job: AiJob, model: string): void {
+    models.set(job, model);
+    if (job === 'checkoutStatus' || job === 'terminalName' || job === 'badRule') return;
+    this.promptChanged(job);
+  }
+
   promptChanged(id: PromptId): void {
     // The naming prompt is read when a terminal is named; no verdict was computed from it.
     if (id === 'terminalName') return;
@@ -1475,23 +1543,22 @@ export class GithubService {
     return clonePath;
   }
 
-  /** The VS Code-family editors the terminals dialog offers to show terminal titles in — see vscode-settings.ts. */
-  tabTitleOffer(): string[] {
-    return tabTitleOffer(this.ides);
+  /** Whether the terminals page offers to show terminal titles in VS Code — see vscode-settings.ts. */
+  tabTitleOffer(): boolean {
+    return tabTitleOffer(this.vscode);
   }
 
   /** The answer to that offer. */
   answerTabTitle(yes: boolean): void {
-    if (yes) setTabTitle(this.ides);
+    if (yes) setTabTitle(this.vscode);
     else declineTabTitle();
   }
 
-  openIde(cmd: string, clonePath: string): void {
-    const ide = this.ides.find((entry) => entry.cmd === cmd);
-    if (!ide) throw new Error(`IDE "${cmd}" not found.`);
+  openVsCode(clonePath: string): void {
+    if (!this.vscode) throw new Error('VS Code is not installed on this machine.');
     if (!clonePath) throw new Error('No clone path provided.');
     this.requireConnected(clonePath);
-    spawn(ide.cmd, ideArgs(ide, clonePath), { stdio: 'ignore', detached: true, env: ideEnv(process.env) }).unref();
+    spawn('code', vscodeArgs(clonePath), { stdio: 'ignore', detached: true, env: vscodeEnv(process.env) }).unref();
   }
 
   /**

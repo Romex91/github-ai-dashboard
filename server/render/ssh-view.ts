@@ -11,10 +11,23 @@ import type { SshHost } from '../../shared/types.ts';
 
 const cloneCount = (entry: SshHost): string => `${entry.clones} clone${entry.clones === 1 ? '' : 's'}`;
 
+/**
+ * Try an unreachable host again now. Its own busy flag: a walk takes seconds,
+ * and a second click would be a second walk. Shared by the line and the dialog.
+ */
+function reconnectButton(entry: SshHost, query: string): string {
+  const busy = `_sshRetry_${entry.host.replace(/\W/g, '_')}`;
+  return (
+    `<button class="dlg-btn ssh-reconnect" data-testid="ssh-reconnect" data-indicator="${busy}" data-attr:disabled="$${busy}"`
+      + ` data-text="$${busy} ? 'Reconnecting…' : 'Reconnect'"`
+      + ` data-on:click="@post('${href('/api/ssh/reconnect', { host: entry.host }, query)}')">Reconnect</button>`
+  );
+}
+
 /** The line next to the Checkouts heading: the button, then one chip per connected host. */
-export function sshBar(hosts: SshHost[]): string {
+export function sshBar(hosts: SshHost[], query: string): string {
   const chips = hosts.filter((entry) => entry.connected).map((entry) => entry.error
-    ? `<span title="${escapeHtml(entry.error)}">${chip(`${escapeHtml(entry.host)} · unreachable`, 'red')}</span>`
+    ? `<span title="${escapeHtml(entry.error)}">${chip(`${escapeHtml(entry.host)} · unreachable`, 'red')}</span> ${reconnectButton(entry, query)}`
     : chip(`${escapeHtml(entry.host)} · ${cloneCount(entry)}`, 'blue')).join(' ');
   return (
     `<span id="ssh-bar" data-testid="ssh-bar">`
@@ -32,7 +45,7 @@ function hostRow(entry: SshHost, query: string, n: number): string {
   return (
     `<li class="ssh-row" data-testid="ssh-row">`
       + `<span class="ssh-name">${escapeHtml(entry.host)}</span>`
-      + (entry.connected ? (entry.error ? chip('unreachable', 'red') : chip(cloneCount(entry), 'blue')) : '')
+      + (entry.connected ? (entry.error ? chip('unreachable', 'red') + reconnectButton(entry, query) : chip(cloneCount(entry), 'blue')) : '')
       + `<button class="${attr(['dlg-btn', !entry.connected && 'dlg-btn-primary'].filter(Boolean).join(' '))}" data-testid="ssh-${attr(action)}"`
         + ` data-indicator="_sshBusy${n}" data-attr:disabled="$_sshBusy"`
         + ` data-text="$_sshBusy${n} ? '${attr(entry.connected ? 'Disconnecting…' : 'Connecting…')}' : '${attr(label)}'"`
@@ -74,4 +87,5 @@ export const SSH_CSS = `
         .ssh-modal { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;z-index:300;max-width:700px;width:90%;max-height:80vh;overflow-y:auto;font-size:12px;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
         .ssh-row { display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;border-radius:4px;margin-bottom:4px;background:#0d1117; }
         .ssh-name { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+        .ssh-reconnect { font-size:11px;padding:1px 8px; }
         .ssh-error { width:100%;font-size:10px;color:#f85149;white-space:pre-wrap; }`;

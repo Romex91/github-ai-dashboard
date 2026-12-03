@@ -14,8 +14,12 @@
 # lies: an HTML report finds the images, styles and scripts next to it, by their
 # relative paths. So leave the file and its folder in place.
 #
+# An artifact that arrives after the user typed in one of this checkout's
+# terminals marks every artifact attached BEFORE that keystroke as old: they
+# have been seen. Artifacts attached since then stay fresh together.
+#
 # An artifact is a directory under <git dir>/ai-dashboard/artifacts/<id>/:
-#   meta              title, file, open, source, created, commit, branch — one key=value per line
+#   meta              title, file, open, source, created, commit, branch, seen, terminal — one key=value per line
 #   file/<name>       a copy of the file, as it was when attached
 #   dir               a link to the folder the file is in (not for piped input)
 #   status            `git status --short` at the moment it was attached
@@ -24,8 +28,37 @@
 set -eu
 
 usage() {
-  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
+}
+
+# Every tmux call goes through the skill's resolver: the tmux that can talk to
+# the user's running server, whichever the PATH here finds first.
+tmux() { sh "$(dirname "$0")/tmux" "$@"; }
+
+# One tmux listing. No server running is no terminals; any other failure is
+# said out loud, because a silent one reads as "the user never typed".
+tmux_list() {
+  err=$(mktemp)
+  if tmux "$@" 2>"$err"; then rm -f "$err"; return 0; fi
+  # The same two answers server/data/tmux.ts (NO_SERVER) takes for "no server running".
+  grep -qE 'no server running|error connecting to .*\((No such file or directory|Connection refused)\)' "$err" ||
+    printf 'artifact: tmux %s failed, so this artifact does not know when the user last typed and the older ones stay fresh: %s\n' "$1" "$(cat "$err")" >&2
+  rm -f "$err"
+}
+
+# When the user last typed in a terminal of this checkout, in epoch seconds;
+# nothing when there is no tmux. A VS Code terminal is a tmux client, and its
+# activity time moves on a keystroke, not on output. The dashboard's own
+# terminals type through tmux commands instead, and stamp the session's
+# @ghs_input as they do (server/data/tmux.ts).
+last_typed() {
+  tmux --path >/dev/null || return 0
+  top=$(git rev-parse --show-toplevel)
+  {
+    tmux_list list-clients -F '#{@ghs_checkout}	#{client_activity}'
+    tmux_list list-sessions -F '#{@ghs_checkout}	#{@ghs_input}'
+  } | awk -F '	' -v top="$top" '$1 == top && $2 + 0 > max { max = $2 + 0 } END { if (max) print max }'
 }
 
 git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || { echo "artifact: not inside a git checkout" >&2; exit 1; }
@@ -78,6 +111,11 @@ case "$cmd" in
       printf 'created=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       printf 'commit=%s\n' "$(git rev-parse HEAD 2>/dev/null || echo none)"
       printf 'branch=%s\n' "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo none)"
+      typed=$(last_typed)
+      [ -n "$typed" ] && printf 'seen=%s\n' "$(date -u -r "$typed" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$typed" +%Y-%m-%dT%H:%M:%SZ)"
+      # The terminal this was attached from: where a question about it is waiting.
+      [ -n "${TMUX:-}" ] && printf 'terminal=%s\n' "$(tmux display-message -p '#S')"
+      :
     } > "$dir/meta.part"
     mv "$dir/meta.part" "$dir/meta"
     version=$(grep -lx "file=$name" "$store"/*/meta | wc -l | tr -d ' ')

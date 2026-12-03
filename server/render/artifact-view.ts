@@ -8,8 +8,8 @@
 //   next to it;
 // - another port is another origin, so nothing it runs is part of this page.
 import { escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, type Artifact, type ArtifactRow } from '../../shared/types.ts';
-import { attr, attrs, promptGear, rowSlot, toHomePath } from './row-render.ts';
+import { parseCloneAddr, type Artifact, type ArtifactRow, type DashItem } from '../../shared/types.ts';
+import { attr, attrs, checkoutRow, promptGear, rowSlot, toHomePath, type RowCtx } from './row-render.ts';
 
 const MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon',
@@ -107,6 +107,17 @@ export function artifactsCell(rows: ArtifactRow[], origin: string, query: string
         + `</details>`) : '')
     + `</td>`
   );
+}
+
+/**
+ * A checkout's row with what is attached to it — THE drawing of a checkout,
+ * wherever it is: the Checkouts tab, a TODO in the tray, the foot of its
+ * terminals page. `cellId`: the artifacts cell gets the id /api/live patches;
+ * only the Checkouts tab asks for it, as a page holds an id once.
+ */
+export function checkoutWithArtifacts(item: DashItem, ctx: RowCtx, repoColor: string, artifacts: ArtifactRow[], origin: string, cellId = false): string {
+  const addr = item._checkoutPath ?? '';
+  return checkoutRow(item, ctx, repoColor, artifactsCell(artifacts.filter((row) => row.addr === addr), origin, ctx.query, cellId ? addr : undefined));
 }
 
 export const ARTIFACT_CSS = `

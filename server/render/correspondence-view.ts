@@ -6,9 +6,9 @@
 // is `$_popupOpen = false` — no round-trip to render nothing.
 import { escapeHtml } from '../lib/helpers.ts';
 import { closeCross, correspondenceRow, correspondenceSection, correspondenceTab, ctxFor, href, infoLine, type CorrespondenceCtx } from './row-render.ts';
-import { signals, type Patcher } from './stream-patch.ts';
+import { signals, sortAgain, type Patcher } from './stream-patch.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
-import type { DashItem, Ide, ItemMap, Section, TriageState } from '../../shared/types.ts';
+import type { DashItem, ItemMap, Section, TriageState } from '../../shared/types.ts';
 
 type ManagedKind = 'archive' | 'unimportant';
 
@@ -69,7 +69,7 @@ export interface CorrespondenceView {
   username: string;
   triage: TriageState;
   repoColors: RepoColorMap;
-  ides: Ide[];
+  vscode: boolean;
   query: string;
 }
 
@@ -109,7 +109,7 @@ export function correspondenceFragments(view: CorrespondenceView): { sections: s
     const shown = items.filter((item) => !ctx.archived.has(item.html_url) && !ctx.unimportant.has(item.html_url)).length;
     visible += shown;
     const withAuthor = WITH_AUTHOR.includes(section);
-    const rows = items.map((item) => correspondenceRow(item, ctxFor(item, query, view.ides), { includeAuthor: withAuthor, includeState: withAuthor }, ctx));
+    const rows = items.map((item) => correspondenceRow(item, ctxFor(item, query, view.vscode), { includeAuthor: withAuthor, includeState: withAuthor }, ctx));
     return correspondenceSection(key, label(user, shown), rows.join('\n'), query);
   });
   return {
@@ -123,6 +123,7 @@ export function correspondenceFragments(view: CorrespondenceView): { sections: s
 export function patchCorrespondence(patch: Patcher, view: CorrespondenceView): void {
   const { sections, tab, archiveInfo, unimportantInfo } = correspondenceFragments(view);
   for (const fragment of [...sections, tab, archiveInfo, unimportantInfo]) patch.patchElements(fragment);
+  sortAgain(patch);
 }
 
 /** The manage popup, opened — or closed, once the last item has left it: an empty popup has nothing to manage. */

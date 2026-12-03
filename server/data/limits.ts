@@ -3,8 +3,17 @@
 // (settings-sync.ts). Nothing an AI writes is cut to fit: it is asked again
 // (claude.ts, askWithin) until it keeps to the limit.
 import { readJson, writeJson } from '../lib/json-file.ts';
-import { statusPromptOf, type StatusPrompt } from './models.ts';
 import type { PromptId } from '../../shared/types.ts';
+
+/** The prompts that write a status a row shows. `nextSteps` rides in the `deepJudge` run, and shares its cell. */
+const STATUS_PROMPTS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge'] as const;
+export type StatusPrompt = typeof STATUS_PROMPTS[number];
+
+/** The status prompt `id` writes into, or null for a prompt that writes no status. */
+export function statusPromptOf(id: PromptId): StatusPrompt | null {
+  if (id === 'nextSteps') return 'deepJudge';
+  return (STATUS_PROMPTS as readonly string[]).includes(id) ? id as StatusPrompt : null;
+}
 
 export const DEFAULT_LIMIT = 200;
 /** A limit outside this range is a typo: too short to say anything, too long for a row. */

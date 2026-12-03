@@ -1,0 +1,73 @@
+// A checkout's tmux terminals, as a page of their own (`/terminals`): what a
+// row's "tmux terminals" link opens, in place of the dashboard, with a back
+// button to return.
+//
+// A page and not a dialog over the dashboard: a dialog is one stray click on
+// its overlay — or a key the page takes for "close" — away from cutting the
+// user off from the agents running in it. A page is left only on purpose.
+//
+// The page ships empty. Its one `@get` is the same `/api/terminals` the dialog
+// was filled by, so what it draws, and every patch after (a new terminal, a
+// rename, one that ended), lands in the same `#term-modal`.
+import { type ColumnWidthMap, type TerminalActivities } from '../../shared/types.ts';
+import { attr, columnWidthStyle, href, ROW_CSS, terminalActivitySignals } from './row-render.ts';
+import { promptHost, PROMPT_CSS } from './prompt-view.ts';
+import { TERMINAL_CSS } from './terminal-view.ts';
+import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
+import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
+import { ARTIFACT_CSS } from './artifact-view.ts';
+
+export interface TerminalsPage {
+  /** The checkout, as the row's link names it. */
+  clonePath: string;
+  /** The column widths the terminals' checkout row is drawn with (viewResize). */
+  columnWidths: ColumnWidthMap;
+  /** Which checkouts have a terminal at work: the row's tmux icon. */
+  activity: TerminalActivities;
+  query: string;
+}
+
+export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, query }: TerminalsPage): string {
+  const { _termActive, _termFrozen } = terminalActivitySignals(activity);
+  // `start`: a checkout with no terminal gets its first one, as the row's button always did.
+  const fill = `@get('${href('/api/terminals', { clonePath, start: 1 }, query)}')`;
+  return '<!DOCTYPE html>\n' + (
+    `<html lang="en">`
+      + `<head>`
+        + `<script src="/public/error-banner.ts"></script>`
+        + `<meta charset="UTF-8"/>`
+        + `<meta name="viewport" content="width=device-width, initial-scale=1"/>`
+        + `<title>tmux terminals</title>`
+        + `<style>${PAGE_CSS}</style>`
+        + columnWidthStyle(columnWidths)
+      + `</head>`
+      // The signals the checkout row's buttons and dialogs use, as on the dashboard. `_termOpen` stays true while
+      // the page shows terminals; the branch-change question sets it false when it is answered or dismissed, and
+      // the page then draws itself again.
+      + `<body data-signals="{_termOpen: true, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}'}">`
+        + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
+        + `<div hidden data-effect="($_reload || !$_termOpen) && location.reload()"></div>`
+        + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
+        + `<div id="_err" style="display:none">There are errors in dev console!!!</div>`
+        + `<div class="term-page" data-testid="term-page">`
+          + `<div id="term-modal" class="term-modal" data-testid="term-modal" data-init="${attr(fill)}"></div>`
+        + `</div>`
+        + promptHost()
+        /* What the checkout row's buttons open, as on the dashboard. */
+        + dialogHost()
+        + checkoutDialogHost()
+        + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
+        + `<script defer src="/public/terminal.ts"></script>`
+      + `</body>`
+    + `</html>`
+  );
+}
+
+const PAGE_CSS = `
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #0d1117; color: #e6edf3; font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+        a { color: #58a6ff; }
+        #_err { position: fixed; top: 0; left: 0; right: 0; z-index: 1000; padding: 6px 12px; background: #da3633; color: #fff; font-weight: 600; }
+        .ci-col, .status-col, .branch-col { font-size: 11px; }
+        .status-col, .branch-col { position: relative; }${ROW_CSS}${PROMPT_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
+    `;

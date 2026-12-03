@@ -1,0 +1,55 @@
+#!/bin/sh
+# tmux — THE way to call tmux for the GitHub AI Dashboard and this skill, on
+# every machine. The skill's scripts call it for every tmux command, and the
+# dashboard sends this file's text to each machine to learn which binary to use
+# (server/data/tmux.ts). One resolver: change it here and both follow.
+#
+#   sh tmux --path     the tmux binary to use; prints nothing and fails when there is none
+#   sh tmux ARGS...    run that tmux with ARGS (and -u)
+#
+# Why not just `tmux`: a machine may have two — the system's and Homebrew's —
+# and a client of one version cannot talk to a server of another. Every command
+# ends in "server exited unexpectedly". Which one the PATH finds depends on the
+# shell (a login shell, an ssh command, an agent's shell), so a bare `tmux`
+# reaches the user's running server in one place and fails in the next.
+#
+# So every tmux on the machine is tried, the PATH's first: the first one that
+# can talk to the running server wins. With no server running, any can start
+# one, and the PATH's first wins.
+#
+# -u: without it tmux decides from LANG / LC_ALL whether its reader takes UTF-8,
+# and over ssh or in a service it prints `_` for the TAB between listed fields.
+
+# Every tmux on the machine, the PATH's first, then where Homebrew puts one —
+# not on the PATH of an ssh command or a non-interactive shell.
+candidates() {
+  ifs=$IFS
+  IFS=:
+  for dir in $PATH /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin "$HOME/.linuxbrew/bin" "$HOME/.local/bin"; do
+    [ -x "$dir/tmux" ] && printf '%s\n' "$dir/tmux"
+  done
+  IFS=$ifs
+}
+
+resolve() {
+  first=
+  for bin in $(candidates | awk '!seen[$0]++'); do
+    [ -n "$first" ] || first=$bin
+    # A version that cannot speak to the running server says so, whatever the command.
+    if ! "$bin" -u list-sessions 2>&1 >/dev/null | grep -qE 'server exited unexpectedly|protocol version mismatch'; then
+      printf '%s\n' "$bin"
+      return 0
+    fi
+  done
+  # Every one failed to reach the server: name the PATH's, whose error then says why.
+  [ -n "$first" ] && printf '%s\n' "$first"
+}
+
+bin=$(resolve)
+if [ "${1:-}" = --path ]; then
+  [ -n "$bin" ] || exit 1
+  printf '%s\n' "$bin"
+  exit 0
+fi
+[ -n "$bin" ] || { echo "tmux: no tmux on this machine (looked on the PATH and in Homebrew's folders)" >&2; exit 127; }
+exec "$bin" -u "$@"

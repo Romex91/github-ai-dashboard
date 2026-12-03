@@ -1,6 +1,6 @@
 // The page the tray app's window shows (tray/main.mjs loads `/tray`): the TODO
 // panel (the next step for every PR that is checked out somewhere, from the
-// in-depth judge, with a button that opens that checkout in the IDE), the event feed, newest first, a link that opens the full
+// in-depth judge, with a button that opens that checkout in VS Code), the event feed, newest first, a link that opens the full
 // dashboard in the browser, the stream that keeps both lists current, and the switches for which kinds of event are
 // shown and notified about.
 //
@@ -8,20 +8,22 @@
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type DashEvent, type DashEventKind, type DashItem, type Ide, type Notice, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type Notice, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
-import { attr, attrs, checkoutRow, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, terminalActivitySignals } from './row-render.ts';
+import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, terminalActivitySignals } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
-import { artifactsCell, ARTIFACT_CSS } from './artifact-view.ts';
+import { checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 
 export interface TrayView {
   /** One per PR the in-depth judge was asked about, in the order to show them. */
   todos: Todo[];
-  /** The IDEs found on this machine: a TODO's checkout gets a button for each. */
-  ides: Ide[];
+  /** VS Code is installed: a TODO's checkout gets a button to open it there. */
+  vscode: boolean;
+  /** The column widths dragged in the tray's rows and its terminals page's (viewResize). */
+  columnWidths: ColumnWidthMap;
   /** repo short name → the colour the dashboard gives it. */
   repoColors: Record<string, string>;
   /** Every artifact attached to a checkout: a TODO shows its checkout's. */
@@ -122,16 +124,16 @@ function notice({ row, events }: Notice, view: TrayView, old = false): string {
           + (!drawn ? `<span class="event-row" data-testid="event-gone">${escapeHtml(`${repo}#${newest.number}`)} ${escapeHtml(newest.title)}${!row ? `<span class="event-detail"> — no longer on the dashboard</span>` : ''}</span>` : '')
         + `</td>`
       + `</tr>`
-      + (drawn ? itemRow(row, ctxFor(row, view.query, view.ides), view.repoColors[repo] || '#8b949e') : '')
+      + (drawn ? itemRow(row, ctxFor(row, view.query, view.vscode, 'tray'), view.repoColors[repo] || '#8b949e') : '')
   );
 }
 
 /**
  * One TODO: the step the judge would take first, and under it the checkout to
  * take it in — the very row the Checkouts tab draws (checkoutRow), so the
- * branch, its chips, the status, the failing checks and the IDE buttons are the
+ * branch, its chips, the status, the failing checks and the VS Code button are the
  * same here and there, and a patch to one reaches the other. Its tmux button
- * opens the terminals dialog in this window, and what the agents attached to
+ * opens the terminals page in this window, and what the agents attached to
  * the checkout follows as links.
  */
 /**
@@ -159,7 +161,7 @@ const GROUP_LABELS: Record<TodoGroup, string> = {
 function rowTodo(todo: Todo, view: TrayView): string {
   const repo = todo.repo.split('/').pop() ?? todo.repo;
   const color = view.repoColors[repo] || '#8b949e';
-  const ctx = ctxFor(todo.row, view.query, view.ides);
+  const ctx = ctxFor(todo.row, view.query, view.vscode, 'tray');
   const fromTab = ['mine', 'review', 'assigned-issue', 'created-issue'].includes(todo.row.section);
   return fromTab ? itemRow(todo.row, ctx, color) : todo.row.isIssue ? issueRow(todo.row, ctx, color) : prRow(todo.row, ctx, color, true);
 }
@@ -168,7 +170,7 @@ function todoItem(todo: Todo, view: TrayView): string {
   if (todo.state === 'none') return rowTodo(todo, view);
   const step = todo.steps[0];
   const repo = todo.repo.split('/').pop() ?? todo.repo;
-  const ctx = ctxFor(todo.row, view.query, view.ides);
+  const ctx = ctxFor(todo.row, view.query, view.vscode, 'tray');
   return (
     todo.done.map((done) => (
         `<tr class="todo-step todo-done" data-testid="todo-done-step">`
@@ -190,8 +192,7 @@ function todoItem(todo: Todo, view: TrayView): string {
           + (todo.state === 'failed' ? `<span class="todo-state failed">in-depth judgement failed — see dev console</span>` : '')
         + `</td>`
       + `</tr>`
-      + checkoutRow(todo.row, ctx, view.repoColors[repo] || '#8b949e',
-        artifactsCell(view.artifacts.filter((row) => row.addr === todo.row._checkoutPath), view.artifactsOrigin, view.query))
+      + checkoutWithArtifacts(todo.row, ctx, view.repoColors[repo] || '#8b949e', view.artifacts, view.artifactsOrigin)
   );
 }
 
@@ -204,7 +205,7 @@ function trayTodos(view: TrayView): string {
   if (!view.todos.length) return `<p id="todos" data-testid="todos" class="empty">Nothing waits on you: no unanswered correspondence, no review requests, no open pull requests of yours.</p>`;
   const groups = view.todoOrder.map((group) => [group, view.todos.filter((todo) => todo.group === group)] as const).filter(([, todos]) => todos.length);
   return (
-    `<table id="todos" data-testid="todos"><tbody>`
+    `<table id="todos" class="cw-view" data-testid="todos"><tbody>`
       + groups.map(([group, todos]) => (
         `<tr class="todo-group" data-testid="todo-group-${attr(group)}"><td colspan="6">${escapeHtml(GROUP_LABELS[group])} (${todos.length})</td></tr>`
           + todos.map((todo) => todoItem(todo, view)).join('')
@@ -232,7 +233,7 @@ function trayFeed(view: TrayView): string {
   return (
     `<div id="feed" data-testid="feed">`
       + (view.notices.length ? `<p class="feed-bar"><span class="inline-action" data-testid="mark-all-read" data-on:click="@post('${href('/api/events-read', { upTo: newest }, view.query)}')">mark all as read</span></p>`
-            + `<table class="feed"><tbody>${view.notices.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">${!view.kinds.length ? 'Every kind of event is switched off.' : view.old.length ? 'Nothing new.' : 'Nothing has happened yet. New comments, CI results and review requests show up here.'}`
+            + `<table class="feed cw-view"><tbody>${view.notices.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">${!view.kinds.length ? 'Every kind of event is switched off.' : view.old.length ? 'Nothing new.' : 'Nothing has happened yet. New comments, CI results and review requests show up here.'}`
             + `</p>`)
     + `</div>`
   );
@@ -242,7 +243,7 @@ function trayFeed(view: TrayView): string {
 function trayOld(view: TrayView): string {
   return (
     `<div id="feed-old" data-testid="feed-old">`
-      + (view.old.length ? `<table class="feed"><tbody>${view.old.map((entry) => notice(entry, view, true)).join('')}</tbody></table>` : `<p class="empty">Nothing marked as read yet.</p>`)
+      + (view.old.length ? `<table class="feed cw-view"><tbody>${view.old.map((entry) => notice(entry, view, true)).join('')}</tbody></table>` : `<p class="empty">Nothing marked as read yet.</p>`)
     + `</div>`
   );
 }
@@ -297,6 +298,7 @@ export function buildTrayHtml(view: TrayView): string {
         + `<meta name="viewport" content="width=device-width, initial-scale=1"/>`
         + `<title>GitHub AI Dashboard</title>`
         + `<style>${TRAY_CSS}</style>`
+        + columnWidthStyle(view.columnWidths)
       + `</head>`
       /* The open tab outlives a reload — a branch change from a TODO reloads the page — as the dashboard's tab does. */
       + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}"`

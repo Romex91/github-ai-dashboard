@@ -18,8 +18,8 @@ function dialogGet(kind: 'branch' | 'delete', key: string, query: string): strin
 
 /** The two buttons a checkout row's status cell carries. */
 export function checkoutActions(key: string, query: string): string {
-  return `<span class="action-btn action-btn-accent" data-testid="co-branch-btn" data-on:click="${attr(dialogGet('branch', key, query))}">change branch</span> `
-    + `<span class="action-btn co-delete-btn" data-testid="co-delete-btn" data-on:click="${attr(dialogGet('delete', key, query))}">delete</span>`;
+  return `<span class="action-btn co-branch-btn" data-testid="co-branch-btn" data-on:click="${attr(dialogGet('branch', key, query))}">change branch</span> `
+    + `<span class="action-btn co-delete-btn" data-testid="co-delete-btn" data-on:click="${attr(dialogGet('delete', key, query))}">delete checkout</span>`;
 }
 
 const LOADING = `<div class="dlg-title">Loading…</div><div style="padding:12px 0"><span class="dlg-spinner"></span></div>`;
@@ -95,7 +95,7 @@ export function deleteDialog({ key, addr, changedFiles, query }: { key: string; 
 }
 
 export const CHECKOUT_ACTIONS_CSS = `
-        .co-delete-btn { color:#f85149;border-color:#da3633; }
-        .co-delete-btn:hover { background:#3d0a0a; }
+        .co-delete-btn, .co-branch-btn { color:#f85149;border-color:#da3633; }
+        .co-delete-btn:hover, .co-branch-btn:hover { color:#ff7b72;border-color:#f85149;background:#3d0a0a; }
         .dlg-btn.co-delete-confirm { background:#da3633;border-color:#da3633;color:#fff; }
         .dlg-btn.co-delete-confirm:hover { background:#f85149;border-color:#f85149;color:#fff; }`;

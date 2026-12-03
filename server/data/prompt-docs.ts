@@ -11,9 +11,9 @@ import { haikuFrame, type HaikuData } from './ai-status.ts';
 import { DEEP_FORMAT, deepFrame, type DeepData } from './deep-judge.ts';
 import { nameFrame } from './tmux.ts';
 import { artifactsSection } from './skill-install.ts';
-import { describe, prompts } from './prompts.ts';
-import { models, statusPromptOf } from './models.ts';
-import { limits } from './limits.ts';
+import { describe, prompts, USER_PROMPT_END, USER_PROMPT_START } from './prompts.ts';
+import { jobOf, models } from './models.ts';
+import { limits, statusPromptOf } from './limits.ts';
 import type { PromptDoc, PromptId, PromptPart } from '../../shared/types.ts';
 
 /** Where the editable text goes in a frame: a byte no prompt holds. */
@@ -51,12 +51,17 @@ export function promptDoc(id: PromptId, of: PromptData = {}): PromptDoc {
     deep: of.deep && { ...marked(of.deep)!, username: of.deep.username },
   };
   // Opened from no row, the frame says what goes where in ‹ ›: that is where the data would be.
-  const [before = [], after = []] = frame(id, data).replace(/‹[^›]*›/g, (line) => (line.includes(OPEN) ? line : mark(line))).split(SLOT).map(parts);
+  // The guard markers around the user's text are not shown: the editor is the user's text, and they are not part of it.
+  const shown = frame(id, data).replace(`${USER_PROMPT_START}\n`, '').replace(`\n${USER_PROMPT_END}`, '');
+  const [before = [], after = []] = shown.replace(/‹[^›]*›/g, (line) => (line.includes(OPEN) ? line : mark(line))).split(SLOT).map(parts);
   const filled = Boolean(id === 'deepJudge' || id === 'nextSteps' ? of.deep : id === 'terminalName' ? of.screen !== undefined : of.haiku);
   const sameRun = DEEP.includes(id) ? DEEP.filter((other) => other !== id) : [];
   const status = statusPromptOf(id);
+  const job = jobOf(id);
+  // The in-depth judge's cell is also rewritten between its runs, from what the checkout's terminals print: that question's model is picked here too.
+  const pickers = !job ? [] : job === 'deepJudge' ? [models.pick('deepJudge'), models.pick('checkoutStatus')] : [models.pick(job)];
   return {
-    id, model: status && models.of(status), limit: status && limits.of(status), ...describe(id), versions: prompts.versions(id), before, after, filled, format: DEEP.includes(id) ? DEEP_FORMAT : '',
+    id, model: job && models.of(job), models: pickers, limit: status && limits.of(status), ...describe(id), versions: prompts.versions(id), before, after, filled, format: DEEP.includes(id) ? DEEP_FORMAT : '',
     sameRun: sameRun.map((other) => ({ id: other, title: describe(other).title })),
   };
 }

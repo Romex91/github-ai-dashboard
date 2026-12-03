@@ -40,14 +40,13 @@ RUN printf '#!/bin/sh\nexec node /usr/local/lib/cmd-proxy-client.mjs gh "$@"\n' 
     printf '#!/bin/sh\nexec node /usr/local/lib/cmd-proxy-client.mjs claude "$@"\n' > /usr/local/bin/claude && \
     chmod +x /usr/local/bin/gh /usr/local/bin/claude
 
-# An inert `code` on PATH, so server/lib/ide-detect.ts finds one IDE. detectIDEs() decides
-# by running `which <cmd>` and, on macOS, listing /Applications; a Linux
-# container has neither, so it reported "none", the installedIDEs render option
-# came through empty, and the per-IDE button loop (ideButtons, in
-# server/render/row-render.ts inlineActions) drew nothing.
+# An inert `code` on PATH, so server/lib/vscode.ts finds VS Code. hasVsCode()
+# decides by running `which code` and, on macOS, looking in /Applications; a
+# Linux container has neither, so the rows' VS Code button (vscodeAction, in
+# server/render/row-render.ts) would not be drawn.
 #
 # Inert on purpose — nothing should ever run it: the button's click POSTs
-# /api/open-ide, which ab-tests/shared.ts stubs in the browser before it leaves
+# /api/open-vscode (/api/open-ide on control), which ab-tests/shared.ts stubs in the browser before it leaves
 # the page. `true` succeeds and does nothing if something does.
 RUN printf '#!/bin/sh\nexec true\n' > /usr/local/bin/code && \
     chmod +x /usr/local/bin/code

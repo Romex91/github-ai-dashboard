@@ -120,7 +120,7 @@ abTest('Repo picker new clone field', {
 // decorated row itself) and lets the query-string write through with
 // `disable_git_checkout_mutations_for_tests=1` (the server skips git and renders the same success). Both end on
 // the row rewritten with the clone path, a green "clean" chip and the tmux /
-// IDE buttons, which is what this shot is of.
+// VS Code button, which is what this shot is of.
 abTest('Repo picker checkout result', {
   startingPath: '/',
   testTypes: perfTestSuite('all'),

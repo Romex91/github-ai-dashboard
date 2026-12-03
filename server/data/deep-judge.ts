@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { askClaude, askWithin, overLimit } from './claude.ts';
 import { DEFAULT_LIMIT, limits } from './limits.ts';
 import { readCacheEntry, writeCacheEntry } from './ai-cache.ts';
-import { prompts } from './prompts.ts';
+import { guarded, prompts } from './prompts.ts';
 import { models } from './models.ts';
 import { terminalLogs } from './tmux.ts';
 import { artifactsForJudge } from './artifacts.ts';
@@ -122,25 +122,26 @@ interface Parts {
   me: string;
 }
 
-/** The whole opus prompt: the fixed frame around `parts`. */
+/**
+ * The whole in-depth prompt: the fixed frame around `parts`. Both editable texts
+ * sit in ONE guarded block — its end marker says it appears once — and the
+ * fixed rules for the answer come after them, so the built-in word is the last.
+ */
 function assemble({ subject, where, judge, steps, checkout, terminals, artifacts, pr, current, done, me }: Parts): string {
   return `You are inside a checkout of ${subject}${where}
 You can read any file in it. You cannot change anything and cannot run commands.
 
-# What to judge
+${guarded(`# What to judge\n\n${judge}\n\n# Next steps\n\n${steps}`)}
 
-${judge}
+# Rules for the answer
 
-The status: at most 200 characters, a hard limit. What matters most first.
-
-# Next steps
-
-${steps}
+The status: at most ${limits.of('deepJudge')} characters, a hard limit: an answer over it is thrown away,
+never cut. What matters most first.
 
 Give exactly ${STEPS} options, the one to start on right now first.
 A title is all I read on my TODO list: an order of at most 8 words that starts
 with a verb and names the thing to touch. Everything else goes in the detail,
-which is at most 200 characters too.
+which is at most ${limits.of('deepJudge')} characters too.
 
 About merging. I am ${me}; the pull request below names its author and its
 merge state.

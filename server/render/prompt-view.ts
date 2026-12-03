@@ -12,8 +12,9 @@
 // NOT uploaded with every other request the page makes, and named explicitly
 // in the one request that saves it.
 import { escapeHtml } from '../lib/helpers.ts';
-import { MODELS, type PromptDoc, type PromptPart, type PromptVersion } from '../../shared/types.ts';
-import { attr, attrs, closeCross, dayAndTime, href, type PromptAt } from './row-render.ts';
+import type { PromptDoc, PromptPart, PromptVersion } from '../../shared/types.ts';
+import { attr, closeCross, dayAndTime, href, modelPicker, type PromptAt } from './row-render.ts';
+import { BAD_CSS } from './bad-output-view.ts';
 
 /** The dialog as a page ships it: closed and empty, filled by the first click on a gear. */
 export function promptHost(): string {
@@ -72,16 +73,6 @@ function fixed(parts: PromptPart[], side: 'before' | 'after', paint: () => numbe
  * The dialog for one prompt, top to bottom the prompt as it is sent: fixed
  * text, the editor, fixed text. Patched in by id.
  */
-/** Which model writes this status. A pick saves at once and judges again, like a saved prompt. */
-function modelPicker(doc: PromptDoc, query: string): string {
-  return (
-    ` <label class="prompt-model">Model: <select data-testid="prompt-model"`
-      + ` data-on:change="@post('${attr(href('/api/prompt-model', { id: doc.id }, query))}&model=' + el.value)">`
-      + MODELS.map((model) => `<option value="${model}"${attrs({ selected: model === doc.model })}>${model}</option>`).join('')
-    + `</select></label>`
-  );
-}
-
 /** How long each text this status's AI writes may be. A change saves at once and judges again; the AI is asked to retry, never cut. */
 function limitField(doc: PromptDoc, query: string): string {
   return (
@@ -115,8 +106,8 @@ export function promptDialog(doc: PromptDoc, at: PromptAt, query: string): strin
         + closeCross('prompt-close', '$_promptOpen = false')
       + `</div>`
       + `<p class="prompt-used-by">`
-        + `${escapeHtml(doc.usedBy)}.${placeholders || ''}`
-        + (doc.model ? modelPicker(doc, query) : '')
+        + `${doc.model ? `${doc.model} — ` : ''}${escapeHtml(doc.usedBy)}.${placeholders || ''}`
+        + doc.models.map((pick) => modelPicker(pick, query)).join('')
         + (doc.limit ? limitField(doc, query) : '')
         + (hasFixed ? (`<span data-show="$_promptFixed" style="display:none"> Grey text is sent with it and is fixed${!hasData ? '.' : doc.filled ? '; the coloured parts are the data of the line this gear is on.' : `; the coloured <code>‹…›</code> lines stand for the data of the row being judged.`}`
             + `</span>`) : '')
@@ -188,5 +179,8 @@ ${DATA_COLOURS.map((colour, n) => `        .prompt-data-${n} { color:${colour}; 
         .prompt-version-name { font-weight:600; }
         .prompt-version-note { color:#8b949e; }
         .prompt-in-use { color:#3fb950; }
-        .prompt-gear { cursor:pointer;color:#8b949e;font-size:13px;padding:0 4px;user-select:none; }
-        .prompt-gear:hover { color:#58a6ff; }`;
+        /* The same 6px before the gear and between it and "bad": margins, so the piece stays inline and unbreakable. */
+        .prompt-tools { white-space:nowrap;margin-left:6px; }
+        .prompt-gear { cursor:pointer;color:#8b949e;font-size:13px;user-select:none; }
+        .prompt-tools .prompt-bad { margin-left:6px; }
+        .prompt-gear:hover { color:#58a6ff; }${BAD_CSS}`;

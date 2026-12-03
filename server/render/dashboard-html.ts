@@ -1,18 +1,18 @@
 import { escapeHtml, todayStr } from '../lib/helpers.ts';
-import type { ArtifactRow, ColumnWidthMap, DashItem, DashboardModel, Ide, HostSkills, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
+import type { ArtifactRow, ColumnWidthMap, DashItem, DashboardModel, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
-import { artifactsCell, ARTIFACT_CSS } from './artifact-view.ts';
+import { checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 import { sshBar, sshDialog, SSH_CSS } from './ssh-view.ts';
 import { skillBar, skillDialogHost, SKILLS_CSS } from './skills-view.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
+import { sortAgain, type Patcher } from './stream-patch.ts';
 import {
   attr,
   attrs,
-  checkoutRow,
   ctxFor as rowCtx,
   href,
   issueRow,
@@ -35,7 +35,7 @@ export interface PageView {
   period: string;
   updateInfo: UpdateInfo | null;
   repoColors: RepoColorMap;
-  ides: Ide[];
+  vscode: boolean;
   /** The ssh hosts this page can connect to, and what the connected ones hold. */
   sshHosts: SshHost[];
   /** The skills that differ between this machine and the connected hosts. */
@@ -60,7 +60,34 @@ export interface PageView {
 
 /** Render the whole page. */
 /** One section's table: the same columns for PRs, issues and checkouts. */
-function dashTable(sort: SortKey, rows: string[], query: string, detailHeadings = true, artifactsColumn = false): string {
+/**
+ * A PR table's rows, with the stacked PRs (gh stack) taken out into one group
+ * per stack, in stack order, the bottom PR first. A group is its own <tbody>
+ * under a title row: sorting by a column moves only the unstacked rows (the
+ * last <tbody>, sortEffect), so a stack always reads in its own order.
+ */
+function stackGroups(items: DashItem[], stacks: PrStack[], row: (item: DashItem) => string): { groups: string[]; rest: string[] } {
+  const byUrl = new Map(items.map((item) => [item.html_url, item]));
+  const stacked = new Set<string>();
+  const groups = stacks.filter((stack) => stack.prs.some((url) => byUrl.has(url))).map((stack) => {
+    const members = stack.prs.filter((url) => byUrl.has(url));
+    members.forEach((url) => stacked.add(url));
+    const title = stack.number === null ? 'Local stack' : `Stack #${stack.number}`;
+    return (
+      `<tbody class="stack" data-testid="stack-group">`
+        + `<tr class="stack-title"><td colspan="6">`
+          + `<span class="stack-name" data-testid="stack-name">${escapeHtml(title)}</span>`
+          + `<span class="stack-base"> ${escapeHtml(stack.repo)} → ${escapeHtml(stack.base)}</span>`
+          + stack.conflicts.map((text) => `<span class="chip stack-conflict" data-testid="stack-conflict">${escapeHtml(text)}</span>`).join('')
+        + `</td></tr>`
+        + members.map((url) => row(byUrl.get(url)!)).join('')
+      + `</tbody>`
+    );
+  });
+  return { groups, rest: items.filter((item) => !stacked.has(item.html_url)).map(row) };
+}
+
+function dashTable(sort: SortKey, rows: string[], query: string, detailHeadings = true, artifactsColumn = false, groups: string[] = []): string {
   return (
     `<table class="cw-${attr(sort)}"${sortEffect(sort)}>`
         + `<thead>`
@@ -74,6 +101,7 @@ function dashTable(sort: SortKey, rows: string[], query: string, detailHeadings 
             + sortHeading(sort, 'days-col', 'Days', query)
           + `</tr>`
         + `</thead>`
+        + groups.join('')
         + `<tbody>${rows.join('')}</tbody>`
       + `</table>`
       + `<hr class="subdivider"/>`
@@ -81,20 +109,19 @@ function dashTable(sort: SortKey, rows: string[], query: string, detailHeadings 
 }
 
 /** What the Checkouts tab is drawn from — on the page, and again on a live page when the checkouts change. */
-export type CheckoutsView = Pick<PageView, 'checkouts' | 'artifacts' | 'artifactsOrigin' | 'sshHosts' | 'repoColors' | 'ides' | 'query'>;
+export type CheckoutsView = Pick<PageView, 'checkouts' | 'artifacts' | 'artifactsOrigin' | 'sshHosts' | 'repoColors' | 'vscode' | 'query'>;
 
 /**
  * The Checkouts tab's content as one patchable element, with the count on its
  * tab next to it: a checkout that appears or goes changes both.
  */
-export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, ides, query }: CheckoutsView): string {
+export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query }: CheckoutsView): string {
   const color = (repo: string) => repoColors[repo.split('/').pop() ?? repo] || '#8b949e';
   return (
     `<div id="checkouts-panel">`
-      + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>`
+      + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts, query)}</h1>`
       + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
-      + dashTable('repos', checkouts.map((item) => checkoutRow(item, rowCtx(item, query, ides), color(item.repo),
-        artifactsCell(artifacts.filter((row) => row.addr === item._checkoutPath), artifactsOrigin, query, item._checkoutPath))), query, true, true)
+      + dashTable('repos', checkouts.map((item) => checkoutWithArtifacts(item, rowCtx(item, query, vscode), color(item.repo), artifacts, artifactsOrigin, true)), query, true, true)
     + `</div>`
   );
 }
@@ -104,7 +131,14 @@ export function checkoutsCount(count: number): string {
   return `<span id="checkouts-count">${count}</span>`;
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, live, build, query }: PageView): string {
+/** The Checkouts tab again, whole: its table, the number on its tab, and the user's column sort put back. */
+export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
+  patch.patchElements(checkoutsPanel(view));
+  patch.patchElements(checkoutsCount(view.checkouts.length));
+  sortAgain(patch);
+}
+
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, live, build, query }: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   const date = todayStr(model.fetchedAt);
   const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
@@ -112,7 +146,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   const reviewPRs = inSection(model.prs, 'review');
   const assignedIssues = inSection(model.issues, 'assigned-issue');
   const createdIssues = inSection(model.issues, 'created-issue');
-  const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, ides, query });
+  const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, vscode, query });
   // .split("/").pop() is `string | undefined` to the compiler, though split
   // always yields at least one element. Naming it once beats asserting 4x.
   const shortName = (repo: string): string => repo.split("/").pop() ?? repo;
@@ -191,7 +225,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   // The SAME slot the routes compute for a row (a hash of its key), so a patch
   // lands on the cell the page painted. A position here and a hash there put
   // every patch on an id that did not exist, and nothing anywhere said so.
-  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, ides);
+  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, vscode);
 
   // `display` is set by a style rather than a class because that is what the
   // stylesheet's `.update-popup { display: none }` needs overriding — the
@@ -230,6 +264,10 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
    * columns stay — the tables must line up — but carry no heading.
    */
   const table = (sort: SortKey, rows: string[], detailHeadings = true): string => dashTable(sort, rows, query, detailHeadings);
+  const prTable = (sort: SortKey, prs: DashItem[], review: boolean): string => {
+    const { groups, rest } = stackGroups(prs, model.stacks, (pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), review));
+    return dashTable(sort, rest, query, true, false, groups);
+  };
 
   return '<!DOCTYPE html>\n' + (
     `<html lang="en">`
@@ -250,7 +288,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>`
         + `<style>${PAGE_CSS}</style>`
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
         + ` data-effect="localStorage.setItem('tab', $_tab); localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
@@ -351,9 +389,9 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `</div>`
         + tabPanel('prs', `<h1 class="section-heading">Pull Requests</h1>`
           + sectionHeading('prs', 'myPrs', `My Open PRs (${myPRs.length})`)
-          + table('myPrs', myPRs.map((pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), false)))
+          + prTable('myPrs', myPRs, false)
           + sectionHeading('prs', 'reviewPrs', `PRs Waiting for My Review (${reviewPRs.length})`)
-          + table('reviewPrs', reviewPRs.map((pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), true))))
+          + prTable('reviewPrs', reviewPRs, true))
         + tabPanel('issues', `<h1 class="section-heading">Issues</h1>`
           + sectionHeading('issues', 'assignedIssues', `Issues Assigned to Me (${assignedIssues.length})`)
           + table('assignedIssues', assignedIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))), false)
@@ -369,7 +407,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.archiveInfo
           + correspondence.unimportantInfo
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
-        + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, ides, query }))
+        + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query }))
         + `<p class="footer">Generated ${date}</p>`
         /* Deferred, so it runs once the document is parsed and every data-*
             attribute above is already in the DOM. Vendored rather than CDN-loaded:

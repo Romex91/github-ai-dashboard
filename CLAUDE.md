@@ -41,7 +41,7 @@ the console, and the failed cell tells the user to look there.
 Three layers, and `bin/check-invariants.mjs` holds the line between them:
 
 - **Model:** `server/data/` (plus the helpers in `server/lib/` it uses). Every
-  command — gh, git, claude, the terminal, the IDE — and every file under
+  command — gh, git, claude, the terminal, VS Code — and every file under
   `data/` is here. `GithubService` holds THE rows and judges them; `Triage`
   is one data directory's archive / unimportant / important / period files.
   What comes out is plain data: `DashItem`, `AiVerdict`, `Scan`, `SyncResult`,
@@ -125,7 +125,11 @@ That skill, `github-ai-dashboard-superpowers`, is the ONE place for everything a
 agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
 `<git dir>/ai-dashboard/cooperation.md`), the checkout's status line (`scripts/status`) and the VS Code terminal picker
 (`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
-add a second skill; add a section. Five things share a contract across the
+add a skill for a new need; add a section. The one exception is
+`github-ai-dashboard-diff-by-diff-review`, the user's way of reviewing code with
+an agent, which the user asked for as a skill of its own: superpowers' "Code
+review" section sends agents to it, and the installer puts both on every
+machine under one version. Five things share a contract across the
 skill and the server, so change both sides together:
 
 - a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it);
@@ -203,6 +207,21 @@ often. `runCmd > gh` lines in the pm2 out log show every one.
    - my PR with checks still running: every pass;
    - the user's global refresh button: everything, most recent first, sent to
      the open page as patches, without rebuilding the page.
+
+## Performance
+
+`node bin/profile.mjs` loads the running dashboard in headless Chrome (the one
+on the machine, nothing to install) and reports which requests waited and why,
+a probe of what a click would wait, and the server's commands by kind, from the
+`runCmd <` lines runCmd writes with each command's time. Run it before and
+after a change that adds requests or commands to a page load.
+
+A browser opens at most SIX connections to one host, and every open stream
+(`/api/live`, a terminals dialog) holds one for good. A page that fires one slow
+request per row takes all six, and every click waits behind them — this made
+the terminals take 37 seconds to open (2026-12-03). Requests a page fires on its
+own go one at a time (`scanTrigger`), and a command per item over ssh is one
+command per host (`readHostHeads`).
 
 ## Skill and prompt edits need the user's review
 

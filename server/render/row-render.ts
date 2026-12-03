@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
 import { checkoutActions } from './checkout-actions-view.ts';
-import { parseCloneAddr, rowKey, type ChipColors, type ChipTone, type ColumnWidthMap, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide, type RowClone, type TerminalActivities } from '../../shared/types.ts';
+import { MODELS, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnWidthMap, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type TerminalActivities } from '../../shared/types.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -29,8 +29,15 @@ export interface RowCtx {
   i: number;
   key: string;
   query: string;
-  ides: Ide[];
+  vscode: boolean;
+  /** Drawn outside the dashboard's tables, in a dialog or the tray: the row's columns are resized there, per view (viewResize). */
+  view?: RowView;
 }
+
+/** Where a row is drawn without its table's headings. Each keeps its own column widths, per type of row. */
+export type RowView = 'tray' | 'terminals';
+/** The kind of row: the columns it has. */
+type RowKind = 'Checkout' | 'Pr' | 'Issue' | 'Correspondence';
 
 /**
  * A row's slot, derived from its key: the same number on every page and in
@@ -41,9 +48,9 @@ export function rowSlot(key: string): number {
   return parseInt(createHash('md5').update(key).digest('hex').slice(0, 8), 16);
 }
 
-export function ctxFor(item: DashItem, query: string, ides: Ide[]): RowCtx {
+export function ctxFor(item: DashItem, query: string, vscode: boolean, view?: RowView): RowCtx {
   const key = rowKey(item);
-  return { i: rowSlot(key), key, query, ides };
+  return { i: rowSlot(key), key, query, vscode, ...(view && { view }) };
 }
 
 /**
@@ -105,8 +112,39 @@ export function jsString(value: string): string {
  * the first time it scrolls into view. `data-idx` is read by ab-tests/shared.ts
  * settleAi, which walks every visible row through the viewport.
  */
-export function rowAttrs(ctx: RowCtx): { 'data-idx': number; 'data-on-intersect__once': string } {
-  return { 'data-idx': ctx.i, 'data-on-intersect__once': `@get('${href('/api/ai-row', { key: ctx.key }, ctx.query)}')` };
+export function rowAttrs(ctx: RowCtx, kind: RowKind): Record<string, string | number> {
+  return {
+    'data-idx': ctx.i, 'data-on-intersect__once': `@get('${href('/api/ai-row', { key: ctx.key }, ctx.query)}')`,
+    ...(ctx.view && viewResize(`${ctx.view}${kind}`, ctx.query)),
+  };
+}
+
+/**
+ * A row drawn without headings (a dialog, the tray) resizes by its cells' own
+ * right edges: a divider line on each, and a drag on it trades width with the
+ * next cell — in every row of the same kind in that view at once. The widths
+ * are saved under `table` (a view and a kind of row: `trayPr`), with the
+ * dashboard's own (column-widths.ts), and laid out by columnWidthStyle().
+ *
+ * On the row, not on each cell: a cell's divider is its `::after`, whose
+ * pointer events land on the cell itself. A press anywhere else in the row is
+ * left alone.
+ */
+function viewResize(table: string, query: string): Record<string, string> {
+  const rows = `document.querySelectorAll('tr[data-cw=${table}]')`;
+  // The next cell that is drawn: a row holds hidden helpers too (a scan trigger), which have no width to trade.
+  const down = `const c = evt.target; let n = c.nextElementSibling; while (n && !n.offsetWidth) n = n.nextElementSibling;`
+    + ` if (c.parentElement === el && n && evt.clientX > c.getBoundingClientRect().right - 7) {`
+    + ` evt.preventDefault(); evt.stopPropagation(); el.setPointerCapture(evt.pointerId); const k = [...el.children];`
+    + ` el.dataset.x = evt.clientX; el.dataset.c = k.indexOf(c); el.dataset.n = k.indexOf(n); el.dataset.a = c.offsetWidth; el.dataset.b = n.offsetWidth }`;
+  const move = `if (el.hasPointerCapture(evt.pointerId)) { const t = el.offsetWidth / 100, i = +el.dataset.c, m = +el.dataset.n, a = +el.dataset.a, b = +el.dataset.b,`
+    + ` d = Math.max(24 - a, Math.min(b - 24, evt.clientX - el.dataset.x)),`
+    + ` w = [...el.children].map((c, j) => (j === i ? a + d : j === m ? b - d : c.offsetWidth) / t);`
+    + ` ${rows}.forEach((r) => [...r.children].forEach((c, j) => { c.style.flex = '0 0 ' + w[j] + '%' })) }`;
+  const up = `if (el.hasPointerCapture(evt.pointerId)) { const t = el.offsetWidth / 100, w = {};`
+    + ` [...el.children].forEach((c) => { const k = [...c.classList].find((n) => n.endsWith('-col')); if (k) w[k] = Math.round(c.offsetWidth / t * 10) / 10 });`
+    + ` @post('${href('/api/column-widths', { table }, query)}', {payload: {widths: w}}) }`;
+  return { 'data-cw': table, 'data-on:pointerdown': down, 'data-on:pointermove': move, 'data-on:pointerup': up };
 }
 
 const GREY_CHIP: ChipColors = { color: '#8b949e', bg: '#1c2128', border: '#30363d' };
@@ -219,19 +257,34 @@ export function ciCell(index: number, failing?: FailingCheck[] | null, loading =
 }
 
 /**
- * What a row's Days column shows: how long since anything happened to it — on
- * GitHub, or in its checkout when that was worked on later. A checkout without
- * a pull request has only the second, and a row with neither shows nothing.
+ * When anything last happened to a row, in ms: on GitHub, or in its checkout
+ * when that was worked on later. A checkout without a pull request has only
+ * the second, and a row with neither has nothing.
  */
-export function shownDays(item: DashItem): number | undefined {
-  const onGithub = item.section !== 'checkout' || item._checkoutPRDiscovered ? item.days : undefined;
-  if (onGithub === undefined) return item._lastEditDays;
-  return item._lastEditDays === undefined ? onGithub : Math.min(onGithub, item._lastEditDays);
+export function shownAt(item: DashItem): number | undefined {
+  const onGithub = item.section !== 'checkout' || item._checkoutPRDiscovered ? Date.parse(item.updated_at) : undefined;
+  if (onGithub === undefined) return item._lastEditAt;
+  return item._lastEditAt === undefined ? onGithub : Math.max(onGithub, item._lastEditAt);
 }
 
-export function daysCell(index: number, days?: number): string {
-  if (days === undefined) return `<td class="days-col" id="days-${index}" data-testid="days"></td>`;
-  return `<td class="days-col days-${attr(daysClass(days))}" id="days-${index}" data-testid="days">${days}d</td>`;
+/** What a row's Days column shows: whole days since `shownAt`. */
+export function shownDays(item: DashItem): number | undefined {
+  const at = shownAt(item);
+  return at === undefined ? undefined : Math.floor((Date.now() - at) / 86_400_000);
+}
+
+/**
+ * The Days cell of every table. `data-sort` is what sortEffect compares in place
+ * of the text: the time itself, so two rows of the same day still come freshest
+ * first. Counted DOWN from 10^13 ms (the year 2286), so that sorting up — fewest
+ * days first — is newest first, and a row with no time at all goes last.
+ */
+export function daysCell(index: number | null, item: DashItem): string {
+  const days = shownDays(item);
+  const sort = String(1e13 - (shownAt(item) ?? 0));
+  const id = index === null ? '' : ` id="days-${index}"`;
+  if (days === undefined) return `<td class="days-col"${id} data-sort="${sort}" data-testid="days"></td>`;
+  return `<td class="days-col days-${attr(daysClass(days))}"${id} data-sort="${sort}" data-testid="days">${days}d</td>`;
 }
 
 export function citations(index: number, entries?: CorrespondenceEntry[] | null): string {
@@ -308,10 +361,17 @@ export type PromptAt = { key?: string; url?: string; clonePath?: string; session
  * its status is the service's to say.
  */
 export function promptGear(of: { id?: string } & PromptAt, query: string): string {
-  return `<span class="prompt-gear" data-testid="prompt-gear" role="button" title="customize AI prompt" data-on:click="@get('${href('/api/prompt-editor', of, query)}')">⚙</span>`;
+  // Next to an output — a row, a TODO, a terminal — a `bad` too: opus guesses what is wrong with it (bad-output-view.ts).
+  const bad = of.key || of.url || of.session
+    ? `<span class="prompt-bad" data-testid="prompt-bad" role="button" title="This AI output is bad: let opus guess why, and add a rule against it to the prompt"`
+      + ` data-on:click="@get('${href('/api/bad-output', of, query)}')">bad</span>`
+    : '';
+  // One unbreakable piece, glued to the end of the text before it: the word
+  // joiner (U+2060) forbids a line break between that text and the gear.
+  return `<span class="prompt-tools">\u2060<span class="prompt-gear" data-testid="prompt-gear" role="button" title="customize AI prompt" data-on:click="@get('${href('/api/prompt-editor', of, query)}')">⚙</span>${bad}</span>`;
 }
 
-/** The tmux / artifacts / IDE buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
+/** The tmux / artifacts / VS Code buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
 export function rowActions(item: DashItem, ctx: RowCtx): string {
   if (item._checkoutPath) return inlineActions(ctx, item._checkoutPath);
   return cloneDecorations(ctx, item.clones ?? []).actions;
@@ -428,23 +488,22 @@ export function liveStream(query: string, live: boolean, build: string): string 
 }
 
 /**
- * A row's tmux / artifacts / open-in-IDE buttons for the clone at `clonePath`.
+ * A row's tmux / artifacts / open-in-VS Code buttons for the clone at `clonePath`.
  *
- * The tmux button opens the terminals dialog for that clone (terminal-view.ts).
+ * The tmux button is a link to the clone's terminals page (terminals-page-html.ts).
  */
-function inlineActions({ query, ides }: RowCtx, clonePath: string): string {
+function inlineActions({ query, vscode }: RowCtx, clonePath: string): string {
   return (
-    `<span class="inline-action" data-testid="tmux-action" data-on:click="@get('${href('/api/terminals', { clonePath, start: 1 }, query)}')">tmux terminals${terminalActivityIcon(clonePath)}</span>`
-      + ideActions(ides, clonePath, query)
+    `<a class="inline-action" data-testid="tmux-action" href="${href('/terminals', { clonePath }, query)}">tmux terminals${terminalActivityIcon(clonePath)}</a>`
+      + vscodeAction(vscode, clonePath, query)
   );
 }
 
-/** One open-in-IDE button per detected IDE, for the clone at `clonePath`: on its row and in its terminals dialog. */
-export function ideActions(ides: Ide[], clonePath: string, query: string): string {
-  // A clone on an ssh host only gets the IDEs that can open a folder over ssh.
-  const remote = parseCloneAddr(clonePath).host !== null;
-  return ides.filter((ide) => !remote || ide.remote).map(ide =>
-    `<span class="inline-action" data-testid="ide-action" data-on:click="@post('${href('/api/open-ide', { cmd: ide.cmd, clonePath }, query)}')">${escapeHtml(ide.name)}</span>`).join('');
+/** The open-in-VS Code button for the clone at `clonePath`, when VS Code is installed: on its row and in its terminals page. */
+export function vscodeAction(vscode: boolean, clonePath: string, query: string): string {
+  return vscode
+    ? `<span class="inline-action" data-testid="vscode-action" data-on:click="@post('${href('/api/open-vscode', { clonePath }, query)}')">VS Code</span>`
+    : '';
 }
 
 /**
@@ -492,14 +551,14 @@ export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, arti
     divergeStatus: item.ai?.divergeStatus ?? item._checkoutDivergeStatus,
   });
   return (
-    `<tr data-path="${escapeHtml(item._checkoutPath ?? '')}" data-testid="checkout-row"${attrs(rowAttrs(ctx))}>`
+    `<tr data-path="${escapeHtml(item._checkoutPath ?? '')}" data-testid="checkout-row"${attrs(rowAttrs(ctx, 'Checkout'))}>`
       + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(item.repo.split('/').pop() ?? item.repo)}</td>`
       + checkoutTitleCell(i, item)
       + `<td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>`
       + statusCell(item, ctx)
       + artifactsCell
       + ciCell(i, item.ai?.failing ?? [])
-      + daysCell(i, shownDays(item))
+      + daysCell(i, item)
     + `</tr>`
   );
 }
@@ -530,7 +589,13 @@ export const ROW_CSS = `
         .branch-name { cursor: pointer; color: #8b949e; }
         .branch-name:hover { color: #58a6ff; }
         .copy-toast { position: absolute; bottom: 100%; left: 0; background: #1a3a1a; border: 1px solid #3fb950; border-radius: 4px; padding: 2px 8px; color: #3fb950; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
-        .chip { font-size: 10px; border: 1px solid; border-radius: 3px; padding: 1px 5px; margin-left: 6px; display: inline-block; }
+        /* A chip says something and does nothing: a pill with no border and no pointer, so it never reads as one of the square, bordered buttons. */
+        .chip { font-size: 10px; font-weight: 600; border: 0 !important; border-radius: 999px; padding: 1px 8px; margin-left: 6px; display: inline-block; cursor: default; }
+        tbody.stack { border-left: 2px solid #8957e5; }
+        tr.stack-title td { padding: 6px 8px 2px; background: #161b22; border-top: 1px solid #30363d; }
+        .stack-name { color: #d2a8ff; font-weight: 600; }
+        .stack-base { color: #8b949e; }
+        .stack-conflict { color: #f0883e; border-color: #9e6a03; background: #2d2005; }
         .status-text { white-space: pre-wrap; }
         .status-text.loading { color: #d29922; }
         .action-btn { cursor: pointer; color: #8b949e; font-size: 10px; margin-right: 6px; background: #21262d; border: 1px solid #30363d; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
@@ -540,12 +605,27 @@ export const ROW_CSS = `
         .dlg-x { cursor:pointer;color:#8b949e;font-size:18px;line-height:1;padding:0 2px;user-select:none; }
         .dlg-x:hover { color:#e6edf3; }
         .dlg-x-corner { position:absolute;top:10px;right:12px; }
-        .inline-action { cursor: pointer; color: #3fb950; font-size: 10px; margin-right: 6px; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
+        .inline-action { cursor: pointer; text-decoration: none; color: #3fb950; font-size: 10px; margin-right: 6px; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
         th.sortable { cursor: pointer; user-select: none; }
         th { position: relative; }
         .col-grip { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
         .col-grip:hover, .col-grip:active { background: #58a6ff55; }
+        /* The divider itself: a line down the middle of the grip, so a column's edge can be found without hunting for it. */
+        .col-grip::after { content: ''; position: absolute; top: 20%; bottom: 20%; left: 3px; width: 1px; background: #484f58; }
+        .col-grip:hover::after, .col-grip:active::after { background: #58a6ff; }
         th:last-child .col-grip { display: none; }
+        /* Rows without headings (a dialog, the tray: viewResize). Each row lays out by itself, so rows of
+           different kinds do not share columns; until a width is dragged, the columns share the row by weight.
+           On a narrow window the rows stack (below), and there is nothing to resize. */
+        @media (min-width: 901px) {
+            table.cw-view, table.cw-view > tbody { display: block; width: 100%; }
+            table.cw-view tr { display: flex; }
+            table.cw-view td { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
+            .cw-view .repo-col { flex-grow: 6; } .cw-view .title-col { flex-grow: 22; } .cw-view .branch-col { flex-grow: 16; }
+            .cw-view .status-col { flex-grow: 34; } .cw-view .artifacts-col { flex-grow: 16; } .cw-view .ci-col { flex-grow: 10; } .cw-view .days-col { flex-grow: 4; }
+            tr[data-cw] > td { position: relative; }
+            tr[data-cw] > td:not(:last-child)::after { content: ''; position: absolute; top: 15%; bottom: 15%; right: 0; width: 6px; border-right: 1px solid #484f58; cursor: col-resize; touch-action: none; }
+        }
         th.sortable:hover { color: #e6edf3; }
         .sort-mark { color: #58a6ff; }
         .inline-action:hover { color: #56d364; border-color: #56d364; background: #223d22; }
@@ -618,7 +698,7 @@ export function correspondenceTab(visibleCount: number): string {
 export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAuthor: boolean): string {
   const i = ctx.i;
   return (
-    `<tr data-testid="pr-row"${attrs(rowAttrs(ctx))}>`
+    `<tr data-testid="pr-row"${attrs(rowAttrs(ctx, 'Pr'))}>`
       + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(pr.repo.split('/').pop() ?? pr.repo)}</td>`
       + `<td class="title-col" id="title-${i}" data-testid="title">`
         + `<a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>`
@@ -627,21 +707,21 @@ export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAutho
       + (pr.ai ? branchCell(i, branchName(i, pr.ai.branch)) : branchCell(i, 'queued...', true))
       + statusCell(pr, ctx)
       + (pr.ai ? ciCell(i, pr.ai.failing) : ciCell(i, null, true))
-      + `<td class="days-col days-${attr(daysClass(shownDays(pr)!))}" data-testid="days">${shownDays(pr)}d</td>`
+      + daysCell(null, pr)
     + `</tr>`
   );
 }
 
 export function issueRow(issue: DashItem, ctx: RowCtx, repoColor: string): string {
   return (
-    `<tr data-testid="issue-row"${attrs(rowAttrs(ctx))}>`
+    `<tr data-testid="issue-row"${attrs(rowAttrs(ctx, 'Issue'))}>`
       + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(issue.repo.split('/').pop() ?? issue.repo)}</td>`
       + `<td class="title-col" colspan="2" data-testid="title">`
         + `<a href="${escapeHtml(issue.html_url)}">#${issue.number} ${escapeHtml(issue.title)}</a>`
       + `</td>`
       + statusCell(issue, ctx)
       + `<td class="ci-col" data-testid="ci"></td>`
-      + `<td class="days-col days-${attr(daysClass(issue.days))}" data-testid="days">${issue.days}d</td>`
+      + daysCell(null, issue)
     + `</tr>`
   );
 }
@@ -691,7 +771,7 @@ export function correspondenceRow(
   // display cleared, it scrolls into view, and it asks for itself.
   return (
     `<tr id="row-${ctx.i}" data-url="${escapeHtml(url)}"${attrs({ 'data-archived': isArchived ? '1' : undefined })}${attrs({ 'data-unimportant': isUnimportant ? '1' : undefined })}`
-      + `${attrs({ 'data-marked-important': isImportant ? '1' : undefined })}${attrs({ style: hidden ? 'display:none' : undefined })} data-testid="correspondence-row"${attrs(rowAttrs(ctx))}>`
+      + `${attrs({ 'data-marked-important': isImportant ? '1' : undefined })}${attrs({ style: hidden ? 'display:none' : undefined })} data-testid="correspondence-row"${attrs(rowAttrs(ctx, 'Correspondence'))}>`
       + `<td class="repo-col" style="color:${attr(corr.repoColor(repoShort))}" data-testid="repo">${escapeHtml(repoShort)}</td>`
       + `<td class="title-col" colspan="2" data-testid="title">`
         + `<a href="${escapeHtml(url)}">#${item.number} ${escapeHtml(item.title)}</a>`
@@ -700,7 +780,7 @@ export function correspondenceRow(
       + `</td>`
       + statusCell(item, ctx)
       + `<td class="ci-col" data-testid="ci"></td>`
-      + `<td class="days-col days-${attr(daysClass(item.days))}" data-testid="days">${item.days}d</td>`
+      + daysCell(null, item)
     + `</tr>`
   );
 }
@@ -722,15 +802,25 @@ export const SORT_KEYS = ['myPrs', 'reviewPrs', 'assignedIssues', 'createdIssues
 export type SortKey = typeof SORT_KEYS[number];
 
 /**
+ * The order a table has while the user has chosen none (`$_sort.<table>` is
+ * ''): the Checkouts tab shows the checkouts worked on last first. A table not
+ * named here keeps the order the server sent.
+ */
+const DEFAULT_SORT: Partial<Record<SortKey, string>> = { repos: 'days-col:1' };
+/** The choice in force: the user's, or the table's default. */
+const sortChoice = (table: SortKey): string => `($_sort.${table} || '${DEFAULT_SORT[table] ?? ''}')`;
+
+/**
  * A column heading that sorts its table: a click sorts up, the next one down,
  * the third puts the rows back as the server sent them. The choice is the
  * signal `$_sort.<table>` — `<the column's class>:<1 or -1>`, or '' — which the
- * page keeps in localStorage, so it is still there after a reload.
+ * page keeps in localStorage, so it is still there after a reload. '' is the
+ * table's DEFAULT_SORT, where it has one: the third click goes back to that.
  */
 export function sortHeading(table: SortKey, column: string, label: string, query: string, more = ''): string {
-  const [up, down, now] = [`${column}:1`, `${column}:-1`, `$_sort.${table}`];
+  const [up, down, now] = [`${column}:1`, `${column}:-1`, sortChoice(table)];
   return (
-    `<th class="${attr(column)} sortable"${more} title="Sort by this column" data-on:click="${attr(`${now} = ${now} == '${up}' ? '${down}' : ${now} == '${down}' ? '' : '${up}'`)}">`
+    `<th class="${attr(column)} sortable"${more} title="Sort by this column" data-on:click="${attr(`$_sort.${table} = ${now} == '${up}' ? '${down}' : ${now} == '${down}' ? '' : '${up}'`)}">`
       + `${label}<span class="sort-mark" data-text="${attr(`${now} == '${up}' ? ' ▲' : ${now} == '${down}' ? ' ▼' : ''`)}"></span>`
       + columnGrip(table, query)
     + `</th>`
@@ -777,7 +867,10 @@ function columnGrip(table: SortKey, query: string): string {
 export function columnWidthStyle(widths: ColumnWidthMap): string {
   const rules = Object.entries(widths).flatMap(([table, columns]) => Object.entries(columns)
     .map(([column, percent]) => `table.cw-${table} th.${column} { width: ${percent}%; box-sizing: border-box; }`));
-  return `<style id="column-widths">${rules.join(' ')}</style>`;
+  // The same widths for rows drawn without headings (viewResize): `table` names a view and a kind of row there.
+  const rows = Object.entries(widths).flatMap(([table, columns]) => Object.entries(columns)
+    .map(([column, percent]) => `tr[data-cw=${table}] > td.${column} { flex: 0 0 ${percent}%; }`));
+  return `<style id="column-widths">${rules.join(' ')}${rows.length ? ` @media (min-width: 901px) { ${rows.join(' ')} }` : ''}</style>`;
 }
 
 /**
@@ -785,14 +878,18 @@ export function columnWidthStyle(widths: ColumnWidthMap): string {
  * the choice changes and when the table is drawn — so a section patched in
  * anew comes sorted. It moves the rows that are there; it never draws one.
  *
- * Rows are compared by the text of the chosen column's cell, numbers as
- * numbers ("9d" before "12d"). Each row remembers where the server put it, so
- * "unsorted" is an order too. A table nobody sorted is left alone.
+ * Rows are compared by the chosen column's cell: its `data-sort` where it has
+ * one (Days: the time, see daysCell), else its text, numbers as numbers ("9d"
+ * before "12d"). Each row remembers where the server put it, so "unsorted" is
+ * an order too. A table nobody sorted, and with no DEFAULT_SORT, is left alone.
  */
 export function sortEffect(table: SortKey): string {
-  const expression = `const [c, d] = $_sort.${table}.split(':'); const b = el.tBodies[0];`
+  // `$_sortAt` is read only so the sort runs again when it changes: a patch
+  // that sends a whole table (sortAgain, stream-patch.ts) sends rows in the
+  // server's order, and the column sort the user picked has to be put back.
+  const expression = `$_sortAt; const [c, d] = ${sortChoice(table)}.split(':'); const b = el.tBodies[el.tBodies.length - 1];`
     + ` if (c || b.dataset.sorted) { b.dataset.sorted = 1; [...b.rows].forEach((r, n) => r.dataset.o ??= n);`
-    + ` const k = (r) => c ? (r.querySelector('td.' + c)?.textContent ?? '').trim() : r.dataset.o;`
+    + ` const k = (r, t = c && r.querySelector('td.' + c)) => c ? (t?.dataset.sort ?? t?.textContent ?? '').trim() : r.dataset.o;`
     + ` [...b.rows].sort((x, y) => k(x).localeCompare(k(y), undefined, {numeric: true}) * (d || 1)).forEach((r) => b.append(r)) }`;
   return ` data-effect="${attr(expression)}"`;
 }
@@ -857,13 +954,20 @@ export function infoLine(prefix: 'archive' | 'unimportant', count: number, endpo
  * another page had one in flight, and that page's indicator never cleared.
  * `.finally`, so a request that fails still lets the indicator go dark.
  *
+ * ONE AT A TIME, each after the one before (`window.ghdScanQueue`): the server
+ * runs them one at a time anyway, and a browser opens at most six connections
+ * to a host. Fired all at once, a page of rows held all six for as long as the
+ * slowest scans took, and every click — a terminal, a dialog — waited behind
+ * them: 37 seconds to open the terminals when an ssh host was slow to answer.
+ *
  * The URL stays /api/repo-scan deliberately: ab-tests/shared.ts intercepts that
  * exact path (holdRepoScanOpen) to hold the picker in its scanning state.
  */
 export function scanTrigger({ i, key, query }: RowCtx): string {
   return (
     `<div id="scan-${i}" data-testid="scan-trigger" hidden`
-      + ` data-init="$_scans = $_scans + 1; $_scanning = true; @post('${href('/api/repo-scan', { key }, query)}').finally(() => { $_scans = $_scans - 1; $_scanning = $_scans > 0 })"></div>`
+      + ` data-init="$_scans = $_scans + 1; $_scanning = true; window.ghdScanQueue = (window.ghdScanQueue ?? Promise.resolve()).then(() => @post('${href('/api/repo-scan', { key }, query)}'))`
+      + `.finally(() => { $_scans = $_scans - 1; $_scanning = $_scans > 0 })"></div>`
   );
 }
 
@@ -879,4 +983,14 @@ export function scanTrigger({ i, key, query }: RowCtx): string {
  */
 function cloneBadge(path: string, homePath: string): string {
   return `<span class="clone-badge" data-testid="clone-badge" title="${escapeHtml(path)}">${escapeHtml(homePath)}</span>`;
+}
+
+/** Which model one question is sent to. A pick saves at once; what that model wrote is judged again, like after a saved prompt. */
+export function modelPicker(pick: ModelPick, query: string): string {
+  return (
+    ` <label class="prompt-model">${escapeHtml(pick.label)}: <select data-testid="prompt-model-${attr(pick.job)}"`
+      + ` data-on:change="@post('${attr(href('/api/ai-model', { job: pick.job }, query))}&model=' + el.value)">`
+      + MODELS.map((model) => `<option value="${model}"${attrs({ selected: model === pick.model })}>${model}</option>`).join('')
+    + `</select></label>`
+  );
 }

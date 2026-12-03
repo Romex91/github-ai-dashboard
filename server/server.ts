@@ -14,16 +14,17 @@ import { SettingsSync } from './data/settings-sync.ts';
 import { EventSettings } from './data/event-settings.ts';
 import { TrayWindow } from './data/tray-window.ts';
 import { TodoOrder } from './data/todo-order.ts';
-import { models } from './data/models.ts';
+import { aiJob } from './data/models.ts';
 import { limits } from './data/limits.ts';
 import { ColumnWidths } from './data/column-widths.ts';
 import { prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
-import { buildDashboardHtml, checkoutsCount, checkoutsPanel } from './render/dashboard-html.ts';
+import { buildDashboardHtml, patchCheckouts } from './render/dashboard-html.ts';
 import type { DashItem, Scan, SkillAction, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
-import { tabTitleOffer, terminalDialog, terminalDialogClosed, terminalFrame } from './render/terminal-view.ts';
+import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
+import { tabTitleOffer, terminalDialog, terminalDialogClosed, terminalFrame, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
 import { artifactMime, artifactsCell } from './render/artifact-view.ts';
@@ -34,6 +35,7 @@ import { repoPicker } from './render/repo-picker-view.ts';
 import { notificationsJson } from './render/notification-view.ts';
 import { buildTrayHtml, todoOrderSetting, trayLive, type TrayView } from './render/tray-html.ts';
 import { promptDialog, promptMeta } from './render/prompt-view.ts';
+import { badDialog, badPending } from './render/bad-output-view.ts';
 import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
 import { skillDialogBody, skillDecisions } from './render/skills-view.ts';
 
@@ -100,11 +102,24 @@ function trayView(req: http.IncomingMessage): TrayView {
   // What I archived or the judge found unimportant is not waiting on me.
   const hidden = new Set([...Object.keys(triage.archived()), ...Object.keys(triage.unimportant())]);
   const todoOrder = todoOrderFor(req).order();
-  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, ides: githubService.ides, repoColors: githubService.repoColors, notices: githubService.notices(kinds, false), old: githubService.notices(kinds, true), kinds, windowShare: trayWindowFor(req).share(),
+  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, notices: githubService.notices(kinds, false), old: githubService.notices(kinds, true), kinds, windowShare: trayWindowFor(req).share(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
   };
+}
+
+/** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
+function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'repoColors' | 'artifacts' | 'artifactsOrigin' | 'query' | 'vscode'> {
+  return {
+    checkout: githubService.checkoutOf(addr), repoColors: githubService.repoColors,
+    artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
+  };
+}
+
+/** A checkout's terminals page (or its branch-change question), with its checkout's row and that row's stream. */
+function terminalsDialog(req: http.IncomingMessage, dialog: Pick<TerminalDialog, 'addr' | 'list' | 'tabTitle' | 'confirm'>): string {
+  return terminalDialog({ ...dialog, ...checkoutFor(req, dialog.addr), live: !TWIN_SERVERS });
 }
 
 /** The query every URL this request renders has to carry back; see pageQuery(). */
@@ -128,7 +143,7 @@ function requireRow(req: http.IncomingMessage): DashItem {
   return row;
 }
 
-const rowCtx = (req: http.IncomingMessage, item: DashItem): RowCtx => ctxFor(item, requestQuery(req), githubService.ides);
+const rowCtx = (req: http.IncomingMessage, item: DashItem): RowCtx => ctxFor(item, requestQuery(req), githubService.vscode);
 
 /** Everything the correspondence rows are rendered from; `state` overrides the directory's when a route knows better. */
 async function correspondenceView(req: http.IncomingMessage, triage: Triage, state = triage.state()): Promise<CorrespondenceView> {
@@ -138,7 +153,7 @@ async function correspondenceView(req: http.IncomingMessage, triage: Triage, sta
     username: githubService.username,
     triage: state,
     repoColors: githubService.repoColors,
-    ides: githubService.ides,
+    vscode: githubService.vscode,
     query: requestQuery(req),
   };
 }
@@ -360,7 +375,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     period,
     updateInfo: testUpdateInfo(req) ?? githubService.updateInfo,
     repoColors: githubService.repoColors,
-    ides: githubService.ides,
+    vscode: githubService.vscode,
     query: requestQuery(req),
   });
   if (COVERAGE) assertNoInlineScripts(html);
@@ -417,6 +432,23 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // The draft first: the editor binds to it the moment it is on the page.
       signals(patch, { _prompt: { [doc.id]: inUse.text }, _promptViewing: { [doc.id]: inUse.n }, _promptOpen: true });
       patch.patchElements(promptDialog(doc, at, requestQuery(req)));
+    });
+  } else if (pathname === '/api/bad-output' && req.method === 'GET') {
+    // A `bad` next to a gear: the dialog is up at once, opus's guess follows on the same response.
+    sendPatches(req, res, async (patch) => {
+      const given = (name: string): string | undefined => param(req, name) || undefined;
+      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session') };
+      // Its prompt quotes what the gear's own does: a terminal's screen, a checkout's terminals.
+      requireLocal(req);
+      const item = at.key ? requireRow(req) : at.url ? githubService.rowOfUrl(at.url) : undefined;
+      const { id, title, guesser, rule } = await githubService.badRule(
+        param(req, 'id') ? promptId(param(req, 'id')) : undefined, item,
+        at.session ? { addr: at.clonePath ?? '', id: at.session } : undefined,
+        (name, picked) => { patch.patchElements(badPending(name, picked.model)); signals(patch, { _promptOpen: true }); },
+      );
+      // The draft first: the editor binds to it the moment it is on the page.
+      signals(patch, { _badRule: rule });
+      patch.patchElements(badDialog(id, title, guesser, requestQuery(req)));
     });
   } else if (pathname === '/api/new-comments' && req.method === 'GET') {
     // Once per page load: anything archived or judged unimportant that has been
@@ -486,12 +518,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         for (const addr of attached) patch.patchElements(artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr));
         // A checkout appeared, went away or changed branch, here or on a host: the Checkouts tab again, whole.
         if (githubService.checkoutsChangedSince(since)) {
-          const checkouts = githubService.checkoutRows(hosts);
-          patch.patchElements(checkoutsPanel({
-            checkouts, artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
-            sshHosts: githubService.sshHosts(hosts, configuredHosts()), repoColors: githubService.repoColors, ides: githubService.ides, query: requestQuery(req),
-          }));
-          patch.patchElements(checkoutsCount(checkouts.length));
+          patchCheckouts(patch, {
+            checkouts: githubService.checkoutRows(hosts), artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
+            sshHosts: githubService.sshHosts(hosts, configuredHosts()), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
+          });
         }
         since = now;
         await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
@@ -512,10 +542,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       if (!version) throw new Error(`Prompt ${id} has no version ${n}.`);
       signals(patch, { _prompt: { [id]: version.text }, _promptViewing: { [id]: n } });
     });
-  } else if (pathname === '/api/prompt-model' && req.method === 'POST') {
-    // The model picker in a prompt's dialog: saved at once, and what it writes is judged again.
+  } else if (pathname === '/api/ai-model' && req.method === 'POST') {
+    // A model picker (a prompt's dialog, the "bad" dialog): saved at once, and what that model wrote is judged again.
     handlePost(req, res, () => {
-      githubService.promptChanged(models.set(promptId(param(req, 'id')), param(req, 'model')));
+      githubService.modelChanged(aiJob(param(req, 'job')), param(req, 'model'));
       return sendPatches(req, res);
     });
   } else if (pathname === '/api/prompt-limit' && req.method === 'POST') {
@@ -536,6 +566,16 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         patch.patchElements(promptMeta(promptDoc(id), requestQuery(req)));
         signals(patch, { _promptViewing: { [id]: saved.n } });
       });
+    });
+  } else if (pathname === '/api/prompt-append' && req.method === 'POST') {
+    // The `bad` dialog's rule, at the end of the prompt in use, as a new version.
+    handlePost(req, res, (data) => {
+      const id = promptId(param(req, 'id'));
+      const rule = data._badRule;
+      if (typeof rule !== 'string' || !rule.trim()) throw new Error(`No rule to append to prompt ${id} in the request.`);
+      prompts.save(id, `${prompts.text(id).trimEnd()}\n\n${rule.trim()}`);
+      githubService.promptChanged(id);
+      return sendPatches(req, res, (patch) => { signals(patch, { _promptOpen: false }); });
     });
   } else if (pathname === '/api/prompt-reset' && req.method === 'POST') {
     handlePost(req, res, () => {
@@ -606,37 +646,64 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       githubService.markRead(id ? { id: Number(id) } : { upTo: Number(param(req, 'upTo')) });
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
+  } else if (pathname === '/terminals' && req.method === 'GET') {
+    // A checkout's terminals page: what a row's tmux link opens. Empty; it asks /api/terminals.
+    requireLocal(req);
+    handleGet(req, res, async () => buildTerminalsPageHtml({
+      clonePath: param(req, 'clonePath'), columnWidths: columnWidthsFor(req).all(), activity: githubService.terminalActivity(hostsOf(req)), query: requestQuery(req),
+    }));
   } else if (pathname === '/api/terminals' && req.method === 'GET') {
-    // A row's tmux button (`start`: a checkout with no terminal gets its first
-    // one), and the dialog asking again after a terminal exits.
+    // The terminals page filling itself (`start`: a checkout with no terminal
+    // gets its first one), and asking again after a terminal exits.
     requireLocal(req);
     const addr = githubService.cloneAddr(param(req, 'clonePath'));
-    const query = requestQuery(req);
     sendPatches(req, res, (patch) => runWithCmdLog(logTo(patch), async () => {
       const list = await githubService.terminals(addr, param(req, 'start') === '1');
-      patch.patchElements(terminalDialog({ addr, list, query, ides: githubService.ides, tabTitle: githubService.tabTitleOffer() }));
-      signals(patch, { _termOpen: true });
+      patch.patchElements(terminalsDialog(req, { addr, list, tabTitle: githubService.tabTitleOffer() }));
       // Naming asks claude, which takes seconds: the dialog is up first, and
       // the names follow on the same response.
-      if (list.sessions.length && await tmux.namePlaceholders(addr)) patch.patchElements(terminalDialog({ addr, list: await githubService.terminals(addr, false), query, ides: githubService.ides, tabTitle: githubService.tabTitleOffer() }));
+      if (list.sessions.length && await tmux.namePlaceholders(addr)) patch.patchElements(terminalsDialog(req, { addr, list: await githubService.terminals(addr, false), tabTitle: githubService.tabTitleOffer() }));
     }));
-  } else if (pathname.startsWith('/api/terminals/') && req.method === 'POST' && ['new', 'kill', 'rename'].includes(pathname.slice('/api/terminals/'.length))) {
-    handlePost(req, res, async () => {
+  } else if (pathname === '/api/terminals/row' && req.method === 'GET') {
+    // Held open by a terminals page for as long as it is shown: its checkout's
+    // row, handed again whole each time its drawing changes — a status, a chip,
+    // an artifact attached. Compared as drawn, so nothing that changes it is missed.
+    requireLocal(req);
+    const addr = githubService.cloneAddr(param(req, 'clonePath'));
+    sendPatches(req, res, async (patch) => {
+      let open = true;
+      req.on('close', () => { open = false; });
+      // Sent once on connect too: what changed between the dialog's drawing and this stream. A second drawing is harmless.
+      let sent = '';
+      while (open) {
+        const row = terminalRow(addr, checkoutFor(req, addr));
+        if (row !== sent) patch.patchElements(row);
+        sent = row;
+        await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
+      }
+    });
+  } else if (pathname.startsWith('/api/terminals/') && req.method === 'POST' && ['new', 'kill', 'rename', 'autoname'].includes(pathname.slice('/api/terminals/'.length))) {
+    handlePost(req, res, async (data) => {
       requireLocal(req);
       const addr = githubService.cloneAddr(param(req, 'clonePath'));
       const action = pathname.slice('/api/terminals/'.length);
       if (action === 'new') await tmux.createSession(addr);
       else if (action === 'kill') await tmux.killSession(addr, param(req, 'id'));
-      else await tmux.nameSession(addr, param(req, 'id'));
+      else if (action === 'autoname') await tmux.clearTypedName(addr, param(req, 'id'));
+      else {
+        const typed = data._termName;
+        if (typeof typed !== 'string') throw new Error('No name for the terminal in the request.');
+        await tmux.renameSession(addr, param(req, 'id'), typed);
+      }
       const list = await githubService.terminals(addr, false);
-      return sendPatches(req, res, (patch) => { patch.patchElements(terminalDialog({ addr, list, query: requestQuery(req), ides: githubService.ides, tabTitle: githubService.tabTitleOffer() })); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(terminalsDialog(req, { addr, list, tabTitle: githubService.tabTitleOffer() })); });
     });
   } else if (pathname === '/api/vscode-tab-title' && req.method === 'POST') {
-    // The terminals dialog's one-time question: it edits this machine's editor settings, so this machine only.
+    // The terminals page's one-time question: it edits this machine's editor settings, so this machine only.
     handlePost(req, res, () => {
       requireLocal(req);
       githubService.answerTabTitle(param(req, 'answer') === 'yes');
-      return sendPatches(req, res, (patch) => { patch.patchElements(tabTitleOffer([], requestQuery(req))); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(tabTitleOffer(false, requestQuery(req))); });
     });
   } else if (pathname === '/api/terminals/stream' && req.method === 'GET') {
     // Every terminal of one dialog, live, on ONE response for as long as the
@@ -743,8 +810,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         // A terminal is open in that clone or its agents wrote to their log:
         // the checkout waits, and the terminals dialog asks, showing what would be ended.
         if (result.confirm) {
-          patch.patchElements(terminalDialog({
-            addr: param(req, 'clone'), list: { sessions: result.confirm.sessions, install: null }, query: requestQuery(req), ides: githubService.ides,
+          patch.patchElements(terminalsDialog(req, {
+            addr: param(req, 'clone'), list: { sessions: result.confirm.sessions, install: null },
             confirm: { key: ctx.key, branch: param(req, 'branch'), artifacts: result.confirm.artifacts, log: result.confirm.log },
           }));
           signals(patch, { _dialogOpen: false, _termOpen: true });
@@ -797,8 +864,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // A terminal is open there or the agents wrote to their log: nothing changed yet, and the terminals dialog asks.
       if (open) {
         return sendPatches(req, res, (patch) => {
-          patch.patchElements(terminalDialog({
-            addr: item._checkoutPath ?? '', list: { sessions: open.sessions, install: null }, query: ctx.query, ides: githubService.ides,
+          patch.patchElements(terminalsDialog(req, {
+            addr: item._checkoutPath ?? '', list: { sessions: open.sessions, install: null },
             confirm: { key: ctx.key, branch, artifacts: open.artifacts, log: open.log, checkoutRow: true },
           }));
           signals(patch, { _coOpen: false, _termOpen: true });
@@ -814,9 +881,9 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       await githubService.deleteCheckout(requireRow(req));
       return reloadPage(req, res);
     });
-  } else if (pathname === '/api/open-ide' && req.method === 'POST') {
+  } else if (pathname === '/api/open-vscode' && req.method === 'POST') {
     handlePost(req, res, () => {
-      githubService.openIde(param(req, 'cmd'), param(req, 'clonePath'));
+      githubService.openVsCode(param(req, 'clonePath'));
       return sendPatches(req, res);
     });
   } else if (pathname === '/api/skill-host' && req.method === 'GET') {
@@ -847,6 +914,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // Walked BEFORE it is saved: a host that cannot be reached throws here.
       await githubService.connectHost(host);
       sshFor(req).connect(host);
+      return reloadPage(req, res);
+    });
+  } else if (pathname === '/api/ssh/reconnect' && req.method === 'POST') {
+    // An unreachable host, tried again now. Its rows come back with the new page.
+    handlePost(req, res, async () => {
+      await githubService.reconnectHost(param(req, 'host'));
       return reloadPage(req, res);
     });
   } else if (pathname === '/api/ssh/disconnect' && req.method === 'POST') {

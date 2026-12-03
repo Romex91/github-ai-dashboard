@@ -6,7 +6,7 @@
 #   status ask <your-name> "<what you need from the user>"  the same, shown as NEEDING THE USER
 #   status show [lines]                                    the last statuses (default 10), yours and the dashboard's
 #
-# At most 200 characters; the rest is cut off.
+# At most 200 characters. A longer one is refused, not cut: write it shorter.
 # The statuses are <git dir>/ai-dashboard/status.md, one per line:
 # <seconds since 1970> TAB <set|ask> TAB <who> TAB <text>. Never committed. The
 # dashboard deletes the file with the cooperation log.
@@ -27,8 +27,10 @@ case "$cmd" in
   set|ask)
     [ $# -eq 2 ] || usage
     name=$(printf %s "$1" | tr -c 'A-Za-z0-9._-' '-')
-    text=$(printf %s "$2" | tr '\n\r\t' '   ' | cut -c1-200)
+    text=$(printf %s "$2" | tr '\n\r\t' '   ')
     [ -n "$name" ] && [ -n "$text" ] || usage
+    length=$(printf %s "$text" | wc -m | tr -d ' ')
+    [ "$length" -le 200 ] || { echo "status: refused, $length characters; at most 200. Nothing is cut: say it again, shorter." >&2; exit 1; }
     mkdir -p "$git_dir/ai-dashboard"
     # One write per status: two agents setting one at once cannot interleave a line.
     printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$cmd" "$name" "$text" >> "$file"

@@ -60,8 +60,8 @@ export interface DashItem extends GithubItem {
   _checkoutDivergeStatus?: DivergeStatus | null;
   /** True once the AI pass found this checkout's PR and wrote it onto the row. */
   _checkoutPRDiscovered?: boolean;
-  /** Days since the row's checkout was last worked on (Clone.lastEditAt). The Days column shows it when it is less than `days`, or when there is no pull request. */
-  _lastEditDays?: number;
+  /** When the row's checkout was last worked on, in ms (Clone.lastEditAt). The Days column follows it when it is newer than `updated_at`, or when there is no pull request. */
+  _lastEditAt?: number;
 }
 
 /**
@@ -95,7 +95,7 @@ export interface AiVerdict {
   /** The checks as a whole — see CiState. */
   ci: CiState;
   /**
-   * Three concrete things I could do next — set once the in-depth judge (opus,
+   * Three concrete things I could do next — set once the in-depth judge (opus by default,
    * run from a checkout of the PR) has answered, and statusText / statusClass
    * are then its words. null for a row nobody has checked out.
    */
@@ -147,6 +147,21 @@ export interface DashboardModel {
   prs: DashItem[];
   issues: DashItem[];
   correspondence: DashItem[];
+  /** The stacks (gh stack) the PRs of `prs` are in: the PR tables group them. */
+  stacks: PrStack[];
+}
+
+/** PRs stacked on each other (gh stack), as the PR tables group them. Built by stacks.ts. */
+export interface PrStack {
+  repo: string;
+  /** GitHub's stack number. Null for a stack only a checkout here has, not yet submitted. */
+  number: number | null;
+  /** The branch the bottom PR goes into. */
+  base: string;
+  /** The PRs of the tables in it, by html_url, in stack order: the bottom one (next to `base`) first. */
+  prs: string[];
+  /** Where this machine's checkouts disagree with GitHub, each as the words its chip shows. */
+  conflicts: string[];
 }
 
 /**
@@ -194,14 +209,6 @@ export interface FailingCheck {
   context?: string;
   detailsUrl?: string;
   targetUrl?: string;
-}
-
-/** An IDE the host has on its PATH, as a row's IDE buttons list it. */
-export interface Ide {
-  name: string;
-  cmd: string;
-  /** Can it open a folder on another machine over ssh? Only these get a button on a remote clone. */
-  remote: boolean;
 }
 
 /** One ssh host as the Checkouts tab lists it: something to connect to, or a connected machine and what its walk found. */
@@ -403,9 +410,9 @@ export interface Todo {
 /**
  * Every prompt a person can edit, by the name its signal, file and URL carry.
  * One per agent per scenario:
- * - the four `*Status` / `*Correspondence`: the haiku judge behind every row
- * - `deepJudge`, `nextSteps`: the opus judge that runs inside a checkout
- * - `terminalName`: the haiku that names a tmux terminal
+ * - the four `*Status` / `*Correspondence`: the judge behind every row
+ * - `deepJudge`, `nextSteps`: the in-depth judge that runs inside a checkout
+ * - `terminalName`: the model that names a tmux terminal
  * - `artifacts`: what the agents working in a checkout are told to attach — the user's part of the installed skill
  */
 export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'terminalName', 'artifacts'] as const;
@@ -426,14 +433,28 @@ export interface PromptVersion {
 export interface PromptPart { text: string; data: boolean }
 
 /** A prompt as its editor shows it: its whole history, and the fixed part of the prompt around it. */
-/** The models an AI status can be written by, as `claude --model` takes them. */
+/** The models the dashboard can ask, as `claude --model` takes them. */
 export const MODELS = ['haiku', 'sonnet', 'opus'] as const;
 export type ModelName = typeof MODELS[number];
 
+/**
+ * Every question the dashboard puts to claude, each with a model of its own:
+ * the four row judges, the in-depth judge (with its next steps), the status
+ * updates read from a checkout's terminals, the terminal namer and the guess
+ * behind a `bad` button.
+ */
+export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'checkoutStatus', 'terminalName', 'badRule'] as const;
+export type AiJob = typeof AI_JOBS[number];
+
+/** One model picker: which question, what the dialog calls it, and the model it is sent to now. */
+export interface ModelPick { job: AiJob; label: string; model: ModelName }
+
 export interface PromptDoc {
   id: PromptId;
-  /** The model that writes the status this prompt is part of; null for a prompt that writes no status. */
+  /** The model this prompt is sent to; null for a prompt no model of the dashboard's reads (the skill's). */
   model: ModelName | null;
+  /** The model pickers the dialog shows: this prompt's, and any other question that shares its row or cell. */
+  models: ModelPick[];
   /** How many characters each text that status's AI writes may have; null for a prompt that writes no status. */
   limit: number | null;
   title: string;
@@ -525,7 +546,7 @@ export interface TerminalActivities {
   frozen: string[];
 }
 
-/** What the terminals dialog of a checkout shows. */
+/** What the terminals page of a checkout shows. */
 /** What a checkout row's "checkout" dialog offers: the branch it is on (null when detached), and every other it could be on. */
 export interface CheckoutBranches {
   current: string | null;
@@ -538,7 +559,7 @@ export interface TerminalList {
   install: string | null;
 }
 
-/** A tmux session that belongs to a checkout, as the terminals dialog lists it. */
+/** A tmux session that belongs to a checkout, as the terminals page lists it. */
 export interface TmuxSession {
   /** tmux's own id (`$3`): stable for the life of the session, whatever it is renamed to. */
   id: string;
@@ -547,6 +568,10 @@ export interface TmuxSession {
   pane: string;
   /** Still under the name it was created with, waiting for something to be named after. */
   placeholder: boolean;
+  /** The user typed its name: the AI leaves it alone until the user clears it. */
+  typed: boolean;
+  /** A VS Code terminal holds it right now (tmux-picker.sh). Only the terminals page asks. */
+  vscode?: boolean;
 }
 
 /**

@@ -12,6 +12,10 @@
 # last tmux terminal closes and when another branch is checked out.
 set -eu
 
+# Every tmux call goes through the skill's resolver: the tmux that can talk to
+# the user's running server, whichever the PATH here finds first.
+tmux() { sh "$(dirname "$0")/tmux" "$@"; }
+
 usage() {
   sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2

@@ -71,6 +71,8 @@ export interface HostWatch {
   readonly connected: boolean;
   /** End it, for good. */
   stop(): void;
+  /** Waiting to try the host again (it was away)? Then try it now, not at the end of the wait. */
+  retryNow(): void;
 }
 
 /**
@@ -86,8 +88,11 @@ export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: st
   let retry: NodeJS.Timeout | undefined;
   let connected = false;
   let stopped = false;
+  /** Between a closed connection and the next try. */
+  let waiting = false;
 
   const connect = (): void => {
+    waiting = false;
     // The script goes in on stdin to `sh`, as the clone walk's does. ServerAlive: a host that fell asleep is noticed, not waited for.
     const ssh = spawn('ssh', [...SSH_OPTIONS, '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2', '--', host, 'sh'], { stdio: ['pipe', 'pipe', 'ignore'] });
     child = ssh;
@@ -110,6 +115,7 @@ export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: st
     ssh.on('close', () => {
       if (connected) console.log(`ssh host ${host}: the watch ended; trying again every ${RETRY_MS / 1000}s`);
       connected = false;
+      waiting = true;
       if (!stopped) retry = setTimeout(connect, RETRY_MS);
     });
     // A host that is away closes the pipe before the script is written. That is the ordinary case this module is built around, and `close` reports it.
@@ -124,6 +130,11 @@ export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: st
       stopped = true;
       clearTimeout(retry);
       child?.kill();
+    },
+    retryNow() {
+      if (!waiting || stopped) return;
+      clearTimeout(retry);
+      connect();
     },
   };
 }

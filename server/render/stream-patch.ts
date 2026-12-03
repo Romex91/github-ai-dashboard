@@ -7,7 +7,7 @@ import type { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node
 import type { CmdLogEntry } from '../lib/helpers.ts';
 import type { DashItem } from '../../shared/types.ts';
 import {
-  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, scanTrigger, checkoutTitleCell, hasDetailCells, shownDays,
+  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, scanTrigger, checkoutTitleCell, hasDetailCells,
   type RowCtx,
 } from './row-render.ts';
 
@@ -35,6 +35,14 @@ export function sseOnError(getPatcher: () => Patcher | null) {
 /** Signals go over the wire as a JSON string; this is the only place that knows. */
 export function signals(patch: Patcher, values: Record<string, unknown>): void {
   patch.patchSignals(JSON.stringify(values));
+}
+
+/**
+ * After a patch that sent a whole sortable table: its rows came in the
+ * server's order, so the column sort the user picked (sortEffect) runs again.
+ */
+export function sortAgain(patch: Patcher): void {
+  signals(patch, { _sortAt: Date.now() });
 }
 
 /**
@@ -86,7 +94,7 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
     // A checkout row IS its clone: it was painted with its path, chips and
     // buttons, and the old dashboard never decorates one again — the scan
     // would only append a second badge and a second set of chips.
-    patch.patchElements(daysCell(ctx.i, shownDays(item)));
+    patch.patchElements(daysCell(ctx.i, item));
     if (item._checkoutPRDiscovered) {
       patch.patchElements(checkoutTitleCell(ctx.i, item));
     }

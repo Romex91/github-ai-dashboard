@@ -68,6 +68,8 @@ class Hub {
 
   join(session: string, member: Member): void { this.members.set(session, member); this.reopen(); }
   leave(session: string): void { this.members.delete(session); this.reopen(); }
+  /** Let go of the stream now: the page is being left. */
+  close(): void { this.source?.close(); this.source = null; }
 
   private reopen(): void {
     if (this.queued) return;
@@ -101,6 +103,12 @@ class Hub {
 }
 const hubs = new Map<string, Hub>();
 
+// Leaving the terminals page (its back button): the streams are closed here
+// first, or the browser drops them and `onerror` reports a refusal. A page the
+// browser kept and shows again (forward) has no streams left: it loads anew.
+addEventListener('pagehide', () => hubs.forEach((hub) => hub.close()));
+addEventListener('pageshow', (event) => { if (event.persisted && hubs.size) location.reload(); });
+
 class TmuxTerm extends HTMLElement {
   stop: (() => void) | null = null;
 
@@ -118,7 +126,10 @@ class TmuxTerm extends HTMLElement {
     await loadXterm();
     if (!this.isConnected || this.stop) return;
 
-    const term = new Terminal({ fontSize: 12, cursorBlink: true, scrollback: 5000, theme: { background: '#0d1117' } });
+    // minimumContrastRatio: text too dark for the dark background is drawn
+    // lighter. A program set to a light theme — Claude Code's "light" writes
+    // its questions in palette black (38;5;16) — is otherwise black on black.
+    const term = new Terminal({ fontSize: 12, cursorBlink: true, scrollback: 5000, minimumContrastRatio: 4.5, theme: { background: '#0d1117' } });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(this);

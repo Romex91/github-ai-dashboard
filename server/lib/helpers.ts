@@ -72,6 +72,8 @@ export function runCmd(
     child.on('close', (code) => {
       clearTimeout(timer);
       const duration = Date.now() - startTime;
+      // The finish line with its time: bin/profile.mjs reads these to say where the server's seconds went.
+      console.log(`runCmd < ${duration}ms ${code === 0 ? 'ok' : 'failed'} ${cmd}`);
       const entry: CmdLogEntry = { cmd, duration, startTime, ok: code === 0, pwd: cwd || process.cwd(), reason: reason || null };
       // What the command said about failing. stdout too: `claude -p` prints an
       // API error there, and a warning on stderr (a settings rule it dislikes)
@@ -127,9 +129,22 @@ export function ssh(host: string, script: string, options: RunCmdOptions = {}): 
   return runCmd('ssh', [...SSH_OPTIONS, '--', host, script], { display: `ssh ${host} ${script}`, ...options });
 }
 
-/** Run a POSIX shell script on `host`, or on this machine when there is none. */
+/**
+ * How shOn() starts a script: read it from stdin into a file, then run the
+ * file. Not `sh -c <script>`: an argument has a cap (Linux: 128 KB for one),
+ * and the skill install, which carries every file of the skills, outgrew it —
+ * "Argument list too long", and no host got the skill. Not `sh -s` either: a
+ * command in the script that reads stdin would eat the rest of the script.
+ * `rc`, not `status`: zsh, a login shell an ssh command may land in, holds that name.
+ */
+const RUN_FROM_STDIN = 'f=$(mktemp) && cat > "$f" && { sh "$f"; rc=$?; rm -f "$f"; exit $rc; }';
+
+/** Run a POSIX shell script on `host`, or on this machine when there is none. Any size: it travels on stdin. */
 export function shOn(host: string | null, script: string, options: RunCmdOptions = {}): Promise<string> {
-  return host ? ssh(host, `sh -c ${shq(script)}`, options) : runCmd('sh', ['-c', script], options);
+  if (options.stdin !== undefined) throw new Error('shOn() sends its script on stdin, so it cannot send another stdin too.');
+  return host
+    ? ssh(host, RUN_FROM_STDIN, { display: `ssh ${host} <a ${script.length}-byte script>`, ...options, stdin: script })
+    : runCmd('sh', ['-c', RUN_FROM_STDIN], { display: `sh <a ${script.length}-byte script>`, ...options, stdin: script });
 }
 
 /**

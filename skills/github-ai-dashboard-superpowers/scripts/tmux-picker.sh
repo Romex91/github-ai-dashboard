@@ -33,6 +33,11 @@ _ghd_picker_in_agent() {
   return 1
 }
 
+# Every tmux call goes through the skill's resolver (scripts/tmux, next to this
+# file where the dashboard installs it): the tmux that can talk to the user's
+# running server, whichever the PATH finds first.
+_ghd_tmux() { sh "$HOME/.claude/skills/github-ai-dashboard-superpowers/scripts/tmux" "$@"; }
+
 _ghd_picker_says() {
   printf '\033[2mgithub-ai-dashboard: this terminal is not a tmux session: %s\033[0m\n' "$1"
 }
@@ -43,8 +48,8 @@ _ghd_picker() {
     _ghd_picker_says "\$$_ghd_var is set, which marks an AI agent's shell (was VS Code started from one?)"
     return 0
   fi
-  if ! command -v tmux >/dev/null 2>&1; then
-    _ghd_picker_says "tmux is not on the PATH when the first line of the rc file runs ($PATH)"
+  if ! _ghd_tmux --path >/dev/null; then
+    _ghd_picker_says "no tmux on the PATH when the first line of the rc file runs ($PATH), nor in Homebrew's folders"
     return 0
   fi
   _ghd_dir="$(git rev-parse --absolute-git-dir)/ai-dashboard/vscode-terminals"
@@ -81,7 +86,7 @@ _ghd_picker() {
 
   # This checkout's sessions, oldest first: the first one nobody holds.
   _ghd_session=''
-  for _ghd_id in $(tmux -u list-sessions -F '#{session_id}	#{@ghs_checkout}' 2>/dev/null |
+  for _ghd_id in $(_ghd_tmux list-sessions -F '#{session_id}	#{@ghs_checkout}' 2>/dev/null |
     awk -F '\t' -v top="$_ghd_top" '$2 == top { print substr($1, 2) }' | sort -n); do
     case "$_ghd_held" in
       *" \$$_ghd_id "*) ;;
@@ -93,8 +98,8 @@ _ghd_picker() {
   # listed there and named there, passing its title (Claude Code's status) on
   # to the VS Code tab, and scrolling its history with the wheel.
   if [ -z "$_ghd_session" ]; then
-    _ghd_session=$(tmux -u new-session -d -P -F '#{session_id}' -s "new-terminal-$$" -c "$_ghd_top" 2>/dev/null) &&
-      tmux -u set-option -t "$_ghd_session" @ghs_checkout "$_ghd_top" \; set-option -t "$_ghd_session" @ghs_autoname 1 \
+    _ghd_session=$(_ghd_tmux new-session -d -P -F '#{session_id}' -s "new-terminal-$$" -c "$_ghd_top" 2>/dev/null) &&
+      _ghd_tmux set-option -t "$_ghd_session" @ghs_checkout "$_ghd_top" \; set-option -t "$_ghd_session" @ghs_autoname 1 \
         \; set-option -t "$_ghd_session" set-titles on \; set-option -t "$_ghd_session" set-titles-string '#{?#{==:#{pane_title},#{host}},#S,#T}' \; set-option -t "$_ghd_session" mouse on
   fi
 
@@ -105,10 +110,14 @@ _ghd_picker() {
     return 0
   fi
 
+  # Shown here and in the dashboard at once, the session is as wide as the
+  # NARROWER of the two, so either can be made narrower and the other follows.
+  # The dashboard sets the same when it attaches (tmux.ts).
+  _ghd_tmux set-option -w -t "$_ghd_session" window-size smallest
   # The terminal IS the session from here on: when tmux ends — the session
   # exited, or you detached — the terminal closes. If tmux could not attach,
   # this stays an ordinary shell.
-  tmux -u attach-session -t "$_ghd_session" && exit
+  _ghd_tmux attach-session -t "$_ghd_session" && exit
   rm -f "$_ghd_dir/$$"
   _ghd_picker_says "tmux could not attach to $_ghd_session (its message is above)"
 }

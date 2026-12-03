@@ -1,4 +1,4 @@
-// tmux, for the terminals dialog and for the in-depth judge.
+// tmux, for the terminals page and for the in-depth judge.
 //
 // A terminal here is a tmux SESSION that belongs to a checkout. A session
 // tagged `@ghs_checkout` — one this file created, or the VS Code picker
@@ -13,9 +13,11 @@
 // `%output` lines, keys go back as `send-keys -H`, and `refresh-client -C`
 // says how large the page's terminal is.
 import { spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { runCmd, shOn, shq, ssh, SSH_OPTIONS } from '../lib/helpers.ts';
+import { runCmd, runIn, shOn, shq, ssh, SSH_OPTIONS } from '../lib/helpers.ts';
 import { askClaude } from './claude.ts';
+import { models } from './models.ts';
 import { prompts } from './prompts.ts';
 import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
 
@@ -57,23 +59,23 @@ function tmux(host: string | null, args: string[], reason: string): Promise<stri
 }
 
 /**
- * Which tmux to call on an ssh host. A machine may have two — the system's and
- * Homebrew's — and a client of one version cannot talk to a server of another:
- * every command, even `new-session`, ends in "server exited unexpectedly". So
- * the tmux whose server is ALREADY running for this user wins; the PATH's
- * decides only when none is. Read-only, and /proc is Linux: elsewhere the loop
- * finds nothing and the PATH answers.
+ * Which tmux to call on a machine: the skill's resolver decides, the same file
+ * the skill's own scripts call for every tmux command (skills/…/scripts/tmux).
+ * A machine may have two tmuxes, and a client of one version cannot talk to a
+ * server of another; the resolver finds the one that can. Its text is sent to
+ * the machine, so it works before the skill is installed there.
  */
-const WHERE_IS_TMUX = 'for p in $(pgrep -u "$(id -u)" -f "^tmux" 2>/dev/null); do exe=$(readlink "/proc/$p/exe" 2>/dev/null) && [ -x "$exe" ] && { echo "$exe"; exit 0; }; done; command -v tmux || true';
+const RESOLVER = readFileSync(new URL('../../skills/github-ai-dashboard-superpowers/scripts/tmux', import.meta.url), 'utf8');
+const RESOLVE = `sh -c ${shq(RESOLVER)} tmux --path`;
 
 async function installed(host: string | null): Promise<boolean> {
   if (tmuxAt.has(host)) return true;
-  // The last line: a login shell may greet before it answers. No tmux prints nothing, and that is the answer.
-  const where = host
-    ? (await ssh(host, `exec "\${SHELL:-sh}" -lc ${shq(WHERE_IS_TMUX)}`, { reason: 'where is tmux' })).trim().split('\n').pop()!
-    : await tmux(null, ['-V'], 'is tmux installed').then(() => 'tmux', () => '');
-  // An alias or a function answers with something that is not a file; that cannot be called from here.
-  if (host ? !where.startsWith('/') : !where) return false;
+  // In a login shell on a host: a bare ssh PATH has none of the user's own folders.
+  // The last line: a login shell may greet before it answers. No tmux prints nothing and fails, and that is the answer.
+  const where = (host
+    ? await ssh(host, `exec "\${SHELL:-sh}" -lc ${shq(`${RESOLVE} || true`)}`, { reason: 'where is tmux' })
+    : await runCmd('sh', ['-c', `${RESOLVE} || true`], { reason: 'where is tmux' })).trim().split('\n').pop() ?? '';
+  if (!where.startsWith('/')) return false;
   tmuxAt.set(host, where);
   return true;
 }
@@ -135,8 +137,20 @@ export async function sessions(addr: string): Promise<TmuxSession[]> {
   const { host, path } = parseCloneAddr(addr);
   return (await panes(host))
     .filter((pane) => belongs(pane, path))
-    .map(({ id, name, pane, auto }) => ({ id, name, pane, placeholder: auto === '1' }))
+    .map(({ id, name, pane, auto }) => ({ id, name, pane, placeholder: auto === '1', typed: auto === TYPED }))
     .sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+}
+
+/**
+ * The sessions of the checkout at `addr` that a VS Code terminal holds right
+ * now. tmux-picker.sh writes the session each VS Code terminal took into
+ * `<git dir>/ai-dashboard/vscode-terminals/<its shell's pid>`; a file whose
+ * shell is gone is a terminal that was closed.
+ */
+export async function inVscode(addr: string): Promise<Set<string>> {
+  const reason = `which terminals of ${addr} are open in VS Code`;
+  const script = 'd="$(git rev-parse --absolute-git-dir)/ai-dashboard/vscode-terminals"; for f in "$d"/*; do [ -f "$f" ] && kill -0 "${f##*/}" 2>/dev/null && cat "$f"; done; true';
+  return new Set((await runIn(addr, 'sh', ['-c', script], { reason, display: reason })).split('\n').map((line) => line.trim()).filter(Boolean));
 }
 
 /** Of `paths` — checkouts on one machine — the ones that have a terminal right now. One command, whatever their number. */
@@ -179,7 +193,7 @@ export async function killAll(addr: string): Promise<void> {
 
 async function requireSession(addr: string, id: string): Promise<TmuxSession> {
   const session = (await sessions(addr)).find((entry) => entry.id === id);
-  if (!session) throw new Error(`No terminal ${id} in ${addr}. It may have exited; reopen the dialog.`);
+  if (!session) throw new Error(`No terminal ${id} in ${addr}. It may have exited; reload the terminals page.`);
   return session;
 }
 
@@ -276,18 +290,42 @@ export async function nameSession(addr: string, id: string): Promise<void> {
   const { host } = parseCloneAddr(addr);
   const session = await requireSession(addr, id);
   const raw = await askClaude({
-    model: 'haiku',
+    model: models.of('terminalName'),
     prompt: namePrompt(prompts.text('terminalName'), await screenOf(addr, id)),
     reason: `name terminal ${session.name}`,
   });
   // tmux itself refuses "." and ":" in a session name.
   const wanted = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   if (!wanted) throw new Error(`claude gave no usable name for terminal ${session.name}: ${raw.slice(0, 200)}`);
+  const name = await freeName(host, session, wanted);
+  await tmux(host, ['rename-session', '-t', session.id, name, ';', 'set-option', '-t', session.id, '@ghs_autoname', '0'], `rename terminal to ${name}`);
+}
+
+/** `@ghs_autoname` of a terminal the user named by hand: the AI never names it again, until the user clears the name. */
+const TYPED = 'typed';
+
+/** The name the user typed for a terminal. tmux refuses "." and ":" in a session name, and two sessions with one name. */
+export async function renameSession(addr: string, id: string, typed: string): Promise<void> {
+  const { host } = parseCloneAddr(addr);
+  const session = await requireSession(addr, id);
+  const wanted = typed.replace(/[.:]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!wanted) throw new Error(`An empty name for terminal ${session.name}.`);
+  const name = await freeName(host, session, wanted);
+  await tmux(host, ['rename-session', '-t', session.id, name, ';', 'set-option', '-t', session.id, '@ghs_autoname', TYPED], `rename terminal to ${name}`);
+}
+
+/** The user's name taken off a terminal: the AI names it again, now, from what is on it. */
+export async function clearTypedName(addr: string, id: string): Promise<void> {
+  await nameSession(addr, id);
+}
+
+/** `wanted`, or `wanted-2`, `-3`… when another session on the machine has it. */
+async function freeName(host: string | null, session: TmuxSession, wanted: string): Promise<string> {
   const taken = new Set((await tmux(host, ['list-sessions', '-F', '#{session_name}'], 'names in use')).split('\n'));
   taken.delete(session.name);
   let name = wanted;
   for (let n = 2; taken.has(name); n++) name = `${wanted}-${n}`;
-  await tmux(host, ['rename-session', '-t', session.id, name, ';', 'set-option', '-t', session.id, '@ghs_autoname', '0'], `rename terminal to ${name}`);
+  return name;
 }
 
 /** Name every terminal of the checkout that still carries its placeholder and has something on it. True when any name changed. */
@@ -365,6 +403,10 @@ class Attached {
 
     // The attach itself answers first, with an empty block.
     this.replies.push(() => {});
+    // A session shown here and in a VS Code terminal at once is as wide as the
+    // NARROWER of the two: each can be made narrower or wider, and the other
+    // follows down to it. tmux-picker.sh sets the same when VS Code attaches.
+    this.command(`set-option -w -t ${session.id} window-size smallest`);
     this.command(`refresh-client -C ${size(cols, rows)}`);
     // The screen as it stands, then the cursor: a shell sitting at its prompt
     // prints nothing more, so without these the page would show an empty box.
@@ -475,7 +517,7 @@ export async function attach(
 
 function held(sid: string): Attached {
   const hold = attached.get(sid);
-  if (!hold) throw new Error('This terminal is no longer attached. Reopen the dialog.');
+  if (!hold) throw new Error('This terminal is no longer attached. Reload the terminals page.');
   return hold;
 }
 

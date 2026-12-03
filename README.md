@@ -109,14 +109,13 @@ The Checkouts tab has an **ssh hosts…** button. It lists the hosts from
 directory for git clones, the same way the local ones are found. From then on
 its clones are listed next to the local ones — on the Checkouts tab, on a PR's
 row, and in the checkout dialog — shown as `host:~/path`, and everything works
-on them: AI status, checkout, pull, a new clone, tmux terminals, open in IDE.
+on them: AI status, checkout, pull, a new clone, tmux terminals, open in VS Code.
 
 - The host must log in **without a prompt** (a key in your agent, or an entry
   in `~/.ssh/config`). The server has no terminal to answer a password on.
 - **tmux terminal** runs `tmux` on that machine, so it must be installed there.
-- **Open in IDE** is offered for VS Code, Cursor and Windsurf (they need the
-  Remote-SSH extension) and Zed. Other IDEs cannot open a folder over ssh and
-  get no button on a remote clone.
+- **Open in VS Code** needs the Remote-SSH extension. VS Code is the only
+  editor the dashboard opens.
 - **New clone** on a host reuses the address of a clone of the same repo that
   is already there; with none, it runs `gh repo clone` on that machine.
 - Looking is read-only: connecting and refreshing never write to the machine.

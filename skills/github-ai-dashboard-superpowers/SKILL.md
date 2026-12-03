@@ -12,7 +12,9 @@ an AI status. This skill is everything an agent working in such a checkout needs
 1. **Cooperation log** — how the agents in one checkout stay out of each other's way.
 2. **Status** — the one line the user reads about this checkout, and how you ask for them.
 3. **Artifacts** — how your work shows up on the dashboard.
-4. **What the dashboard does to the checkout** — so nothing it does surprises you.
+4. **Decisions** — how you ask the user to choose between options.
+5. **Code review** — how the user reviews code with you: diff by diff.
+6. **What the dashboard does to the checkout** — so nothing it does surprises you.
 
 The scripts are in this skill's directory and run from anywhere inside the checkout.
 
@@ -124,7 +126,7 @@ sh <skill dir>/scripts/status ask login-flake-fix "Waiting for you: delete the 3
 sh <skill dir>/scripts/status show
 ```
 
-That is the whole API: `set`, `ask`, `show`. At most 200 characters; the rest is cut off.
+That is the whole API: `set`, `ask`, `show`. At most 200 characters: a longer status is refused, not cut, so say it again, shorter.
 
 - **`ask` whenever you stop and wait for the user**: before a question tool or a prompt for input, when a permission is needed, when you are blocked on a decision that is theirs. They are not watching your terminal; the red row is how they find out. Say what you need and where to answer.
 - **`set` when the answer came** and you work on, so the row stops asking. Also when the work reaches a result worth one line: found the cause, tests pass, done.
@@ -197,9 +199,77 @@ These are the user's own rules for artifacts. Follow them.
 
 <!-- ARTIFACTS-PROMPT -->
 
+# Decisions
+
+When the next step is the user's choice between options — two designs, two
+fixes, keep or drop — you ask in a way they can answer in seconds.
+
+1. **Show the options first, as a decision report.** A subagent builds it from
+   `assets/decision.html` (its comment says how) and attaches it with
+   `artifact add <path> "Decide: <the question in a few words>"`. A subagent
+   runs inside your terminal, so the report names the terminal the question
+   waits in.
+2. **Ask with your prompt tool** (in Claude Code: AskUserQuestion), from this
+   same terminal, never only in prose. One option per choice in the report, with
+   the same letters and names. Put your recommended option first.
+3. **Mind the user's time.** Look at when the user last wrote to you:
+   - **Within the last minute:** they are watching. Start the subagent in the
+     background and ask at once, adding to the question
+     "(decision report generating: Decide: …)".
+   - **Longer ago:** they are away. Wait for the report, then ask, so it is
+     ready when they come back.
+4. **Make the row red** while you wait: `status ask <name> "Decide: <question> —
+   answer in terminal <tmux session name>"`. The session name is
+   `tmux display -p '#S'`. `status set` once they answered.
+
+### The decision report
+
+- **No "before" and "after".** Every screenshot is one option, titled
+  "A: <the option's name>" by the template. Give each option a name of a few
+  words.
+- Sections, any number, any mix, shown side by side in a horizontal scroller:
+  - **annotated couple**: two options, any number of arrows;
+  - **annotated triage** (three options) and **annotated quartet** (four):
+    at most two labels, one above the screenshots and one below, each with its arrows;
+  - **steps**: how to see each option yourself, and what you see under each;
+  - **text**: anything else, such as what was not verified.
+- One section per aspect of the decision: two triages showing different
+  places the options differ are better than one crowded one.
+- Always one **steps** section. Say what you could not verify.
+- Screenshots follow the annotated diff's rules: same page, same viewport,
+  same scroll for every option. Inline them as `data:` URIs.
+- Open the page in a browser before attaching it: every arrow on its target,
+  no red "This section is broken" box, no `{{PLACEHOLDER}}` left.
+
+# Code review
+
+The preferred way to discuss code details with the user is the
+**github-ai-dashboard-diff-by-diff-review** skill: the change split into
+chunks, a visual report per chunk, and one prompt-tool question per decision.
+
+- **The user says they want to review something** (a diff, a branch, a PR,
+  your work): load that skill and follow it.
+- **You are working closely with the user on code** (turns about the same
+  lines, names, shapes): ask once, with your prompt tool, "Do you want to
+  structurally review the code using prompt tools and visuals?"
+- **The user wants to micromanage** (you sense they want to steer the names,
+  lines or formatting themselves): offer to switch to diff-by-diff review the
+  same way. When and how often is your call.
+
 # What the dashboard does to the checkout
 
 - **Your terminal is a tmux session that belongs to the checkout.** The dashboard lists the checkout's sessions, shows them live to the user, and its in-depth AI judge reads the last lines on each. What you print is read.
 - **A terminal opened in VS Code attaches to one of those sessions by itself**, or starts a new one, so work survives a closed window.
 - **When the user checks out another branch from the dashboard**, it asks them first, then ends every tmux session of the checkout, deletes its artifacts and deletes the cooperation log. A new branch is a new stretch of work. If you need something to survive it, commit it or tell the user.
 - A `git checkout` you type yourself changes none of this.
+
+### Throwaway checkouts and worktrees
+
+When you make a checkout or a `git worktree` only for yourself — to test an older commit, to build a side by side, to try something you will delete — put `ignored-by-dashboard` in its directory name:
+
+```sh
+git worktree add ../myrepo-ignored-by-dashboard-bisect <commit>
+git clone <url> ~/tmp/ignored-by-dashboard-myrepo
+```
+
+The dashboard never lists a checkout whose path holds that word, nor anything inside a folder named with it. Without it, your throwaway shows up as a new row, and the user wonders whose work it is. Delete it when you are done.

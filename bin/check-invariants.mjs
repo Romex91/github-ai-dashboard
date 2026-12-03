@@ -245,9 +245,9 @@ const { buildDashboardHtml } = await import('../server/render/dashboard-html.ts'
 const { assertNoInlineScripts } = await import('../server/lib/coverage.ts');
 const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1', author: 'a', days: 1, updated_at: 'u', state: 'open', section: 'mine' };
 const rendered = buildDashboardHtml({
-  model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [] },
+  model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [], stacks: [{ repo: 'me/x', number: 7, base: 'main', prs: ['https://x/1'], conflicts: ['stack is missing locally'] }] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code', remote: true }], sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, query: '',
+  period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, query: '',
 });
 // The guard THROWS, and try-catch is banned here, so the rejection is turned
 // into a value the same way the app does it — with .then/.catch.
@@ -485,7 +485,7 @@ check('the event settings filter what is read, never what is recorded',
 // A notification is about a row, and shows it: the same renderer as the
 // row's own tab, so what the tray says can never differ from the dashboard.
 check('a notice in the tray is the reason and the row itself, drawn by the dashboard\'s own row renderers',
-  /\(drawn \? itemRow\(row, ctxFor\(row, view\.query, view\.ides\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
+  /\(drawn \? itemRow\(row, ctxFor\(row, view\.query, view\.vscode, 'tray'\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
   && /export function itemRow\(/.test(rowRender) && !/function prRow|function issueRow/.test(dashboard)
   && /title: event\.kind === 'comment' \? [^\n]*: headline\(event\),/.test(read('server/render/notification-view.ts')),
   'a feed line written by hand drifts from the row it is about');
@@ -512,10 +512,18 @@ check('the in-depth judge answers through a schema, whatever its prompts say',
   /'--output-format', 'json', '--json-schema', JSON\.stringify\(ANSWER\)/.test(deepArgs) && /reply\.structured_output/.test(deep)
   && !/JSON\.parse\(reply\.result/.test(deep),
   'an edited prompt that asks for prose breaks the TODO panel');
-check('an editable prompt is only the rules: the data and the "Return:" shape stay in code',
-  /Return: \$\{returnShape\}\n\nRules:\n\$\{rules\}`;/.test(aiStatus) && /return assemble\(id, ghUsername, buildContext\(item, d, me\), prompts\.fill\(id, \{ username: ghUsername \}\)\);/.test(aiStatus)
+check('an editable prompt is only the rules: the data and the "Return:" shape stay in code, the shape after the rules',
+  /\$\{guarded\(`Rules:\\n\$\{rules\}`\)\}\n\nReturn: \$\{returnShape\}\n\nLength: /.test(aiStatus) && /return assemble\(id, ghUsername, buildContext\(item, d, me\), prompts\.fill\(id, \{ username: ghUsername \}\)\);/.test(aiStatus)
   && !/Return:|returnShape|JSON API/.test(read('server/data/prompts.ts').replace(/^\s*\/\/.*$/gm, '')),
   'a saved prompt version that changes what the parser is handed');
+// The user's text can be anything pasted from anywhere. Every prompt that writes
+// a status carries it between the two guard markers, ONCE — the end marker says
+// a second one is an injection — and the built-in rules after it.
+check('a status prompt carries the user\'s text once, between the guard markers, with the fixed rules after it',
+  (aiStatus.match(/guarded\(/g) || []).length === 1 && (deep.match(/\$\{guarded\(/g) || []).length === 1
+  && /\$\{guarded\(`# What to judge\\n\\n\$\{judge\}\\n\\n# Next steps\\n\\n\$\{steps\}`\)\}\n\n# Rules for the answer/.test(deep)
+  && /export function guarded\(text: string\): string \{\s*return `\$\{USER_PROMPT_START\}\\n\$\{text\}\\n\$\{USER_PROMPT_END\}`;/.test(read('server/data/prompts.ts')),
+  'a pasted prompt that ends the user block early and writes its own rules after it');
 // claude is proxied to the host under twin-servers: the container's checkout is
 // not there, and a claude with tools is exactly what the proxy exists to refuse.
 check('the in-depth judge stays out of the A/B containers, and the proxy would refuse it anyway',
@@ -530,7 +538,7 @@ check('the fixed text a prompt dialog shows is built by the function that builds
   /if \(of\) return assemble\(id, of\.username, of\.context, slot\);/.test(aiStatus) && /return assemble\(id, '‹your GitHub username›', data, slot\);/.test(aiStatus)
   && /export function deepFrame[\s\S]{0,520}return assemble\(\{/.test(deep) && /const prompt = assemble\(\{[\s\S]{0,160}\.\.\.await deepData\(ai, clone, progress, history\),/.test(deep)
   && /return namePrompt\(slot, /.test(read('server/data/tmux.ts')) && /prompt: namePrompt\(prompts\.text\('terminalName'\)/.test(read('server/data/tmux.ts'))
-  && /frame\(id, data\)\.replace\([^\n]*\.split\(SLOT\)\.map\(parts\)/.test(promptDocs)
+  && /const shown = frame\(id, data\)\.replace\(/.test(promptDocs) && /shown\.replace\([^\n]*\.split\(SLOT\)\.map\(parts\)/.test(promptDocs)
   && /<pre class="prompt-fixed"/.test(settingsView) && !/<textarea[^>]*prompt-(before|after)/.test(settingsView),
   'a dialog showing a frame nobody sends, or a fixed part that can be typed into');
 // A branch without a PR is judged in depth too, and kept under its checkout:
@@ -544,7 +552,7 @@ check('a checkout without a pull request gets its own in-depth judgement',
 // "no PR" is not a status: a default branch and a detached HEAD are checkouts
 // like any other, drawn by the same cell and judged in depth by the same sweep.
 check('every checkout is judged, whatever its branch',
-  !/skipAI|SkipAI/.test(rowRender + svc) && /data-testid="checkout-row"\$\{attrs\(rowAttrs\(ctx\)\)\}/.test(rowRender)
+  !/skipAI|SkipAI/.test(rowRender + svc) && /data-testid="checkout-row"\$\{attrs\(rowAttrs\(ctx, 'Checkout'\)\)\}/.test(rowRender)
   && /new Set\(\[\.\.\.this\.checkoutRows\(this\.allHosts\), \.\.\.this\.listedRows\(\)\]\)/.test(svc)
   && /if \(item\._checkoutNoPrLookup \|\| !await discoverPr\(item\)\)/.test(read('server/data/ai-status.ts')),
   'a clone on main with a week of uncommitted work reads "no PR" and nothing else');
@@ -592,6 +600,27 @@ check('the data in a prompt dialog is marked off from the wording',
 check('a prompt draft is uploaded only by its own Save',
   /data-bind="_prompt\.\$\{attr\(doc\.id\)\}"/.test(settingsView) && /filterSignals: \{include: \/\^_prompt\\\\\.\$\{doc\.id\}\$\/, exclude: \/\^\$\/\}/.test(settingsView),
   'every request carries every prompt, or Save sends none');
+// Every question to claude takes its model from the picker (models.ts): a model
+// spelled at a call is one the user cannot change.
+{
+  const fixed = readdirSync(new URL('../server/data/', import.meta.url)).filter((file) => file.endsWith('.ts'))
+    .filter((file) => /askClaude\(\{[^}]*model: '/.test(read(`server/data/${file}`)));
+  check('every claude call takes its model from the model pickers',
+    fixed.length === 0, `a model spelled out at a call: ${fixed.join(', ')}`);
+}
+// The `bad` button: its own prompt is built in (no gear, no PROMPT_IDS entry),
+// what it reads is as private as the gear's dialog, and its rule is appended as
+// a new version — only the rule's draft goes up with that request.
+{
+  const bad = srv.slice(srv.indexOf("pathname === '/api/bad-output'"), srv.indexOf("pathname === '/api/new-comments'"));
+  const badView = read('server/render/bad-output-view.ts');
+  check('"bad" asks a built-in prompt, this machine only, and appends its rule to the prompt as a new version',
+    /requireLocal\(req\)/.test(bad) && !/'bad/.test(read('shared/types.ts').match(/PROMPT_IDS = \[[^\]]*\]/)[0])
+    && /models\.pick\('badRule'\)/.test(read('server/data/github-service.ts')) && /'--json-schema'/.test(read('server/data/bad-output.ts'))
+    && /prompts\.save\(id, `\$\{prompts\.text\(id\)\.trimEnd\(\)\}/.test(srv)
+    && /filterSignals: \{include: \/\^_badRule\$\/, exclude: \/\^\$\/\}/.test(badView) && /href\('\/api\/bad-output', of, query\)/.test(read('server/render/row-render.ts')),
+    'a "bad" that a remote page can trigger, a rule that overwrites the prompt, or a draft uploaded with every request');
+}
 // History is append-only: the store has no way to change or drop a version.
 check('a prompt version is never overwritten or deleted',
   !/unlinkSync|rmSync|splice|\.pop\(|\.shift\(/.test(read('server/data/prompts.ts')) && /const saved = \[\.\.\.versions\.slice\(1\), version\];/.test(read('server/data/prompts.ts')),
@@ -606,8 +635,22 @@ check('the installer appends one line to each present agent\'s global instructio
   && !/[^>]> ?"\$f"|\brm\b|\bmv\b|\bsed\b/.test(lineScript) && (lineScript.match(/>> "\$f"/g) || []).length === 2
   && !AGENT_LINE.includes('\n') && AGENT_LINE.includes('/SKILL.md')
   && ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md', '.copilot/copilot-instructions.md'].every((file) => lineScript.includes(`"$HOME/${file}"`))
-  && /agentLineScript\(\),\n\s*`\[ "\$\(cat "\$HOME\/\.claude\/skills\/\$\{SKILL_NAME\}\/VERSION"/.test(read('server/data/skill-install.ts')),
+  && /agentLineScript\(\),\n(\s*\/\/[^\n]*\n)?\s*`\$\{SKILLS\.map\(\(\{ name \}\) => `\[ "\$\(cat "\$HOME\/\.claude\/skills\/\$\{name\}\/VERSION"/.test(read('server/data/skill-install.ts')),
   'an installer that rewrites the user\'s own instructions file, or adds the line again on every start');
+
+// The review skill is installed with superpowers, and superpowers sends agents to it:
+// a skill no agent is told about is a skill no agent loads.
+{
+  const installer = read('server/data/skill-install.ts');
+  const listed = [...installer.matchAll(/name: '([a-z-]+)', files: \[([^\]]*)\]/g)].map((m) => [m[1], [...m[2].matchAll(/'([^']+)'/g)].map((f) => f[1])]);
+  check('the diff-by-diff review skill is installed next to superpowers, and superpowers points agents at it',
+    listed.some(([name]) => name === 'github-ai-dashboard-diff-by-diff-review')
+    && listed.every(([name, files]) => files.every((file) => existsSync(new URL(`../skills/${name}/${file}`, import.meta.url))))
+    && /\n# Code review\n[\s\S]*github-ai-dashboard-diff-by-diff-review/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
+    && /Do you want to\s+structurally\s+review\s+the\s+code\s+using\s+prompt\s+tools\s+and\s+visuals\?/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
+    && /watch\(dir, \{ recursive: true \}/.test(installer) && /new URL\('\.\.\/\.\.\/skills', import\.meta\.url\)/.test(installer),
+    'a review skill that never reaches the machines, or one no agent is told to use');
+}
 
 // An edit to the dashboard's own skill is installed on this machine as it is
 // saved — on this machine only, and never from an A/B container.
@@ -716,7 +759,7 @@ check('the tray page holds the terminals dialog its rows open, and shows a TODO 
   /\+ terminalHost\(\)\n/.test(read('server/render/tray-html.ts')) && /_termOpen: false/.test(read('server/render/tray-html.ts'))
   && /src="\/public\/terminal\.ts"/.test(read('server/render/tray-html.ts')) && /\$\{TERMINAL_CSS\}\$\{ARTIFACT_CSS\}/.test(read('server/render/tray-html.ts'))
   && !/tmux-action"\] \{ display: none/.test(read('server/render/tray-html.ts'))
-  && /artifactsCell\(view\.artifacts\.filter\(\(row\) => row\.addr === todo\.row\._checkoutPath\), view\.artifactsOrigin, view\.query\)/.test(read('server/render/tray-html.ts'))
+  && /\+ checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\)/.test(read('server/render/tray-html.ts'))
   && /\.dlg-overlay \{/.test(read('server/render/row-render.ts'))
   && /\+ dialogHost\(\)\n/.test(read('server/render/tray-html.ts')) && /_dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: ''/.test(read('server/render/tray-html.ts'))
   && !/checkout-btn"\][^\n]*display: none/.test(read('server/render/tray-html.ts')),
@@ -768,14 +811,40 @@ check('the judges know which teams I am in, so a review asked of my team is mine
   /gh\(\['api', 'user\/teams', '--paginate'/.test(svc) && /judgeItem\(item, \{ login: this\.username, teams: this\.teams \}\)/.test(svc)
   && /myTeams\(pr, d, me\),/.test(aiStatus) && /so a review asked of one of them is one I can give/.test(aiStatus)
   // ...except on my own PR, where GitHub never counts my approval: "self-review via my team" is wrong advice.
-  && /must come from ANOTHER member\. Never suggest that I review or approve my own PR\./.test(aiStatus)
+  && /must come from ANOTHER member: [^`]*Never suggest that I review or approve my own PR\.\$\{VERBATIM\}`/.test(aiStatus)
+  // A team is named by its slug, word for word: "a performance team member" is a team the user has to guess.
+  && /const VERBATIM = '[^']*exactly as its slug is given[^']*never paraphrase it/.test(aiStatus) && /"your review"\.\$\{VERBATIM\}`/.test(aiStatus)
   && /Never offer asking one of my own teams to review\./.test(deepSrc),
   'a TODO that tells me to ask my own team for a review, or a status telling me to approve my own PR');
 
-check('on an ssh host the tmux of the server that is already running is the one called',
-  /const WHERE_IS_TMUX = 'for p in \$\(pgrep -u "\$\(id -u\)" -f "\^tmux"[^']*readlink "\/proc\/\$p\/exe"[^']*command -v tmux \|\| true';/.test(read('server/data/tmux.ts'))
-  && /-lc \$\{shq\(WHERE_IS_TMUX\)\}/.test(read('server/data/tmux.ts')),
-  'a host with two tmux versions where every click on "tmux terminals" ends in "server exited unexpectedly" and no dialog');
+// A script as an argument has a cap (Linux: 128 KB for one); the skill install
+// outgrew it and no ssh host got the skill. Scripts travel on stdin.
+check('a shell script sent to a machine travels on stdin, never as one long argument',
+  /const RUN_FROM_STDIN = 'f=\$\(mktemp\) && cat > "\$f" && \{ sh "\$f"; rc=\$\?; rm -f "\$f"; exit \$rc; \}';/.test(read('server/lib/helpers.ts'))
+  && /ssh\(host, RUN_FROM_STDIN, \{[^\n]*stdin: script \}\)/.test(read('server/lib/helpers.ts')) && !/sh -c \$\{shq\(script\)\}/.test(read('server/lib/helpers.ts')),
+  '"Argument list too long": the skill never reaches an ssh host');
+// ONE resolver decides which tmux to call, on every machine, for the dashboard
+// and for the skill's scripts alike: two copies drifted once, and the scripts'
+// bare `tmux` reached a 3.6a server with a 3.4 client — silently, so no
+// artifact ever learned the user had typed, and none went old.
+{
+  const skillScripts = 'skills/github-ai-dashboard-superpowers/scripts';
+  const resolver = read(`${skillScripts}/tmux`);
+  const tmuxNow = read('server/data/tmux.ts');
+  // A script that defines `tmux() { sh …/tmux …; }` calls the resolver by that name; any other `tmux` call is the PATH's.
+  const bareTmux = ['artifact', 'coop', 'status', 'tmux-picker.sh'].filter((name) => !/^tmux\(\) \{ sh "\$\(dirname "\$0"\)\/tmux" "\$@"; \}$/m.test(read(`${skillScripts}/${name}`)))
+    .filter((name) => read(`${skillScripts}/${name}`).split('\n')
+    .some((line) => !/^\s*#/.test(line) && /(^|[\s;&|(`$])tmux\s+(-u|list-|new-|set-|attach|display|kill|send|has-)/.test(line)));
+  check('one tmux resolver for the dashboard and the skill: the tmux that can talk to the running server, said out loud when none can',
+    /server exited unexpectedly\|protocol version mismatch/.test(resolver) && /exec "\$bin" -u "\$@"/.test(resolver)
+    && /const RESOLVER = readFileSync\(new URL\('\.\.\/\.\.\/skills\/github-ai-dashboard-superpowers\/scripts\/tmux'/.test(tmuxNow) && !/WHERE_IS_TMUX|pgrep/.test(tmuxNow)
+    && /tmux\(\) \{ sh "\$\(dirname "\$0"\)\/tmux" "\$@"; \}/.test(read(`${skillScripts}/artifact`)) && /tmux\(\) \{ sh "\$\(dirname "\$0"\)\/tmux" "\$@"; \}/.test(read(`${skillScripts}/coop`))
+    && /_ghd_tmux\(\) \{ sh "\$HOME\/\.claude\/skills\/github-ai-dashboard-superpowers\/scripts\/tmux" "\$@"; \}/.test(read(`${skillScripts}/tmux-picker.sh`))
+    && /'scripts\/tmux'/.test(read('server/data/skill-install.ts')) && !bareTmux.length
+    && /failed, so this artifact does not know when the user last typed/.test(read(`${skillScripts}/artifact`)),
+    bareTmux.length ? `these skill scripts call tmux by name, not through scripts/tmux: ${bareTmux.join(', ')}`
+      : 'a second way of finding tmux, or a failure that reads as "the user never typed"');
+}
 
 // --- the tray window keeps itself current -------------------------------------
 // The tray app is a window on /tray and is restarted by nobody. So the page has
@@ -796,11 +865,22 @@ check('the tray stream patches the lists and the counts, never a tab or a pane',
 // A TODO is a checkout with a step on top. Its row is THE checkout row — one
 // function, so the tray cannot show a branch, a chip or a status the Checkouts
 // tab does not, and a verdict patched by id lands in both.
-check('the tray\'s TODO and the Checkouts tab draw a checkout with the same function',
+check('the tray\'s TODO, the Checkouts tab and the terminals dialog draw a checkout with the same function',
   (rowRender.match(/export function checkoutRow\(/g) || []).length === 1 && !/function checkoutRow/.test(dashboard)
-  && /checkouts\.map\(\(item\) => checkoutRow\(item, /.test(dashboard) && /const ctx = ctxFor\(todo\.row, view\.query, view\.ides\);/.test(trayHtml) && /\+ checkoutRow\(todo\.row, ctx, /.test(trayHtml)
+  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = ctxFor\(todo\.row, view\.query, view\.vscode, 'tray'\);/.test(trayHtml) && /\+ checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
+  && /return checkoutRow\(item, ctx, repoColor, artifactsCell\(/.test(read('server/render/artifact-view.ts'))
   && /\$\{ROW_CSS\}/.test(dashboard) && /\$\{ROW_CSS\}/.test(trayHtml),
   'two renderers of one row, drifting apart');
+// A row drawn without headings (the tray, the terminals dialog) resizes in its
+// own view: its widths are saved under the view and the kind of row, and the
+// page it is on holds the stylesheet a save patches.
+check('rows outside the dashboard\'s tables resize per view and per kind of row',
+  /\.\.\.\(ctx\.view && viewResize\(`\$\{ctx\.view\}\$\{kind\}`, ctx\.query\)\)/.test(rowRender)
+  && ['Checkout', 'Pr', 'Issue', 'Correspondence'].every((kind) => rowRender.includes(`rowAttrs(ctx, '${kind}')`))
+  && /tr\[data-cw=\$\{table\}\] > td\.\$\{column\}/.test(rowRender) && /\+ columnWidthStyle\(view\.columnWidths\)/.test(trayHtml)
+  && /<table id="todos" class="cw-view"/.test(trayHtml) && /ctxFor\(checkout, query, vscode, 'terminals'\)/.test(read('server/render/terminal-view.ts'))
+  && /class="term-row cw-view"/.test(read('server/render/terminal-view.ts')),
+  'a row in a dialog with no way to resize it, or one whose drag resizes the dashboard\'s own table');
 
 // --- ssh hosts ---------------------------------------------------------------
 // A clone is named by an ADDRESS — a path here, `ssh://host/path` on an ssh
@@ -831,17 +911,26 @@ check('the walk of an ssh host is read-only',
 // Sorting moves rows the server drew; the choice lives in one declared signal
 // per table and in localStorage. Days is the smaller of GitHub's and the checkout's.
 {
-  const { shownDays, sortHeading, sortEffect, SORT_KEYS } = await import('../server/render/row-render.ts');
+  const { shownDays, daysCell, sortHeading, sortEffect, SORT_KEYS } = await import('../server/render/row-render.ts');
   check('every table sorts by a declared, remembered choice',
     SORT_KEYS.every((key) => new RegExp(`'${key}'`).test(dashboard + rowRender)) && /_sort: \$\{attr\(sortSignal\)\}/.test(dashboard)
     && /localStorage\.setItem\('sort', JSON\.stringify\(\$_sort\)\)/.test(dashboard) && /\$_sort\.repos = /.test(sortHeading('repos', 'days-col', 'Days'))
     && /data-effect=/.test(sortEffect('repos')) && !/"/.test(sortEffect('repos').slice(' data-effect="'.length, -1)),
     'a heading that sorts nothing, or a sort forgotten at the next reload');
+  const ago = (days, hours = 0) => Date.now() - days * 86_400_000 - hours * 3_600_000;
+  const iso = (ms) => new Date(ms).toISOString();
   check('Days is the newer of the last GitHub update and the last edit in the checkout',
-    shownDays({ section: 'mine', days: 9, _lastEditDays: 2 }) === 2 && shownDays({ section: 'mine', days: 1, _lastEditDays: 5 }) === 1
-    && shownDays({ section: 'mine', days: 4 }) === 4 && shownDays({ section: 'checkout', days: 0, _lastEditDays: 7 }) === 7
-    && shownDays({ section: 'checkout', days: 0 }) === undefined && shownDays({ section: 'checkout', _checkoutPRDiscovered: true, days: 3, _lastEditDays: 8 }) === 3,
+    shownDays({ section: 'mine', updated_at: iso(ago(9)), _lastEditAt: ago(2) }) === 2 && shownDays({ section: 'mine', updated_at: iso(ago(1)), _lastEditAt: ago(5) }) === 1
+    && shownDays({ section: 'mine', updated_at: iso(ago(4)) }) === 4 && shownDays({ section: 'checkout', updated_at: iso(ago(0)), _lastEditAt: ago(7) }) === 7
+    && shownDays({ section: 'checkout', updated_at: iso(ago(0)) }) === undefined && shownDays({ section: 'checkout', _checkoutPRDiscovered: true, updated_at: iso(ago(3)), _lastEditAt: ago(8) }) === 3,
     'a checkout worked on today that reads 40d because its pull request is quiet, or a checkout without one that reads nothing');
+  // Sorted by the time, not the day count: up is freshest first, inside a day too, and the Checkouts tab starts that way.
+  const key = (at) => daysCell(0, { section: 'checkout', updated_at: iso(ago(0)), _lastEditAt: at }).match(/data-sort="(\d+)"/)?.[1] ?? '';
+  const [hourOld, twoHoursOld, none] = [key(ago(0, 1)), key(ago(0, 2)), key(undefined)];
+  check('Days sorts by time, freshest first, and is the Checkouts tab\'s default',
+    hourOld.localeCompare(twoHoursOld, undefined, { numeric: true }) < 0 && twoHoursOld.localeCompare(none, undefined, { numeric: true }) < 0
+    && /\$_sort\.repos \|\| 'days-col:1'/.test(sortEffect('repos')) && /dataset\.sort/.test(sortEffect('repos')),
+    'two checkouts edited today in any order, or a Checkouts tab that opens unsorted');
 }
 // Connected hosts are per data directory, so an A/B run that connects the fake
 // host does not grow every other test's Checkouts tab.
@@ -905,21 +994,33 @@ check('the A/B containers can only "ssh" to the fake host',
   const answers = ['x'.repeat(250), 'short enough'];
   const got = await askWithin('the prompt', async (prompt) => { sent.push(prompt); return answers.shift(); }, (a) => overLimit([['statusText', a]], 200), 'test');
   const fails = await askWithin('p', async () => 'y'.repeat(300), (a) => overLimit([['statusText', a]], 200), 'test').then(() => false, (err) => /still over the length limit/.test(err.message));
+  const statusScript = read('skills/github-ai-dashboard-superpowers/scripts/status');
   check('an AI text over its limit is asked for again, never cut',
     got === 'short enough' && sent.length === 2 && sent[1].startsWith('the prompt') && /statusText: 250 characters, at most 200/.test(sent[1]) && fails
     && !/\bclip\(|TEXT_LIMIT|\.slice\(0, *TEXT|…`/.test([svc, cs, aiStatus, deep].join('\n'))
-    && [aiStatus, deep, cs].every((src) => /await askWithin\(prompt,/.test(src)),
-    'a status that ends in "…" mid-thought, or one that fills half the row');  check('the status file is one contract: the skill writes it, the server reads it, and it ends with the stretch of work',
+    && [aiStatus, deep, cs].every((src) => /await askWithin\(prompt,/.test(src))
+    && !/cut -c/.test(statusScript) && /refused, \$length characters/.test(statusScript),
+    'a status that ends in "…" mid-thought, or one that fills half the row');
+  check('the status file is one contract: the skill writes it, the server reads it, and it ends with the stretch of work',
     /printf '%s\\t%s\\t%s\\t%s\\n' "\$\(date \+%s\)" "\$cmd" "\$name" "\$text" >> "\$file"/.test(read('skills/github-ai-dashboard-superpowers/scripts/status'))
     && /const \[path = '', at = '', kind = '', by = '', \.\.\.text\] = line\.split\('\\t'\);/.test(cs)
     && /"\$d\/status\.md"/.test(read('server/data/cooperation.ts')) && /'scripts\/status'/.test(read('server/data/skill-install.ts')),
     'an agent\'s status the dashboard cannot read, or one from last week\'s branch on this week\'s row');
 }
+// Terminals are a page, left only by its back button: a dialog was one stray
+// click or key away from cutting the user off from the agents running in it.
+check('a row\'s tmux button is a link to the terminals page, which only its back button leaves',
+  /<a class="inline-action" data-testid="tmux-action" href="\$\{href\('\/terminals', \{ clonePath \}, query\)\}">/.test(rowRender)
+  && /: backButton\(query\)\n/.test(read('server/render/terminal-view.ts'))
+  && /pathname === '\/terminals' && req\.method === 'GET'\) \{\n[^\n]*\n    requireLocal\(req\);/.test(srv)
+  && !/Escape/.test(read('server/render/terminals-page-html.ts')) && !/dlg-overlay/.test(read('server/render/terminals-page-html.ts')),
+  'a terminals dialog an overlay click or Escape closes, with an agent at work inside');
 check('the activity icon is inside every tmux button and follows two declared signals',
-  />tmux terminals\$\{terminalActivityIcon\(clonePath\)\}<\/span>/.test(rowRender)
+  />tmux terminals\$\{terminalActivityIcon\(clonePath\)\}<\/a>/.test(rowRender)
   && /title="no recent activity"/.test(rowRender)
   && /_termActive: '\$\{attr\(_termActive\)\}', _termFrozen: '\$\{attr\(_termFrozen\)\}', _statusAt: \$\{now\}/.test(dashboard)
   && /_termActive: '\$\{attr\(activity\._termActive\)\}', _termFrozen: '\$\{attr\(activity\._termFrozen\)\}'/.test(read('server/render/tray-html.ts'))
+  && /_termActive: '\$\{attr\(_termActive\)\}', _termFrozen: '\$\{attr\(_termFrozen\)\}'/.test(read('server/render/terminals-page-html.ts'))
   && /\+ liveStream\(query, live, build\)\n/.test(dashboard) && /live: !TWIN_SERVERS,\n    build: BUILD,\n    triage/.test(srv) && (srv.match(/if \(param\(req, 'build'\) !== BUILD\) \{ signals\(patch, \{ _reload: true \}\); return; \}/g) || []).length === 2 && !/data-on-interval/.test(rowRender),
   'an icon reading a signal the page never declared: an error on every row, and no icon');
 const tmuxSrc = read('server/data/tmux.ts');
@@ -930,10 +1031,21 @@ const termEl = read('public/terminal.ts');
 // shell for anyone who can reach the port.
 const termRoutes = srv.split("} else if (pathname").filter((branch) => /^[^\n]*'\/api\/terminals/.test(branch));
 check('every terminal route answers this machine only',
-  termRoutes.length === 5 && termRoutes.every((branch) => /requireLocal\(req\)/.test(branch))
+  termRoutes.length === 6 && termRoutes.every((branch) => /requireLocal\(req\)/.test(branch))
   && /req\.socket\.remoteAddress/.test(srv) && /req\.headers\.origin/.test(srv),
-  termRoutes.length !== 5 ? `expected 5 terminal routes, found ${termRoutes.length}, so this proved nothing`
+  termRoutes.length !== 6 ? `expected 6 terminal routes, found ${termRoutes.length}, so this proved nothing`
     : 'a terminal route without requireLocal() serves a shell to the network');
+// The terminals dialog shows its checkout's row — the Checkouts tab's own
+// drawing, artifacts and all — and keeps it current over a stream of its own,
+// which must end with the dialog: a stream left open per dialog ever shown is a
+// leak, and an A/B page never goes quiet.
+check('the terminals dialog draws its checkout as the Checkouts tab does, streams it, ends that stream with the dialog, and has none under TWIN_SERVERS',
+  /checkoutWithArtifacts\(checkout, ctx, color, artifacts, artifactsOrigin\)/.test(termView)
+  && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode\)/.test(read('server/render/dashboard-html.ts')) && /checkoutWithArtifacts\(todo\.row, ctx/.test(read('server/render/tray-html.ts'))
+  && !/checkoutRow\(/.test([read('server/render/dashboard-html.ts'), read('server/render/tray-html.ts'), termView].join('\n'))
+  && /\(live \? `<div hidden id="term-row-live" data-init="@get\('\$\{href\('\/api\/terminals\/row', \{ clonePath: addr \}, query\)\}', \{requestCancellation: 'cleanup'/.test(termView)
+  && /\.\.\.checkoutFor\(req, dialog\.addr\), live: !TWIN_SERVERS/.test(srv) && !/patchElements\(terminalDialog\(/.test(srv),
+  'a dialog whose row drifts from the Checkouts tab, a stream that outlives its dialog, or a dialog drawn without its row');
 // Typing is addressed by a hold's id and by nothing else — never by a session
 // name or a path, which another page could guess.
 check('keys reach a terminal only through the id its stream was given',
@@ -968,7 +1080,7 @@ check('every tmux call forces UTF-8 output (-u)',
   'without -u and without a UTF-8 locale the terminals dialog lists no terminal at all');
 // A command over ssh gets the bare PATH; the user's shell has more on it.
 check('tmux on an ssh host is found in a login shell and called by its full path, and the install hint is a command to run from here',
-  /-lc \$\{shq\(WHERE_IS_TMUX\)\}/.test(tmuxSrc) && /tmuxAt\.set\(host, where\)/.test(tmuxSrc)
+  /-lc \$\{shq\(`\$\{RESOLVE\} \|\| true`\)\}/.test(tmuxSrc) && /tmuxAt\.set\(host, where\)/.test(tmuxSrc)
   && tmuxSrc.indexOf("['apt-get'") < tmuxSrc.indexOf("['brew'")
   && /`ssh -t \$\{host\} \$\{command\}`/.test(termView),
   'a machine whose tmux came from brew is told to install tmux, or a Linux machine is told to use brew');
@@ -1028,7 +1140,7 @@ check('the dashboard reads artifacts where the skill writes them',
 // again — derived by the reader, so removing one renumbers nothing by hand —
 // and "fresh" is measured from the newest artifact, never from the clock.
 check('artifacts are a column of links in the Checkouts table, read with one command per machine, with older work behind one button',
-  /\(artifactsColumn \? plainHeading\(sort, 'artifacts-col', `Artifacts /.test(dashboard) && /artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === item\._checkoutPath\), artifactsOrigin, query, item\._checkoutPath\)/.test(dashboard)
+  /\(artifactsColumn \? plainHeading\(sort, 'artifacts-col', `Artifacts /.test(dashboard) && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode\), color\(item\.repo\), artifacts, artifactsOrigin, true\)/.test(dashboard)
   && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [^\n]*`http:\/\/\$\{[^`]*\}:\$\{ARTIFACTS_PORT\}`/.test(srv)
   && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
   && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, addr, artifact\.id, artifact\.open\)\}" target="_blank" rel="noopener"/.test(artView)
@@ -1046,7 +1158,7 @@ check('an attached artifact reaches an open page: the watches report it, and the
   && /for \(const addr of attached\) patch\.patchElements\(artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === addr\), artifactsOriginOf\(req\), requestQuery\(req\), addr\)\);/.test(srv)
   && /data-init="@get\('\$\{href\('\/api\/live', \{ build \}, query\)\}&since=' \+ \$_statusAt, \{retryMaxCount: Infinity\}\)"/.test(rowRender) && /since = now;\n        await new Promise/.test(srv)
   && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
-  && /artifactsCell\(view\.artifacts\.filter\(\(row\) => row\.addr === todo\.row\._checkoutPath\), view\.artifactsOrigin, view\.query\)\)/.test(read('server/render/tray-html.ts')),
+  && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\)\n/.test(read('server/render/tray-html.ts')),
   'a new artifact shows only after a reload, or the tray draws two cells with one id');
 check('fresh is the newest version of the latest work, measured from the newest artifact; a superseded version opens its own kept copy',
   /artifact\.version === artifact\.versions && Date\.parse\(newest\.created\) - Date\.parse\(artifact\.created\) <= FRESH_MS/.test(artifactsSrc)
@@ -1057,7 +1169,7 @@ check('fresh is the newest version of the latest work, measured from the newest 
 check('the artifacts skill is installed by the skills CLI, with telemetry off, and never from an A/B container',
   /DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add /.test(skillInstall)
   && /const INSTALL_SKILL = process\.env\.TWIN_SERVERS !== 'true';/.test(svc) && /if \(INSTALL_SKILL\) for \(const host of hosts\) void this\.skills\.ensure\(host\);/.test(svc)
-  && (svc.match(/this\.installSkill\(/g) || []).length === 4,
+  && (svc.match(/this\.installSkill\(/g) || []).length === 5,
   'an install from a container writes into the fake host and, through the proxy, nowhere real');
 // The user's rules for artifacts are a prompt like the others, but nobody here
 // sends it: it is a slot in the skill, filled at install, and a save installs again.
@@ -1190,6 +1302,36 @@ check('a terminal that ends is announced in its checkout\'s cooperation log, und
       && /await killAll\(addr\);\s*await clearArtifacts\(addr\);\s*await forgetCooperation\(addr\);/.test(body('switchBranch'))
       && !/clearArtifacts\(/.test(svc.replace(body('switchBranch'), '').replace(/import[^\n]*clearArtifacts[^\n]*/, '')),
     'one of the two ways to change a branch leaves the old branch\'s artifacts, terminals or log behind');
+}
+
+// --- stacked PRs (gh stack) ------------------------------------------------
+{
+  const svc = read('server/data/github-service.ts');
+  const stacksSrc = read('server/data/stacks.ts');
+  // GitHub's stacks are asked with the list pass and saved with the lists: a page load or a restart asks nothing.
+  check('GitHub\'s stacks are fetched only by the list pass, and saved with the lists',
+    (svc.match(/fetchStacks\(/g) || []).length === 1 && /async function fetchLists[\s\S]*?const stacks = await fetchStacks\(/.test(svc)
+      && /stacks\?: RemoteStacks;/.test(svc) && (stacksSrc.match(/gh\(\[/g) || []).length === 1,
+    'a stacks call outside the refresh policy: per page load, per restart, or per PR');
+  // A column sort moves the last <tbody> only; a stack is a <tbody> before it, so it keeps its own order.
+  check('a stack keeps its order whatever column the table is sorted by',
+    /const b = el\.tBodies\[el\.tBodies\.length - 1\];/.test(read('server/render/row-render.ts'))
+      && /<tbody class="stack" data-testid="stack-group">[\s\S]*?<td colspan="6">[\s\S]*?<\/tbody>[\s\S]*?<tbody>/.test(rendered)
+      && /Stack #7/.test(rendered) && /stack is missing locally/.test(rendered),
+    'stacked PRs that a column sort scatters among the others');
+}
+
+// --- a slow host cannot hold the page's connections --------------------------
+{
+  const { scanTrigger } = await import('../server/render/row-render.ts');
+  const trigger = scanTrigger({ i: 0, key: 'k', query: '' });
+  check('row scans go one at a time from the page, so clicks never wait behind them',
+    /window\.ghdScanQueue = \(window\.ghdScanQueue \?\? Promise\.resolve\(\)\)\.then\(\(\) => @post\('\/api\/repo-scan/.test(trigger) && /\.finally\(\(\) => \{ \$_scans = \$_scans - 1;/.test(trigger),
+    'a page of rows firing every scan at once: six held connections, and a terminal that opens after the last scan');
+  check('a host\'s clones are read in one ssh call per row scan, not one per clone',
+    /async function readHostHeads\(host: string, paths: string\[\]/.test(repoScan) && !/runIn\(addr, 'git', \['for-each-ref'/.test(repoScan)
+      && /readHostHeads\(walk\.host, walk\.index\.get\(key\)!/.test(repoScan),
+    'thirteen ssh round trips a row for a repo cloned thirteen times on one host');
 }
 
 let failed = 0;

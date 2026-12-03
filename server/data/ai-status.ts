@@ -1,11 +1,11 @@
 import { runIn, gh, daysSince } from '../lib/helpers.ts';
 import { askClaude, askWithin, overLimit } from './claude.ts';
-import { limits } from './limits.ts';
+import { limits, type StatusPrompt } from './limits.ts';
 import { readCacheEntry, writeCacheEntry, hashPrompt } from './ai-cache.ts';
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData } from './github-api.ts';
 import { checkDivergence } from './repo-scan.ts';
-import { prompts } from './prompts.ts';
-import { models, type StatusPrompt } from './models.ts';
+import { guarded, prompts } from './prompts.ts';
+import { models } from './models.ts';
 import type { AiVerdict, CiState, CommentStamp, DashItem, DivergeStatus, FailingCheck, PromptId, Section } from '../../shared/types.ts';
 
 /**
@@ -104,6 +104,9 @@ function teamsIn(pr: DashItem, me: Me): string[] {
   return me.teams.filter((team) => team.toLowerCase().startsWith(org));
 }
 
+/** A team paraphrased ("performance team member") is a team the user has to guess: the slug is what they search for. */
+const VERBATIM = ' Write every team exactly as its slug is given here, with the @ and the organisation (e.g. @<org>/<team>); never paraphrase it ("the performance team", "a performance team member").';
+
 function myTeams(pr: DashItem, d: Details, me: Me): string {
   const teams = teamsIn(pr, me);
   if (!teams.length) return `Me: @${me.login}. I am in no team of this organisation.`;
@@ -111,9 +114,9 @@ function myTeams(pr: DashItem, d: Details, me: Me): string {
   // GitHub never counts an author's approval of their own PR: on mine, a team
   // of mine needs ANOTHER member, and "self-review via the team" is wrong advice.
   if ((d.author?.login || pr.author) === me.login) {
-    return `Me: @${me.login}, the author of this PR. I am a member of these teams: ${listed}. GitHub never counts an author's approval of their own PR, so a review required from one of these teams must come from ANOTHER member. Never suggest that I review or approve my own PR.`;
+    return `Me: @${me.login}, the author of this PR. I am a member of these teams: ${listed}. GitHub never counts an author's approval of their own PR, so a review required from one of these teams must come from ANOTHER member: say "needs a review from another member of @<org>/<team>", naming the team the data shows; when the data names none, every team above that could own it. Never suggest that I review or approve my own PR.${VERBATIM}`;
   }
-  return `Me: @${me.login}. I am a member of these teams: ${listed}, so a review asked of one of them is one I can give. Name it by the team, e.g. "@${teams[0]} review needed", not as "your review".`;
+  return `Me: @${me.login}. I am a member of these teams: ${listed}, so a review asked of one of them is one I can give. Name it by the team, as "@<org>/<team> review needed", not as "your review".${VERBATIM}`;
 }
 
 /**
@@ -222,7 +225,7 @@ const CORRESPONDENCE_SECTIONS: Section[] = ['mentioned', 'commented-pr', 'mentio
  * Which editable prompt judges this row. The frame around it — the data shown
  * and the "Return:" shape — is fixed in buildPrompt below.
  */
-export function promptIdFor(item: DashItem): PromptId {
+export function promptIdFor(item: DashItem): 'prStatus' | 'prCorrespondence' | 'issueStatus' | 'issueCorrespondence' {
   const correspondence = CORRESPONDENCE_SECTIONS.includes(item.section);
   if (item.isIssue) return correspondence ? 'issueCorrespondence' : 'issueStatus';
   return correspondence ? 'prCorrespondence' : 'prStatus';
@@ -235,14 +238,18 @@ function assemble(id: PromptId, username: string, context: string, rules: string
     ? '{"statusText":"<description>","statusClass":"<good|warning|bad>","autoArchive":<true|false>,"correspondence":[{"author":"<username>","text":"<comment summary>","url":"<comment URL>"}]}'
     : `{"statusText":"<10-20 word description>","statusClass":"<good|warning|bad>"${isIssue ? '' : ',"ciUrl":"<failing CI URL or null>"'}}`;
 
+  const correspondence = id === 'prCorrespondence' || id === 'issueCorrespondence';
+  const limit = limits.of(id as StatusPrompt);
+  // The answer's shape comes AFTER the user's rules: the last word on the format is the built-in one.
   return `You are a JSON API. Analyze this GitHub ${isIssue ? 'issue' : 'PR'} and return ONLY a single JSON object (no markdown fences, no explanation).
 ${isIssue ? `\nMy GitHub username is: ${username}\n` : ''}
 ${context}
 
+${guarded(`Rules:\n${rules}`)}
+
 Return: ${returnShape}
 
-Rules:
-${rules}`;
+Length: statusText at most ${limit} characters${correspondence ? `, and each correspondence text at most ${limit}` : ''}. A hard limit: an answer over it is thrown away, never cut.`;
 }
 
 function buildPrompt(item: DashItem, d: Details, me: Me): string {
@@ -371,12 +378,12 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
   const lastCommentAt = commentStamps.at(-1)?.at ?? null;
 
   const prompt = buildPrompt(item, details, me);
-  const model = models.of(promptIdFor(item) as StatusPrompt);
+  const model = models.of(promptIdFor(item));
   // Another model is another question: its answer is cached apart.
   const cacheKey = hashPrompt(`${model}\n${prompt}`);
   let entry = readCacheEntry(cacheKey);
   if (!entry) {
-    const limit = limits.of(promptIdFor(item) as StatusPrompt);
+    const limit = limits.of(promptIdFor(item));
     const parsed = await askWithin(prompt, async (asked) => {
       const raw = await askClaude({ model, prompt: asked });
       const match = raw.match(/\{[\s\S]*\}/);

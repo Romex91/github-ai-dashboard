@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { runCmd, runIn, shq, ssh } from '../lib/helpers.ts';
+import { runCmd, runIn, shOn, shq, ssh } from '../lib/helpers.ts';
 import { cloneAddr, parseCloneAddr, type Clone, type CloneIndex, type DivergeStatus, type Scan, type ScannedClone } from '../../shared/types.ts';
 
 /** A checkout on one of these has no PR to summarise, and nothing to diff against. */
@@ -34,23 +34,46 @@ function readRef(gitDir: string, ref: string): string | null {
   return readGitFile(gitDir, 'packed-refs')?.match(packed)?.[1] ?? null;
 }
 
+/** A branch's local head and its origin tracking head in the local clone at `path`, read off the disk. A host's clones: readHostHeads. */
+function readHeads(path: string, branch: string): { localHead: string | null; trackingHead: string | null } {
+  const gitDir = join(path, '.git');
+  return { localHead: readRef(gitDir, `refs/heads/${branch}`), trackingHead: readRef(gitDir, `refs/remotes/origin/${branch}`) };
+}
+
+/** What one clone on a host says about the PR's branch: both heads, and the divergence against each candidate remote head. */
+interface HostHeads { localHead: string | null; trackingHead: string | null; vsRemote: DivergeStatus | null; vsTracking: DivergeStatus | null }
+
 /**
- * A branch's local head and its origin tracking head in the clone at `addr`.
- * Here they are read off the disk; over ssh one `for-each-ref` answers both,
- * because every command there is a round trip.
+ * readHeads() and checkDivergence() for every clone of the repo on one host, in
+ * ONE ssh call. One call per clone was 13 round trips a row for a repo cloned
+ * eleven times on one host — seconds a row away from the host's network, and
+ * every row's scan waits for the one before it. The checks are the same:
+ * against `headSha` (or the tracking ref when there is none), then against the
+ * tracking ref. A clone that cannot be read fails the whole call, as one failed
+ * command failed the scan before.
  */
-async function readHeads(addr: string, branch: string): Promise<{ localHead: string | null; trackingHead: string | null }> {
-  const { host, path } = parseCloneAddr(addr);
-  const local = `refs/heads/${branch}`;
-  const tracking = `refs/remotes/origin/${branch}`;
-  if (!host) {
-    const gitDir = join(path, '.git');
-    return { localHead: readRef(gitDir, local), trackingHead: readRef(gitDir, tracking) };
-  }
-  // A ref that does not exist is simply absent from the output, not an error.
-  const out = await runIn(addr, 'git', ['for-each-ref', '--format=%(refname) %(objectname)', local, tracking], { reason: `branch heads: ${branch}` });
-  const heads = new Map(out.split('\n').filter(Boolean).map((line) => line.split(' ') as [string, string]));
-  return { localHead: heads.get(local) ?? null, trackingHead: heads.get(tracking) ?? null };
+async function readHostHeads(host: string, paths: string[], branch: string, headSha: string | null): Promise<Map<string, HostHeads>> {
+  const script = `b=${shq(branch)}; h=${shq(headSha ?? '')}; failed=0
+div() {
+  if [ -z "$1" ] || [ -z "$2" ] || [ "$1" = "$2" ]; then echo -; return; fi
+  if ! git cat-file -t "$2" >/dev/null 2>&1; then echo -; return; fi
+  if git merge-base --is-ancestor "$2" "$1" 2>/dev/null; then echo ahead
+  elif git merge-base --is-ancestor "$1" "$2" 2>/dev/null; then echo behind
+  else echo diverged; fi
+}
+for p in ${paths.map(shq).join(' ')}; do
+  if cd "$p"; then
+    l=$(git rev-parse -q --verify "refs/heads/$b"); t=$(git rev-parse -q --verify "refs/remotes/origin/$b"); r=\${h:-$t}
+    printf '%s\t%s\t%s\t%s\t%s\n' "$p" "$l" "$t" "$(div "$l" "$r")" "$(div "$l" "$t")"
+  else failed=1; fi
+done
+exit $failed`;
+  const out = await shOn(host, script, { reason: `branch heads: ${branch}`, display: `ssh ${host} <branch heads of ${paths.length} clones: ${branch}>` });
+  const status = (word: string | undefined): DivergeStatus | null => (word === 'ahead' || word === 'behind' || word === 'diverged' ? word : null);
+  return new Map(out.split('\n').filter(Boolean).map((line) => {
+    const [path = '', local, tracking, vsRemote, vsTracking] = line.split('\t');
+    return [path, { localHead: local || null, trackingHead: tracking || null, vsRemote: status(vsRemote), vsTracking: status(vsTracking) }];
+  }));
 }
 
 // null means the heads match or one of them is missing.
@@ -302,16 +325,27 @@ export async function scanForClones(
 ): Promise<Scan> {
   const key = repo.toLowerCase();
   const matches = [...(index.get(key) || []), ...hosts.flatMap((walk) => walk.index.get(key) || [])];
+  // A host's clones are read in one call each (readHostHeads), before the clones are gone through.
+  const onHosts = branch && !quick ? await Promise.all(hosts.filter((walk) => walk.index.get(key)?.length).map((walk) =>
+    readHostHeads(walk.host, walk.index.get(key)!.map((clone) => parseCloneAddr(clone.path).path), branch, headSha)
+      .then((heads) => new Map([...heads].map(([path, read]) => [cloneAddr(walk.host, path), read]))))) : [];
+  const fromHost = new Map(onHosts.flatMap((heads) => [...heads]));
 
   const clones: ScannedClone[] = await Promise.all(matches.map(async (clone: Clone) => {
     const onPRBranch = branch ? clone.currentBranch === branch : false;
+    const read = fromHost.get(clone.path);
+    if (read) {
+      const remoteHead = headSha || read.trackingHead;
+      const divergeStatus = read.vsRemote ?? read.vsTracking ?? (read.localHead && remoteHead && read.localHead !== remoteHead ? 'behind' : null);
+      return { path: clone.path, currentBranch: clone.currentBranch, onPRBranch, dirty: clone.dirty, changedFiles: clone.changedFiles, divergeStatus, localHead: read.localHead, remoteHead };
+    }
     // `quick`: what the index already holds, and no command at all — the heads
     // of the branch the clone is on, and no divergence. For a dialog to open on
     // at once, before the full look below says more.
     const none = { localHead: null, trackingHead: null };
     const { localHead, trackingHead } = !branch ? none
       : quick ? (onPRBranch ? { localHead: clone.localHead, trackingHead: clone.trackingHead } : none)
-        : await readHeads(clone.path, branch);
+        : readHeads(clone.path, branch);
     const remoteHead = branch ? (headSha || trackingHead) : null;
 
     // Use headSha for divergence check, fall back to tracking ref if it doesn't exist locally.

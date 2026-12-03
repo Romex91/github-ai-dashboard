@@ -12,6 +12,7 @@
 import { runIn, shOn, shq } from '../lib/helpers.ts';
 import { askClaude, askWithin, overLimit } from './claude.ts';
 import { limits } from './limits.ts';
+import { models } from './models.ts';
 import { parseCloneAddr } from '../../shared/types.ts';
 
 /** How many statuses of a checkout are read: the one shown, and the history a writer sees. */
@@ -134,7 +135,7 @@ Write the status. Be conservative:
 `;
   const answer = await askWithin(prompt, async (asked) => {
     const raw = await askClaude({
-      model: 'opus', prompt: asked, reason: `status of ${addr}`,
+      model: models.of('checkoutStatus'), prompt: asked, reason: `status of ${addr}`,
       flags: ['--restricted', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(ANSWER)],
     });
     const reply = JSON.parse(raw);

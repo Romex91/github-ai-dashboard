@@ -1,7 +1,9 @@
-// Puts the github-ai-dashboard-superpowers skill (skills/) on a machine — this
-// one, and every ssh host the dashboard is connected to — so the agents working
-// in its checkouts know how to attach artifacts and keep the cooperation log,
-// and so a terminal opened in VS Code lands in the checkout's tmux session.
+// Puts the dashboard's skills (skills/) on a machine — this one, and every ssh
+// host the dashboard is connected to: github-ai-dashboard-superpowers, so the
+// agents working in its checkouts know how to attach artifacts and keep the
+// cooperation log, and so a terminal opened in VS Code lands in the checkout's
+// tmux session; and github-ai-dashboard-diff-by-diff-review, the way the user
+// reviews code with them.
 //
 // The installing is Vercel's `skills` CLI (`npx skills add`): it knows where
 // each agent keeps its skills. This module only gets the skill's files onto the
@@ -19,7 +21,15 @@ import { shOn, shq } from '../lib/helpers.ts';
 import { prompts } from './prompts.ts';
 
 export const SKILL_NAME = 'github-ai-dashboard-superpowers';
-const SKILL_FILES = ['SKILL.md', 'scripts/artifact', 'scripts/coop', 'scripts/status', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html', 'assets/console-screenshot.html', 'assets/decision.html'];
+/** Every skill the dashboard installs, its files, and which of them run as commands. They install together, under one version. */
+const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
+  {
+    name: SKILL_NAME,
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/coop', 'scripts/status', 'scripts/tmux', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html', 'assets/console-screenshot.html', 'assets/decision.html'],
+    commands: ['scripts/artifact', 'scripts/coop', 'scripts/status'],
+  },
+  { name: 'github-ai-dashboard-diff-by-diff-review', files: ['SKILL.md', 'assets/chunk-review.html'], commands: [] },
+];
 /** What this skill was called before it grew past artifacts. An installed copy under that name is this skill, out of date. */
 const OLD_NAME = 'dashboard-artifacts';
 /** Ends the line that sources the picker, so a second install finds the first one's. */
@@ -63,7 +73,7 @@ const INSTALL_TIMEOUT = 5 * 60 * 1000;
 /** An editor saves a file in several writes; the install waits for them to stop. */
 const EDIT_SETTLE_MS = 500;
 
-const source = (name: string): Buffer => readFileSync(new URL(`../../skills/${SKILL_NAME}/${name}`, import.meta.url));
+const source = (name: string, skill = SKILL_NAME): Buffer => readFileSync(new URL(`../../skills/${skill}/${name}`, import.meta.url));
 /**
  * Where SKILL.md leaves room for the user's own rules about artifacts: the
  * `artifacts` prompt (prompts.ts), edited from the gear on the Artifacts column.
@@ -85,12 +95,15 @@ export function artifactsSection(slot: string): string {
   return section.replace(ARTIFACTS_SLOT, () => slot);
 }
 
-/** The skill's files as they are installed NOW: SKILL.md carries the artifacts prompt in use. */
-function skillFiles(): { name: string; bytes: Buffer }[] {
-  return SKILL_FILES.map((name) => ({
+/** Each skill's files as they are installed NOW: the superpowers SKILL.md carries the artifacts prompt in use. */
+function skillFiles(): { skill: string; name: string; bytes: Buffer }[] {
+  return SKILLS.flatMap(({ name: skill, files }) => files.map((name) => ({
+    skill,
     name,
-    bytes: name === 'SKILL.md' ? Buffer.from(source(name).toString('utf8').replace(ARTIFACTS_SLOT, () => prompts.text('artifacts').trim())) : source(name),
-  }));
+    bytes: skill === SKILL_NAME && name === 'SKILL.md'
+      ? Buffer.from(source(name).toString('utf8').replace(ARTIFACTS_SLOT, () => prompts.text('artifacts').trim()))
+      : source(name, skill),
+  })));
 }
 
 /**
@@ -100,9 +113,9 @@ function skillFiles(): { name: string; bytes: Buffer }[] {
 function installScript(): string {
   const files = skillFiles();
   // A hash of what is installed, so a machine that has exactly this is left alone — and one with an older prompt is not.
-  const version = createHash('md5').update(JSON.stringify(files.map((file) => [file.name, file.bytes.toString('base64')]))).digest('hex').slice(0, 12);
-  const stage = `/tmp/${SKILL_NAME}-${version}`;
-  const add = `DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add ${stage} --global --agent claude-code --skill ${SKILL_NAME} --copy --yes`;
+  const version = createHash('md5').update(JSON.stringify(files.map((file) => [file.skill, file.name, file.bytes.toString('base64')]))).digest('hex').slice(0, 12);
+  const stage = (skill: string): string => `/tmp/${skill}-${version}`;
+  const add = (skill: string): string => `DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add ${stage(skill)} --global --agent claude-code --skill ${skill} --copy --yes`;
   return [
     'set -e',
     // The picker's line goes FIRST in the rc file: an rc that ends by opening a
@@ -118,15 +131,18 @@ function installScript(): string {
     'done',
     // Before the version check, like the rc line: a machine that has the skill may still lack the line.
     agentLineScript(),
-    `[ "$(cat "$HOME/.claude/skills/${SKILL_NAME}/VERSION" 2>/dev/null)" = ${version} ] && exit 0`,
+    // Every skill has this version, or every skill is installed again.
+    `${SKILLS.map(({ name }) => `[ "$(cat "$HOME/.claude/skills/${name}/VERSION" 2>/dev/null)" = ${version} ]`).join(' && ')} && exit 0`,
     `rm -rf "$HOME/.claude/skills/${OLD_NAME}"`,
-    `rm -rf ${stage}`,
-    `mkdir -p ${stage}/scripts ${stage}/assets`,
-    ...files.map((file) => `printf %s ${shq(file.bytes.toString('base64'))} | base64 -d > ${stage}/${file.name}`),
-    `chmod +x ${stage}/scripts/artifact ${stage}/scripts/coop ${stage}/scripts/status`,
-    `printf %s ${version} > ${stage}/VERSION`,
-    `"\${SHELL:-sh}" -lc ${shq(add)}`,
-    `rm -rf ${stage}`,
+    ...SKILLS.flatMap(({ name: skill, commands }) => [
+      `rm -rf ${stage(skill)}`,
+      `mkdir -p ${[...new Set(files.filter((file) => file.skill === skill).map((file) => `${stage(skill)}/${file.name}`.replace(/\/[^/]*$/, '')))].join(' ')}`,
+      ...files.filter((file) => file.skill === skill).map((file) => `printf %s ${shq(file.bytes.toString('base64'))} | base64 -d > ${stage(skill)}/${file.name}`),
+      ...(commands.length ? [`chmod +x ${commands.map((name) => `${stage(skill)}/${name}`).join(' ')}`] : []),
+      `printf %s ${version} > ${stage(skill)}/VERSION`,
+      `"\${SHELL:-sh}" -lc ${shq(add(skill))}`,
+      `rm -rf ${stage(skill)}`,
+    ]),
   ].join('\n');
 }
 
@@ -157,14 +173,14 @@ export class SkillInstaller {
   }
 
   /**
-   * Install the skill on this machine again whenever one of its files in this
-   * checkout is edited. Each edit waits for the install before it — two at once
+   * Install the skills on this machine again whenever one of their files in
+   * this checkout is edited. Each edit waits for the install before it — two at once
    * would write the same staging folder — and a save that changes nothing ends
    * at the VERSION check, like any other install.
    */
   watchSource(): void {
     let settle: NodeJS.Timeout | undefined;
-    const dir = fileURLToPath(new URL(`../../skills/${SKILL_NAME}`, import.meta.url));
+    const dir = fileURLToPath(new URL('../../skills', import.meta.url));
     watch(dir, { recursive: true }, () => {
       clearTimeout(settle);
       settle = setTimeout(() => {

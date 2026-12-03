@@ -125,7 +125,8 @@ export function desktopOnlyViewports() {
 
 const MUTATING_ENDPOINTS = [
   '/api/terminals',                  // create, kill or rename a tmux session, or type into one
-  '/api/open-ide',
+  '/api/open-ide',                   // control's name for /api/open-vscode
+  '/api/open-vscode',
   '/api/repo-sync',                  // mutate a local clone's working tree/branch
   '/api/correspondence-archive',
   '/api/correspondence-unimportant',
@@ -395,7 +396,7 @@ export async function settleAi(page): Promise<void> {
   }
 
   // The BACKGROUND SCAN outlives settleAi: it is fed from 'ai-done' and appends
-  // clone badges, chips and the tmux/IDE buttons one row at a time. None of that
+  // clone badges, chips and the tmux/VS Code buttons one row at a time. None of that
   // has a loading placeholder, so "no loading markers left" is satisfied while
   // the page is still being decorated.
   //
