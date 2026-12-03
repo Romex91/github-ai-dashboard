@@ -1180,6 +1180,18 @@ check('a terminal that ends is announced in its checkout\'s cooperation log, und
     'each restart and each page load spent hundreds of GitHub calls; on 2026-12-03 that used up the hourly allowance');
 }
 
+// --- a branch change ends the stretch of work, from either button ----------
+{
+  const svc = read('server/data/github-service.ts');
+  const body = (name) => (svc.match(new RegExp(`\\n  (?:private )?async ${name}\\([\\s\\S]*?\\n  \\}\\n`)) || [''])[0];
+  check('the picker\'s checkout and the change-branch dialog end a stretch of work through the same switchBranch()',
+    /const open = await this\.switchBranch\(addr, branch, terminate\);/.test(body('checkoutBranch'))
+      && /const open = await this\.switchBranch\(clonePath, branch, terminate\);/.test(body('sync'))
+      && /await killAll\(addr\);\s*await clearArtifacts\(addr\);\s*await forgetCooperation\(addr\);/.test(body('switchBranch'))
+      && !/clearArtifacts\(/.test(svc.replace(body('switchBranch'), '').replace(/import[^\n]*clearArtifacts[^\n]*/, '')),
+    'one of the two ways to change a branch leaves the old branch\'s artifacts, terminals or log behind');
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.pass) failed++;

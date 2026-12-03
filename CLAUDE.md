@@ -215,7 +215,8 @@ they do, and no test catches that. This covers:
   data files — since an agent runs or reads each of them;
 - the built-in prompt texts in `server/data/prompts.ts`;
 - the fixed prompt text sent around them: `ai-status.ts`, `deep-judge.ts`,
-  `tmux.ts`, `prompt-docs.ts` in `server/data/`.
+  `tmux.ts`, `prompt-docs.ts` in `server/data/`;
+- the built-in prompts nobody can edit from the page: `bad-output.ts` in `server/data/`.
 
 Each time you edit one of these:
 

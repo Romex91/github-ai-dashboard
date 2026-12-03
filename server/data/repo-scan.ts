@@ -77,12 +77,20 @@ function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): vo
   // eslint-disable-next-line no-restricted-syntax -- see above
   try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
   for (const e of entries) {
-    if (!e.isDirectory() || e.name.startsWith('.') || skipDirs.has(e.name)) continue;
+    if (!e.isDirectory() || e.name.startsWith('.') || skipDirs.has(e.name) || ignored(e.name)) continue;
     const full = join(dir, e.name);
     if (existsSync(join(full, '.git'))) gitDirs.push(full);
     else findGitRepos(full, skipDirs, gitDirs);
   }
 }
+
+/**
+ * A checkout or worktree whose path holds this word is a throwaway an agent
+ * made: the dashboard never walks into it, lists it or reads it. The skill
+ * (SKILL.md, "Throwaway checkouts") tells agents to name theirs so.
+ */
+const IGNORED_MARK = 'ignored-by-dashboard';
+const ignored = (path: string): boolean => path.includes(IGNORED_MARK);
 
 // Top-level dirs under $HOME that never contain user git checkouts. Shared with
 // twin-servers/stage-checkouts.mjs so both repo scanners skip the same dirs.
@@ -90,6 +98,7 @@ export const SKIP_HOME_DIRS = new Set(['Downloads', 'Documents', 'Desktop', 'Lib
 
 // Keyed by the "org/repo" remote lowercased, so lookups must lowercase too.
 function addClone(index: CloneIndex, remoteRepo: string, clone: Clone): void {
+  if (ignored(clone.path)) return;
   const key = remoteRepo.toLowerCase();
   index.set(key, [...(index.get(key) || []), clone]);
 }
@@ -155,7 +164,7 @@ const nestedIn = (index: CloneIndex, path: string): boolean =>
  * A directory with no `.git` left, or no GitHub origin, leaves the index.
  */
 export async function rereadClones(index: CloneIndex, dirs: string[]): Promise<void> {
-  const wanted = [...new Set(dirs)].filter((dir) => !nestedIn(index, dir));
+  const wanted = [...new Set(dirs)].filter((dir) => !ignored(dir) && !nestedIn(index, dir));
   const found = await Promise.all(wanted.filter((dir) => existsSync(join(dir, '.git'))).map(readClone));
   replaceClones(index, wanted, found.filter((repo) => repo !== null));
 }
@@ -197,7 +206,7 @@ export interface HostWalk {
  * Lists the `.git` of every checkout under $HOME, one per line. Exported for
  * host-watch.ts, which runs it on the host to notice a checkout appear or go.
  */
-export const HOST_FIND_GITS = `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} \\) -prune \\) 2>/dev/null`;
+export const HOST_FIND_GITS = `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} -o -name '*${IGNORED_MARK}*' \\) -prune \\) 2>/dev/null`;
 
 /** Reads checkout directories, one per line, and prints one record for each that has an origin. */
 const HOST_RECORDS = `while IFS= read -r d; do
@@ -265,7 +274,7 @@ export async function walkHost(host: string): Promise<HostWalk> {
  * directories and nowhere else. `dirs` are paths ON the host. Still read-only.
  */
 export async function rereadHostClones(walk: HostWalk, dirs: string[]): Promise<void> {
-  const addrs = [...new Set(dirs)].map((dir) => cloneAddr(walk.host, dir)).filter((addr) => !nestedIn(walk.index, addr));
+  const addrs = [...new Set(dirs)].filter((dir) => !ignored(dir)).map((dir) => cloneAddr(walk.host, dir)).filter((addr) => !nestedIn(walk.index, addr));
   if (!addrs.length) return;
   // The directories ride a here-document: a path is data, and never a word of the script.
   const paths = addrs.map((addr) => parseCloneAddr(addr).path);
