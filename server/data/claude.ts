@@ -81,3 +81,18 @@ The limit is a hard rule: nothing is cut to fit, an answer over it is thrown awa
 export function overLimit(texts: [string, string | undefined][], limit: number): string[] {
   return texts.filter(([, text]) => (text ?? '').length > limit).map(([name, text]) => `${name}: ${text!.length} characters, at most ${limit}`);
 }
+
+/**
+ * Ask claude for an answer in the shape of `schema`, with no tools: everything
+ * it needs is in the prompt. The CLI checks the shape and rejects any other
+ * reply; a reply with no answer at all is an error here.
+ */
+export async function askJson<T>({ model, prompt, schema, reason, timeout }: { model: ModelName; prompt: string; schema: object; reason: string; timeout?: number }): Promise<T> {
+  const raw = await askClaude({
+    model, prompt, reason, timeout,
+    flags: ['--tools', '', '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(schema)],
+  });
+  const reply = JSON.parse(raw);
+  if (reply.is_error || reply.structured_output === undefined) throw new Error(`${reason}: ${model} gave no usable answer: ${String(reply.result ?? raw).slice(0, 500)}`);
+  return reply.structured_output as T;
+}

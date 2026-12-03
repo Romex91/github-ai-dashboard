@@ -616,7 +616,7 @@ check('a prompt draft is uploaded only by its own Save',
   const badView = read('server/render/bad-output-view.ts');
   check('"bad" asks a built-in prompt, this machine only, and appends its rule to the prompt as a new version',
     /requireLocal\(req\)/.test(bad) && !/'bad/.test(read('shared/types.ts').match(/PROMPT_IDS = \[[^\]]*\]/)[0])
-    && /models\.pick\('badRule'\)/.test(read('server/data/github-service.ts')) && /'--json-schema'/.test(read('server/data/bad-output.ts'))
+    && /models\.pick\('badRule'\)/.test(read('server/data/github-service.ts')) && /await askJson<\{ rule: string \}>\(\{ model, prompt: assemble\(doc, output\), schema: ANSWER/.test(read('server/data/bad-output.ts'))
     && /prompts\.save\(id, `\$\{prompts\.text\(id\)\.trimEnd\(\)\}/.test(srv)
     && /filterSignals: \{include: \/\^_badRule\$\/, exclude: \/\^\$\/\}/.test(badView) && /href\('\/api\/bad-output', of, query\)/.test(read('server/render/row-render.ts')),
     'a "bad" that a remote page can trigger, a rule that overwrites the prompt, or a draft uploaded with every request');
@@ -817,6 +817,20 @@ check('the judges know which teams I am in, so a review asked of my team is mine
   && /Never offer asking one of my own teams to review\./.test(deepSrc),
   'a TODO that tells me to ask my own team for a review, or a status telling me to approve my own PR');
 
+// Plugins live outside this repository and are handed plain data: a keystroke
+// event, a checkout's context, a chip they return. They never reach a page, and
+// an A/B run never loads one.
+{
+  const pluginsSrc = read('server/data/plugins.ts');
+  const contract = read('shared/plugin.ts');
+  check('plugins load from the user\'s config folder (never under TWIN_SERVERS), get plain data, and a plugin\'s throw reaches the console',
+    /const DIR = join\(HOME, 'plugins'\);/.test(pluginsSrc) && /process\.env\.TWIN_SERVERS === 'true' \|\| !existsSync\(DIR\)/.test(pluginsSrc)
+    && /console\.error\(`plugin \$\{plugin\.name\}: \$\{what\} failed —`, err\)/.test(pluginsSrc)
+    && !/^import (?!type )/m.test(contract)
+    && /this\.noteTyped\(host, repo, clone, looked\.typed\.get\(/.test(svc) && /_pluginChips: this\.plugins\.chips\(clone\.path\)/.test(svc)
+    && /data-testid="plugin-chip"/.test(rowRender) && !/from '[^']*data\/plugins\.ts'/.test([rowRender, read('server/render/dashboard-html.ts'), read('server/render/tray-html.ts')].join('\n')),
+    'a plugin that can break the dashboard, reach a page, or run during an A/B capture');
+}
 // A script as an argument has a cap (Linux: 128 KB for one); the skill install
 // outgrew it and no ssh host got the skill. Scripts travel on stdin.
 check('a shell script sent to a machine travels on stdin, never as one long argument',

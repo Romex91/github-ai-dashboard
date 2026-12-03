@@ -184,6 +184,22 @@ Consequences worth knowing before you change something:
   buttons point at.
 - `bin/check-invariants.mjs` asserts these and a dozen other silent traps. Run it.
 
+## Plugins
+
+Code that is not this project's lives outside it, as a plugin: a folder in
+`~/.config/github-ai-dashboard/plugins/<name>/` (a symlink works) whose
+`index.ts` default-exports a `Plugin` (`shared/plugin.ts`, the whole contract).
+`server/data/plugins.ts` loads them at start; none under TWIN_SERVERS.
+
+- A plugin gets plain data: a `typed` event (the user typed in a checkout's
+  terminal, from the terminal look the dashboard already does), a checkout's
+  context (statuses, cooperation log), `askJson`, `run`. It returns plain data:
+  a chip for a checkout's row. It never sees a page, a signal or a patch.
+- Nothing in this repository names a plugin or what one does. A feature that
+  only one user wants, or that talks to their private tools, is a plugin.
+- A plugin's throw goes to `console.error` (the banner); it never stops the
+  dashboard or another plugin.
+
 ## GitHub calls
 
 GitHub gives the user 5,000 REST calls an hour, plus 30 searches a minute, for

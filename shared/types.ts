@@ -1,5 +1,7 @@
 // The contract between the data service, the renderer and the routes.
 
+import type { PluginChip } from './plugin.ts';
+
 /** Which list an item renders under. Drives both grouping and the fold keys. */
 export type Section =
   | 'mine' | 'review'
@@ -62,6 +64,8 @@ export interface DashItem extends GithubItem {
   _checkoutPRDiscovered?: boolean;
   /** When the row's checkout was last worked on, in ms (Clone.lastEditAt). The Days column follows it when it is newer than `updated_at`, or when there is no pull request. */
   _lastEditAt?: number;
+  /** Checkout rows: what the plugins say of the checkout (plugins.ts), drawn next to its status. */
+  _pluginChips?: PluginChip[];
 }
 
 /**

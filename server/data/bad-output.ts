@@ -6,7 +6,7 @@
 // This agent's own prompt is built in and NOT editable: it has no gear and no
 // entry in PROMPT_IDS. It is fixed prompt text, so an edit to it needs the
 // user's review like every other prompt.
-import { askClaude } from './claude.ts';
+import { askJson } from './claude.ts';
 import type { ModelName, PromptDoc } from '../../shared/types.ts';
 
 /** Opus with the whole of another agent's prompt to read: a minute or two, not seconds. */
@@ -20,9 +20,6 @@ const ANSWER = {
     rule: { type: 'string', description: 'The rule in the exact three-line shape the prompt asks for.' },
   },
 };
-
-/** Nothing to look up: everything it needs is in the prompt. */
-const FENCES = ['--tools', '', '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(ANSWER)];
 
 /** The output a `bad` was pressed next to: what kind of thing it is ("TODO item"), and its text. */
 export interface BadOutput {
@@ -68,9 +65,7 @@ ${output.text}
 
 /** Ask the `badRule` model what is wrong with `output`; the rule it proposes, for the user to edit. */
 export async function guessRule(doc: PromptDoc, output: BadOutput, model: ModelName): Promise<string> {
-  const raw = await askClaude({ model, prompt: assemble(doc, output), flags: FENCES, timeout: BAD_TIMEOUT, reason: `"bad" rule for the ${doc.id} prompt` });
-  const reply = JSON.parse(raw);
-  const rule = reply.structured_output?.rule;
-  if (reply.is_error || typeof rule !== 'string' || !rule.trim()) throw new Error(`"bad" rule: ${model} gave no usable answer: ${String(reply.result ?? raw).slice(0, 500)}`);
+  const { rule } = await askJson<{ rule: string }>({ model, prompt: assemble(doc, output), schema: ANSWER, timeout: BAD_TIMEOUT, reason: `"bad" rule for the ${doc.id} prompt` });
+  if (!rule.trim()) throw new Error(`"bad" rule: ${model} answered with an empty rule`);
   return rule.trim();
 }

@@ -108,14 +108,18 @@ function skillFiles(): { skill: string; name: string; bytes: Buffer }[] {
 
 /**
  * The install, as one POSIX shell script: the same text runs here and over ssh.
- * A login shell runs npx, because that is where a machine's node is on the PATH.
+ * npx is looked up first in a login shell, then in an interactive one: nvm,
+ * fnm, asdf and the like often load only from an rc file that stops early when
+ * the shell is not interactive (roman-cc's `.bashrc`). The interactive shell
+ * only names the path, with no terminal and the tmux picker off; the install
+ * runs in a login shell with npx's folder first on the PATH, so its node is found too.
  */
 function installScript(): string {
   const files = skillFiles();
   // A hash of what is installed, so a machine that has exactly this is left alone — and one with an older prompt is not.
   const version = createHash('md5').update(JSON.stringify(files.map((file) => [file.skill, file.name, file.bytes.toString('base64')]))).digest('hex').slice(0, 12);
   const stage = (skill: string): string => `/tmp/${skill}-${version}`;
-  const add = (skill: string): string => `DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add ${stage(skill)} --global --agent claude-code --skill ${skill} --copy --yes`;
+  const add = (skill: string): string => `PATH="$GHD_NPX_DIR:$PATH" DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add ${stage(skill)} --global --agent claude-code --skill ${skill} --copy --yes`;
   return [
     'set -e',
     // The picker's line goes FIRST in the rc file: an rc that ends by opening a
@@ -134,6 +138,10 @@ function installScript(): string {
     // Every skill has this version, or every skill is installed again.
     `${SKILLS.map(({ name }) => `[ "$(cat "$HOME/.claude/skills/${name}/VERSION" 2>/dev/null)" = ${version} ]`).join(' && ')} && exit 0`,
     `rm -rf "$HOME/.claude/skills/${OLD_NAME}"`,
+    'npx=$("${SHELL:-sh}" -lc \'command -v npx\' </dev/null 2>/dev/null || true)',
+    '[ -x "$npx" ] || npx=$(GHD_TMUX_PICKER_DISABLE=1 "${SHELL:-sh}" -ic \'command -v npx\' </dev/null 2>/dev/null | tail -n 1 || true)',
+    '[ -x "$npx" ] || { echo "no npx on $(hostname): install node, or put npx on the PATH of a login or an interactive shell" >&2; exit 127; }',
+    'GHD_NPX_DIR=$(dirname "$npx"); export GHD_NPX_DIR',
     ...SKILLS.flatMap(({ name: skill, commands }) => [
       `rm -rf ${stage(skill)}`,
       `mkdir -p ${[...new Set(files.filter((file) => file.skill === skill).map((file) => `${stage(skill)}/${file.name}`.replace(/\/[^/]*$/, '')))].join(' ')}`,

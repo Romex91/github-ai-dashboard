@@ -339,6 +339,8 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
   // The gaps are spelled out: these are inline, and a space between two of them is a few pixels the page has always had.
   return (
     `<td class="status-col${attr(cls)}" id="status-${i}" data-testid="status">`
+      // What the plugins say of a checkout (plugins.ts), each with its tooltip.
+      + (item._pluginChips ?? []).map((plugin) => `<span data-testid="plugin-chip" title="${attr(plugin.title)}">${chip(escapeHtml(plugin.text), 'blue')}</span> `).join('')
       + `<span class="${attr(textCls)}" data-testid="status-text">${escapeHtml(text)}</span>${promptGear({ key }, query)}`
       + (isCorrespondence ? citations(i, ai?.correspondence) : '')
       + `<br/>`

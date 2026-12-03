@@ -121,7 +121,7 @@ function myTeams(pr: DashItem, d: Details, me: Me): string {
 
 /**
  * The review requests the judge is shown. A team is named by its slug
- * (`@Popmenu/performance`), the way my team list names it — by its bare name
+ * (`@acme/performance`), the way my team list names it — by its bare name
  * the judge could not tell the team was mine. On somebody else's PR a team I am
  * not in is theirs to chase, not mine, so it is left out. And when a team of
  * mine is asked, a request to me by name is that same review: the team is

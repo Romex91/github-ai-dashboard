@@ -114,18 +114,33 @@ export async function installCommand(addr: string): Promise<string | null> {
  * checkout it is tagged with, and the last line `coop log` was given in it
  * (`[agent-name] text`, the skill's scripts/coop sets `@ghs_status`).
  */
-interface Pane { id: string; name: string; pane: string; cwd: string; checkout: string; auto: string; status: string }
+interface Pane { id: string; name: string; pane: string; cwd: string; checkout: string; auto: string; status: string; typed: number }
 
-/** Every session on a machine. None when it has no tmux, or no tmux server running. */
+/** Starts the lines of the second listing in the same tmux call: who is attached where, and when they last typed. */
+const CLIENT = 'client';
+
+/**
+ * Every session on a machine. None when it has no tmux, or no tmux server running.
+ *
+ * With each, when the user last typed in it, in seconds: a VS Code terminal is
+ * a tmux client, whose activity time moves on a keystroke and not on output;
+ * the dashboard's own terminals type through tmux commands and stamp the
+ * session's @ghs_input instead (Attached.input). The skill's `artifact add`
+ * reads the same two.
+ */
 async function panes(host: string | null): Promise<Pane[]> {
   if (!await installed(host)) return [];
-  const fields = ['#{session_id}', '#{session_name}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{@ghs_status}'];
-  const out = await tmux(host, ['list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t')], `terminals${host ? ` on ${host}` : ''}`)
+  const fields = ['#{session_id}', '#{session_name}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{@ghs_input}', '#{@ghs_status}'];
+  const out = await tmux(host, [
+    'list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t'),
+    ';', 'list-clients', '-F', `${CLIENT}\t#{session_id}\t#{client_activity}`,
+  ], `terminals${host ? ` on ${host}` : ''}`)
     .catch((err: Error) => { if (NO_SERVER.test(err.message)) return ''; throw err; });
-  return out.split('\n').filter(Boolean).map((line) => {
-    const [id = '', name = '', pane = '', cwd = '', checkout = '', auto = '', ...status] = line.split('\t');
-    return { id, name, pane, cwd, checkout, auto, status: status.join('\t') };
-  });
+  const lines = out.split('\n').filter(Boolean).map((line) => line.split('\t'));
+  const clientTyped = new Map<string, number>();
+  for (const [kind, session = '', at = ''] of lines) if (kind === CLIENT) clientTyped.set(session, Math.max(clientTyped.get(session) ?? 0, Number(at) || 0));
+  return lines.filter(([kind]) => kind !== CLIENT).map(([id = '', name = '', pane = '', cwd = '', checkout = '', auto = '', input = '', ...status]) =>
+    ({ id, name, pane, cwd, checkout, auto, status: status.join('\t'), typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));
 }
 
 /** Does this session belong to the checkout at `path`? Its tag decides; only an untagged one goes by where it is. */
@@ -165,21 +180,24 @@ export async function withSessions(host: string | null, paths: string[]): Promis
  * Only the checkouts that have a terminal are in it. This is what is compared
  * from one look to the next to tell a terminal at work from one standing still
  * (terminal-activity.ts), so it is the screen alone and not the scrollback.
- * With it, from the same look, who is in each checkout's terminals.
+ * With it, from the same look, who is in each checkout's terminals and when the user last typed in one.
  */
-export async function screens(host: string | null, paths: string[]): Promise<{ shown: Map<string, string>; present: Map<string, Present[]> }> {
+export async function screens(host: string | null, paths: string[]): Promise<{ shown: Map<string, string>; present: Map<string, Present[]>; typed: Map<string, number> }> {
   const all = await panes(host);
   const shown = new Map<string, string>();
   const present = new Map<string, Present[]>();
+  const typed = new Map<string, number>();
   for (const path of paths) {
     const mine = all.filter((pane) => belongs(pane, path));
     if (!mine.length) continue;
     present.set(path, mine.map((pane) => ({ id: pane.id, name: /^\[([^\]]+)\]/.exec(pane.status)?.[1] ?? pane.name })));
+    // When the user last typed in any of them, in ms; 0 when never.
+    typed.set(path, Math.max(...mine.map((pane) => pane.typed)) * 1000);
     // One tmux call per checkout, whatever the number of its terminals.
     const capture = mine.flatMap((pane, n) => [...(n ? [';'] : []), 'capture-pane', '-p', '-t', pane.pane]);
     shown.set(path, await tmux(host, capture, `watch the terminals of ${path}`));
   }
-  return { shown, present };
+  return { shown, present, typed };
 }
 
 /** A terminal of a checkout, by who works in it: the name its agent last logged under, or the session's own. */

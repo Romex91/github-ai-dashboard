@@ -22,7 +22,8 @@ import { TodoProgress } from './todo-progress.ts';
 import { watchHost, type HostWatch } from './host-watch.ts';
 import { assertHostName } from './ssh-hosts.ts';
 import { judgeItem, promptIdFor } from './ai-status.ts';
-import { claudeVersion } from './claude.ts';
+import { askJson, claudeVersion } from './claude.ts';
+import { Plugins } from './plugins.ts';
 import { deepData, deepJudge, deepKey, type DeepVerdict, type Progress } from './deep-judge.ts';
 import { promptDoc } from './prompt-docs.ts';
 import { guessRule, type BadOutput } from './bad-output.ts';
@@ -31,7 +32,7 @@ import { models } from './models.ts';
 import { createSession, inVscode, installCommand, killAll, newLines, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
 import { statusLines, updateStatus, writeStatus, type StatusLine } from './checkout-status.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
-import { forget as forgetCooperation, held as heldCooperation, leftTheRoom } from './cooperation.ts';
+import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines } from './cooperation.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { EventFeed } from './event-feed.ts';
 import { SkillInstaller } from './skill-install.ts';
@@ -329,6 +330,9 @@ export class GithubService {
   private activity = new TerminalActivity((addr) => this.onActivity(addr));
   /** By clone address: the statuses written into the checkout, oldest first — see checkout-status.ts. */
   private statuses = new Map<string, StatusLine[]>();
+  /** The plugins (plugins.ts), and when the user last typed in each checkout's terminals, in ms — a later keystroke is a `typed` event. */
+  private readonly plugins = new Plugins();
+  private typedAt = new Map<string, number>();
   /** By clone address: when this process first saw the checkout's newest status. A page that is open asks for the rows restated since its last look. */
   private restatedAt = new Map<string, number>();
   /** The checkouts whose status is being updated right now: one question at a time each. */
@@ -394,6 +398,13 @@ export class GithubService {
    */
   async start(period: PeriodValue, hosts: string[]): Promise<void> {
     const tick = () => this.refreshAll().then(() => this.sweep()).catch(reportFailure);
+    void this.plugins.load({
+      context: async (checkout) => ({ statuses: this.statuses.get(checkout) ?? [], log: await logLines(checkout) }),
+      askJson,
+      run: (bin, args, options = {}) => runCmd(bin, args, options),
+      // The chip is in the status cell: a checkout restated now is drawn again on every open page.
+      refresh: (checkout) => { this.restatedAt.set(checkout, Date.now()); },
+    });
     setInterval(() => void this.watchTerminals(), SAMPLE_MS).unref();
     this.asked.set(period, Date.now());
     // Named before the first pass, so that pass walks them with everything else.
@@ -918,6 +929,7 @@ export class GithubService {
             Date.now(),
           );
           await Promise.all(paths.map((path) => this.notePresent(cloneAddr(host, path), looked.present.get(path) ?? [])));
+          for (const [repo, clones] of index) for (const clone of clones) this.noteTyped(host, repo, clone, looked.typed.get(parseCloneAddr(clone.path).path) ?? 0);
         }
         // The same round reads what the agents there say of their own work: with or without a terminal.
         const said = await statusLines(host, paths).catch((err: Error) => {
@@ -939,6 +951,18 @@ export class GithubService {
     if (now.length) this.present.set(addr, now); else this.present.delete(addr);
     const gone = (was ?? []).filter((terminal) => !now.some((still) => still.id === terminal.id));
     if (gone.length) await leftTheRoom(addr, gone.map((terminal) => terminal.name));
+  }
+
+  /**
+   * When the user last typed in a checkout's terminals, as this look saw it. A
+   * later keystroke than the last look's is a `typed` event for the plugins.
+   * The first look at a checkout only learns: a keystroke from before the
+   * dashboard started is not news.
+   */
+  private noteTyped(host: string | null, repo: string, clone: Clone, at: number): void {
+    const was = this.typedAt.get(clone.path);
+    this.typedAt.set(clone.path, at);
+    if (was !== undefined && at > was) this.plugins.typed({ checkout: clone.path, host, repo, branch: clone.currentBranch, at });
   }
 
   /** The statuses of the checkout at `addr`, as just read or just written. A new newest one goes on its rows. */
@@ -1078,6 +1102,7 @@ export class GithubService {
           _checkoutNoPrLookup: !clone.currentBranch || DEFAULT_BRANCHES.includes(clone.currentBranch),
           _checkoutDivergeStatus: !clone.trackingHead ? 'no-remote' : clone.localHead === clone.trackingHead ? 'synced' : null,
           _lastEditAt: editAt(clone),
+          _pluginChips: this.plugins.chips(clone.path),
         };
         const key = rowKey(fresh);
         const row = this.rows.get(key);
@@ -1096,6 +1121,7 @@ export class GithubService {
           _checkoutChangedFiles: fresh._checkoutChangedFiles,
           _checkoutDivergeStatus: fresh._checkoutDivergeStatus,
           _lastEditAt: fresh._lastEditAt,
+          _pluginChips: fresh._pluginChips,
         });
         if (row._checkoutPRDiscovered) row.days = daysSince(row.updated_at);
         dropStaleVerdict(row);
