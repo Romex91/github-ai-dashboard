@@ -518,6 +518,20 @@ export interface TmuxSession {
   placeholder: boolean;
 }
 
+/**
+ * What checking another branch out in a checkout would end: its stretch of
+ * work. Asked about before anything is done when a terminal is open or the
+ * agents wrote to their log; artifacts alone go without a question.
+ */
+export interface StretchOfWork {
+  /** Open tmux sessions: they are killed. */
+  sessions: TmuxSession[];
+  /** How many artifacts are attached: they are deleted. */
+  artifacts: number;
+  /** Whether the agents' cooperation log has anything in it: deleted too, with the status line. */
+  log: boolean;
+}
+
 /** One line of a diff: unchanged, added, removed, or a gap — a run of unchanged lines left out, `text` saying how many. */
 export interface DiffLine {
   kind: ' ' | '+' | '-' | '@';

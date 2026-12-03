@@ -673,12 +673,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       if (terminate) requireLocal(req);
       const result = await githubService.sync(item, param(req, 'action'), param(req, 'clone'), param(req, 'branch'), dryRun, hostsOf(req), terminate);
       return sendPatches(req, res, async (patch) => {
-        // Terminals are open in that clone: the checkout waits, and the
-        // terminals dialog asks, showing what would be ended.
+        // A terminal is open in that clone or its agents wrote to their log:
+        // the checkout waits, and the terminals dialog asks, showing what would be ended.
         if (result.confirm) {
           patch.patchElements(terminalDialog({
-            addr: param(req, 'clone'), list: { sessions: result.confirm, install: null }, query: requestQuery(req), ides: githubService.ides,
-            confirm: { key: ctx.key, branch: param(req, 'branch') },
+            addr: param(req, 'clone'), list: { sessions: result.confirm.sessions, install: null }, query: requestQuery(req), ides: githubService.ides,
+            confirm: { key: ctx.key, branch: param(req, 'branch'), artifacts: result.confirm.artifacts, log: result.confirm.log },
           }));
           signals(patch, { _dialogOpen: false, _termOpen: true });
           return;
@@ -727,12 +727,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // Ending terminals is a terminals route in all but name: this machine only.
       if (terminate) requireLocal(req);
       const open = await githubService.checkoutBranch(item, branch, terminate);
-      // Terminals are open there: nothing changed yet, and the terminals dialog asks.
+      // A terminal is open there or the agents wrote to their log: nothing changed yet, and the terminals dialog asks.
       if (open) {
         return sendPatches(req, res, (patch) => {
           patch.patchElements(terminalDialog({
-            addr: item._checkoutPath ?? '', list: { sessions: open, install: null }, query: ctx.query, ides: githubService.ides,
-            confirm: { key: ctx.key, branch, checkoutRow: true },
+            addr: item._checkoutPath ?? '', list: { sessions: open.sessions, install: null }, query: ctx.query, ides: githubService.ides,
+            confirm: { key: ctx.key, branch, artifacts: open.artifacts, log: open.log, checkoutRow: true },
           }));
           signals(patch, { _coOpen: false, _termOpen: true });
         });

@@ -1083,16 +1083,17 @@ check('a tagged terminal belongs to the checkout it is tagged with and to no oth
   /pane\.checkout \? pane\.checkout === path : pane\.cwd === path \|\| pane\.cwd\.startsWith\(`\$\{path\}\/`\)/.test(flowTmux)
   && /set-option -t "\$_ghd_session" @ghs_checkout "\$_ghd_top"/.test(flowPicker) && /'@ghs_checkout', path/.test(flowTmux),
   'a terminal that cd-ed into another checkout shows up in that one\'s dialog, or the picker and the dashboard tag differently');
-check('a checkout to another branch asks before ending terminals, then ends the terminals, the artifacts and the log together',
-  /if \(leaving && !terminate\) \{\s*const open = await terminalsOf\(addr\);\s*if \(open\.length\) return open;/.test(flowSvc)
+check('a checkout to another branch asks while a terminal is open or the agents\' log is not empty, then ends terminals, artifacts and log together',
+  /if \(leaving && !terminate\) \{\s*const \[sessions, artifacts, log\] = await Promise\.all\(\[terminalsOf\(addr\), countArtifacts\(addr\), heldCooperation\(addr\)\]\);\s*if \(sessions\.length \|\| log\) return \{ sessions, artifacts, log \};/.test(flowSvc)
   // Both ways in go through that one switch: a PR's checkout dialog, and a checkout row's "change branch".
   && /const open = await this\.switchBranch\(clonePath, branch, terminate\);\s*if \(open\) return \{ diverged: false, confirm: open \};/.test(flowSvc)
   && /const open = await this\.switchBranch\(addr, branch, terminate\);/.test(flowSvc)
   // Nothing is ended before git has actually switched: a failed fetch must leave the clone with everything it had.
   && /await runIn\(addr, 'git', \['checkout', branch\]\);[^;]*?if \(leaving\) \{\s*await killAll\(addr\);\s*await clearArtifacts\(addr\);\s*await forgetCooperation\(addr\);/.test(flowSvc)
   && (flowSrv.match(/if \(terminate\) requireLocal\(req\);/g) || []).length === 2
-  && /Are you sure you want to terminate these terminals and checkout \$\{escapeHtml\(confirm\.branch\)\}\?/.test(flowView) && /terminate: 1 \}/.test(flowView),
-  'terminals killed without a yes, a yes accepted from another machine, or artifacts and the log surviving a branch they do not describe');
+  && /Are you sure you want to \$\{confirm\.checkoutRow \? 'change branch to' : 'checkout'\} \$\{escapeHtml\(confirm\.branch\)\}\?/.test(flowView)
+  && /It ends \$\{escapeHtml\(lostWork\(sessions\.length, confirm\.artifacts, confirm\.log\)\)\}/.test(flowView) && /terminate: 1 \}/.test(flowView),
+  'terminals, artifacts or the log ended without a yes, a yes accepted from another machine, or artifacts and the log surviving a branch they do not describe');
 check('deleting a checkout is asked for, this machine only, and rm -rf only ever gets the top of a working tree the walks found',
   /if \(item\.section !== 'checkout'\) throw/.test(flowSvc)
   && /if \(top !== here\) throw/.test(flowSvc) && /await runIn\(addr, 'rm', \['-rf', here\]\);/.test(flowSvc)

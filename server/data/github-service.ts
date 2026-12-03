@@ -23,11 +23,11 @@ import { promptDoc } from './prompt-docs.ts';
 import { createSession, installCommand, killAll, newLines, screenOf, screens, sessions as terminalsOf, withSessions } from './tmux.ts';
 import { clip, statusLines, updateStatus, writeStatus, type StatusLine } from './checkout-status.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
-import { forget as forgetCooperation } from './cooperation.ts';
+import { forget as forgetCooperation, held as heldCooperation } from './cooperation.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { EventFeed } from './event-feed.ts';
 import { SkillInstaller } from './skill-install.ts';
-import { clear as clearArtifacts, overview as artifactOverview } from './artifacts.ts';
+import { clear as clearArtifacts, count as countArtifacts, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import { detectIDEs, ideArgs, ideEnv, type DetectedIde } from '../lib/ide-detect.ts';
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
@@ -35,7 +35,7 @@ import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
   cloneAddr, parseCloneAddr, rowKey, type AiVerdict, type ArtifactRow, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type TerminalActivities, type TerminalList, type TmuxSession, type Todo, type UpdateInfo,
+  type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -238,8 +238,8 @@ function dropStaleVerdict(row: DashItem): void {
 /** What a sync ended in: the picker stays up on a divergence; otherwise the clone as the walk now sees it. */
 export interface SyncResult {
   diverged: boolean;
-  /** The checkout was NOT done: these terminals are open in the clone, and the user has to agree to end them first. */
-  confirm?: TmuxSession[];
+  /** The checkout was NOT done: this is what it would end in the clone, and the user has to agree first. */
+  confirm?: StretchOfWork;
 }
 
 /** What the last walk of one ssh host found — or why it failed, in which case it holds no clones. */
@@ -1336,15 +1336,15 @@ export class GithubService {
   /**
    * Check `branch` out in a clone. Another branch is another stretch of work:
    * what belongs to this one ends here — its terminals, what its agents
-   * attached, and their log. The terminals may be running something, so that
-   * needs a yes first: without `terminate`, open terminals are returned and
-   * nothing is done.
+   * attached, and their log. A terminal or a log means someone is at work
+   * there, so that needs a yes first: without `terminate`, what would end is
+   * returned and nothing is done.
    */
-  private async switchBranch(addr: string, branch: string, terminate: boolean): Promise<TmuxSession[] | null> {
+  private async switchBranch(addr: string, branch: string, terminate: boolean): Promise<StretchOfWork | null> {
     const leaving = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() !== branch;
     if (leaving && !terminate) {
-      const open = await terminalsOf(addr);
-      if (open.length) return open;
+      const [sessions, artifacts, log] = await Promise.all([terminalsOf(addr), countArtifacts(addr), heldCooperation(addr)]);
+      if (sessions.length || log) return { sessions, artifacts, log };
     }
     if (await hasOrigin(addr)) await runIn(addr, 'git', ['fetch', 'origin']);
     await runIn(addr, 'git', ['checkout', branch]);
@@ -1375,8 +1375,8 @@ export class GithubService {
     return { current: head === 'HEAD' ? null : head, branches: [...first, ...names.filter((name) => !first.includes(name))] };
   }
 
-  /** A checkout row's "checkout" dialog picked a branch. Open terminals come back unchanged, for the user to agree to end. */
-  async checkoutBranch(item: DashItem, branch: string, terminate: boolean): Promise<TmuxSession[] | null> {
+  /** A checkout row's "checkout" dialog picked a branch. What it would end comes back unchanged, for the user to agree to. */
+  async checkoutBranch(item: DashItem, branch: string, terminate: boolean): Promise<StretchOfWork | null> {
     const addr = this.cloneAddr(item._checkoutPath ?? '');
     if (!branch) throw new Error('No branch to check out.');
     const open = await this.switchBranch(addr, branch, terminate);

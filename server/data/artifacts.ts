@@ -173,6 +173,12 @@ function htmlText(html: string): string {
     .replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
 }
 
+/** How many artifacts the checkout has, every version counted: what a branch change would delete. */
+export async function count(addr: string): Promise<number> {
+  const out = await sh(addr, `d=${STORE}; [ -d "$d" ] && ls "$d" | wc -l || echo 0`, [], `count the artifacts of ${addr}`);
+  return Number(out.trim());
+}
+
 /** Delete every artifact of the checkout: another branch is being checked out, and they describe the one that is leaving. */
 export async function clear(addr: string): Promise<void> {
   await sh(addr, `rm -rf ${STORE}`, [], `clear the artifacts of ${addr}`);

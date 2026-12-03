@@ -39,11 +39,12 @@ export interface TerminalDialog {
   tabTitle?: string[];
   /**
    * Set when the dialog is a QUESTION: `branch` is about to be checked out in
-   * this clone for the row `key`, and these terminals would be ended by it.
+   * this clone for the row `key`, and that would end these terminals and
+   * delete `artifacts` artifacts and, with `log`, the agents' log.
    * `checkoutRow`: the row is the checkout itself (its "change branch"
    * dialog), not a PR checked out in it.
    */
-  confirm?: { key: string; branch: string; checkoutRow?: boolean };
+  confirm?: { key: string; branch: string; artifacts: number; log: boolean; checkoutRow?: boolean };
 }
 
 /** `$3` → `3`: tmux's session id as something an element id can hold. */
@@ -94,6 +95,16 @@ function installHint(addr: string, command: string): string {
   );
 }
 
+/** What the question says would be lost: "these 2 terminals, 3 artifacts and the agents' log". */
+function lostWork(sessions: number, artifacts: number, log: boolean): string {
+  const parts = [
+    sessions ? `${sessions === 1 ? 'this terminal' : `these ${sessions} terminals`}` : '',
+    artifacts ? `${artifacts} artifact${artifacts === 1 ? '' : 's'}` : '',
+    log ? `the agents' log` : '',
+  ].filter(Boolean);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] ?? '';
+}
+
 /**
  * The dialog for one checkout. Patched in by id, so a terminal that is already
  * on the page keeps its element — and its connection — when a neighbour is
@@ -107,9 +118,8 @@ export function terminalDialog({ addr, list, query, ides, tabTitle = [], confirm
   const { sessions, install } = list;
   const verb = confirm?.checkoutRow ? 'terminate and change branch' : 'terminate and checkout';
   const head = confirm
-    ? (confirm.checkoutRow
-      ? `<span class="term-path term-question" data-testid="term-question">Are you sure you want to terminate these terminals and change branch to ${escapeHtml(confirm.branch)}?</span>`
-      : `<span class="term-path term-question" data-testid="term-question">Are you sure you want to terminate these terminals and checkout ${escapeHtml(confirm.branch)}?</span>`)
+    ? `<span class="term-path term-question" data-testid="term-question">Are you sure you want to ${confirm.checkoutRow ? 'change branch to' : 'checkout'} ${escapeHtml(confirm.branch)}?`
+        + ` It ends ${escapeHtml(lostWork(sessions.length, confirm.artifacts, confirm.log))}.</span>`
         + `<span class="inline-action term-kill" data-testid="term-confirm" data-indicator="_termBusy"`
           + ` data-on:click="$_termBusy || @post('${confirm.checkoutRow
             ? href('/api/checkout-branch', { key: confirm.key, branch: confirm.branch, terminate: 1 }, query)
