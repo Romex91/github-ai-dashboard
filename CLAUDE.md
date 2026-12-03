@@ -184,7 +184,9 @@ Every change to a skill or a prompt needs a careful human review of every
 line. Agents read these files as instructions, so a wrong word changes what
 they do, and no test catches that. This covers:
 
-- any file under `skills/` or `.claude/skills/`;
+- any file under `skills/` or `.claude/skills/`: not just `SKILL.md`, but every
+  asset of a skill too — its scripts, references, templates, examples and
+  data files — since an agent runs or reads each of them;
 - the built-in prompt texts in `server/data/prompts.ts`;
 - the fixed prompt text sent around them: `ai-status.ts`, `deep-judge.ts`,
   `tmux.ts`, `prompt-docs.ts` in `server/data/`.
