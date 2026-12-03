@@ -9,7 +9,7 @@
 // the stream named in its attributes and hands the bytes to xterm.js.
 import { escapeHtml } from '../lib/helpers.ts';
 import { parseCloneAddr, type Ide, type TerminalList, type TmuxSession } from '../../shared/types.ts';
-import { attr, attrs, closeCross, href, ideActions, promptGear, toHomePath } from './row-render.ts';
+import { attr, attrs, closeCross, href, ideActions, jsString, promptGear, toHomePath } from './row-render.ts';
 
 /**
  * Close the dialog AND drop its terminals. Hiding alone would leave every
@@ -116,15 +116,9 @@ function lostWork(sessions: number, artifacts: number, log: boolean): string {
  */
 export function terminalDialog({ addr, list, query, ides, tabTitle = [], confirm }: TerminalDialog): string {
   const { sessions, install } = list;
-  const verb = confirm?.checkoutRow ? 'terminate and change branch' : 'terminate and checkout';
   const head = confirm
     ? `<span class="term-path term-question" data-testid="term-question">Are you sure you want to ${confirm.checkoutRow ? 'change branch to' : 'checkout'} ${escapeHtml(confirm.branch)}?`
         + ` It ends ${escapeHtml(lostWork(sessions.length, confirm.artifacts, confirm.log))}.</span>`
-        + `<span class="inline-action term-kill" data-testid="term-confirm" data-indicator="_termBusy"`
-          + ` data-on:click="$_termBusy || @post('${confirm.checkoutRow
-            ? href('/api/checkout-branch', { key: confirm.key, branch: confirm.branch, terminate: 1 }, query)
-            : href('/api/repo-sync', { key: confirm.key, action: 'checkout', clone: addr, branch: confirm.branch, terminate: 1 }, query)}')"`
-          + ` data-text="$_termBusy ? 'terminating…' : '${verb}'">${verb}</span>`
         + closeCross('term-close', CLOSE)
     : `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(toHomePath(addr))}</span>`
         + (install ? '' : `<span class="inline-action" data-testid="term-new" data-on:click="@post('${href('/api/terminals/new', { clonePath: addr }, query)}')">+ new terminal</span>`)
@@ -145,6 +139,22 @@ export function terminalDialog({ addr, list, query, ides, tabTitle = [], confirm
       + `<div id="term-list" class="term-list" data-testid="term-list">`
         + body
       + `</div>`
+      + (confirm ? confirmButton(addr, confirm, query) : '')
+    + `</div>`
+  );
+}
+
+/** The yes to the question, at the bottom right: below the terminals it ends, where the eye lands after reading them. */
+function confirmButton(addr: string, confirm: NonNullable<TerminalDialog['confirm']>, query: string): string {
+  const label = `terminate and ${confirm.checkoutRow ? 'change branch to' : 'checkout'} ${confirm.branch}`;
+  const url = confirm.checkoutRow
+    ? href('/api/checkout-branch', { key: confirm.key, branch: confirm.branch, terminate: 1 }, query)
+    : href('/api/repo-sync', { key: confirm.key, action: 'checkout', clone: addr, branch: confirm.branch, terminate: 1 }, query);
+  return (
+    `<div class="term-foot">`
+      + `<button class="term-confirm" data-testid="term-confirm" data-indicator="_termBusy" data-attr:disabled="$_termBusy"`
+        + ` data-on:click="${attr(`$_termBusy || @post('${url}')`)}"`
+        + ` data-text="$_termBusy ? 'terminating…' : ${jsString(label)}">${escapeHtml(label)}</button>`
     + `</div>`
   );
 }
@@ -183,6 +193,10 @@ export const TERMINAL_CSS = `
         .term-kill, .term-kill:hover { color:#f85149;border-color:#f85149;background:#2d1517; }
         .term-empty { margin:auto;color:#8b949e;text-align:center; }
         .term-question { color:#e6edf3;font-weight:600; }
+        .term-foot { display:flex;justify-content:flex-end; }
+        .term-confirm { font:inherit;font-size:13px;padding:6px 14px;border-radius:6px;border:1px solid #f85149;background:#da3633;color:#fff;cursor:pointer; }
+        .term-confirm:hover { background:#f85149; }
+        .term-confirm:disabled { opacity:0.6;cursor:wait; }
         .term-offer { display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid #30363d;border-radius:6px;background:#0d1117; }
         .term-offer .term-path { white-space:normal; }
         .term-install-cmd { display:inline-block;margin-top:6px;padding:6px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;cursor:pointer; }
