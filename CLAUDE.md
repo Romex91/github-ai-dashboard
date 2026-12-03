@@ -178,6 +178,27 @@ Consequences worth knowing before you change something:
   buttons point at.
 - `bin/check-invariants.mjs` asserts these and a dozen other silent traps. Run it.
 
+## Skill and prompt edits need the user's review
+
+Every change to a skill or a prompt needs a careful human review of every
+line. Agents read these files as instructions, so a wrong word changes what
+they do, and no test catches that. This covers:
+
+- any file under `skills/` or `.claude/skills/`;
+- the built-in prompt texts in `server/data/prompts.ts`;
+- the fixed prompt text sent around them: `ai-status.ts`, `deep-judge.ts`,
+  `tmux.ts`, `prompt-docs.ts` in `server/data/`.
+
+Each time you edit one of these:
+
+1. Stage the changed file (`git add <file>`). This is the one exception to the
+   "never stage without asking" rule. Stage only the file you edited, nothing
+   else. The staged diff is the user's review queue.
+2. Say so loudly in your reply, naming each file, and ask for a review, e.g.
+   **"Reminder: you still need to review the skill (`skills/…/SKILL.md`, staged)."**
+3. Repeat the reminder at the end of every later reply until the user says
+   they reviewed it.
+
 ## Commit messages
 Commit messages will be shown to users in the auto-update feature.
 So make them small and relevant to changes in behavior and not in code base.
