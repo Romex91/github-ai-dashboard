@@ -129,6 +129,7 @@ export function promptDialog(doc: PromptDoc, at: PromptAt, query: string): strin
           + `<span data-show="$_promptSaving" style="display:none">Saving…</span>`
         + `</button>`
         + `<span class="prompt-used-by" data-testid="prompt-on-save">${escapeHtml(doc.onSave)}</span>`
+        + (doc.asDefault ? `<span class="prompt-dev" data-testid="prompt-as-default" title="Development mode: data/dev.json has promptsAsDefaults on">DEV: saving also makes it the built-in text in server/data/prompts.ts</span>` : '')
         // Saves the built-in text as a new version: the history stays whole.
         + `<button class="prompt-reset" data-testid="prompt-reset" title="Save the built-in text as a new version. Earlier versions stay in the history."`
           + ` data-indicator="_promptSaving" data-attr:disabled="$_promptSaving"`
@@ -150,6 +151,7 @@ export const PROMPT_CSS = `
         .prompt-head { display:flex;align-items:center;gap:8px; }
         .prompt-title { flex:1;font-size:15px;font-weight:600;color:#e6edf3; }
         .prompt-used-by { color:#8b949e;font-size:12px;margin:0; }
+        .prompt-dev { color:#d29922;font-size:12px;font-weight:600; }
         .prompt-used-by code { color:#c9d1d9; }
         .prompt-model { margin-left:8px;white-space:nowrap; }
         .prompt-model input { width:64px;font:inherit;color:#e6edf3;background:#0d1117;border:1px solid #30363d;border-radius:4px;padding:1px 4px; }

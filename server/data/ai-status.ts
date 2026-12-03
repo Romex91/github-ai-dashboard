@@ -372,7 +372,7 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
   // comment by its text, links to it, and must not announce my own.
   const commentStamps: CommentStamp[] = [
     ...(details.comments || []).map((c: any) => ({ at: c.createdAt, by: c.author?.login ?? null, url: c.url, body: c.body || '' })),
-    ...(details.reviews || []).map((r: any) => ({ at: r.submittedAt, by: r.author?.login ?? null, body: r.body || '' })),
+    ...(details.reviews || []).map((r: any) => ({ at: r.submittedAt, by: r.author?.login ?? null, body: r.body || '', review: r.state })),
     ...(details.reviewComments || []).map((rc: any) => ({ at: rc.created_at, by: rc.user?.login ?? null, url: rc.url, body: rc.body || '' })),
   ].filter((stamp) => stamp.at).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const lastCommentAt = commentStamps.at(-1)?.at ?? null;
@@ -412,6 +412,8 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     lastCommentAt,
     commentStamps,
     branch, headRefOid, failing, ci, nextSteps: null, divergeStatus,
+    // What the event feed names when it changes; GitHub only reports them for a pull request.
+    reviewDecision: details.reviewDecision ?? '', draft: details.isDraft === true, conflicting: details.mergeable === 'CONFLICTING',
     prContext: buildContext(item, details, me),
     updatedAt: item.updated_at, days: item.days, at,
   };

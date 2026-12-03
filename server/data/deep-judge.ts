@@ -20,6 +20,7 @@ import { readCacheEntry, writeCacheEntry } from './ai-cache.ts';
 import { guarded, prompts } from './prompts.ts';
 import { models } from './models.ts';
 import { terminalLogs } from './tmux.ts';
+import { runIn } from '../lib/helpers.ts';
 import { artifactsForJudge } from './artifacts.ts';
 import { parseCloneAddr, type AiVerdict, type Clone, type DashItem, type NextStep } from '../../shared/types.ts';
 
@@ -93,12 +94,14 @@ export interface Progress {
  * update follows the terminals (checkout-status.ts). The artifacts the same way: an agent attaches one when it stops, and by then
  * the checkout has moved.
  */
-export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone, stamp: string): string {
+export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone, stamp: string, review: boolean): string {
   return createHash('md5').update(JSON.stringify([
     // The number is the fixed wording's: raise it when assemble() changes what is asked, or old answers stay.
     'deep/5', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
     clone.path, clone.localHead, clone.dirty,
     prompts.text('deepJudge'), prompts.text('nextSteps'),
+    // A PR my review was asked for gets the review steps instead; any other keeps the key it had.
+    ...(review ? ['review', prompts.text('reviewSteps')] : []),
     // Only a picked model is in the key: on the default one, the answers given before the picker existed stay valid.
     ...(models.isDefault('deepJudge') ? [] : [models.of('deepJudge')]),
     // The same for a length limit: the default one is the wording the old answers were given under.
@@ -118,6 +121,8 @@ interface Parts {
   pr: string;
   current: string;
   done: string;
+  /** The skills and commands on the checkout's machine; '' when the steps are not review steps. */
+  skills: string;
   /** My GitHub login, with its @. */
   me: string;
 }
@@ -127,7 +132,7 @@ interface Parts {
  * sit in ONE guarded block — its end marker says it appears once — and the
  * fixed rules for the answer come after them, so the built-in word is the last.
  */
-function assemble({ subject, where, judge, steps, checkout, terminals, artifacts, pr, current, done, me }: Parts): string {
+function assemble({ subject, where, judge, steps, checkout, terminals, artifacts, pr, current, done, skills, me }: Parts): string {
   return `You are inside a checkout of ${subject}${where}
 You can read any file in it. You cannot change anything and cannot run commands.
 
@@ -188,7 +193,14 @@ the commit and the uncommitted state it describes. An artifact about an older
 commit than the local HEAD may be out of date.
 
 ${artifacts}
+${skills ? `
+# Skills and commands on this machine
 
+What an agent in this checkout can be asked to run: Claude Code skills (\`/name\`)
+and commands, the machine's own and the repository's, each with what it is for.
+
+${skills}
+` : ''}
 # The pull request
 
 ${pr}
@@ -207,12 +219,31 @@ and the next steps lead there. If it is a default branch or a detached HEAD
 with nothing of mine in it, say so in a few words and keep the steps small.`;
 
 /** What the opus judge is sent about one checkout, around the two editable texts. */
-export interface DeepData { subject: string; where: string; checkout: string; terminals: string; artifacts: string; pr: string; current: string; done: string }
+export interface DeepData { subject: string; where: string; checkout: string; terminals: string; artifacts: string; pr: string; current: string; done: string; skills: string }
+
+/** Which editable text asks for the steps: the review steps for a PR my review was asked for. */
+export type StepsId = 'nextSteps' | 'reviewSteps';
+
+/**
+ * The Claude Code skills and commands an agent in the checkout could run: the
+ * machine's (~/.claude) and the repository's (.claude), one line each, with the
+ * description from its front matter. Read where the checkout is, ssh or not.
+ */
+async function skillsAt(addr: string): Promise<string> {
+  const script = `for f in "$HOME"/.claude/skills/*/SKILL.md .claude/skills/*/SKILL.md "$HOME"/.claude/commands/*.md .claude/commands/*.md; do
+  [ -f "$f" ] || continue
+  case "$f" in */SKILL.md) n=$(basename "$(dirname "$f")");; *) n=$(basename "$f" .md);; esac
+  printf -- '- /%s: %s\n' "$n" "$(sed -n 's/^description: *//p' "$f" | head -n 1 | cut -c1-300)"
+done`;
+  const reason = `list the skills an agent in ${addr} can run`;
+  return (await runIn(addr, 'sh', ['-c', script], { reason, display: reason })).trim();
+}
 
 /** Read it off the checkout as it is NOW: its terminals and artifacts are looked at here. */
-export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, history: string): Promise<DeepData> {
+export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, history: string, review: boolean): Promise<DeepData> {
   const { host, path } = parseCloneAddr(clone.path);
   const [terminals, artifacts] = [await terminalLogs(clone.path), await artifactsForJudge(clone.path)];
+  const skills = review && ai.prContext ? (await skillsAt(clone.path)) || '(none)' : '';
   const where = `${host ? ` on the machine ${host}` : ''}: ${path}`;
   // The statuses its row has shown, the agents' own among them: the new one continues them and does not start over.
   const dirty = `Uncommitted changes: ${clone.dirty ? clone.changedFiles.join(', ') : 'none'}
@@ -235,6 +266,7 @@ ${dirty}`,
       terminals: terminals || '(none)',
       artifacts: artifacts || '(none)',
       pr: NO_PR,
+      skills: '',
       ...todo,
     };
   }
@@ -248,6 +280,7 @@ ${dirty}`,
     terminals: terminals || '(none)',
     artifacts: artifacts || '(none)',
     pr: ai.prContext,
+    skills,
     ...todo,
   };
 }
@@ -257,13 +290,15 @@ ${dirty}`,
  * The run's OTHER editable text is shown as it stands now: it is fixed from
  * where this one is edited.
  */
-export function deepFrame(id: 'deepJudge' | 'nextSteps', slot: string, of?: DeepData & { username: string }): string {
+export function deepFrame(id: 'deepJudge' | StepsId, slot: string, of?: DeepData & { username: string; review: boolean }): string {
   // Around a real checkout the other text reads as it is sent: its {username} filled in.
-  const other = (which: 'deepJudge' | 'nextSteps'): string => (of ? prompts.fill(which, { username: of.username }) : prompts.text(which));
-  const { username: _, ...data } = of ?? { username: '', ...PLACEHOLDERS };
+  const other = (which: 'deepJudge' | StepsId): string => (of ? prompts.fill(which, { username: of.username }) : prompts.text(which));
+  // The steps text this run sends: the one being edited, or, editing the judge, the one this checkout gets.
+  const steps: StepsId = id !== 'deepJudge' ? id : of?.review ? 'reviewSteps' : 'nextSteps';
+  const { username: _, review: __, ...data } = of ?? { username: '', review: false, ...PLACEHOLDERS, skills: steps === 'reviewSteps' ? PLACEHOLDERS.skills : '' };
   return assemble({
     judge: id === 'deepJudge' ? slot : other('deepJudge'),
-    steps: id === 'nextSteps' ? slot : other('nextSteps'),
+    steps: id === steps ? slot : other(steps),
     me: of ? `@${of.username}` : '@{username}',
     ...data,
   });
@@ -279,14 +314,15 @@ const PLACEHOLDERS: DeepData = {
   pr: '‹the pull request, as the haiku judge was shown it›',
   current: '‹the step the TODO panel shows for this checkout now›',
   done: '‹the steps already finished there›',
+  skills: '‹the Claude Code skills and commands on the checkout\'s machine and in its repository, each with its description›',
 };
 
 /** Ask opus, from inside `clone`. Answers from the cache when this exact question was asked before. */
-export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string): Promise<DeepVerdict> {
+export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean): Promise<DeepVerdict> {
   const cached = readCacheEntry(key);
   if (cached?.nextSteps) return { statusText: cached.statusText, statusClass: cached.statusClass, stepDone: cached.stepDone ?? false, nextSteps: cached.nextSteps, at: Date.parse(cached.timestamp ?? '') || 0 };
   const prompt = assemble({
-    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill('nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history),
+    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill(review ? 'reviewSteps' : 'nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history, review),
   });
   const limit = limits.of('deepJudge');
   const answer = await askWithin(prompt, async (asked) => {

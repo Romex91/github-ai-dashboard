@@ -14,6 +14,7 @@ import { SettingsSync } from './data/settings-sync.ts';
 import { EventSettings } from './data/event-settings.ts';
 import { TrayWindow } from './data/tray-window.ts';
 import { TodoOrder } from './data/todo-order.ts';
+import { ReviewIgnore } from './data/review-ignore.ts';
 import { aiJob } from './data/models.ts';
 import { limits } from './data/limits.ts';
 import { ColumnWidths } from './data/column-widths.ts';
@@ -27,7 +28,7 @@ import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
 import { tabTitleOffer, terminalDialog, terminalDialogClosed, terminalFrame, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
-import { artifactMime, artifactsCell } from './render/artifact-view.ts';
+import { artifactFrame, artifactMime, artifactsCell, FRAME_DIR, frameKind, framedHtml, framePage } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -91,6 +92,7 @@ const eventSettingsFor = (req: http.IncomingMessage) => new EventSettings(dataDi
 const trayWindowFor = (req: http.IncomingMessage) => new TrayWindow(dataDirOf(req));
 /** The order of the TODO list's groups this request's data directory wants. */
 const todoOrderFor = (req: http.IncomingMessage) => new TodoOrder(dataDirOf(req));
+const reviewIgnoreFor = (req: http.IncomingMessage) => new ReviewIgnore(dataDirOf(req));
 /** How wide this request's data directory wants each table's columns. */
 const columnWidthsFor = (req: http.IncomingMessage) => new ColumnWidths(dataDirOf(req));
 /** The artifacts server as this request's browser reaches it: the same machine it reached this page on, one port up. */
@@ -102,7 +104,8 @@ function trayView(req: http.IncomingMessage): TrayView {
   // What I archived or the judge found unimportant is not waiting on me.
   const hidden = new Set([...Object.keys(triage.archived()), ...Object.keys(triage.unimportant())]);
   const todoOrder = todoOrderFor(req).order();
-  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, notices: githubService.notices(kinds, false), old: githubService.notices(kinds, true), kinds, windowShare: trayWindowFor(req).share(),
+  const reviewIgnore = reviewIgnoreFor(req).substrings();
+  return { todos: githubService.todos(triage.period(), hidden, todoOrder, reviewIgnore), todoOrder, reviewIgnore, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
@@ -420,13 +423,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // around the data of that row (`key`, or the tray's `url`) or that terminal.
     sendPatches(req, res, async (patch) => {
       const given = (name: string): string | undefined => param(req, name) || undefined;
-      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session') };
+      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') ? Number(given('event')) : undefined };
       // A terminal's screen, and the terminals an in-depth prompt quotes, are as private as the terminal.
       if (at.session || at.key || at.url) requireLocal(req);
       const item = at.key ? requireRow(req) : at.url ? githubService.rowOfUrl(at.url) : undefined;
       const doc = await githubService.promptFor(
         param(req, 'id') ? promptId(param(req, 'id')) : undefined, item,
         at.session ? { addr: at.clonePath ?? '', id: at.session } : undefined,
+        at.event ? githubService.event(at.event) : undefined,
       );
       const inUse = doc.versions.at(-1)!;
       // The draft first: the editor binds to it the moment it is on the page.
@@ -437,7 +441,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // A `bad` next to a gear: the dialog is up at once, opus's guess follows on the same response.
     sendPatches(req, res, async (patch) => {
       const given = (name: string): string | undefined => param(req, name) || undefined;
-      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session') };
+      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') ? Number(given('event')) : undefined };
       // Its prompt quotes what the gear's own does: a terminal's screen, a checkout's terminals.
       requireLocal(req);
       const item = at.key ? requireRow(req) : at.url ? githubService.rowOfUrl(at.url) : undefined;
@@ -445,6 +449,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         param(req, 'id') ? promptId(param(req, 'id')) : undefined, item,
         at.session ? { addr: at.clonePath ?? '', id: at.session } : undefined,
         (name, picked) => { patch.patchElements(badPending(name, picked.model)); signals(patch, { _promptOpen: true }); },
+        at.event ? githubService.event(at.event) : undefined,
       );
       // The draft first: the editor binds to it the moment it is on the page.
       signals(patch, { _badRule: rule });
@@ -633,6 +638,24 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       githubService.finishStep(param(req, 'subject'));
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
+  } else if (pathname === '/api/todo-checkout' && req.method === 'POST') {
+    // A review request's "checkout to": its branch goes into the free clone the TODO named, and the in-depth judge starts there.
+    handlePost(req, res, async () => {
+      await githubService.checkoutForTodo(param(req, 'subject'), githubService.cloneAddr(param(req, 'to')));
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+    });
+  } else if (pathname === '/api/todo-manual-done' && req.method === 'POST') {
+    // A step done by hand ticked: "Review PR manually", "Reply to @…" and the like.
+    handlePost(req, res, () => {
+      githubService.finishManual(param(req, 'subject'), param(req, 'title'));
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+    });
+  } else if (pathname === '/api/review-ignore' && req.method === 'POST') {
+    // The Settings field: clones whose path holds one of these are never offered for a review checkout.
+    handlePost(req, res, () => {
+      reviewIgnoreFor(req).set(param(req, 'substrings'));
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+    });
   } else if (pathname === '/api/todo-refresh' && req.method === 'POST') {
     // The TODO pane's refresh: every checkout is read again. The answers arrive over the page's stream.
     handlePost(req, res, () => {
@@ -657,6 +680,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // gets its first one), and asking again after a terminal exits.
     requireLocal(req);
     const addr = githubService.cloneAddr(param(req, 'clonePath'));
+    // A row's button (`start`), not a dialog asking again: the user opened this checkout's terminals.
+    if (param(req, 'start') === '1') githubService.noteActive(addr, 'terminals');
     sendPatches(req, res, (patch) => runWithCmdLog(logTo(patch), async () => {
       const list = await githubService.terminals(addr, param(req, 'start') === '1');
       patch.patchElements(terminalsDialog(req, { addr, list, tabTitle: githubService.tabTitleOffer() }));
@@ -664,6 +689,21 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // the names follow on the same response.
       if (list.sessions.length && await tmux.namePlaceholders(addr)) patch.patchElements(terminalsDialog(req, { addr, list: await githubService.terminals(addr, false), tabTitle: githubService.tabTitleOffer() }));
     }));
+  } else if (pathname === '/api/artifact-frame' && req.method === 'GET') {
+    // A click on an artifact: it opens in the frame, and opening it is time on the checkout's work.
+    sendPatches(req, res, (patch) => {
+      const addr = githubService.cloneAddr(param(req, 'addr'));
+      const row = githubService.artifactOf(addr, param(req, 'id'));
+      githubService.noteActive(addr, 'artifact', row.artifact.id);
+      patch.patchElements(artifactFrame(row, artifactsOriginOf(req), requestQuery(req)));
+      signals(patch, { _artOpen: true });
+    });
+  } else if (pathname === '/api/artifact-activity' && req.method === 'POST') {
+    // The artifact in the frame says the user is using it (its activity script, at most every 30 s).
+    handlePost(req, res, () => {
+      githubService.noteActive(githubService.cloneAddr(param(req, 'addr')), 'artifact', param(req, 'id'));
+      return sendPatches(req, res);
+    });
   } else if (pathname === '/api/terminals/row' && req.method === 'GET') {
     // Held open by a terminals page for as long as it is shown: its checkout's
     // row, handed again whole each time its drawing changes — a status, a chip,
@@ -1033,9 +1073,20 @@ http.createServer((req, res) => {
     if (req.method !== 'GET') throw new Error('The artifacts server only reads.');
     const [checkout = '', id = '', ...path] = reqUrl(req).pathname.split('/').slice(1).map(decodeURIComponent);
     const addr = githubService.cloneAddr(Buffer.from(checkout, 'base64url').toString());
+    const headers = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
+    // The page that shows a non-HTML file in the dashboard's frame: the file is next to it, on this origin.
+    if (path[0] === FRAME_DIR) {
+      const file = path.slice(1).join('/');
+      const text = frameKind(file) === 'text' ? (await artifacts.file(addr, id, file)).toString('utf8') : null;
+      res.writeHead(200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(framePage(file, `/${checkout}/${encodeURIComponent(id)}/${file.split('/').map(encodeURIComponent).join('/')}`, text));
+      return;
+    }
     const bytes = await artifacts.file(addr, id, path.join('/'));
-    res.writeHead(200, { 'Content-Type': artifactMime(path.at(-1)!), 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
-    res.end(bytes);
+    const mime = artifactMime(path.at(-1)!);
+    res.writeHead(200, { ...headers, 'Content-Type': mime });
+    // A page carries the activity script: in the dashboard's frame it reports that the user is using it.
+    res.end(mime.startsWith('text/html') ? framedHtml(bytes) : bytes);
   });
 }).listen(ARTIFACTS_PORT);
 

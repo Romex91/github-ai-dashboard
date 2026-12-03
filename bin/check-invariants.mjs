@@ -471,7 +471,7 @@ check('the tray app renders no dashboard content of its own',
 // What counts as an event is the service's call and its wording the renderer's;
 // the controller only carries one to the other.
 check('notifications are decided in the model and worded in the view',
-  /this\.feed\.note\(key, item, ai, this\.username\)/.test(svc) && /note\(key: string, row: DashItem, ai: AiVerdict, me: string\)/.test(read('server/data/event-feed.ts'))
+  /this\.feed\.note\(key, item, ai, \{ login: this\.username, teams: this\.teams \}\)/.test(svc) && /note\(key: string, row: DashItem, ai: AiVerdict, me: Me\)/.test(read('server/data/event-feed.ts'))
   && /notificationsJson\(githubService\.eventsSince\(/.test(srv),
   'a route or the tray app deciding what is news is a decision outside the model');
 // Every kind is RECORDED and the setting only narrows what is handed out. Were
@@ -480,14 +480,15 @@ check('notifications are decided in the model and worded in the view',
 check('the event settings filter what is read, never what is recorded',
   !/EventSettings|event-settings/.test(read('server/data/event-feed.ts').replace(/^\s*\/\/.*$/gm, '')) && !/EventSettings/.test(svc)
   && /eventsSince\(Number\(param\(req, 'since'\)\), eventSettingsFor\(req\)\.kinds\(\)\)/.test(srv)
-  && /notices: githubService\.notices\(kinds, false\), old: githubService\.notices\(kinds, true\)/.test(srv) && /this\.feed\.since\(0, kinds\)/.test(svc),
+  && /\.\.\.githubService\.notices\(kinds\)/.test(srv) && /this\.feed\.since\(0, kinds\)/.test(svc),
   'a kind switched off and on again comes back without its history');
 // A notification is about a row, and shows it: the same renderer as the
 // row's own tab, so what the tray says can never differ from the dashboard.
 check('a notice in the tray is the reason and the row itself, drawn by the dashboard\'s own row renderers',
-  /\(drawn \? itemRow\(row, ctxFor\(row, view\.query, view\.vscode, 'tray'\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
+  /\(drawn && row \? itemRow\(row, ctxFor\(row, view\.query, view\.vscode, 'tray'\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
   && /export function itemRow\(/.test(rowRender) && !/function prRow|function issueRow/.test(dashboard)
-  && /title: event\.kind === 'comment' \? [^\n]*: headline\(event\),/.test(read('server/render/notification-view.ts')),
+  && /title: event\.kind === 'comment' \? [^\n]*: headline\(event\),/.test(read('server/render/notification-view.ts'))
+  && /const drawn = new Set<DashItem>\(\)/.test(svc),
   'a feed line written by hand drifts from the row it is about');
 // The tray shell sends every new window to the real browser, so a plain
 // target=_blank link IS the "open in browser" button — no shell code, and the
@@ -536,7 +537,7 @@ const settingsView = read('server/render/prompt-view.ts');
 const promptDocs = read('server/data/prompt-docs.ts');
 check('the fixed text a prompt dialog shows is built by the function that builds the real prompt',
   /if \(of\) return assemble\(id, of\.username, of\.context, slot\);/.test(aiStatus) && /return assemble\(id, '‹your GitHub username›', data, slot\);/.test(aiStatus)
-  && /export function deepFrame[\s\S]{0,520}return assemble\(\{/.test(deep) && /const prompt = assemble\(\{[\s\S]{0,160}\.\.\.await deepData\(ai, clone, progress, history\),/.test(deep)
+  && /export function deepFrame[\s\S]{0,900}return assemble\(\{/.test(deep) && /const prompt = assemble\(\{[\s\S]{0,160}\.\.\.await deepData\(ai, clone, progress, history, review\),/.test(deep)
   && /return namePrompt\(slot, /.test(read('server/data/tmux.ts')) && /prompt: namePrompt\(prompts\.text\('terminalName'\)/.test(read('server/data/tmux.ts'))
   && /const shown = frame\(id, data\)\.replace\(/.test(promptDocs) && /shown\.replace\([^\n]*\.split\(SLOT\)\.map\(parts\)/.test(promptDocs)
   && /<pre class="prompt-fixed"/.test(settingsView) && !/<textarea[^>]*prompt-(before|after)/.test(settingsView),
@@ -581,12 +582,27 @@ check('a prompt dialog keeps its built-in text folded until asked, on every page
 // build the real prompt. A terminal's screen is as private as the terminal.
 check('a gear names the line it is on, and the dialog is filled with that line\'s data',
   /promptGear\(\{ id: 'terminalName', clonePath: addr, session: session\.id \}, query\)/.test(read('server/render/terminal-view.ts'))
-  && /promptGear\(todo\.url \? \{ id: 'nextSteps', url: todo\.url \} : \{ id: 'nextSteps', key: ctx\.key \}, view\.query\)/.test(read('server/render/tray-html.ts'))
-  && /\{ deep: \{ \.\.\.await deepData\(ai, clone, this\.progressOf\(deepSubject\(item!\)\), this\.historyOf\(clone\.path\)\), username: this\.username \} \}/.test(svc) && /\{ screen: await screenOf\(terminal\.addr, terminal\.id\) \}/.test(svc)
+  && /const stepsPrompt = todo\.group === 'review' \? 'reviewSteps' : 'nextSteps';/.test(read('server/render/tray-html.ts')) && /promptGear\(todo\.url \? \{ id: stepsPrompt, url: todo\.url \} : \{ id: stepsPrompt, key: ctx\.key \}, view\.query\)/.test(read('server/render/tray-html.ts'))
+  && /\{ deep: \{ \.\.\.await deepData\(ai, clone, this\.progressOf\(subject\), this\.historyOf\(clone\.path\), review\), username: this\.username, review \} \}/.test(svc) && /\{ screen: await screenOf\(terminal\.addr, terminal\.id\) \}/.test(svc)
   && /\{ haiku: \{ username: this\.username, context: ai\.prContext \} \}/.test(svc)
   && /if \(at\.session \|\| at\.key \|\| at\.url\) requireLocal\(req\);/.test(srv)
   && /\{ id: other\.id, \.\.\.at \}/.test(settingsView),
   'a dialog back to ‹placeholders›, or a terminal\'s screen served to another machine');
+// A review request nobody checked out offers ONE clone: one nobody works in.
+// Once it is checked out, its TODO steps come from the review prompt, and that
+// prompt is part of the cache key only for those PRs.
+check('a PR offers a free clone to check out to, every TODO has a checkbox, and review steps come from the review prompt',
+  /const checkoutTo = group !== 'reply' && row\.ai\.branch \? this\.freeClone\(row\.repo, reviewIgnore\) : null;/.test(svc)
+  // Every TODO has its box: a step, a checkout offer, a step done by hand, or loading... while its step is not known.
+  && /function loadingStep\(\)/.test(read('server/render/tray-html.ts')) && /!step \? \(todo\.state === 'loading' \? loadingStep\(\) : manualStep\(todo, view\)\)/.test(read('server/render/tray-html.ts'))
+  && /\.filter\(\(clone\) => !clone\.dirty && !this\.withTerminals\.has\(clone\.path\) && !ignore\.some\(\(piece\) => clone\.path\.includes\(piece\)\)\)/.test(svc)
+  && /steps: prompts\.fill\(review \? 'reviewSteps' : 'nextSteps'/.test(deep)
+  && /\.\.\.\(review \? \['review', prompts\.text\('reviewSteps'\)\] : \[\]\)/.test(deep)
+  && /pathname === '\/api\/todo-checkout'/.test(srv) && /githubService\.cloneAddr\(param\(req, 'to'\)\)/.test(srv)
+  // One the AI could not read is a manual review, with the error whole on the page, not only in the console.
+  && /item\.aiError = err instanceof Error \? err\.message : String\(err\)/.test(svc) && /failure: row\.aiError \?\? '\(no message\)'/.test(svc)
+  && /<pre class="todo-error" data-testid="todo-error">[^`]*\$\{escapeHtml\(todo\.failure\)\}/.test(read('server/render/tray-html.ts')),
+  'a review checked out over someone\'s work, review steps answered from a cache made by another prompt, or a review request that says only "see dev console"');
 // What is wording and what is one row's data is told apart by colour, and the
 // marks that carry that never reach the page or a real prompt.
 const { promptDoc: docFor } = await import('../server/data/prompt-docs.ts');
@@ -771,10 +787,48 @@ check('a notification marked as read moves to the old ones, one line at a time, 
   /'id' in mark \? event\.id === mark\.id : event\.id <= mark\.upTo/.test(read('server/data/event-feed.ts'))
   && /href\('\/api\/events-read', \{ id: event\.id \}, view\.query\)/.test(read('server/render/tray-html.ts'))
   && !/SHOWN_EVENTS|earlier<\/span>/.test(read('server/render/tray-html.ts')) && /event\.read = true/.test(read('server/data/event-feed.ts'))
-  && /filter\(\(event\) => event\.read === read\)/.test(svc) && /pathname === '\/api\/events-read' && req\.method === 'POST'/.test(srv)
+  && /important\.filter\(\(event\) => !event\.read\)/.test(svc) && /important\.filter\(\(event\) => event\.read\)/.test(svc) && /pathname === '\/api\/events-read' && req\.method === 'POST'/.test(srv)
   && /href\('\/api\/events-read', \{ upTo: newest \}, view\.query\)/.test(read('server/render/tray-html.ts'))
   && /<div data-show="\$_old" style="display:none">/.test(read('server/render/tray-html.ts')),
   'read notifications that are deleted instead of kept, a line that cannot be marked as read on its own, or a "mark all" that swallows an event nobody saw');
+
+// A comment, a mention and a review request are read by an AI before anyone
+// sees them. Held with no id, they cannot be counted past by the tray app's
+// "everything after N", and a failed question still lands the event.
+check('a notification an AI reads is held without an id until it answers, and lands even when the AI fails',
+  (() => {
+    const feed = read('server/data/event-feed.ts');
+    return /private held: Held\[\] = \[\]/.test(feed) && /event: Omit<DashEvent, 'id'>/.test(feed)
+      && /this\.land\(\{ \.\.\.held\.event, judged, at: Date\.now\(\) \}\)/.test(feed)
+      && /\(err: unknown\) => \{\s*console\.error\([^)]*err\);\s*this\.answer\(held, \{ prompt: held\.prompt, important: true, text: '', thread: \[\], failed: true \}\);/.test(feed)
+      && /for \(const held of saved\.held \?\? \[\]\) this\.ask\(held\)/.test(feed);
+  })(),
+  'an event judged after a later one would be skipped by the tray app, or lost when its AI fails or the server restarts');
+// What the AI judged unimportant pops up nothing and is listed apart; nothing else filters.
+check('a comment the AI judged unimportant pops up nothing and is folded apart; CI is only about my PRs',
+  /this\.feed\.since\(id, kinds\)\.filter\(\(event\) => event\.judged\?\.important !== false\)/.test(svc)
+  && /unimportant: events\.filter\(\(event\) => event\.judged\?\.important === false\)/.test(svc)
+  && /classified by AI as unimportant/.test(read('server/render/tray-html.ts'))
+  && /if \(row\.section === 'mine' && before\.ci !== ai\.ci\)/.test(read('server/data/event-feed.ts')),
+  'a comment between two other people pops up on the desktop, or CI of somebody else\'s PR does');
+// The notification prompts are editable like every other, and the dialog shows the frame that is sent.
+// Development only: a saved prompt rewrites its built-in text in the source.
+// The switch is a file in this checkout's data/ (not in git, not synced), and
+// an A/B container never rewrites the code it measures.
+check('saving a prompt rewrites the built-in text only when this checkout\'s data/dev.json asks, never under TWIN_SERVERS',
+  (() => {
+    const dev = read('server/data/prompt-defaults.ts');
+    return /if \(process\.env\.TWIN_SERVERS === 'true' \|\| !existsSync\(FLAG\)\) return false;/.test(dev)
+      && /new URL\('\.\.\/\.\.\/data\/dev\.json', import\.meta\.url\)/.test(dev)
+      && /if \(promptsAsDefaults\(\) && normalized\(text\) !== DEFINITIONS\[id\]\.builtIn\)/.test(read('server/data/prompts.ts'))
+      && !/dev\.json/.test(read('server/data/settings-sync.ts'));
+  })(),
+  'an A/B run or a synced machine rewrites prompts.ts behind the user\'s back');
+check('the notification prompts are built by one frame for the dialog and for the question',
+  /eventFrame\(id, prompts\.fill\(id, \{ username: of\.username \}\), of\)/.test(read('server/data/event-judge.ts'))
+  && /return eventFrame\(id, SLOT, of\.event\)/.test(read('server/data/prompt-docs.ts'))
+  && /\$\{guarded\(rules\)\}/.test(read('server/data/event-judge.ts')),
+  'the prompt dialog of a notification shows a frame that is not what the AI is sent');
 
 // --- the TODO panel: finishing a step, and looking again ----------------------
 // What is finished is the model's to remember (a restart must not bring a step
@@ -873,7 +927,7 @@ check('an open tray page is patched as its lists change, and reloads when the se
 // A patch resets every attribute it carries, and a tab's class and a pane's
 // display are the page's own state.
 check('the tray stream patches the lists and the counts, never a tab or a pane',
-  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{todoCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayTodos\(view\)\}`;/.test(trayHtml),
+  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}`;/.test(trayHtml),
   'the open pane snaps back to the default every two seconds');
 
 // A TODO is a checkout with a step on top. Its row is THE checkout row — one
@@ -1000,7 +1054,7 @@ check('the A/B containers can only "ssh" to the fake host',
   check('terminal activity asks the small status question, and only when there is news',
     /if \(!DEEP_JUDGE \|\| this\.updating\.has\(addr\)\) return;/.test(svc) && /const lines = await newLines\(addr\);\s*if \(!lines\) return;/.test(svc)
     && /if \(answer\.statusText === current\) return;/.test(svc) && /'--tools', ''/.test(cs) && !/checkout:/.test(cs.slice(cs.indexOf('askClaude({')))
-    && /deepKey\(item, ai, clone, progress\.stamp\);/.test(svc),
+    && /deepKey\(item, ai, clone, progress\.stamp, review\);/.test(svc),
     'minutes of opus reading the repository every time a terminal prints, for as long as an agent works');
   // Nothing an AI writes is cut to fit: an answer over its limit goes back to be written again.
   const { askWithin, overLimit } = await import('../server/data/claude.ts');
@@ -1159,8 +1213,27 @@ check('artifacts are a column of links in the Checkouts table, read with one com
   && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
   && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, addr, artifact\.id, artifact\.open\)\}" target="_blank" rel="noopener"/.test(artView)
   && /<summary data-testid="artifacts-older-toggle">older artifacts \(\$\{older\.length\}\)<\/summary>/.test(artView)
-  && !/artifacts-action|navTab\('artifacts'|_artOlder|_artOpen|art-modal/.test(dashboard + rowRender + artView),
-  'the column lost its links or its "older artifacts" button, or the removed tab, dialog or row button is back');
+  && !/artifacts-action|navTab\('artifacts'|_artOlder/.test(dashboard + rowRender + artView),
+  'the column lost its links or its "older artifacts" button, or the removed tab or row button is back');
+// A click opens an artifact in the dashboard's frame; the artifact's page is
+// still another origin, which reports only input a person makes (no scroll, no
+// timer), and only the artifacts origin's reports count as work.
+check('an artifact opens in a frame on its own origin, and only real input in it counts as time on the work',
+  /evt\.metaKey \|\| evt\.ctrlKey \|\| evt\.shiftKey \|\| evt\.altKey \|\| \(evt\.preventDefault\(\), @get\('\$\{href\('\/api\/artifact-frame'/.test(artView)
+  && /\["pointermove","pointerdown","wheel","keydown","touchstart"\]/.test(artView) && !/"scroll"|setInterval/.test(artView.slice(artView.indexOf('const ACTIVITY_SCRIPT')))
+  && /evt\.origin === \$\{JSON\.stringify\(origin\)\} && evt\.data && evt\.data\.ghdActivity === true && @post\('\$\{href\('\/api\/artifact-activity'/.test(artView)
+  && /res\.end\(mime\.startsWith\('text\/html'\) \? framedHtml\(bytes\) : bytes\);/.test(srv)
+  && /githubService\.noteActive\(addr, 'artifact', row\.artifact\.id\);/.test(srv) && /if \(param\(req, 'start'\) === '1'\) githubService\.noteActive\(addr, 'terminals'\);/.test(srv),
+  'an artifact that runs on the dashboard\'s origin, or a frame left open that counts as work');
+// An artifact link whose click has no frame to open is a dead click: every page
+// that draws artifact links holds the frame and its signal.
+{
+  const pages = ['server/render/dashboard-html.ts', 'server/render/tray-html.ts', 'server/render/terminals-page-html.ts'];
+  const missing = pages.filter((page) => { const src = read(page); return !/\+ artifactFrameHost\(\)/.test(src) || !/_artOpen: false/.test(src); });
+  check('every page with artifact links holds the artifact frame',
+    !missing.length,
+    `a click on an artifact that does nothing, on: ${missing.join(', ')}`);
+}
 // An agent says "attached" and the user looks at a page that is already open.
 // The watches say WHEN (this machine's, and the script on each host), the
 // service notes WHICH checkout reads differently, and the page's held-open

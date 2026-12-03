@@ -133,12 +133,15 @@ async function panes(host: string | null): Promise<Pane[]> {
   const fields = ['#{session_id}', '#{session_name}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{@ghs_input}', '#{@ghs_status}'];
   const out = await tmux(host, [
     'list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t'),
-    ';', 'list-clients', '-F', `${CLIENT}\t#{session_id}\t#{client_activity}`,
+    // Not the control-mode clients: those are the dashboard's own terminals (Attached), whose activity moves on every command it sends, typed or not.
+    ';', 'list-clients', '-F', `${CLIENT}\t#{session_id}\t#{client_activity}\t#{client_control_mode}`,
   ], `terminals${host ? ` on ${host}` : ''}`)
     .catch((err: Error) => { if (NO_SERVER.test(err.message)) return ''; throw err; });
   const lines = out.split('\n').filter(Boolean).map((line) => line.split('\t'));
   const clientTyped = new Map<string, number>();
-  for (const [kind, session = '', at = ''] of lines) if (kind === CLIENT) clientTyped.set(session, Math.max(clientTyped.get(session) ?? 0, Number(at) || 0));
+  for (const [kind, session = '', at = '', control = ''] of lines) {
+    if (kind === CLIENT && control !== '1') clientTyped.set(session, Math.max(clientTyped.get(session) ?? 0, Number(at) || 0));
+  }
   return lines.filter(([kind]) => kind !== CLIENT).map(([id = '', name = '', pane = '', cwd = '', checkout = '', auto = '', input = '', ...status]) =>
     ({ id, name, pane, cwd, checkout, auto, status: status.join('\t'), typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));
 }

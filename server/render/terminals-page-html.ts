@@ -15,7 +15,7 @@ import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
-import { ARTIFACT_CSS } from './artifact-view.ts';
+import { artifactFrameHost, ARTIFACT_CSS } from './artifact-view.ts';
 
 export interface TerminalsPage {
   /** The checkout, as the row's link names it. */
@@ -44,7 +44,7 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, quer
       // The signals the checkout row's buttons and dialogs use, as on the dashboard. `_termOpen` stays true while
       // the page shows terminals; the branch-change question sets it false when it is answered or dismissed, and
       // the page then draws itself again.
-      + `<body data-signals="{_termOpen: true, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}'}">`
+      + `<body data-signals="{_termOpen: true, _artOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}'}">`
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="($_reload || !$_termOpen) && location.reload()"></div>`
         + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
@@ -56,6 +56,8 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, quer
         /* What the checkout row's buttons open, as on the dashboard. */
         + dialogHost()
         + checkoutDialogHost()
+        /* The row's artifacts open in the frame here too: opening and using them is time on the checkout's work. */
+        + artifactFrameHost()
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
         + `<script defer src="/public/terminal.ts"></script>`
       + `</body>`

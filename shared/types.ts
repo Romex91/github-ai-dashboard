@@ -43,6 +43,8 @@ export interface DashItem extends GithubItem {
    * "loading..." for ever, since it only asks for one the first time it is seen.
    */
   aiFailed?: boolean;
+  /** What that failed attempt threw, word for word: a review request's TODO shows it under "Review PR manually". */
+  aiError?: string;
   /**
    * EVERY clone this PR is checked out in and can be used from directly, as
    * the last scan or sync left them. A list, not one path: the same branch can
@@ -98,6 +100,12 @@ export interface AiVerdict {
   failing: FailingCheck[];
   /** The checks as a whole — see CiState. */
   ci: CiState;
+  /** A PR's review decision as GitHub words it (APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED), '' for an issue or none. The feed names a change in it. */
+  reviewDecision?: string;
+  /** A PR is a draft. */
+  draft?: boolean;
+  /** A PR conflicts with its base branch (GitHub's mergeable is CONFLICTING). */
+  conflicting?: boolean;
   /**
    * Three concrete things I could do next — set once the in-depth judge (opus by default,
    * run from a checkout of the PR) has answered, and statusText / statusClass
@@ -127,6 +135,8 @@ export interface CommentStamp {
   url?: string;
   /** What was said; '' for a review with no text (a bare approval). */
   body: string;
+  /** A review only: what it decided, as GitHub words it (APPROVED, CHANGES_REQUESTED, COMMENTED). */
+  review?: string;
 }
 
 /**
@@ -311,7 +321,7 @@ export type PeriodValue = '7d' | '30d' | '90d' | 'all';
  * - `comment`: someone other than me commented or reviewed
  * - `ci-failed`: a check started failing on a PR of mine
  * - `ci-passed`: every check on a PR of mine is green, after failing or running
- * - `status`: the row moved on GitHub and its verdict changed colour, with none of the above
+ * - `status`: the row moved on GitHub in a way worth naming — merged, closed, approved, new commits… — with none of the above (`changes` says which)
  *
  * In the order the settings list them.
  */
@@ -341,20 +351,41 @@ export interface DashEvent {
   by: string | null;
   /** `comment` only: what it says; '' otherwise. */
   body: string;
+  /** `comment` only, when it is a review: what the review decided (APPROVED, CHANGES_REQUESTED, COMMENTED). */
+  review?: string;
   /** `ci-failed` only: the names of the failing checks. */
   checks: string[];
+  /** `status` only: what changed, each in a few words ("merged", "approved", "new commits"). */
+  changes?: string[];
   /** I marked it as read: it has left the notifications and is listed under the old ones. */
   read: boolean;
+  /** What the AI made of it — a comment or a mention (`commentTriage`), a review request (`reviewReason`). Absent for a kind no AI reads. */
+  judged?: EventJudgement;
+}
+
+/** What `commentTriage` or `reviewReason` answered about one event. */
+export interface EventJudgement {
+  prompt: 'commentTriage' | 'reviewReason';
+  /** `commentTriage`: worth telling me. A comment that is not is listed apart, under "classified by AI as unimportant", and pops up nothing. Always true for a review request. */
+  important: boolean;
+  /** `commentTriage`: why it is or is not worth telling me. `reviewReason`: why my review was asked for. */
+  text: string;
+  /** `commentTriage`: the conversation that comment belongs to, as a correspondence row quotes it. */
+  thread: CorrespondenceEntry[];
+  /** The AI could not be asked, or failed: the event is shown, and the detail went to the dev console. */
+  failed?: boolean;
 }
 
 /**
- * What happened to ONE row, as the tray lists it: the row as the dashboard
- * draws it now, and why it is in the list — its events, newest first. `row` is
- * null when the item has left the dashboard since.
+ * One notification, as the tray lists it: why it is there, and the row it is
+ * about as the dashboard draws it now. `row` is null when the item has left the
+ * dashboard since. A row is drawn once per page (its cells are patched by id):
+ * `drawn` is false on every notification about it but the first.
  */
 export interface Notice {
+  event: DashEvent;
   row: DashItem | null;
-  events: DashEvent[];
+  drawn: boolean;
 }
 
 /** Which events a "mark as read" names: the one with `id`, or — with no id — every event up to `upTo` (the newest the page was showing). */
@@ -400,26 +431,45 @@ export interface Todo {
   subject: string;
   /**
    * `running`: the judge is at work, and `steps` are the previous answer's, if there was one.
-   * `none`: nothing is checked out to judge in, so there are no steps: the row's status says what is up.
+   * `loading`: what its step is, is not known yet: the row is not judged, or its in-depth answer is not in.
+   * `none`: nothing is checked out to judge in, so there are no steps: `checkoutTo` or `manual` is its box.
    */
-  state: 'running' | 'ready' | 'failed' | 'none';
+  state: 'running' | 'ready' | 'failed' | 'loading' | 'none';
+  /** A step done by hand — no AI names it: its title. Ticked, it is crossed out (in `done`). */
+  manual?: string;
   /** What is left to do, the step to take now first. Never a step that is in `done`. */
   steps: NextStep[];
   /** The steps finished lately, the latest first: shown crossed out above the next one. */
   done: DoneStep[];
   /** The row the TODO list draws under it: the checkout's own row when it is checked out (state is not `none`), the PR's or issue's row otherwise. */
   row: DashItem;
+  /**
+   * A PR checked out nowhere: the free clone of its repo it can be checked
+   * out to, on the least busy machine. Absent when no clone is free: then `manual`.
+   */
+  checkoutTo?: { addr: string; host: string; path: string };
+  /**
+   * A review request whose status could not be judged: the error, whole. Its
+   * TODO is then one step, "Review PR manually" (MANUAL_REVIEW), done when ticked.
+   */
+  failure?: string;
 }
+
+/** The one step of a review request the AI could not read. */
+export const MANUAL_REVIEW = 'Review PR manually';
 
 /**
  * Every prompt a person can edit, by the name its signal, file and URL carry.
  * One per agent per scenario:
  * - the four `*Status` / `*Correspondence`: the judge behind every row
  * - `deepJudge`, `nextSteps`: the in-depth judge that runs inside a checkout
+ * - `reviewSteps`: its steps instead of `nextSteps` when the checkout is a PR my review was asked for
  * - `terminalName`: the model that names a tmux terminal
  * - `artifacts`: what the agents working in a checkout are told to attach — the user's part of the installed skill
+ * - `commentTriage`: whether a new comment or mention is worth a notification
+ * - `reviewReason`: why my review was asked for, in a review request's notification
  */
-export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'terminalName', 'artifacts'] as const;
+export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'commentTriage', 'reviewReason'] as const;
 export type PromptId = typeof PROMPT_IDS[number];
 
 /** One saved state of a prompt. Versions are only ever added: restoring an old one saves it again as the newest. */
@@ -444,10 +494,10 @@ export type ModelName = typeof MODELS[number];
 /**
  * Every question the dashboard puts to claude, each with a model of its own:
  * the four row judges, the in-depth judge (with its next steps), the status
- * updates read from a checkout's terminals, the terminal namer and the guess
- * behind a `bad` button.
+ * updates read from a checkout's terminals, the terminal namer, the guess
+ * behind a `bad` button, and the two that read a notification.
  */
-export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'checkoutStatus', 'terminalName', 'badRule'] as const;
+export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'checkoutStatus', 'terminalName', 'badRule', 'commentTriage', 'reviewReason'] as const;
 export type AiJob = typeof AI_JOBS[number];
 
 /** One model picker: which question, what the dialog calls it, and the model it is sent to now. */
@@ -468,6 +518,8 @@ export interface PromptDoc {
   placeholders: string[];
   /** What a save sets off. */
   onSave: string;
+  /** Development only: a save also becomes the built-in text, in the source (server/data/prompt-defaults.ts). */
+  asDefault: boolean;
   /** Oldest first; the last one is in use. Never empty: [0] is the built-in. */
   versions: PromptVersion[];
   /** What the agent is sent before and after the editable text, cut where wording ends and data begins. Not editable. */

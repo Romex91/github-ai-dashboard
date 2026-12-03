@@ -56,7 +56,8 @@ last_typed() {
   tmux --path >/dev/null || return 0
   top=$(git rev-parse --show-toplevel)
   {
-    tmux_list list-clients -F '#{@ghs_checkout}	#{client_activity}'
+    # Not control-mode clients: the dashboard's own terminals, whose activity moves without a keystroke.
+    tmux_list list-clients -F '#{@ghs_checkout}	#{?client_control_mode,0,#{client_activity}}'
     tmux_list list-sessions -F '#{@ghs_checkout}	#{@ghs_input}'
   } | awk -F '	' -v top="$top" '$1 == top && $2 + 0 > max { max = $2 + 0 } END { if (max) print max }'
 }

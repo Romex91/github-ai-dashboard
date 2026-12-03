@@ -9,12 +9,20 @@
 // machine has installed.
 //
 // Everything here is plain data in and out. A plugin never sees a page, a
-// signal or a patch: it says what a checkout's chip reads, and the dashboard
-// draws it.
+// signal or a patch, and none of its code runs while a page is drawn: it says
+// what a checkout's chip reads (setChip), and the dashboard draws that.
 import type { ModelName } from './types.ts';
 
-/** The user typed in one of a checkout's tmux terminals (a dashboard terminal, or a VS Code one the picker attached). */
-export interface TypedEvent {
+/**
+ * The user is at work on a checkout:
+ * - `typing`: typed in one of its tmux terminals (a dashboard terminal, or a VS Code one the picker attached);
+ * - `terminals`: opened its terminals dialog — once, when it opens; an open dialog says nothing more (the user may be away);
+ * - `artifact`: opened one of its artifacts in the dashboard's frame, or scrolled, clicked or typed in it there — at most every 30 s.
+ */
+export interface ActiveEvent {
+  kind: 'typing' | 'terminals' | 'artifact';
+  /** `artifact` only: which one. */
+  artifact?: { id: string; title: string };
   /** The checkout, as a clone address: a path here, `ssh://host/path` on a connected host. */
   checkout: string;
   /** The machine: null is this one. */
@@ -23,7 +31,7 @@ export interface TypedEvent {
   repo: string;
   /** Its current branch; null when it is on none. */
   branch: string | null;
-  /** When the last keystroke was, in ms, by that machine's clock. Seen up to one terminal look later. */
+  /** When, in ms. For `typing` the keystroke, by that machine's clock, seen up to one terminal look later; otherwise this server's now. */
   at: number;
 }
 
@@ -44,7 +52,7 @@ export interface CheckoutContext {
   log: string[];
 }
 
-/** A chip a plugin puts on a checkout's row, next to its status. */
+/** A chip a plugin puts on a checkout's row, next to its status (setChip). */
 export interface PluginChip {
   text: string;
   /** Shown on hover. */
@@ -61,8 +69,8 @@ export interface PluginApi {
   askJson<T>(question: { model: ModelName; prompt: string; schema: object; reason: string }): Promise<T>;
   /** Run a command on this machine, logged like every command the dashboard runs. Rejects with its output when it fails. */
   run(bin: string, args: string[], options?: { cwd?: string; stdin?: string; reason?: string }): Promise<string>;
-  /** The chip of `checkout` reads differently now: the dashboard draws it again on every open page. */
-  refresh(checkout: string): void;
+  /** What this plugin's chip on `checkout`'s row says now, or null for none. Every open page draws it at once. */
+  setChip(checkout: string, chip: PluginChip | null): void;
   /** A line in the dashboard's log, under the plugin's name. A failure goes to console.error instead, by throwing. */
   log(text: string): void;
 }
@@ -71,7 +79,5 @@ export interface PluginApi {
 export interface Plugin {
   name: string;
   start?(api: PluginApi): void | Promise<void>;
-  typed?(event: TypedEvent): void | Promise<void>;
-  /** The chip on a checkout's row, or null for none. Called whenever the row is drawn, so it must be quick and must not wait. */
-  chip?(checkout: string): PluginChip | null;
+  active?(event: ActiveEvent): void | Promise<void>;
 }

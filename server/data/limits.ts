@@ -5,13 +5,13 @@
 import { readJson, writeJson } from '../lib/json-file.ts';
 import type { PromptId } from '../../shared/types.ts';
 
-/** The prompts that write a status a row shows. `nextSteps` rides in the `deepJudge` run, and shares its cell. */
-const STATUS_PROMPTS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge'] as const;
+/** The prompts that write a text the page shows: a row's status, a notification's reason. `nextSteps` rides in the `deepJudge` run, and shares its cell. */
+const STATUS_PROMPTS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'commentTriage', 'reviewReason'] as const;
 export type StatusPrompt = typeof STATUS_PROMPTS[number];
 
 /** The status prompt `id` writes into, or null for a prompt that writes no status. */
 export function statusPromptOf(id: PromptId): StatusPrompt | null {
-  if (id === 'nextSteps') return 'deepJudge';
+  if (id === 'nextSteps' || id === 'reviewSteps') return 'deepJudge';
   return (STATUS_PROMPTS as readonly string[]).includes(id) ? id as StatusPrompt : null;
 }
 

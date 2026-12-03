@@ -353,8 +353,8 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
   );
 }
 
-/** What a gear sits next to: a row (`key`, or its PR's `url` on the tray), or one terminal of a checkout. */
-export type PromptAt = { key?: string; url?: string; clonePath?: string; session?: string };
+/** What a gear sat next to: a row (`key`, or the tray's `url`), a terminal (`session` in `clonePath`), or a notification (`event`, its id). */
+export type PromptAt = { key?: string; url?: string; clonePath?: string; session?: string; event?: number };
 
 /**
  * The gear next to an agent's output: opens the prompt that agent was given
@@ -364,7 +364,7 @@ export type PromptAt = { key?: string; url?: string; clonePath?: string; session
  */
 export function promptGear(of: { id?: string } & PromptAt, query: string): string {
   // Next to an output — a row, a TODO, a terminal — a `bad` too: opus guesses what is wrong with it (bad-output-view.ts).
-  const bad = of.key || of.url || of.session
+  const bad = of.key || of.url || of.session || of.event
     ? `<span class="prompt-bad" data-testid="prompt-bad" role="button" title="This AI output is bad: let opus guess why, and add a rule against it to the prompt"`
       + ` data-on:click="@get('${href('/api/bad-output', of, query)}')">bad</span>`
     : '';

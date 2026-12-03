@@ -99,6 +99,13 @@ be expressed in an attribute:
 
 Adding a third file needs the same standard of proof.
 
+One more script exists, and it is not the dashboard's: an artifact opened in the
+dashboard's frame is another origin, which the page cannot see into. The
+artifacts server adds a few lines to each page it serves (`ACTIVITY_SCRIPT` in
+`server/render/artifact-view.ts`) that post a message to the frame's parent on
+input only a person makes. The dashboard page only listens, with a
+`data-on:message__window` attribute that checks the sender's origin.
+
 A terminal is a shell, so every `/api/terminals` route calls `requireLocal()` in
 `server/server.ts`: this machine only, this page only. Keep that on any route
 you add there.
@@ -191,10 +198,14 @@ Code that is not this project's lives outside it, as a plugin: a folder in
 `index.ts` default-exports a `Plugin` (`shared/plugin.ts`, the whole contract).
 `server/data/plugins.ts` loads them at start; none under TWIN_SERVERS.
 
-- A plugin gets plain data: a `typed` event (the user typed in a checkout's
-  terminal, from the terminal look the dashboard already does), a checkout's
-  context (statuses, cooperation log), `askJson`, `run`. It returns plain data:
-  a chip for a checkout's row. It never sees a page, a signal or a patch.
+- A plugin gets plain data: an `active` event (the user typed in a checkout's
+  terminal, opened its terminals dialog, or opened or used one of its
+  artifacts in the frame), a checkout's context (statuses, cooperation log),
+  `askJson`, `run`. It gives plain data back: `setChip` for a checkout's row.
+  It never sees a page, a signal or a patch, and none of its code runs while a
+  page is drawn.
+- Activity is moments, never a state: an open dialog or a frame nobody touches
+  is not work. No heartbeat, no timer that reports "still open".
 - Nothing in this repository names a plugin or what one does. A feature that
   only one user wants, or that talks to their private tools, is a plugin.
 - A plugin's throw goes to `console.error` (the banner); it never stops the
@@ -250,8 +261,14 @@ they do, and no test catches that. This covers:
   data files — since an agent runs or reads each of them;
 - the built-in prompt texts in `server/data/prompts.ts`;
 - the fixed prompt text sent around them: `ai-status.ts`, `deep-judge.ts`,
-  `tmux.ts`, `prompt-docs.ts` in `server/data/`;
+  `event-judge.ts`, `tmux.ts`, `prompt-docs.ts` in `server/data/`;
 - the built-in prompts nobody can edit from the page: `bad-output.ts` in `server/data/`.
+
+Development mode: with `{"promptsAsDefaults": true}` in this checkout's
+`data/dev.json`, a prompt saved in its dialog also becomes its built-in text
+in `server/data/prompts.ts` (`server/data/prompt-defaults.ts`). Those edits are
+the user's own, made on the page: they still need the review below before a
+commit.
 
 Each time you edit one of these:
 

@@ -8,18 +8,18 @@
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type Notice, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnWidthMap, type DashEvent, type DashEventKind, type Notice, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
 import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, terminalActivitySignals } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
-import { checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
+import { artifactFrameHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 
 export interface TrayView {
-  /** One per PR the in-depth judge was asked about, in the order to show them. */
-  todos: Todo[];
+  /** What waits on me, in the order to show it; null until the lists are read. */
+  todos: Todo[] | null;
   /** VS Code is installed: a TODO's checkout gets a button to open it there. */
   vscode: boolean;
   /** The column widths dragged in the tray's rows and its terminals page's (viewResize). */
@@ -30,16 +30,20 @@ export interface TrayView {
   artifacts: ArtifactRow[];
   /** The artifacts server, where their links lead. */
   artifactsOrigin: string;
-  /** One per row something happened to and I have not marked as read, the latest first, already narrowed to `kinds`. */
-  notices: Notice[];
+  /** One per notification I have not marked as read, the latest first, already narrowed to `kinds`. */
+  fresh: Notice[];
   /** The same for what I did mark as read: the old notifications. */
   old: Notice[];
+  /** The comments the AI judged not worth telling me, read or not. */
+  unimportant: Notice[];
   /** The kinds switched on. */
   kinds: DashEventKind[];
   /** The window's size, in percent of the screen. */
   windowShare: TrayWindowShare;
   /** The TODO groups, in the order the list shows them. */
   todoOrder: TodoGroup[];
+  /** Pieces of a clone's path that keep it from being offered for a review checkout. */
+  reviewIgnore: string[];
   /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
   activity: TerminalActivities;
   /** Rendered against this clock, so "5m ago" is the caller's now. */
@@ -65,66 +69,69 @@ function ago(ms: number): string {
 }
 
 /**
- * The conversation the judge picked out of the row's thread, shown while the
- * pointer is over a comment line; the line's own comment is marked. Only a
- * correspondence row has one — the rest show none.
+ * What the AI made of a comment, shown while the pointer is over its line: the
+ * conversation it belongs to, the line's own comment marked, and why the AI
+ * thinks it does or does not need me — with the gear of the prompt that
+ * decided, so a wrong call is one click from the rule that made it.
  */
-function convoTooltip(event: DashEvent, row: DashItem | null): string {
-  const entries = row?.ai?.correspondence;
-  if (event.kind !== 'comment' || !entries?.length) return '';
+function threadTooltip(event: DashEvent, view: TrayView): string {
+  const judged = event.judged;
+  if (judged?.prompt !== 'commentTriage' || judged.failed) return '';
+  const own = judged.thread.findLastIndex((entry) => !!entry.url && entry.url === event.url);
+  const mine = own >= 0 ? own : judged.thread.length - 1;
   return (
     `<span class="event-convo" data-testid="event-convo">`
-      + entries.map((entry) => (
-        `<span class="corr-entry${entry.url && entry.url === event.url ? ' this' : ''}">`
-          + `<span class="corr-author">@${escapeHtml(entry.author ?? '')}:</span> ${escapeHtml(entry.text ?? '')}`
+      + judged.thread.map((entry, at) => (
+        `<span class="corr-entry${at === mine ? ' this' : ''}">`
+          + `<span class="corr-author">@${escapeHtml(entry.author)}:</span> ${escapeHtml(entry.text)}`
         + `</span>`
       )).join('')
+      + `<span class="event-verdict" data-testid="event-verdict">${judged.important ? 'Needs me' : 'Not for me'}: ${escapeHtml(judged.text)}${promptGear({ id: 'commentTriage', event: event.id }, view.query)}</span>`
     + `</span>`
   );
 }
 
 /**
- * One line per event: what happened — a comment is who said what — and when,
- * and its own "mark as read" (not on an old one).
+ * The line that says why a notification is there — a comment is who said it,
+ * word for word — and the gear and `bad` of the AI that read it, when one did;
+ * when, and its own "mark as read" (not on an old one).
  */
-function eventLine(event: DashEvent, row: DashItem | null, view: TrayView, old: boolean): string {
-  const convo = convoTooltip(event, row);
+function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
+  const judged = event.judged;
+  const tools = judged && !judged.failed ? promptGear({ id: judged.prompt, event: event.id }, view.query) : '';
   return (
     `<div class="event-line" data-testid="event-line">`
       // target=_blank: the tray shell hands every new window to the real browser.
-      + `<a class="event-head" href="${escapeHtml(event.url)}" target="_blank" rel="noopener"${attrs({ title: (!convo && event.body) || undefined })}>`
-        + `<span class="event-kind" data-testid="event-why">${escapeHtml(headline(event))}${event.checks.length > 0 ? `: ${escapeHtml(event.checks.join(', '))}` : ''}</span>`
-        + `<span class="event-age">${ago(view.now - event.at)}</span>`
+      + `<a class="event-head" href="${escapeHtml(event.url)}" target="_blank" rel="noopener"${attrs({ title: (!threadTooltip(event, view) && headline(event)) || undefined })}>`
+        + `<span class="event-kind" data-testid="event-why">${escapeHtml(headline(event))}</span>`
       + `</a>`
-      + (!old ? (`<span class="inline-action event-read" data-testid="mark-read" title="Mark as read: move this line to the old notifications"`
+      + tools
+      + (judged?.failed ? `<span class="event-detail event-failed" data-testid="event-ai-failed">AI could not read it — see dev console</span>` : '')
+      + `<span class="event-age">${ago(view.now - event.at)}</span>`
+      + (!read ? (`<span class="inline-action event-read" data-testid="mark-read" title="Mark as read: move this line to the old notifications"`
         + ` data-on:click="@post('${href('/api/events-read', { id: event.id }, view.query)}')">✓</span>`) : '')
-      + convo
+      + threadTooltip(event, view)
     + `</div>`
   );
 }
 
 /**
- * One notice: why — one line per event, newest first, each marked as read on
- * its own — and under it the row itself, exactly as its tab on the dashboard
- * draws it (itemRow), so the status, the branch, the failing checks and the
- * buttons are all there. An item that has left the dashboard has no row; it
- * keeps the line it was announced with.
- *
- * An old notice (`old`) draws its row only when the notifications above do
- * not: a row is patched by its id, and the page may hold it once.
+ * One notification: why it is there, and under it the row it is about, exactly
+ * as its tab on the dashboard draws it (itemRow) — the status, the branch, the
+ * failing checks and the buttons. A row is drawn once per page (its cells are
+ * patched by id): a later notification about the same row, and one whose item
+ * has left the dashboard, names it in a line instead.
  */
-function notice({ row, events }: Notice, view: TrayView, old = false): string {
-  const drawn = row && !(old && view.notices.some((entry) => entry.row === row));
-  const newest = events[0]!;
-  const repo = newest.repo.split('/').pop() ?? newest.repo;
+function notice({ event, row, drawn }: Notice, view: TrayView): string {
+  const repo = event.repo.split('/').pop() ?? event.repo;
   return (
-    `<tr class="notice-why ${attr(TONE[newest.kind])}" data-testid="event">`
+    `<tr class="notice-why ${attr(TONE[event.kind])}" data-testid="event">`
         + `<td colspan="6">`
-          + events.map((event) => eventLine(event, row, view, old)).join('')
-          + (!drawn ? `<span class="event-row" data-testid="event-gone">${escapeHtml(`${repo}#${newest.number}`)} ${escapeHtml(newest.title)}${!row ? `<span class="event-detail"> — no longer on the dashboard</span>` : ''}</span>` : '')
+          + eventLine(event, view, event.read || event.judged?.important === false)
+          + (!drawn ? `<a class="event-row" data-testid="event-gone" href="${escapeHtml(row?.html_url || event.url)}" target="_blank" rel="noopener">${escapeHtml(`${repo}#${event.number}`)} ${escapeHtml(event.title)}${!row ? `<span class="event-detail"> — no longer on the dashboard</span>` : ''}</a>` : '')
         + `</td>`
       + `</tr>`
-      + (drawn ? itemRow(row, ctxFor(row, view.query, view.vscode, 'tray'), view.repoColors[repo] || '#8b949e') : '')
+      + (drawn && row ? itemRow(row, ctxFor(row, view.query, view.vscode, 'tray'), view.repoColors[repo] || '#8b949e') : '')
   );
 }
 
@@ -166,11 +173,62 @@ function rowTodo(todo: Todo, view: TrayView): string {
   return fromTab ? itemRow(todo.row, ctx, color) : todo.row.isIssue ? issueRow(todo.row, ctx, color) : prRow(todo.row, ctx, color, true);
 }
 
+/**
+ * A review request checked out nowhere: one box that checks it out to a free
+ * clone (the model picked it), where the in-depth judge then suggests how to
+ * review it. No free clone: what to do instead.
+ */
+function checkoutOffer(todo: Todo, view: TrayView): string {
+  const to = todo.checkoutTo;
+  if (!to) return '';
+  return (
+    `<tr class="todo-step" data-testid="todo-checkout">`
+      + `<td colspan="6">`
+        + `<label title="Check this PR's branch out there; then the in-depth judge suggests what to do next">`
+          + `<input type="checkbox" class="todo-check" id="todo-checkout-${attr(stepId(todo.subject, to.addr))}" data-testid="todo-checkout-check"`
+          + ` data-on:change="@post('${href('/api/todo-checkout', { subject: todo.subject, to: to.addr }, view.query)}')"/> `
+          + `checkout to <code>${escapeHtml(to.host)}:${escapeHtml(to.path)}</code></label>`
+      + `</td>`
+    + `</tr>`
+  );
+}
+
+/** A TODO whose step is not known yet: its box, and loading... where the text will be. */
+function loadingStep(): string {
+  return `<tr class="todo-step" data-testid="todo-loading"><td colspan="6"><input type="checkbox" class="todo-check" disabled/> <span class="todo-head loading">loading...</span></td></tr>`;
+}
+
+/**
+ * A step done by hand — no AI names it: "Review PR manually", "Reply to @…".
+ * A review no AI could read has the error whole under it, so I see why
+ * without opening the console. Ticked, it is crossed out and the error goes.
+ */
+function manualStep(todo: Todo, view: TrayView): string {
+  const title = todo.manual;
+  if (title === undefined) return '';
+  if (todo.done.some((step) => step.title === title)) {
+    return `<tr class="todo-step todo-done" data-testid="todo-done-step"><td colspan="6"><input type="checkbox" checked disabled/> <s>${escapeHtml(title)}</s></td></tr>`;
+  }
+  return (
+    `<tr class="todo-step" data-testid="todo-manual">`
+      + `<td colspan="6">`
+        + `<input type="checkbox" class="todo-check" id="todo-manual-${attr(stepId(todo.subject, title))}" data-testid="todo-manual-check" title="Done: I did it myself"`
+        + ` data-on:change="@post('${href('/api/todo-manual-done', { subject: todo.subject, title }, view.query)}')"/> `
+        + (todo.url ? `<a class="todo-head" href="${escapeHtml(todo.url)}" target="_blank" rel="noopener">${escapeHtml(title)}</a>` : `<span class="todo-head">${escapeHtml(title)}</span>`)
+        + (todo.failure === undefined ? '' : `<pre class="todo-error" data-testid="todo-error">The AI could not read this pull request:\n${escapeHtml(todo.failure)}</pre>`)
+      + `</td>`
+    + `</tr>`
+  );
+}
+
 function todoItem(todo: Todo, view: TrayView): string {
-  if (todo.state === 'none') return rowTodo(todo, view);
+  if (todo.state === 'none') return manualStep(todo, view) + checkoutOffer(todo, view) + rowTodo(todo, view);
+  // Not known yet, and not a checkout's (whose row is drawn below as one): the row it will be about.
+  if (todo.state === 'loading' && !todo.steps.length && todo.row.section !== 'checkout') return loadingStep() + rowTodo(todo, view);
   const step = todo.steps[0];
   const repo = todo.repo.split('/').pop() ?? todo.repo;
   const ctx = ctxFor(todo.row, view.query, view.vscode, 'tray');
+  const stepsPrompt = todo.group === 'review' ? 'reviewSteps' : 'nextSteps';
   return (
     todo.done.map((done) => (
         `<tr class="todo-step todo-done" data-testid="todo-done-step">`
@@ -181,17 +239,20 @@ function todoItem(todo: Todo, view: TrayView): string {
           + `</td>`
         + `</tr>`
       )).join('')
-      + `<tr class="todo-step" data-testid="todo">`
-        + `<td colspan="6">`
-          /* Ticking it finishes the step: the server answers with the list redrawn, this step crossed out above the next one. */
-          + ((step && (`<input type="checkbox" class="todo-check" id="todo-check-${attr(stepId(todo.subject, step.title))}" data-testid="todo-check" title="Done: cross this step out and show the next one"`
-            + ` data-on:change="@post('${href('/api/todo-done', { subject: todo.subject }, view.query)}')"/> `)) || '')
-          + (todo.url ? `<a class="todo-head" data-testid="todo-step" href="${escapeHtml(todo.url)}" target="_blank" rel="noopener" title="${escapeHtml(step?.detail ?? todo.title)}">${escapeHtml(step?.title ?? todo.title)}</a>` : `<span class="todo-head" data-testid="todo-step" title="${escapeHtml(step?.detail ?? todo.title)}">${escapeHtml(step?.title ?? todo.title)}</span>`)
-          + ((step && promptGear(todo.url ? { id: 'nextSteps', url: todo.url } : { id: 'nextSteps', key: ctx.key }, view.query)) || '')
-          + (todo.state === 'running' ? `<span class="todo-state" data-testid="todo-running">${step ? 'opus is checking this again…' : 'opus is reading the checkout…'}</span>` : '')
-          + (todo.state === 'failed' ? `<span class="todo-state failed">in-depth judgement failed — see dev console</span>` : '')
-        + `</td>`
-      + `</tr>`
+      // No step named yet: loading... while the judge reads, a box of my own once it has failed or named nothing.
+      + (!step ? (todo.state === 'loading' ? loadingStep() : manualStep(todo, view)) : (
+        `<tr class="todo-step" data-testid="todo">`
+          + `<td colspan="6">`
+            /* Ticking it finishes the step: the server answers with the list redrawn, this step crossed out above the next one. */
+            + `<input type="checkbox" class="todo-check" id="todo-check-${attr(stepId(todo.subject, step.title))}" data-testid="todo-check" title="Done: cross this step out and show the next one"`
+            + ` data-on:change="@post('${href('/api/todo-done', { subject: todo.subject }, view.query)}')"/> `
+            + (todo.url ? `<a class="todo-head" data-testid="todo-step" href="${escapeHtml(todo.url)}" target="_blank" rel="noopener" title="${escapeHtml(step.detail)}">${escapeHtml(step.title)}</a>` : `<span class="todo-head" data-testid="todo-step" title="${escapeHtml(step.detail)}">${escapeHtml(step.title)}</span>`)
+            // A review request's steps come from the review prompt (the in-depth judge picks it for the same PRs).
+            + promptGear(todo.url ? { id: stepsPrompt, url: todo.url } : { id: stepsPrompt, key: ctx.key }, view.query)
+            + (todo.state === 'running' ? `<span class="todo-state" data-testid="todo-running">checking this again…</span>` : '')
+            + (todo.state === 'failed' ? `<span class="todo-state failed">in-depth judgement failed — see dev console</span>` : '')
+          + `</td>`
+        + `</tr>`))
       + checkoutWithArtifacts(todo.row, ctx, view.repoColors[repo] || '#8b949e', view.artifacts, view.artifactsOrigin)
   );
 }
@@ -202,8 +263,10 @@ function todoItem(todo: Todo, view: TrayView): string {
  * step to take next and its checkout's row; any other, its own row.
  */
 function trayTodos(view: TrayView): string {
-  if (!view.todos.length) return `<p id="todos" data-testid="todos" class="empty">Nothing waits on you: no unanswered correspondence, no review requests, no open pull requests of yours.</p>`;
-  const groups = view.todoOrder.map((group) => [group, view.todos.filter((todo) => todo.group === group)] as const).filter(([, todos]) => todos.length);
+  if (!view.todos) return `<p id="todos" data-testid="todos" class="empty">loading...</p>`;
+  const all = view.todos;
+  if (!all.length) return `<p id="todos" data-testid="todos" class="empty">Nothing waits on you: no unanswered correspondence, no review requests, no open pull requests of yours.</p>`;
+  const groups = view.todoOrder.map((group) => [group, all.filter((todo) => todo.group === group)] as const).filter(([, todos]) => todos.length);
   return (
     `<table id="todos" class="cw-view" data-testid="todos"><tbody>`
       + groups.map(([group, todos]) => (
@@ -229,11 +292,11 @@ export function todoOrderSetting(order: TodoGroup[], query: string): string {
 /** The list itself, under one id: the settings route patches it in place when a switch changes what it holds. */
 function trayFeed(view: TrayView): string {
   // The newest event on the page: "mark all" never reaches past what was shown.
-  const newest = Math.max(0, ...view.notices.map((entry) => entry.events[0]!.id));
+  const newest = Math.max(0, ...view.fresh.map((entry) => entry.event.id));
   return (
     `<div id="feed" data-testid="feed">`
-      + (view.notices.length ? `<p class="feed-bar"><span class="inline-action" data-testid="mark-all-read" data-on:click="@post('${href('/api/events-read', { upTo: newest }, view.query)}')">mark all as read</span></p>`
-            + `<table class="feed cw-view"><tbody>${view.notices.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">${!view.kinds.length ? 'Every kind of event is switched off.' : view.old.length ? 'Nothing new.' : 'Nothing has happened yet. New comments, CI results and review requests show up here.'}`
+      + (view.fresh.length ? `<p class="feed-bar"><span class="inline-action" data-testid="mark-all-read" data-on:click="@post('${href('/api/events-read', { upTo: newest }, view.query)}')">mark all as read</span></p>`
+            + `<table class="feed cw-view"><tbody>${view.fresh.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">${!view.kinds.length ? 'Every kind of event is switched off.' : view.old.length ? 'Nothing new.' : 'Nothing has happened yet. New comments, CI results and review requests show up here.'}`
             + `</p>`)
     + `</div>`
   );
@@ -243,7 +306,16 @@ function trayFeed(view: TrayView): string {
 function trayOld(view: TrayView): string {
   return (
     `<div id="feed-old" data-testid="feed-old">`
-      + (view.old.length ? `<table class="feed cw-view"><tbody>${view.old.map((entry) => notice(entry, view, true)).join('')}</tbody></table>` : `<p class="empty">Nothing marked as read yet.</p>`)
+      + (view.old.length ? `<table class="feed cw-view"><tbody>${view.old.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">Nothing marked as read yet.</p>`)
+    + `</div>`
+  );
+}
+
+/** The comments the AI judged not worth telling me: folded away (`_unimportant`), so a wrong call can be found, and its gear fixed. */
+function trayUnimportant(view: TrayView): string {
+  return (
+    `<div id="feed-unimportant" data-testid="feed-unimportant">`
+      + (view.unimportant.length ? `<table class="feed cw-view"><tbody>${view.unimportant.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">The AI has not set any comment aside.</p>`)
     + `</div>`
   );
 }
@@ -271,10 +343,10 @@ function shareInput(side: 'width' | 'height', percent: number, query: string): s
 }
 
 const todoCount = (view: TrayView): string =>
-  `<span id="todo-count">(${view.todos.filter((todo) => todo.state === 'none' || (todo.state !== 'failed' && todo.steps.length)).length})</span>`;
-const count = (notices: Notice[]): number => notices.reduce((sum, entry) => sum + entry.events.length, 0);
-const feedCount = (view: TrayView): string => `<span id="feed-count">(${count(view.notices)})</span>`;
-const oldCount = (view: TrayView): string => `<span id="old-count">(${count(view.old)})</span>`;
+  `<span id="todo-count">(${view.todos?.length ?? '…'})</span>`;
+const feedCount = (view: TrayView): string => `<span id="feed-count">(${view.fresh.length})</span>`;
+const oldCount = (view: TrayView): string => `<span id="old-count">(${view.old.length})</span>`;
+const unimportantCount = (view: TrayView): string => `<span id="unimportant-count">(${view.unimportant.length})</span>`;
 
 /**
  * Everything on the tray page that changes by itself, each piece under its own
@@ -282,7 +354,7 @@ const oldCount = (view: TrayView): string => `<span id="old-count">(${count(view
  * data-class / data-show state the page owns, which a patch would reset.
  */
 export function trayLive(view: TrayView): string {
-  return `${feedCount(view)}${oldCount(view)}${todoCount(view)}${trayFeed(view)}${trayOld(view)}${trayTodos(view)}`;
+  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}`;
 }
 
 const PANES = ['feed', 'todo', 'settings'];
@@ -301,7 +373,7 @@ export function buildTrayHtml(view: TrayView): string {
         + columnWidthStyle(view.columnWidths)
       + `</head>`
       /* The open tab outlives a reload — a branch change from a TODO reloads the page — as the dashboard's tab does. */
-      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}"`
+      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _artOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}"`
         + ` data-effect="localStorage.setItem('trayPane', $_pane)">`
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="$_reload && location.reload()"></div>`
@@ -330,6 +402,10 @@ export function buildTrayHtml(view: TrayView): string {
             + `<div data-show="$_old" style="display:none">`
               + trayOld(view)
             + `</div>`
+            + `<button class="old-toggle" data-testid="unimportant-toggle" data-on:click="$_unimportant = !$_unimportant"><span data-text="$_unimportant ? '▾' : '▸'">▸</span> classified by AI as unimportant ${unimportantCount(view)}</button>`
+            + `<div data-show="$_unimportant" style="display:none">`
+              + trayUnimportant(view)
+            + `</div>`
           + `</div>`
           + `<div data-show="$_pane === 'todo'" style="display:none">`
             /* Outside the list the stream patches: the button keeps its own busy state. */
@@ -344,6 +420,10 @@ export function buildTrayHtml(view: TrayView): string {
             + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')
             + `<p class="settings-gap">TODO order, the first group on top:</p>`
             + todoOrderSetting(view.todoOrder, view.query)
+            + `<p class="settings-gap">Never offer for a review checkout a clone whose path contains (comma-separated):</p>`
+            + `<input type="text" class="review-ignore" data-testid="review-ignore" placeholder="e.g. _control, _experiment" value="${attr(view.reviewIgnore.join(', '))}"`
+              // href() ends in '?' or in the page query: the typed value goes after it.
+              + ` data-on:change="@post('${attr(href('/api/review-ignore', {}, view.query) + (view.query ? '&' : ''))}substrings=' + encodeURIComponent(el.value))"/>`
             + `<p class="settings-gap">Window size, in % of the screen:</p>`
             + shareInput('width', view.windowShare.width, view.query)
             + shareInput('height', view.windowShare.height, view.query)
@@ -351,6 +431,7 @@ export function buildTrayHtml(view: TrayView): string {
         + `</main>`
         + promptHost()
         + terminalHost()
+        + artifactFrameHost()
         /* What a row's checkout button opens, as on the dashboard. */
         + dialogHost()
         + checkoutDialogHost()
@@ -387,10 +468,14 @@ const TRAY_CSS = `
         .notice-why.blue td { border-left-color: #58a6ff; } .notice-why.red td { border-left-color: #f85149; }
         .notice-why.green td { border-left-color: #3fb950; } .notice-why.purple td { border-left-color: #bc8cff; }
         .event-line { position: relative; display: flex; align-items: baseline; gap: 8px; }
-        .event-head { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: 8px; color: inherit; text-decoration: none; }
+        .event-head { flex: 1; min-width: 0; display: flex; color: inherit; text-decoration: none; }
         .event-head:hover .event-kind { text-decoration: underline; }
-        .event-kind { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .event-read { flex: none; }
+        .event-kind { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .event-read, .event-line .prompt-tools { flex: none; }
+        .event-verdict { display: block; margin-top: 6px; padding-top: 4px; border-top: 1px solid #30363d; color: #e6edf3; }
+        .event-failed { color: #f85149; flex: none; }
+        a.event-row { color: #8b949e; text-decoration: none; padding-bottom: 6px; }
+        a.event-row:hover { text-decoration: underline; }
         .event-convo { display: none; position: absolute; z-index: 20; top: 100%; left: 0; right: 0; max-height: 60vh; overflow: auto; padding: 6px 8px; font-size: 11px; line-height: 1.5; background: #161b22; border: 1px solid #30363d; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.5); }
         .event-line:hover .event-convo { display: block; }
         .event-convo .corr-entry { display: block; margin-bottom: 4px; color: #8b949e; }
@@ -405,6 +490,8 @@ const TRAY_CSS = `
         .pane-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
         #todos { list-style: none; margin: 0; padding: 0; }
         .todo-check { cursor: pointer; margin: 0 4px 0 0; vertical-align: -1px; }
+        .review-ignore { width: 100%; max-width: 420px; box-sizing: border-box; }
+        .todo-error { margin: 4px 0 0 20px; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; color: #f85149; background: #2d1517; border-radius: 4px; font-size: 11px; max-height: 160px; overflow: auto; }
         .todo-done td { color: #8b949e; }
         .todo-done input { margin: 0 4px 0 0; vertical-align: -1px; }
         .todo-auto { font-size: 11px; color: #3fb950; }
@@ -414,8 +501,12 @@ const TRAY_CSS = `
         #todos td, table.feed td { padding: 2px 12px; vertical-align: top; overflow-wrap: anywhere; }
         #todos tr.todo-step, table.feed tr.notice-why { padding: 8px 0 0; border-bottom: none; }
         #todos tr.todo-step td, table.feed tr.notice-why td { width: 100%; }
+        /* A notification's one line shrinks to the window, ellipsis and all, rather than widening the list. */
+        table.feed { table-layout: fixed; }
+        table.feed tr.notice-why td { min-width: 0; }
         #todos tr[data-testid="checkout-row"], table.feed tr:not(.notice-why) { padding: 2px 0 8px; }
         .todo-head { color: inherit; text-decoration: none; font-weight: 600; }
+        .todo-head.loading { color: #8b949e; font-style: italic; font-weight: 400; }
         .todo-head:hover { text-decoration: underline; }
         #todos .title-col, table.feed .title-col { color: #8b949e; }
         #todos .title-col a, #todos .ci-col a, table.feed .title-col a, table.feed .ci-col a { color: #58a6ff; text-decoration: none; }
@@ -425,7 +516,7 @@ const TRAY_CSS = `
         .feed-bar { margin: 0; padding: 6px 12px 0; text-align: right; }
         .old-toggle { display: block; width: 100%; font: inherit; text-align: left; color: #8b949e; background: #161b22; border: none; border-top: 1px solid #30363d; border-bottom: 1px solid #30363d; padding: 6px 12px; cursor: pointer; }
         .old-toggle:hover { color: #e6edf3; }
-        #feed-old { opacity: .75; }
+        #feed-old, #feed-unimportant { opacity: .75; }
         .ci-col, .status-col, .branch-col { font-size: 11px; }${ROW_CSS}${PROMPT_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
         /* One terminal fills this narrow window; the next is a swipe to the side. */
         .term-card { min-width: 100%; }

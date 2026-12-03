@@ -14,7 +14,7 @@
 // comes when the saved one is due, not because the process started.
 
 import { spawn } from 'node:child_process';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { gh, daysSince, runCmd, runIn } from '../lib/helpers.ts';
 import { clonePaths, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
 import { watchHome } from './home-watch.ts';
@@ -34,7 +34,8 @@ import { statusLines, updateStatus, writeStatus, type StatusLine } from './check
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines } from './cooperation.ts';
 import { cleanAiCache } from './ai-cache.ts';
-import { EventFeed } from './event-feed.ts';
+import { EventFeed, said } from './event-feed.ts';
+import { withoutDiff } from './event-judge.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { clear as clearArtifacts, count as countArtifacts, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
@@ -43,7 +44,7 @@ import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.t
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
-  cloneAddr, parseCloneAddr, rowKey, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  cloneAddr, MANUAL_REVIEW, parseCloneAddr, rowKey, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
@@ -303,6 +304,11 @@ const editAt = (clone?: Clone): number | undefined => clone?.lastEditAt ?? undef
 /** A clone a row can be used from directly: on the PR's branch and not behind it. Anything else needs the picker. */
 const usable = (c: ScannedClone): boolean => c.onPRBranch && c.divergeStatus !== 'behind' && c.divergeStatus !== 'diverged';
 
+/** The TODO list is the next few things to do, not every open thread: the groups fill it in their order, up to this many. */
+const TODO_MAX = 10;
+/** The step on a checkout whose judge failed or named nothing left. */
+const MANUAL_NEXT = 'Decide the next step yourself';
+
 export class GithubService {
   /** One search pass per period. The selector changes it, and a test run can sit on a period of its own. */
   lists = new Map<PeriodValue, Lists>();
@@ -320,6 +326,8 @@ export class GithubService {
   private artifacts: ArtifactRow[] = [];
   /** By clone address: when what is attached to it last read differently — see artifactsChangedSince. */
   private artifactsAt = new Map<string, number>();
+  /** Whether the artifacts were read once: what the first read finds is not news. */
+  private artifactsRead = false;
   /** Something was attached while a read was under way: read once more after it. */
   private artifactsAgain = false;
   /** The checkouts seen with a terminal open. One leaving this set is a stretch of work ending — see noteTerminals. */
@@ -330,7 +338,7 @@ export class GithubService {
   private activity = new TerminalActivity((addr) => this.onActivity(addr));
   /** By clone address: the statuses written into the checkout, oldest first — see checkout-status.ts. */
   private statuses = new Map<string, StatusLine[]>();
-  /** The plugins (plugins.ts), and when the user last typed in each checkout's terminals, in ms — a later keystroke is a `typed` event. */
+  /** The plugins (plugins.ts), and when the user last typed in each checkout's terminals, in ms — a later keystroke is an `active` event. */
   private readonly plugins = new Plugins();
   private typedAt = new Map<string, number>();
   /** By clone address: when this process first saw the checkout's newest status. A page that is open asks for the rows restated since its last look. */
@@ -356,6 +364,13 @@ export class GithubService {
   /** In-depth judgements, by PR url — see deepen(). */
   private deeps = new Map<string, Deep>();
   private deepLanes: Promise<void>[] = Array.from({ length: DEEP_LANES }, () => Promise.resolve());
+  /**
+   * The TODO's next steps follow the work live: a checkout that has news — a
+   * new status line, an artifact attached — is read by the in-depth judge
+   * again. One such run at a time, and of the news that came during it only
+   * the newest waits: what runs is always the most recently updated checkout.
+   */
+  private liveRun: { running: string | null; next: string | null } = { running: null, next: null };
   private deepTurn = 0;
   /** Which machines have the artifacts skill — see skill-install.ts. */
   private skills = new SkillInstaller();
@@ -402,9 +417,8 @@ export class GithubService {
       context: async (checkout) => ({ statuses: this.statuses.get(checkout) ?? [], log: await logLines(checkout) }),
       askJson,
       run: (bin, args, options = {}) => runCmd(bin, args, options),
-      // The chip is in the status cell: a checkout restated now is drawn again on every open page.
-      refresh: (checkout) => { this.restatedAt.set(checkout, Date.now()); },
-    });
+    // A chip is in the status cell: a checkout restated now is drawn again on every open page.
+    }, (checkout) => { this.restatedAt.set(checkout, Date.now()); });
     setInterval(() => void this.watchTerminals(), SAMPLE_MS).unref();
     this.asked.set(period, Date.now());
     // Named before the first pass, so that pass walks them with everything else.
@@ -570,23 +584,32 @@ export class GithubService {
   }
 
   /**
-   * The events still held of `kinds`, as one notice per row: the row most
-   * recently heard from first, each with its events newest first. `read` picks
-   * the side: the ones still to look at, or the ones marked as read.
+   * The events of `kinds`, newest first, one notice each, in three lists: the
+   * ones still to look at, the ones marked as read, and the comments the AI
+   * judged not worth telling me. A row is drawn on the first notice about it
+   * only, in that order of the lists: the page may hold it once.
    */
-  notices(kinds: DashEventKind[], read: boolean): Notice[] {
+  notices(kinds: DashEventKind[]): { fresh: Notice[]; old: Notice[]; unimportant: Notice[] } {
     const rows = [...this.rows.values()];
-    const byRow = new Map<string, Notice>();
-    for (const event of this.feed.since(0, kinds).filter((event) => event.read === read).reverse()) {
-      const key = `${event.section}\0${event.repo}\0${event.number}`;
-      let notice = byRow.get(key);
-      if (!notice) {
-        notice = { events: [], row: rows.find((row) => row.section === event.section && row.repo === event.repo && row.number === event.number) ?? null };
-        byRow.set(key, notice);
-      }
-      notice.events.push(event);
-    }
-    return [...byRow.values()];
+    const drawn = new Set<DashItem>();
+    const notice = (event: DashEvent): Notice => {
+      const row = rows.find((entry) => entry.section === event.section && entry.repo === event.repo && entry.number === event.number) ?? null;
+      const first = !!row && !drawn.has(row);
+      if (row) drawn.add(row);
+      return { event, row, drawn: first };
+    };
+    const events = this.feed.since(0, kinds).reverse();
+    const important = events.filter((event) => event.judged?.important !== false);
+    const fresh = important.filter((event) => !event.read).map(notice);
+    const old = important.filter((event) => event.read).map(notice);
+    return { fresh, old, unimportant: events.filter((event) => event.judged?.important === false).map(notice) };
+  }
+
+  /** One event by its id: the notification a gear or a `bad` sat next to. */
+  event(id: number): DashEvent {
+    const event = this.feed.event(id);
+    if (!event) throw new Error(`Notification ${id} is no longer held. Reload the page.`);
+    return event;
   }
 
   /** I have seen these — see EventFeed.markRead. */
@@ -594,9 +617,9 @@ export class GithubService {
     this.feed.markRead(mark);
   }
 
-  /** Every event after `id` of one of `kinds`, oldest first. */
+  /** Every event after `id` of one of `kinds`, oldest first: the desktop notifications. A comment the AI judged unimportant pops up nothing. */
   eventsSince(id: number, kinds: DashEventKind[]): DashEvent[] {
-    return this.feed.since(id, kinds);
+    return this.feed.since(id, kinds).filter((event) => event.judged?.important !== false);
   }
 
   /** Forget rows no list mentions any more. */
@@ -860,6 +883,12 @@ export class GithubService {
     const was = drawn(this.artifacts);
     const is = drawn(now);
     for (const addr of new Set([...was.keys(), ...is.keys()])) if (was.get(addr) !== is.get(addr)) this.artifactsAt.set(addr, Date.now());
+    // A newly attached artifact is news for the TODO — not the first read, which finds every artifact there was.
+    if (this.artifactsRead) {
+      const known = new Set(this.artifacts.map(({ addr, artifact }) => `${addr} ${artifact.id}`));
+      for (const addr of new Set(now.filter(({ addr, artifact }) => !known.has(`${addr} ${artifact.id}`)).map(({ addr }) => addr))) this.followLive(addr);
+    }
+    this.artifactsRead = true;
     this.artifacts = now;
   }
 
@@ -955,14 +984,33 @@ export class GithubService {
 
   /**
    * When the user last typed in a checkout's terminals, as this look saw it. A
-   * later keystroke than the last look's is a `typed` event for the plugins.
+   * later keystroke than the last look's is an `active` event for the plugins.
    * The first look at a checkout only learns: a keystroke from before the
    * dashboard started is not news.
    */
   private noteTyped(host: string | null, repo: string, clone: Clone, at: number): void {
     const was = this.typedAt.get(clone.path);
     this.typedAt.set(clone.path, at);
-    if (was !== undefined && at > was) this.plugins.typed({ checkout: clone.path, host, repo, branch: clone.currentBranch, at });
+    if (was !== undefined && at > was) this.plugins.active({ kind: 'typing', checkout: clone.path, host, repo, branch: clone.currentBranch, at });
+  }
+
+  /**
+   * The user opened a checkout's terminals dialog, or opened or used one of its
+   * artifacts in the dashboard's frame: an `active` event for the plugins, now.
+   * A checkout the walks do not know (it went away meanwhile) is no event.
+   */
+  noteActive(checkout: string, kind: 'terminals' | 'artifact', artifactId?: string): void {
+    const { host } = parseCloneAddr(checkout);
+    const index = host ? this.remotes.get(host)?.index : this.clones;
+    const [repo, clone] = [...(index ?? new Map<string, Clone[]>())].flatMap(([name, clones]) => clones.map((each) => [name, each] as const))
+      .find(([, each]) => each.path === checkout) ?? [];
+    if (!repo || !clone) return;
+    const found = artifactId === undefined ? undefined : this.artifacts.find((row) => row.addr === checkout && row.artifact.id === artifactId);
+    if (artifactId !== undefined && !found) throw new Error(`No artifact ${artifactId} in ${checkout}. Reload the page.`);
+    this.plugins.active({
+      kind, checkout, host, repo, branch: clone.currentBranch, at: Date.now(),
+      ...(found && { artifact: { id: found.artifact.id, title: found.artifact.title } }),
+    });
   }
 
   /** The statuses of the checkout at `addr`, as just read or just written. A new newest one goes on its rows. */
@@ -971,6 +1019,8 @@ export class GithubService {
     if (lines.length) this.statuses.set(addr, lines); else this.statuses.delete(addr);
     if (!now || (was?.at === now.at && was.text === now.text)) return;
     this.restatedAt.set(addr, Date.now());
+    // News, not the first read of a status written before this process started.
+    if (was) this.followLive(addr);
     for (const row of this.rows.values()) if (row.ai && this.cloneFor(row, row.ai)?.path === addr) this.restate(row);
   }
 
@@ -1067,6 +1117,13 @@ export class GithubService {
   }
 
   /** Every artifact here and on each of `hosts`, newest first — the Artifacts tab. */
+  /** One artifact of a checkout, as the walks last read it. */
+  artifactOf(addr: string, id: string): ArtifactRow {
+    const row = this.artifacts.find((each) => each.addr === addr && each.artifact.id === id);
+    if (!row) throw new Error(`No artifact ${id} in ${addr}. Reload the page.`);
+    return row;
+  }
+
   /** One checkout's row, as the Checkouts tab holds it. */
   checkoutOf(addr: string): DashItem | null {
     return [...this.rows.values()].find((row) => row.section === 'checkout' && row._checkoutPath === addr) ?? null;
@@ -1153,13 +1210,13 @@ export class GithubService {
     const key = rowKey(item);
     return coalesce(this.judging, key, () => judgeItem(item, { login: this.username, teams: this.teams }).then(
       (ai) => {
-        item.ai = ai; delete item.aiFailed;
+        item.ai = ai; delete item.aiFailed; delete item.aiError;
         this.judgedAt.set(key, Date.now());
         this.saveVerdicts();
         if (item.html_url && ai.branch && item.section !== 'checkout') item._lastEditAt = editAt(this.cloneOn(item.repo, ai.branch));
-        this.deepen(item, ai); this.restate(item); this.feed.note(key, item, ai, this.username); return ai;
+        this.deepen(item, ai); this.restate(item); this.feed.note(key, item, ai, { login: this.username, teams: this.teams }); return ai;
       },
-      (err: unknown) => { item.aiFailed = true; throw err; },
+      (err: unknown) => { item.aiFailed = true; item.aiError = err instanceof Error ? err.message : String(err); throw err; },
     ));
   }
 
@@ -1226,7 +1283,8 @@ export class GithubService {
     const clone = this.cloneFor(item, ai);
     if (!clone) return;
     const progress = this.progressOf(url);
-    const key = deepKey(item, ai, clone, progress.stamp);
+    const review = this.isReview(url);
+    const key = deepKey(item, ai, clone, progress.stamp, review);
     // A branch without a PR has no such moment — its row's date is the scan's — and comes after every PR.
     const changedAt = item.html_url ? item.updated_at : '';
     const known = this.deeps.get(url);
@@ -1248,7 +1306,7 @@ export class GithubService {
     const lane = this.deepTurn++ % DEEP_LANES;
     this.deepLanes[lane] = this.deepLanes[lane]!
       // The statuses so far are read when the run starts, like the terminals.
-      .then(() => deepJudge(key, ai, clone, this.username, progress, this.historyOf(clone.path)))
+      .then(() => deepJudge(key, ai, clone, this.username, progress, this.historyOf(clone.path), review))
       .then(
         (verdict) => {
           // The judge saw the step I was on carried out: it is ticked for me.
@@ -1256,17 +1314,25 @@ export class GithubService {
           deep.verdict = verdict;
           deep.state = 'ready';
           deep.landedAt = Date.now();
+          this.liveDone(url);
           // Superseded while it ran: the newer question's answer is the one to show.
           if (this.deeps.get(url) !== deep) return;
           for (const row of this.rows.values()) if (deepSubject(row) === url && row.ai) { applyDeep(row.ai, verdict); this.restate(row); }
         },
         (err: Error) => {
           deep.state = 'failed';
+          this.liveDone(url);
           // The cell of a checkout without a PR was promised an answer; a PR's row keeps its haiku status.
           if (!item.html_url && !deep.verdict && this.deeps.get(url) === deep) ai.statusText = 'no PR, in-depth judgement failed — see dev console';
           console.error(`in-depth judgement failed for ${item.repo}#${item.number}:`, err.message);
         },
       );
+  }
+
+  /** Whether `url` is a pull request my review was asked for: its TODO steps are then review steps (the `reviewSteps` prompt). */
+  private isReview(url: string): boolean {
+    for (const row of this.rows.values()) if (row.html_url === url && row.section === 'review') return true;
+    return false;
   }
 
   /** The steps of a subject's newest answer that are not finished, the one to take now first. */
@@ -1278,6 +1344,32 @@ export class GithubService {
   /** Where I am on a subject's TODO, as the judge is told it. */
   private progressOf(subject: string): Progress {
     return { current: this.stepsLeft(subject)[0] ?? null, done: this.progress.done(subject).map((step) => step.title), stamp: this.progress.stamp(subject) };
+  }
+
+  /** News on the checkout at `addr`: the subject judged there is read again, when the live run is free. */
+  private followLive(addr: string): void {
+    const row = [...this.rows.values()].find((candidate) => candidate.ai && this.cloneFor(candidate, candidate.ai)?.path === addr && this.deeps.has(deepSubject(candidate)));
+    if (!row) return;
+    this.liveRun.next = deepSubject(row);
+    if (!this.liveRun.running) this.startLive();
+  }
+
+  private startLive(): void {
+    const subject = this.liveRun.next;
+    this.liveRun.next = null;
+    this.liveRun.running = subject;
+    if (!subject) return;
+    // Asked again like the TODO's refresh button: a new question, whatever else is unchanged.
+    this.progress.ask(subject);
+    this.redeepen(subject);
+    // Nothing was asked after all (its row is gone): the slot is free for the next news.
+    if (this.deeps.get(subject)?.state !== 'running') { this.liveRun.running = null; this.startLive(); }
+  }
+
+  private liveDone(subject: string): void {
+    if (this.liveRun.running !== subject) return;
+    this.liveRun.running = null;
+    this.startLive();
   }
 
   /** Ask the in-depth judge about `subject` again, if what it would be asked has changed. */
@@ -1323,9 +1415,11 @@ export class GithubService {
    * Checkouts the lists do not hold — a branch without a PR, a PR outside the
    * period — come with my own PRs, after them.
    */
-  todos(period: PeriodValue, hidden: ReadonlySet<string>, order: readonly TodoGroup[]): Todo[] {
+  todos(period: PeriodValue, hidden: ReadonlySet<string>, order: readonly TodoGroup[], reviewIgnore: readonly string[] = []): Todo[] | null {
+    // The lists are not read yet (just after a start): what waits on me is not known, which is not "nothing".
+    if (!this.lists.has(period)) return null;
     const checkouts = new Map(this.checkoutRows(this.allHosts).map((row) => [row._checkoutPath, row]));
-    const lists = this.lists.has(period) ? this.sections(period) : { prs: [], issues: [], correspondence: [] };
+    const lists = this.sections(period);
     const wanted = (row: DashItem) => !!row.html_url && !hidden.has(row.html_url);
     const claims: Record<TodoGroup, DashItem[]> = {
       // The judge's "bad" also means "my comment was ignored": that waits on others.
@@ -1337,27 +1431,95 @@ export class GithubService {
     // A comment waiting on me is about a PR or an issue: the TODO draws that PR's or issue's row, as its own tab does, when the tab has it.
     const tabRows = new Map([...lists.prs, ...lists.issues].map((row) => [row.html_url, row]));
     const seen = new Set<string>();
-    const todos: Todo[] = [];
+    const all: Todo[] = [];
     for (const group of order) {
+      const todos: Todo[] = [];
       for (const row of claims[group].sort((a, b) => b.updated_at.localeCompare(a.updated_at))) {
         if (seen.has(row.html_url)) continue;
         seen.add(row.html_url);
         const deep = this.deeps.get(row.html_url);
         const checkout = deep && checkouts.get(deep.clone);
-        todos.push(checkout ? this.deepTodo(group, row.html_url, deep, checkout)
-          : { group, subject: row.html_url, url: row.html_url, repo: row.repo, title: row.title, state: 'none', steps: [], done: [], row: tabRows.get(row.html_url) ?? row });
+        todos.push(checkout ? this.deepTodo(group, row.html_url, deep, checkout) : this.rowTodo(group, row, tabRows.get(row.html_url) ?? row, reviewIgnore));
       }
-      if (group !== 'mine') continue;
-      const rest = [...this.deeps.entries()]
-        .filter(([subject, deep]) => !seen.has(subject) && !hidden.has(deep.url))
-        .sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt) || a.repo.localeCompare(b.repo) || a.number - b.number);
-      for (const [subject, deep] of rest) {
-        // A checkout that is gone has no row, and nothing to do in it.
-        const checkout = checkouts.get(deep.clone);
-        if (checkout) todos.push(this.deepTodo(group, subject, deep, checkout));
-      }
+      // Within a group, what has a checkout comes first: its next steps are ready to take. The rest keeps its order (most recent first).
+      all.push(...todos.filter((todo) => todo.state !== 'none'), ...todos.filter((todo) => todo.state === 'none'));
+      // Checkouts the lists do not hold come after every listed PR: a branch without one is rarely what to do next.
+      if (group === 'mine') all.push(...this.uncheckedTodos(seen, hidden, checkouts));
     }
-    return todos;
+    return all.slice(0, TODO_MAX);
+  }
+
+  /**
+   * A listed row nothing is judged in yet: its checkbox line is a checkout to
+   * a free clone, a step done by hand, or `loading` while what it is is not
+   * known — the row not judged yet, or its checkout's in-depth answer not read back.
+   */
+  private rowTodo(group: TodoGroup, row: DashItem, drawn: DashItem, reviewIgnore: readonly string[]): Todo {
+    const base = { group, subject: row.html_url, url: row.html_url, repo: row.repo, title: row.title, steps: [], row: drawn };
+    const done = this.progress.done(row.html_url);
+    const clone = row.ai && this.cloneFor(row, row.ai);
+    if (!row.ai && !row.aiFailed) return { ...base, state: 'loading', done: [] };
+    if (DEEP_JUDGE && !row.isIssue && clone) {
+      // A verdict read back after a restart asked the in-depth judge nothing yet: asked now (an answer already given comes from its cache).
+      this.deepen(row, row.ai!);
+      return { ...base, state: 'loading', done: [] };
+    }
+    // No AI could read it: the review is mine to do by hand, and the error says why.
+    if (!row.ai) return { ...base, state: 'none', manual: MANUAL_REVIEW, failure: row.aiError ?? '(no message)', done: done.filter((step) => step.title === MANUAL_REVIEW) };
+    // A PR checked out nowhere: to a free clone, where the in-depth judge then names the steps.
+    const checkoutTo = group !== 'reply' && row.ai.branch ? this.freeClone(row.repo, reviewIgnore) : null;
+    if (checkoutTo) return { ...base, state: 'none', checkoutTo, done: [] };
+    const last = row.ai.commentStamps.at(-1)?.by;
+    const manual = group === 'reply' ? `Reply to ${last ? `@${last}` : 'the thread'}` : group === 'review' ? MANUAL_REVIEW : 'Follow up on GitHub';
+    return { ...base, state: 'none', manual, done: done.filter((step) => step.title === manual) };
+  }
+
+  /** Checkouts the lists do not hold — a branch without a PR, a PR outside the period: with my own PRs, after them. */
+  private uncheckedTodos(seen: ReadonlySet<string>, hidden: ReadonlySet<string>, checkouts: ReadonlyMap<string | undefined, DashItem>): Todo[] {
+    return [...this.deeps.entries()]
+      .filter(([subject, deep]) => !seen.has(subject) && !hidden.has(deep.url))
+      .sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt) || a.repo.localeCompare(b.repo) || a.number - b.number)
+      // A checkout that is gone has no row, and nothing to do in it.
+      .flatMap(([subject, deep]) => { const checkout = checkouts.get(deep.clone); return checkout ? [this.deepTodo('mine', subject, deep, checkout)] : []; });
+  }
+
+  /**
+   * Where a review request could be checked out: a clone of `repo` nobody is
+   * working in — nothing uncommitted, no terminal open — on the machine with
+   * the fewest checkouts that have a terminal open. Among those, one on main or
+   * master, then the one left longest. This machine wins a tie. A clone whose
+   * path holds a piece of `ignore` (a Settings field) is never offered.
+   */
+  private freeClone(repo: string, ignore: readonly string[]): { addr: string; host: string; path: string } | null {
+    const places = [{ host: null as string | null, index: this.clones }, ...this.walks(this.allHosts)];
+    const busy = (host: string | null) => [...this.withTerminals].filter((addr) => parseCloneAddr(addr).host === host).length;
+    const free = places.flatMap(({ host, index }, at) => (index.get(repo.toLowerCase()) ?? [])
+      .filter((clone) => !clone.dirty && !this.withTerminals.has(clone.path) && !ignore.some((piece) => clone.path.includes(piece)))
+      .map((clone) => ({ clone, host, at, busy: busy(host), main: ['main', 'master'].includes(clone.currentBranch ?? '') })));
+    free.sort((a, b) => a.busy - b.busy || a.at - b.at || Number(b.main) - Number(a.main) || (a.clone.lastEditAt ?? 0) - (b.clone.lastEditAt ?? 0));
+    const best = free[0];
+    if (!best) return null;
+    return { addr: best.clone.path, host: best.host ?? hostname().split('.')[0]!, path: parseCloneAddr(best.clone.path).path };
+  }
+
+  /**
+   * Check a PR out to the clone its TODO offered, and start the in-depth
+   * judge there: its TODO turns into steps (review steps for a review request). A clone that turned
+   * out to hold an agents' log is left alone: its own checkout dialog asks.
+   */
+  async checkoutForTodo(subject: string, addr: string): Promise<void> {
+    const row = [...this.rows.values()].find((candidate) => candidate.html_url === subject && (candidate.section === 'review' || candidate.section === 'mine'));
+    if (!row?.ai?.branch) throw new Error('That pull request is gone, or its branch is not known yet. Reload the page.');
+    const result = await this.sync(row, 'checkout', addr, row.ai.branch, false, this.allHosts);
+    if (result.confirm) throw new Error(`${addr} has an agents' log: someone worked there. Check it out from its row's "change branch" instead.`);
+    this.deepen(row, row.ai);
+  }
+
+  /** I reviewed by hand a review request the AI could not read: its one step is crossed out. */
+  /** A step done by hand ticked: crossed out, and for a checkout the judge is asked what comes next. */
+  finishManual(subject: string, title: string): void {
+    this.progress.markDone(subject, title, false);
+    this.redeepen(subject);
   }
 
   /** Whether the newest comment or review on a row is someone else's: then it may wait on my reply. */
@@ -1368,15 +1530,25 @@ export class GithubService {
 
   /** A TODO the in-depth judge has steps for, drawn as its checkout. */
   private deepTodo(group: TodoGroup, subject: string, deep: Deep, row: DashItem): Todo {
+    const steps = this.stepsLeft(subject);
     return {
-      group, subject, url: deep.url, repo: deep.repo, title: deep.title, state: deep.state,
-      steps: this.stepsLeft(subject), done: this.progress.done(subject).filter((step) => Date.now() - step.at < DONE_SHOWN_MS).slice(0, DONE_SHOWN), row,
+      group, subject, url: deep.url, repo: deep.repo, title: deep.title,
+      // Nothing named yet and the judge at work: its first answer is what is missing.
+      state: deep.state === 'running' && !steps.length ? 'loading' : deep.state,
+      steps, done: this.progress.done(subject).filter((step) => Date.now() - step.at < DONE_SHOWN_MS).slice(0, DONE_SHOWN), row,
+      // The judge failed or named nothing left: the box is mine to tick.
+      ...(steps.length || deep.state === 'running' ? {} : { manual: MANUAL_NEXT }),
     };
   }
 
   /** The prompt whose answer a row's status shows: the in-depth judge's once it has spoken, the haiku judge's otherwise. */
   promptOf(item: DashItem): PromptId {
     return item.ai?.nextSteps ? 'deepJudge' : promptIdFor(item);
+  }
+
+  /** The row a notification is about, while the dashboard still lists it. */
+  rowOfEvent(event: DashEvent): DashItem | undefined {
+    return [...this.rows.values()].find((row) => row.section === event.section && row.repo === event.repo && row.number === event.number);
   }
 
   /** The row a TODO is about: any row of that PR that has been judged. */
@@ -1392,16 +1564,25 @@ export class GithubService {
    * The pull request is what the judge WAS sent. The checkout, its terminals
    * and its artifacts are read now, and so is a terminal's screen.
    */
-  async promptFor(id: PromptId | undefined, item?: DashItem, terminal?: { addr: string; id: string }): Promise<PromptDoc> {
+  async promptFor(id: PromptId | undefined, item?: DashItem, terminal?: { addr: string; id: string }, event?: DashEvent): Promise<PromptDoc> {
     if (!id && !item) throw new Error('A prompt dialog needs a prompt id or a row.');
     const wanted = id ?? this.promptOf(item!);
+    // A notification's question, around that notification: its row as the AI reads it, and the comment.
+    if (wanted === 'commentTriage' || wanted === 'reviewReason') {
+      const row = event && this.rowOfEvent(event);
+      if (!event || !row?.ai) return promptDoc(wanted);
+      const comment = wanted === 'commentTriage' ? said(event.by, event.url, event.body, event.review) : '';
+      return promptDoc(wanted, { event: { username: this.username, context: withoutDiff(row.ai.prContext), comment } });
+    }
     if (wanted === 'artifacts') return promptDoc(wanted);
     if (wanted === 'terminalName') return promptDoc(wanted, terminal ? { screen: await screenOf(terminal.addr, terminal.id) } : {});
     const ai = item?.ai;
     // Before the pull request is asked for: a checkout without one has an in-depth prompt all the same.
-    if (ai && (wanted === 'deepJudge' || wanted === 'nextSteps')) {
+    if (ai && (wanted === 'deepJudge' || wanted === 'nextSteps' || wanted === 'reviewSteps')) {
       const clone = this.cloneFor(item!, ai);
-      return promptDoc(wanted, clone ? { deep: { ...await deepData(ai, clone, this.progressOf(deepSubject(item!)), this.historyOf(clone.path)), username: this.username } } : {});
+      const subject = deepSubject(item!);
+      const review = this.isReview(subject);
+      return promptDoc(wanted, clone ? { deep: { ...await deepData(ai, clone, this.progressOf(subject), this.historyOf(clone.path), review), username: this.username, review } } : {});
     }
     if (!ai?.prContext) return promptDoc(wanted);
     // A row's haiku prompt is the one of ITS section, whatever id the link carried.
@@ -1413,9 +1594,9 @@ export class GithubService {
    * it sits next to, and opus's guess at a rule against what is wrong with it.
    * `found` hears which prompt it is before opus is asked, so the dialog can name it while opus reads.
    */
-  async badRule(id: PromptId | undefined, item: DashItem | undefined, terminal: { addr: string; id: string } | undefined, found: (title: string, guesser: ModelPick) => void): Promise<{ id: PromptId; title: string; guesser: ModelPick; rule: string }> {
-    const doc = await this.promptFor(id, item, terminal);
-    const output = await this.outputOf(doc.id, item, terminal);
+  async badRule(id: PromptId | undefined, item: DashItem | undefined, terminal: { addr: string; id: string } | undefined, found: (title: string, guesser: ModelPick) => void, event?: DashEvent): Promise<{ id: PromptId; title: string; guesser: ModelPick; rule: string }> {
+    const doc = await this.promptFor(id, item, terminal, event);
+    const output = event ? eventOutput(event) : await this.outputOf(doc.id, item, terminal);
     const guesser = models.pick('badRule');
     found(doc.title, guesser);
     return { id: doc.id, title: doc.title, guesser, rule: await guessRule(doc, output, guesser.model) };
@@ -1430,7 +1611,7 @@ export class GithubService {
     }
     const ai = item?.ai;
     if (!ai) throw new Error('This row has no AI answer yet. Wait for it, then press "bad" again.');
-    if (id === 'nextSteps') {
+    if (id === 'nextSteps' || id === 'reviewSteps') {
       if (!ai.nextSteps?.length) throw new Error('This PR has no TODO steps yet.');
       return { label: 'TODO item', text: ai.nextSteps.map((step, at) => `${at + 1}. ${step.title}\n   ${step.detail}`).join('\n') };
     }
@@ -1443,23 +1624,25 @@ export class GithubService {
    * question nobody asks any more. Drop them and judge again — the cache is
    * keyed on the prompt, so only the rows this prompt is behind cost anything.
    */
-  /** A model picked for `job`: saved, and what the old one wrote is judged again. Terminal names, checkout status updates and `bad` guesses are asked anew each time: nothing to redo for those. */
+  /** A model picked for `job`: saved, and what the old one wrote is judged again. Terminal names, checkout status updates, `bad` guesses and notifications are asked anew each time: nothing to redo for those. */
   modelChanged(job: AiJob, model: string): void {
     models.set(job, model);
-    if (job === 'checkoutStatus' || job === 'terminalName' || job === 'badRule') return;
+    if (job === 'checkoutStatus' || job === 'terminalName' || job === 'badRule' || job === 'commentTriage' || job === 'reviewReason') return;
     this.promptChanged(job);
   }
 
   promptChanged(id: PromptId): void {
     // The naming prompt is read when a terminal is named; no verdict was computed from it.
     if (id === 'terminalName') return;
+    // Nor from the notifications' two: the next notification is read with the new text, and one already shown keeps its answer.
+    if (id === 'commentTriage' || id === 'reviewReason') return;
     // No verdict was computed from this one either: it is part of the skill the agents read, so that is installed again.
     if (id === 'artifacts') {
       this.skills.changed();
       this.installSkill(null, ...this.allHosts);
       return;
     }
-    const deep = id === 'deepJudge' || id === 'nextSteps';
+    const deep = id === 'deepJudge' || id === 'nextSteps' || id === 'reviewSteps';
     for (const row of this.rows.values()) {
       if (deep ? this.deeps.has(deepSubject(row)) : promptIdFor(row) === id) delete row.ai;
     }
@@ -1724,3 +1907,14 @@ function reportFailure(err: Error): void {
 }
 
 export const githubService = new GithubService();
+
+/** What a notification's AI answered, for the `bad` next to it. */
+function eventOutput(event: DashEvent): BadOutput {
+  const judged = event.judged;
+  if (!judged || judged.failed) throw new Error('No AI read this notification, so there is no answer to call bad.');
+  if (judged.prompt === 'reviewReason') return { label: 'review request reason', text: `Review requested because ${judged.text}` };
+  return {
+    label: 'notification triage',
+    text: [`${judged.important ? 'IMPORTANT' : 'NOT IMPORTANT'}: ${judged.text}`, 'Thread:', ...judged.thread.map((entry) => `@${entry.author}: ${entry.text}`)].join('\n'),
+  };
+}

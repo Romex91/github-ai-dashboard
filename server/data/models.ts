@@ -7,17 +7,19 @@ import { AI_JOBS, MODELS, type AiJob, type ModelName, type ModelPick, type Promp
 const DEFAULTS: Record<AiJob, ModelName> = {
   prStatus: 'haiku', prCorrespondence: 'haiku', issueStatus: 'haiku', issueCorrespondence: 'haiku',
   deepJudge: 'opus', checkoutStatus: 'opus', terminalName: 'haiku', badRule: 'opus',
+  commentTriage: 'haiku', reviewReason: 'haiku',
 };
 
 /** What a picker for `job` is called in a dialog. */
 const LABELS: Record<AiJob, string> = {
   prStatus: 'Model', prCorrespondence: 'Model', issueStatus: 'Model', issueCorrespondence: 'Model',
   deepJudge: 'Model', checkoutStatus: 'Status updates from terminals', terminalName: 'Model', badRule: 'Model',
+  commentTriage: 'Model', reviewReason: 'Model',
 };
 
 /** The question `id` is part of: `nextSteps` rides in the in-depth run. Null for the skill's prompt, which agents read, not the dashboard. */
 export function jobOf(id: PromptId): AiJob | null {
-  if (id === 'nextSteps') return 'deepJudge';
+  if (id === 'nextSteps' || id === 'reviewSteps') return 'deepJudge';
   return (AI_JOBS as readonly string[]).includes(id) ? id as AiJob : null;
 }
 

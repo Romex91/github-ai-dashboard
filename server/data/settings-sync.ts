@@ -33,6 +33,7 @@ export const SYNCED_FILES = [
   'column-widths.json',
   'models.json',
   'limits.json',
+  'review-checkout-ignore.json',
   ...PROMPT_IDS.map((id) => `prompts/${id}.json`),
 ];
 

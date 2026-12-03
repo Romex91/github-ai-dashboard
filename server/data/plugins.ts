@@ -11,13 +11,13 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Plugin, PluginApi, PluginChip, TypedEvent } from '../../shared/plugin.ts';
+import type { ActiveEvent, Plugin, PluginApi, PluginChip } from '../../shared/plugin.ts';
 
 const HOME = join(homedir(), '.config', 'github-ai-dashboard');
 const DIR = join(HOME, 'plugins');
 
-/** What the dashboard offers every plugin; `dataDir` and `log` are added per plugin. */
-export type SharedApi = Omit<PluginApi, 'dataDir' | 'log'>;
+/** What the dashboard offers every plugin; `dataDir`, `log` and `setChip` are added per plugin. */
+export type SharedApi = Omit<PluginApi, 'dataDir' | 'log' | 'setChip'>;
 
 /** Report what a plugin's call threw, under its name. The call's own result is not waited for elsewhere. */
 function reported(plugin: Plugin, what: string, call: () => unknown): void {
@@ -26,9 +26,15 @@ function reported(plugin: Plugin, what: string, call: () => unknown): void {
 
 export class Plugins {
   private loaded: Plugin[] = [];
+  /** By checkout, then by plugin: the chips the plugins set. Read when a row is drawn; no plugin code runs then. */
+  private chipsOf = new Map<string, Map<string, PluginChip>>();
 
-  /** Load every plugin in the folder and start it. None under TWIN_SERVERS: an A/B run must not depend on one machine's plugins. */
-  async load(api: SharedApi): Promise<void> {
+  /**
+   * Load every plugin in the folder and start it. None under TWIN_SERVERS: an
+   * A/B run must not depend on one machine's plugins. `chipChanged` hears a
+   * checkout whose chips changed: its row goes out again on every open page.
+   */
+  async load(api: SharedApi, chipChanged: (checkout: string) => void): Promise<void> {
     if (process.env.TWIN_SERVERS === 'true' || !existsSync(DIR)) return;
     for (const folder of readdirSync(DIR).sort()) {
       const entry = join(DIR, folder, 'index.ts');
@@ -42,27 +48,23 @@ export class Plugins {
       mkdirSync(dataDir, { recursive: true });
       this.loaded.push(loaded);
       console.log(`plugin ${loaded.name}: loaded from ${join(DIR, folder)}`);
-      reported(loaded, 'start', () => loaded.start?.({ ...api, dataDir, log: (text) => console.log(`plugin ${loaded.name}: ${text}`) }));
+      const setChip = (checkout: string, chip: PluginChip | null): void => {
+        const of = this.chipsOf.get(checkout) ?? new Map<string, PluginChip>();
+        if (chip) of.set(loaded.name, chip); else of.delete(loaded.name);
+        if (of.size) this.chipsOf.set(checkout, of); else this.chipsOf.delete(checkout);
+        chipChanged(checkout);
+      };
+      reported(loaded, 'start', () => loaded.start?.({ ...api, dataDir, setChip, log: (text) => console.log(`plugin ${loaded.name}: ${text}`) }));
     }
   }
 
-  /** The user typed in a checkout's terminal. */
-  typed(event: TypedEvent): void {
-    for (const plugin of this.loaded) if (plugin.typed) reported(plugin, 'typed', () => plugin.typed!(event));
+  /** The user is at work on a checkout (see ActiveEvent). */
+  active(event: ActiveEvent): void {
+    for (const plugin of this.loaded) if (plugin.active) reported(plugin, 'active', () => plugin.active!(event));
   }
 
-  /** The chips of a checkout's row. A plugin whose chip() throws shows none, and says why in the console. */
+  /** The chips the plugins set on a checkout's row. */
   chips(checkout: string): PluginChip[] {
-    return this.loaded.flatMap((plugin) => {
-      if (!plugin.chip) return [];
-      // eslint-disable-next-line no-restricted-syntax -- chip() runs while a row is drawn: one plugin's throw reaches the console, and the row is drawn without its chip
-      try {
-        const chip = plugin.chip(checkout);
-        return chip ? [chip] : [];
-      } catch (err) {
-        console.error(`plugin ${plugin.name}: chip failed —`, err);
-        return [];
-      }
-    });
+    return [...(this.chipsOf.get(checkout)?.values() ?? [])];
   }
 }

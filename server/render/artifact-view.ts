@@ -1,5 +1,6 @@
 // A checkout's artifacts: what the agents working there attached to it, as
-// links in the Checkouts table.
+// links in the Checkouts table. A click opens one in the dashboard's frame (a
+// large modal); a modifier-click or "open in new tab" opens it on its own.
 //
 // Every artifact is a LINK, opened in a tab of its own. It is not served by the
 // dashboard's port but by the artifacts server one port up (server.ts), for two
@@ -9,7 +10,7 @@
 // - another port is another origin, so nothing it runs is part of this page.
 import { escapeHtml } from '../lib/helpers.ts';
 import { parseCloneAddr, type Artifact, type ArtifactRow, type DashItem } from '../../shared/types.ts';
-import { attr, attrs, checkoutRow, promptGear, rowSlot, toHomePath, type RowCtx } from './row-render.ts';
+import { attr, attrs, checkoutRow, closeCross, href, promptGear, rowSlot, toHomePath, type RowCtx } from './row-render.ts';
 
 const MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon',
@@ -72,12 +73,15 @@ function sourcePath(addr: string, artifact: Artifact): string {
  * `~/`, its title and the state of the code it describes on hover. `gear`
  * closes the last fresh one: the rules the agents attached by.
  */
-function line(origin: string, { addr, artifact }: ArtifactRow, gear: string | false = false): string {
+function line(origin: string, query: string, { addr, artifact }: ArtifactRow, gear: string | false = false): string {
   const state = `${sourcePath(addr, artifact)}\n${artifact.title}\n${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`
     + (artifact.changedFiles ? ` + ${artifact.changedFiles} uncommitted` : '');
   return (
     `<div class="art-row" data-testid="artifact">`
-      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, addr, artifact.id, artifact.open)}" target="_blank" rel="noopener" title="${escapeHtml(state)}">${escapeHtml(artifact.source.split('/').pop()!)}</a>`
+      // A plain click opens the frame; with a modifier the browser does what it does with a link.
+      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, addr, artifact.id, artifact.open)}" target="_blank" rel="noopener" title="${escapeHtml(state)}"`
+        + ` data-on:click="${attr(`evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey || (evt.preventDefault(), @get('${href('/api/artifact-frame', { addr, id: artifact.id }, query)}'))`)}">`
+        + `${escapeHtml(artifact.source.split('/').pop()!)}</a>`
       + ` ${versionChip(artifact)}`
       + ` ${copyPath(artifact)}`
       + (gear || '')
@@ -100,10 +104,10 @@ export function artifactsCell(rows: ArtifactRow[], origin: string, query: string
   const fresh = rows.filter((row) => row.fresh);
   return (
     `<td class="artifacts-col" data-testid="artifacts"${attrs((addr === undefined ? {} : { id: `artifacts-${rowSlot(addr)}` }))}>`
-      + fresh.map((row, at) => line(origin, row, at === fresh.length - 1 && promptGear({ id: 'artifacts' }, query))).join('')
+      + fresh.map((row, at) => line(origin, query, row, at === fresh.length - 1 && promptGear({ id: 'artifacts' }, query))).join('')
       + (older.length > 0 ? (`<details class="art-older" data-testid="artifacts-older">`
           + `<summary data-testid="artifacts-older-toggle">older artifacts (${older.length})</summary>`
-          + older.map((row) => line(origin, row)).join('')
+          + older.map((row) => line(origin, query, row)).join('')
         + `</details>`) : '')
     + `</td>`
   );
@@ -118,6 +122,91 @@ export function artifactsCell(rows: ArtifactRow[], origin: string, query: string
 export function checkoutWithArtifacts(item: DashItem, ctx: RowCtx, repoColor: string, artifacts: ArtifactRow[], origin: string, cellId = false): string {
   const addr = item._checkoutPath ?? '';
   return checkoutRow(item, ctx, repoColor, artifactsCell(artifacts.filter((row) => row.addr === addr), origin, ctx.query, cellId ? addr : undefined));
+}
+
+/** Close the frame AND drop the page in it: hidden, it would keep running. */
+const CLOSE_FRAME = `$_artOpen = false; document.getElementById('art-modal').replaceChildren()`;
+
+/** The frame as a page ships it: closed and empty, filled by the first click on an artifact. */
+export function artifactFrameHost(): string {
+  return (
+    `<div id="art-host" data-testid="art-host" style="display:none" data-show="$_artOpen">`
+      + `<div class="dlg-overlay" data-on:click="${attr(CLOSE_FRAME)}"></div>`
+      + `<div id="art-modal" class="art-modal" data-testid="art-modal"></div>`
+    + `</div>`
+  );
+}
+
+/**
+ * The page in the frame: an HTML artifact as it is, anything else (an image, a
+ * text) on a small page of the artifacts server that shows it — either way a
+ * page with the activity script in it (framedHtml), on the artifacts origin.
+ */
+function frameSrc(origin: string, addr: string, artifact: Artifact): string {
+  return artifactUrl(origin, addr, artifact.id, /\.html?$/i.test(artifact.open) ? artifact.open : `${FRAME_DIR}/${artifact.open}`);
+}
+
+/**
+ * One artifact in the frame. While it is open, the activity its page reports
+ * (a message from the activity script, at most every 30 s) goes to the server:
+ * that is time spent on the checkout's work. Only messages from the artifacts
+ * origin count, and opening the frame was itself counted by the request that
+ * drew it.
+ */
+export function artifactFrame(row: ArtifactRow, origin: string, query: string): string {
+  const { addr, artifact } = row;
+  const report = `evt.origin === ${JSON.stringify(origin)} && evt.data && evt.data.ghdActivity === true && @post('${href('/api/artifact-activity', { addr, id: artifact.id }, query)}')`;
+  return (
+    `<div id="art-modal" class="art-modal" data-testid="art-modal" data-on:message__window="${attr(report)}">`
+      + `<div class="art-frame-head">`
+        + `<span class="art-frame-title" data-testid="art-frame-title">${escapeHtml(artifact.title)}</span> ${versionChip(artifact)}`
+        + `<a class="inline-action" data-testid="art-frame-tab" href="${artifactUrl(origin, addr, artifact.id, artifact.open)}" target="_blank" rel="noopener">open in new tab</a>`
+        + closeCross('art-frame-close', CLOSE_FRAME)
+      + `</div>`
+      + `<iframe class="art-frame" data-testid="art-frame" src="${attr(frameSrc(origin, addr, artifact))}"></iframe>`
+    + `</div>`
+  );
+}
+
+/** Where the artifacts server keeps the page that shows a non-HTML file: `<artifact>/__frame/<path of the file>`. */
+export const FRAME_DIR = '__frame';
+
+/**
+ * Sent to the dashboard page that holds the frame, at most every 30 s, on input
+ * only a person makes: a pointer that moves or presses, the wheel, a key, a
+ * touch. Not `scroll`, which a page can do by itself, and no timer: a screen
+ * nobody touches reports nothing. Opened on its own (not in a frame), it does
+ * nothing.
+ *
+ * It runs in the artifact's page, on the artifacts origin — not on the
+ * dashboard, which only listens (artifactFrame). The dashboard origin's own
+ * scripts stay the two in public/.
+ */
+const ACTIVITY_SCRIPT = '<script>(function(){if(window.parent===window)return;var last=0;function ping(){var now=Date.now();if(now-last<30000)return;last=now;window.parent.postMessage({ghdActivity:true},"*");}'
+  + '["pointermove","pointerdown","wheel","keydown","touchstart"].forEach(function(type){addEventListener(type,ping,{capture:true,passive:true});});})();</script>';
+
+/** An HTML artifact as the artifacts server sends it: with the activity script before its end. */
+export function framedHtml(page: Buffer): Buffer {
+  const text = page.toString('utf8');
+  const end = text.toLowerCase().lastIndexOf('</body>');
+  return Buffer.from(end < 0 ? text + ACTIVITY_SCRIPT : text.slice(0, end) + ACTIVITY_SCRIPT + text.slice(end));
+}
+
+/** How the frame's page shows a non-HTML file, by its type: text as text, an image as an image, the rest (a PDF, a video) as the browser embeds it. */
+export function frameKind(file: string): 'text' | 'image' | 'embed' {
+  const mime = artifactMime(file);
+  return mime.startsWith('image/') ? 'image' : mime.startsWith('text/') || mime === 'application/json' ? 'text' : 'embed';
+}
+
+/** The page that shows a non-HTML file in the frame. `src` is the file on the same origin; `text` its content, for a text. */
+export function framePage(file: string, src: string, text: string | null): string {
+  const kind = frameKind(file);
+  const shown = kind === 'text' ? `<pre>${escapeHtml(text ?? '')}</pre>`
+    : kind === 'image' ? `<img src="${attr(src)}" alt="${attr(file)}">`
+      : `<embed src="${attr(src)}" style="width:100%;height:calc(100vh - 40px)">`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(file)}</title>`
+    + `<style>body{margin:0;padding:16px;background:#0d1117;color:#e6edf3;font:13px/1.5 ui-monospace,Menlo,monospace}img{max-width:100%}pre{margin:0;white-space:pre-wrap;word-break:break-word}</style>`
+    + `</head><body>${shown}${ACTIVITY_SCRIPT}</body></html>`;
 }
 
 export const ARTIFACT_CSS = `
@@ -137,6 +226,11 @@ export const ARTIFACT_CSS = `
         .art-older summary:hover { color:#e6edf3;border-color:#8b949e; }
         .art-older summary::-webkit-details-marker { display:none; }
         .art-older[open] { opacity:.8; }
+        .art-modal { position:fixed;top:3vh;left:2vw;right:2vw;bottom:3vh;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px;z-index:300;display:flex;flex-direction:column;gap:8px; }
+        .art-modal:empty { display:none; }
+        .art-frame-head { display:flex;align-items:center;gap:8px;font-size:12px;color:#c9d1d9; }
+        .art-frame-title { flex:1;font-weight:600;color:#e6edf3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+        .art-frame { flex:1;min-height:0;width:100%;border:1px solid #30363d;border-radius:6px;background:#fff; }
         /* Stacked cells (the narrow page, the tray): the widths above come after ROW_CSS and would win over its own narrow rule. */
         @media (max-width: 900px) {
             .artifacts-col, #tab-checkouts .status-col { width:100%; }

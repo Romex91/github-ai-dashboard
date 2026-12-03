@@ -17,6 +17,7 @@
 // verdict (GithubService.rows), so the prompt behind it cannot differ by page.
 import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
+import { normalized, promptsAsDefaults, writeBuiltIn } from './prompt-defaults.ts';
 import { PROMPT_IDS, type PromptId, type PromptVersion } from '../../shared/types.ts';
 
 /**
@@ -132,6 +133,24 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - If nobody is waiting on me and no review is pending, say so in the first option's detail and go straight to point 3.
 - Never suggest "read the comments", "review the code" or "investigate": you have just done that, say what you found.`,
   },
+  reviewSteps: {
+    title: 'Review steps for the TODO panel',
+    usedBy: 'the same run as the in-depth judgement, in place of "Next steps" when the checkout is a pull request my review was asked for; its suggestions fill the TODO panel',
+    placeholders: ['username'],
+    onSave: JUDGES_AGAIN,
+    builtIn: `@{username} was asked to review this pull request and has it checked out here. Suggest how to review it, as steps I can start right now.
+
+1. The first step is your status, the one you wrote under "What to judge", turned into ONE action I can do now: what it says is wrong, risky or missing, as an order with the person, file or command to act on (e.g. "Ask @alice to guard the iframe load", "Run the cart spec on the lazy chunk"). If the status finds nothing wrong, the action is the review it calls for, approving included. Never a summary to read: something to do.
+2. Pick the tools that fit this change. Look at the skills and commands listed below, at the repository's own scripts and test commands, and at what the change touches. Prefer one that shows the change over one that describes it:
+   - a diff-by-diff review (the github-ai-dashboard-diff-by-diff-review skill) when there are decisions in the code worth walking through;
+   - a test, benchmark or A/B run when the change claims to fix, speed up or not break something: name the exact command;
+   - running the app and looking at the screen the change affects: say which page and what to look for.
+3. Name the risk first: the file or function where a mistake would hurt most, and what to check there.
+4. When I have reviewed the current head already, the step is to answer the replies to my review, or to approve.
+
+- Each step names the skill or command to run, word for word, and what it should show.
+- Never suggest "read the code" or "review the changes": you have just done that, say what you found worth checking.`,
+  },
   terminalName: {
     title: 'Name of a tmux terminal',
     usedBy: 'names a terminal opened from a row\'s tmux button, from what is on its screen',
@@ -142,6 +161,33 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - Say the task, not the tool: "fix-flaky-login-spec", not "running-rspec".
 - If an AI agent is working in it, name what the agent was asked to do.
 - If nothing has happened yet, call it "idle-shell".`,
+  },
+  commentTriage: {
+    title: 'Is a comment worth a notification',
+    usedBy: 'reads every new comment and mention on my rows before the tray shows it; one judged unimportant pops up nothing and is folded under "classified by AI as unimportant"',
+    placeholders: ['username'],
+    onSave: 'Saving changes how the next comments are judged. Notifications already shown keep their judgement.',
+    builtIn: `Decide whether this comment is worth a notification for me, @{username}.
+
+- Important: it asks me something, asks for my review or my decision, answers a question I asked, replies to my comment or to my code, or someone cannot go on until I act.
+- Important: news I should know even if nobody asks me — a change to something I wrote or own, a decision that affects my work, a deadline, something broken in production.
+- Not important: other people talking with each other while nothing waits on me — the author and another reviewer going back and forth, a bot's routine report, a "thanks" or "LGTM" that is not addressed to me.
+- When unsure, it is important.
+- reason: one short sentence on why it does or does not need me. Prefix usernames with @.
+- thread: the conversation this comment belongs to, from where it started, in order: who said what, each in short.`,
+  },
+  reviewReason: {
+    title: 'Why my review was requested',
+    usedBy: 'writes the line of every "review requested" notification in the tray',
+    placeholders: ['username'],
+    onSave: 'Saving changes how the next review requests are explained. Notifications already shown keep their text.',
+    builtIn: `Say why my review, @{username}, was asked for on this pull request, so I can tell at a glance how much it needs me.
+
+- Say who asked and how: by name, through a team of mine (write the team as @org/team), or because the diff touches files I or my team own.
+- If GitHub cannot merge it until I or my team approve (review decision REVIEW_REQUIRED or merge state BLOCKED, and the pending review is mine or my team's), say that the merge is blocked on my review.
+- If they want my eyes in particular — they asked me by name, or the description or a comment names me or asks for what I know — say so, and what they want me to look at.
+- If any member of a team could give it and nothing points at me, say that.
+- The line is shown after "Review requested because ": start in lower case, one sentence.`,
   },
   artifacts: {
     title: 'What agents attach as artifacts',
@@ -235,6 +281,11 @@ export class PromptStore {
    */
   save(id: PromptId, text: string): PromptVersion {
     if (!text.trim()) throw new Error('A prompt cannot be empty. To go back to the built-in text, press "Reset to default".');
+    // Development only (prompt-defaults.ts): what is saved is the built-in text from now on, in this file too.
+    if (promptsAsDefaults() && normalized(text) !== DEFINITIONS[id].builtIn) {
+      writeBuiltIn(id, normalized(text));
+      DEFINITIONS[id].builtIn = normalized(text);
+    }
     const versions = this.versions(id);
     const current = versions.at(-1)!;
     if (current.text === text) return current;
