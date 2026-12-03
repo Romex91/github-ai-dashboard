@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { gh, daysSince, runCmd, runIn } from '../lib/helpers.ts';
-import { refreshHostRepo, refreshRepo, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
+import { clonePaths, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
 import { watchHome } from './home-watch.ts';
 import { TodoProgress } from './todo-progress.ts';
 import { watchHost, type HostWatch } from './host-watch.ts';
@@ -29,10 +29,12 @@ import { EventFeed } from './event-feed.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { clear as clearArtifacts, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
-import { detectIDEs, ideArgs, type DetectedIde } from '../lib/ide-detect.ts';
+import { detectIDEs, ideArgs, ideEnv, type DetectedIde } from '../lib/ide-detect.ts';
+import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
+import { readJson, writeJson } from '../lib/json-file.ts';
 import {
-  cloneAddr, parseCloneAddr, rowKey, type AiVerdict, type ArtifactRow, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  cloneAddr, parseCloneAddr, rowKey, type AiVerdict, type ArtifactRow, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type TerminalActivities, type TerminalList, type TmuxSession, type Todo, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
@@ -40,6 +42,13 @@ import {
 } from './github-api.ts';
 
 const REFRESH_MS = 15 * 60 * 1000;
+/**
+ * The last search pass of each period. GitHub allows 30 searches a minute and a
+ * pass is 8, so a few restarts in a row used to 403 the page; now a restart
+ * reuses a pass younger than REFRESH_MS and searches nothing.
+ */
+const SAVED_LISTS = new URL('../../data/github-lists.json', import.meta.url).pathname;
+type SavedLists = Partial<Record<PeriodValue, { at: number; lists: Lists }>>;
 /** Where this machine's home directory cannot be watched (home-watch.ts), what is attached is read again this often. */
 const ARTIFACTS_MS = 60 * 1000;
 /** A finished step stays on the TODO panel, crossed out, for this long — and at most this many per TODO. */
@@ -353,20 +362,26 @@ export class GithubService {
     // which leaves out the A/B containers: they are Linux.
     this.watchingHome = watchHome(
       () => void this.skillSync.scan(['']),
-      () => void this.rebuildClones().catch(reportFailure),
+      (dirs) => void this.rereadLocal(dirs).then(() => this.scanArtifacts()).catch(reportFailure),
       () => this.rescanArtifacts(),
     );
     // No home watch (Linux): look for itself. Not for the hosts: one that is connected is watched, and one that is away cannot be read.
     if (!this.watchingHome) setInterval(() => this.rescanArtifacts(), ARTIFACTS_MS).unref();
-    await this.refresh(period);
+    await this.refresh(period, true);
     void this.sweep().catch(reportFailure);
   }
 
-  /** Coalesced PER PERIOD: two pages wanting the same window share one pass. */
-  refresh(period: PeriodValue): Promise<void> {
+  /**
+   * Coalesced PER PERIOD: two pages wanting the same window share one pass.
+   * `reuseSaved`: a first pass after a restart takes the saved lists when they
+   * are younger than REFRESH_MS — the timer's passes always search.
+   */
+  refresh(period: PeriodValue, reuseSaved = false): Promise<void> {
     return coalesce(this.loading, period, async () => {
+      const saved = reuseSaved ? readJson<SavedLists>(SAVED_LISTS, {})[period] : undefined;
+      const restored = saved && Date.now() - saved.at < REFRESH_MS ? saved : null;
       const [lists, clones, , , updateInfo] = await Promise.all([
-        fetchLists(sinceFor(period)),
+        restored ? restored.lists : fetchLists(sinceFor(period)),
         buildCloneIndex(),
         this.walkRemotes(),
         // A machine that is watched has its skills scanned as they change; the others here.
@@ -379,6 +394,7 @@ export class GithubService {
       // baseline, or opening "90 days" would announce every row in it.
       const known = this.lists.has(period) ? new Set(this.rows.keys()) : null;
       this.clones = clones;
+      this.noteCheckouts();
       // BEFORE the lists are published, and nothing awaited after them: model()
       // takes a period that has lists as loaded, so a page asking in the middle
       // of this wait found lists with no fetchedAt and answered 500.
@@ -388,7 +404,8 @@ export class GithubService {
       this.updateInfo = updateInfo;
       this.username = lists.username;
       this.teams = lists.teams;
-      this.fetchedAt = Date.now();
+      this.fetchedAt = restored ? restored.at : Date.now();
+      if (!restored) writeJson(SAVED_LISTS, { ...readJson<SavedLists>(SAVED_LISTS, {}), [period]: { at: this.fetchedAt, lists } });
       this.prune();
       if (known) this.noteArrivals(period, known);
       this.repoColors = updateRepoColors([...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))]);
@@ -416,7 +433,7 @@ export class GithubService {
   /** No CLI calls and no waiting, unless this is a period never fetched before. */
   async model(period: PeriodValue): Promise<DashboardModel> {
     this.asked.set(period, Date.now());
-    if (!this.lists.has(period)) await this.refresh(period);
+    if (!this.lists.has(period)) await this.refresh(period, true);
     const lists = this.lists.get(period);
     if (!lists || this.fetchedAt === null) {
       throw new Error(`github-service: no data for period=${period}; the refresh did not complete`);
@@ -510,7 +527,62 @@ export class GithubService {
         console.error(`ssh host ${host}: walk failed —`, err.message);
         if (this.remotes.has(host)) this.remotes.set(host, emptyRemote(host, err.message));
       },
-    ));
+    ).then(() => this.noteCheckouts()));
+  }
+
+  /**
+   * Read these checkouts of `host` again (paths on the host), and nothing else
+   * there — what its watch said changed. A host that is not walked yet, or
+   * whose quick read fails, is walked whole.
+   */
+  private rereadRemote(host: string, dirs: string[]): Promise<void> {
+    const remote = this.remotes.get(host);
+    if (!remote || remote.error) return this.walkRemote(host);
+    return rereadHostClones(remote, dirs).then(() => this.noteCheckouts(), (err: Error) => {
+      console.error(`ssh host ${host}: could not re-read ${dirs.length} checkout(s) —`, err.message);
+      return this.walkRemote(host);
+    });
+  }
+
+  /** Read these checkouts of this machine again — what the home watch saw change, or one repo's clones — and nothing else. */
+  private async rereadLocal(dirs: string[]): Promise<void> {
+    await rereadClones(this.clones, dirs);
+    this.noteCheckouts();
+  }
+
+  /**
+   * One checkout, here or on a host, read again: after something here changed
+   * its branch, created it or deleted it. Then what is attached to the
+   * checkouts, which a new branch has just cleared.
+   */
+  private async rereadCheckout(addr: string): Promise<void> {
+    const { host, path } = parseCloneAddr(addr);
+    await (host ? this.rereadRemote(host, [path]) : this.rereadLocal([path]));
+    await this.scanArtifacts();
+  }
+
+  /**
+   * What the Checkouts table is drawn from, as one string: which checkouts
+   * exist where, their branch and what is changed in them. When it differs
+   * from the last one, open pages are sent the table again (/api/live).
+   */
+  private checkoutsSeen = '';
+  private checkoutsAt = 0;
+  private noteCheckouts(): void {
+    const places = [this.clones, ...[...this.remotes.values()].map((remote) => remote.index)];
+    const seen = JSON.stringify([
+      [...this.remotes.values()].map((remote) => remote.error),
+      places.flatMap((index) => [...index.values()].flat().map((clone) =>
+        [clone.path, clone.currentBranch, clone.changedFiles.length, clone.localHead, clone.trackingHead, clone.lastEditAt])),
+    ]);
+    if (seen === this.checkoutsSeen) return;
+    this.checkoutsSeen = seen;
+    this.checkoutsAt = Date.now();
+  }
+
+  /** Whether the checkouts changed after `since` — see noteCheckouts. */
+  checkoutsChangedSince(since: number): boolean {
+    return this.checkoutsAt > since;
   }
 
   /** Start following `host`'s skills and checkouts as they change. Once per host. */
@@ -519,7 +591,8 @@ export class GithubService {
     this.hostWatches.set(host, watchHost(
       host,
       () => void this.skillSync.scan([host]),
-      () => void this.walkRemote(host).then(() => this.scanArtifacts()).catch(reportFailure),
+      // The checkouts the host said changed, or — on a new connection — all of them.
+      (dirs) => void (dirs.length ? this.rereadRemote(host, dirs) : this.walkRemote(host)).then(() => this.scanArtifacts()).catch(reportFailure),
       () => this.rescanArtifacts(),
     ));
   }
@@ -545,10 +618,7 @@ export class GithubService {
       const remote = this.remotes.get(host)!;
       if (watch && !watch.connected) return undefined;
       if (!watch || remote.error) return this.walkRemote(host);
-      return refreshHostRepo(remote, repo).then(undefined, (err: Error) => {
-        console.error(`ssh host ${host}: could not re-read the clones of ${repo} —`, err.message);
-        return this.walkRemote(host);
-      });
+      return this.rereadRemote(host, clonePaths(remote.index, repo).map((addr) => parseCloneAddr(addr).path));
     }));
   }
 
@@ -920,13 +990,9 @@ export class GithubService {
    * every picker click asks for one, and an A/B suite opening the picker on both
    * sides at once turned 32 spawns into hundreds and the dialog into a timeout.
    */
-  /** This machine's clones again, after the home watch saw a checkout appear, leave or switch branch. Coalesced: a clone in progress reports many times. */
-  private rebuildClones(): Promise<void> {
-    return coalesce(this.loading, 'local-clones', () => buildCloneIndex().then((clones) => { this.clones = clones; return this.scanArtifacts(); }));
-  }
-
-  rescanClones(): Promise<void> {
-    return coalesce(this.loading, 'clones', () => Promise.all([buildCloneIndex(), this.walkRemotes()]).then(([clones]) => { this.clones = clones; return this.scanArtifacts().then(() => this.scanTerminals()); }));
+  /** Every checkout, here and on the hosts, looked for again: where no watch says which of them changed. */
+  private rescanClones(): Promise<void> {
+    return coalesce(this.loading, 'clones', () => Promise.all([buildCloneIndex(), this.walkRemotes()]).then(([clones]) => { this.clones = clones; this.noteCheckouts(); return this.scanArtifacts().then(() => this.scanTerminals()); }));
   }
 
   row(key: string): DashItem | undefined {
@@ -1181,14 +1247,19 @@ export class GithubService {
     if (total > 0) console.log(`AI sweep: ${total} judged, ${this.rows.size} rows held`);
   }
 
-  /** The clones of a row's repo — here and on `hosts` — measured against its PR's branch. */
-  scan(item: DashItem, hosts: string[]): Promise<Scan> {
+  /**
+   * The clones of a row's repo — here and on `hosts` — measured against its
+   * PR's branch. `quick`: from what is already known, running nothing — for the
+   * checkout dialog to open at once (see scanForClones).
+   */
+  scan(item: DashItem, hosts: string[], quick = false): Promise<Scan> {
     return scanForClones(
       item.repo,
       item.isIssue ? null : (item.ai?.branch || null),
       item.isIssue ? null : (item.ai?.headRefOid ?? null),
       this.clones,
       this.walks(hosts),
+      quick,
     );
   }
 
@@ -1200,7 +1271,7 @@ export class GithubService {
    * home directory. The same for a host that is watched (host-watch.ts).
    */
   async picker(item: DashItem, hosts: string[]): Promise<Scan> {
-    if (this.watchingHome) await Promise.all([refreshRepo(this.clones, item.repo), this.refreshRemotes(item.repo)]);
+    if (this.watchingHome) await Promise.all([this.rereadLocal(clonePaths(this.clones, item.repo)), this.refreshRemotes(item.repo)]);
     else await this.rescanClones();
     return this.scan(item, hosts);
   }
@@ -1232,6 +1303,7 @@ export class GithubService {
     if (!branch) throw new Error('No branch to check out — cannot clone.');
     const { host } = parseCloneAddr(clonePath);
     await cloneRepo(item.repo, clonePath, branch, host ? this.remotes.get(host)!.index.get(item.repo.toLowerCase())?.[0]?.originUrl : undefined);
+    await this.rereadCheckout(clonePath);
     item.clones = [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, dirty: false, changedFiles: [], divergeStatus: null }];
   }
 
@@ -1242,12 +1314,98 @@ export class GithubService {
     return clonePath;
   }
 
+  /** The VS Code-family editors the terminals dialog offers to show terminal titles in — see vscode-settings.ts. */
+  tabTitleOffer(): string[] {
+    return tabTitleOffer(this.ides);
+  }
+
+  /** The answer to that offer. */
+  answerTabTitle(yes: boolean): void {
+    if (yes) setTabTitle(this.ides);
+    else declineTabTitle();
+  }
+
   openIde(cmd: string, clonePath: string): void {
     const ide = this.ides.find((entry) => entry.cmd === cmd);
     if (!ide) throw new Error(`IDE "${cmd}" not found.`);
     if (!clonePath) throw new Error('No clone path provided.');
     this.requireConnected(clonePath);
-    spawn(ide.cmd, ideArgs(ide, clonePath), { stdio: 'ignore', detached: true }).unref();
+    spawn(ide.cmd, ideArgs(ide, clonePath), { stdio: 'ignore', detached: true, env: ideEnv(process.env) }).unref();
+  }
+
+  /**
+   * Check `branch` out in a clone. Another branch is another stretch of work:
+   * what belongs to this one ends here — its terminals, what its agents
+   * attached, and their log. The terminals may be running something, so that
+   * needs a yes first: without `terminate`, open terminals are returned and
+   * nothing is done.
+   */
+  private async switchBranch(addr: string, branch: string, terminate: boolean): Promise<TmuxSession[] | null> {
+    const leaving = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() !== branch;
+    if (leaving && !terminate) {
+      const open = await terminalsOf(addr);
+      if (open.length) return open;
+    }
+    if (await hasOrigin(addr)) await runIn(addr, 'git', ['fetch', 'origin']);
+    await runIn(addr, 'git', ['checkout', branch]);
+    // Only now, on the new branch. A fetch that timed out or a checkout git
+    // refused leaves the clone where it was — with everything it had.
+    if (leaving) {
+      await killAll(addr);
+      await clearArtifacts(addr);
+      await forgetCooperation(addr);
+      this.withTerminals.delete(addr);
+    }
+    return null;
+  }
+
+  /**
+   * The branches a checkout could switch to, for its checkout dialog: main and
+   * master first, then local and origin's branches, most recently committed
+   * first. `fetch`: from origin first, so a branch pushed a minute ago is
+   * there — the dialog asks without it to open at once, then with it.
+   */
+  async branches(item: DashItem, fetch: boolean): Promise<CheckoutBranches> {
+    const addr = this.cloneAddr(item._checkoutPath ?? '');
+    if (fetch && await hasOrigin(addr)) await runIn(addr, 'git', ['fetch', 'origin', '--prune', '--quiet']);
+    const refs = await runIn(addr, 'git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin']);
+    const names = [...new Set(refs.split('\n').filter(Boolean).map((ref) => ref.replace(/^refs\/(heads|remotes\/origin)\//, '')))].filter((name) => name !== 'HEAD');
+    const head = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+    const first = ['main', 'master'].filter((name) => names.includes(name));
+    return { current: head === 'HEAD' ? null : head, branches: [...first, ...names.filter((name) => !first.includes(name))] };
+  }
+
+  /** A checkout row's "checkout" dialog picked a branch. Open terminals come back unchanged, for the user to agree to end. */
+  async checkoutBranch(item: DashItem, branch: string, terminate: boolean): Promise<TmuxSession[] | null> {
+    const addr = this.cloneAddr(item._checkoutPath ?? '');
+    if (!branch) throw new Error('No branch to check out.');
+    const open = await this.switchBranch(addr, branch, terminate);
+    if (!open) await this.rereadCheckout(addr);
+    return open;
+  }
+
+  /** How many files are changed or untracked in a checkout right now: what its delete question warns about. */
+  async uncommitted(item: DashItem): Promise<number> {
+    const addr = this.cloneAddr(item._checkoutPath ?? '');
+    return (await runIn(addr, 'git', ['status', '--porcelain'])).split('\n').filter(Boolean).length;
+  }
+
+  /**
+   * Delete a checkout from disk, after its terminals. Only a checkout row's own
+   * path, and only when that path IS the top of its working tree: anything
+   * else reaching `rm -rf` here would be a bug, and it fails instead.
+   */
+  async deleteCheckout(item: DashItem): Promise<void> {
+    if (item.section !== 'checkout') throw new Error('Only a checkout can be deleted.');
+    const addr = this.cloneAddr(item._checkoutPath ?? '');
+    const { path } = parseCloneAddr(addr);
+    const top = (await runIn(addr, 'git', ['rev-parse', '--show-toplevel'])).trim();
+    const here = (await runIn(addr, 'pwd', ['-P'])).trim();
+    if (top !== here) throw new Error(`${path} is not the top of a git checkout (that is ${top}); not deleting it.`);
+    await killAll(addr);
+    this.withTerminals.delete(addr);
+    await runIn(addr, 'rm', ['-rf', here]);
+    await this.rereadCheckout(addr);
   }
 
   /**
@@ -1260,24 +1418,8 @@ export class GithubService {
     this.requireConnected(clonePath);
     if (action === 'checkout' && branch) {
       if (!dryRun) {
-        // Another branch is another stretch of work: what belongs to this one
-        // ends here — its terminals, what its agents attached, and their log.
-        // The terminals may be running something, so that needs a yes first.
-        const leaving = (await runIn(clonePath, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() !== branch;
-        if (leaving && !terminate) {
-          const open = await terminalsOf(clonePath);
-          if (open.length) return { diverged: false, confirm: open };
-        }
-        await runIn(clonePath, 'git', ['fetch', 'origin']);
-        await runIn(clonePath, 'git', ['checkout', branch]);
-        // Only now, on the new branch. A fetch that timed out or a checkout git
-        // refused leaves the clone where it was — with everything it had.
-        if (leaving) {
-          await killAll(clonePath);
-          await clearArtifacts(clonePath);
-          await forgetCooperation(clonePath);
-          this.withTerminals.delete(clonePath);
-        }
+        const open = await this.switchBranch(clonePath, branch, terminate);
+        if (open) return { diverged: false, confirm: open };
       }
     } else if (action === 'pull' && branch) {
       if (!dryRun) {
@@ -1290,9 +1432,9 @@ export class GithubService {
         const localHead = (await runIn(clonePath, 'git', ['rev-parse', `refs/heads/${branch}`])).trim();
         const remoteHead = (await runIn(clonePath, 'git', ['rev-parse', `refs/remotes/origin/${branch}`])).trim();
         if (await checkDivergence(clonePath, localHead, remoteHead) === 'diverged') {
-          // The picker reopens on the refreshed walk: the row now reads
+          // The picker reopens on the clone read again: it now reads
           // "diverged — resolve manually".
-          await this.rescanClones();
+          await this.rereadCheckout(clonePath);
           return { diverged: true };
         }
         await runIn(clonePath, 'git', ['pull', 'origin', branch]);
@@ -1300,8 +1442,8 @@ export class GithubService {
     } else {
       throw new Error(`Unknown sync action: ${action}`);
     }
-    await this.rescanClones();
-    // The clone as the refreshed walk now sees it, for its dirty state. Its
+    await this.rereadCheckout(clonePath);
+    // The clone as it reads now, for its dirty state. Its
     // divergence is deliberately NOT read back: the sync just succeeded, so
     // this clone is on the branch and level with it, which is exactly the
     // "clean" the old dashboard draws here.
@@ -1314,6 +1456,11 @@ export class GithubService {
     item.clones = [...scan.clones.filter((c) => usable(c) && c.path !== clonePath), synced];
     return { diverged: false };
   }
+}
+
+/** Whether the clone has an `origin` remote to fetch from. */
+async function hasOrigin(addr: string): Promise<boolean> {
+  return (await runIn(addr, 'git', ['remote'])).split('\n').includes('origin');
 }
 
 // A background pass that fails must not take the process with it; the lists

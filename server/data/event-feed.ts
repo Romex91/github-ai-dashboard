@@ -1,7 +1,7 @@
 // The event feed: what happened to the rows, worth telling a person.
 //
 // Every verdict the service lands is compared here with the row's previous
-// one, and the differences that matter — a new comment, CI going red or green,
+// one, and the differences that matter — each new comment, CI going red or green,
 // a row arriving, a status changing colour — become DashEvents. The tray
 // window lists them and the tray app turns them into desktop notifications.
 //
@@ -55,8 +55,8 @@ export class EventFeed {
     const saved = readJson<Saved>(file, { baselines: {}, events: [] });
     const cutoff = Date.now() - BASELINE_KEPT_MS;
     for (const [key, baseline] of Object.entries(saved.baselines)) if (baseline.at > cutoff) this.baselines.set(key, baseline);
-    // An event saved before there was a read mark is unread.
-    this.events = saved.events.map((event) => ({ ...event, read: event.read ?? false }));
+    // An event saved before there was a read mark is unread; one saved before comments carried their text has none.
+    this.events = saved.events.map((event) => ({ ...event, read: event.read ?? false, body: event.body ?? '' }));
   }
 
   private save(): void {
@@ -75,8 +75,8 @@ export class EventFeed {
 
   /**
    * A verdict just landed on `row`: record what changed since its last one.
-   * A new comment and a CI change are separate events, so one verdict can
-   * yield two. `me` is my GitHub login — my own comments are not news.
+   * Every new comment is an event of its own, and a CI change is another, so
+   * one verdict can yield several. `me` is my GitHub login — my own comments are not news.
    */
   note(key: string, row: DashItem, ai: AiVerdict, me: string): void {
     // A checkout row repeats a PR that has a row of its own.
@@ -101,7 +101,7 @@ export class EventFeed {
         url: row.html_url,
         statusText: ai.statusText,
         by: null,
-        comments: 0,
+        body: '',
         checks: [],
         read: false,
         ...change,
@@ -117,9 +117,9 @@ export class EventFeed {
     if (arrived) found.push({ kind: 'new' });
     // Everything else is a difference, and needs something to differ from.
     if (!before) return found;
-    const fresh = ai.commentStamps.filter((stamp) => stamp.at > (before.lastCommentAt ?? '') && stamp.by !== me);
-    const newest = fresh.at(-1);
-    if (newest) found.push({ kind: 'comment', by: newest.by, comments: fresh.length, url: newest.url ?? row.html_url });
+    for (const stamp of ai.commentStamps) {
+      if (stamp.at > (before.lastCommentAt ?? '') && stamp.by !== me) found.push({ kind: 'comment', by: stamp.by, body: stamp.body, url: stamp.url ?? row.html_url });
+    }
     // CI on someone else's PR is its author's news.
     if (row.section === 'mine' && before.ci !== ai.ci) {
       if (ai.ci === 'failing') found.push({ kind: 'ci-failed', checks: ai.failing.map((check) => check.name || check.context || '').filter(Boolean) });
@@ -134,12 +134,13 @@ export class EventFeed {
   }
 
   /**
-   * Mark as read. A read event stays held like any other — it only moves from
-   * the notifications to the old ones.
+   * Mark as read: one event, or all of them up to the newest the page showed.
+   * A read event stays held like any other — it only moves from the
+   * notifications to the old ones.
    */
-  markRead({ upTo, item }: ReadMark): void {
+  markRead(mark: ReadMark): void {
     for (const event of this.events) {
-      if (event.id <= upTo && (!item || (event.section === item.section && event.repo === item.repo && event.number === item.number))) event.read = true;
+      if ('id' in mark ? event.id === mark.id : event.id <= mark.upTo) event.read = true;
     }
     this.save();
   }

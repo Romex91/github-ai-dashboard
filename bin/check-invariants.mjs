@@ -33,7 +33,7 @@ const sharedTs = read('ab-tests/shared.ts');
 const proxy = read('twin-servers/host-cmd-proxy.mjs');
 const sshView = read('server/render/ssh-view.ts');
 const skillsView = read('server/render/skills-view.ts');
-const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts') + read('server/render/artifact-view.ts') + skillsView + read('server/render/prompt-view.ts');
+const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts') + read('server/render/artifact-view.ts') + skillsView + read('server/render/prompt-view.ts') + read('server/render/checkout-actions-view.ts');
 
 // --- a dead request must be LOUD on failure, SILENT on navigation ----------
 // A non-2xx on an SSE endpoint is fatal and Datastar's retry:'auto' does NOT
@@ -247,7 +247,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code', remote: true }], sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, query: '',
+  period: '30d', updateInfo: null, repoColors: {}, ides: [{ name: 'VS Code', cmd: 'code', remote: true }], sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, query: '',
 });
 // The guard THROWS, and try-catch is banned here, so the rejection is turned
 // into a value the same way the app does it — with .then/.catch.
@@ -336,7 +336,7 @@ check('warm-cache lifts BOTH visreg gates, not just the ratio',
 // bundle's default `exclude: /(^|\.)_/` is the ONLY thing that keeps a signal in
 // the browser. A bare name is a checked exception: bare ONLY if the server
 // reads it back, and both directions are asserted.
-const BARE_OK = ['clonePath', 'sshHost'];
+const BARE_OK = ['clonePath', 'sshHost', 'coBranch'];
 const sigDecl = (dashboard.match(/<body data-signals="\{([\s\S]*?)\}"`/) || [])[1] || '';
 const rootKeys = [...sigDecl.matchAll(/(?:^|,)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map((m) => m[1]);
 const leaked = rootKeys.filter((k) => !k.startsWith('_') && !BARE_OK.includes(k));
@@ -449,12 +449,14 @@ check('the proxy never caches a connect timeout',
 
 // --- the tray window must be the page the A/B suite captures ----------------
 // tray/main.mjs is a shell: it shows the server's `/tray` and draws nothing. That
-// is only testable while its page and the `tray` viewport are the same size,
-// so both read ONE file, and the window sizes its content, not its frame.
+// is only testable while its page and the `tray` viewport agree on a size, so
+// the default share of the screen lives in ONE file (read by the server, which
+// the window asks, and by the A/B config), and the window sizes its content.
 const trayMain = read('tray/main.mjs');
 const abConfig = read('abtests.config.ts');
-check('the tray window and the `tray` A/B viewport read one size, and a test captures it',
-  /readFileSync\(new URL\('window\.json'/.test(trayMain) && /useContentSize: true/.test(trayMain) && /resizable: false/.test(trayMain)
+check('the tray window and the `tray` A/B viewport read one default size, and a test captures it',
+  /fetch\(`\$\{SERVER\}\/api\/tray-window`\)/.test(trayMain) && /useContentSize: true/.test(trayMain) && /resizable: false/.test(trayMain)
+  && /tray\/window\.json/.test(read('server/data/tray-window.ts'))
   && /tray\/window\.json/.test(abConfig) && /TRAY_VIEWPORT\]/.test(abConfig)
   && /narrowViewports\(\['tray'\]\)/.test(read('ab-tests/tray-window.abtest.ts'))
   && /startingPath: '\/tray'/.test(read('ab-tests/tray-window.abtest.ts')) && /loadURL\(`\$\{SERVER\}\/tray`\)/.test(trayMain)
@@ -485,7 +487,7 @@ check('the event settings filter what is read, never what is recorded',
 check('a notice in the tray is the reason and the row itself, drawn by the dashboard\'s own row renderers',
   /\(drawn \? itemRow\(row, ctxFor\(row, view\.query, view\.ides\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
   && /export function itemRow\(/.test(rowRender) && !/function prRow|function issueRow/.test(dashboard)
-  && /title: headline\(event\),/.test(read('server/render/notification-view.ts')),
+  && /title: event\.kind === 'comment' \? [^\n]*: headline\(event\),/.test(read('server/render/notification-view.ts')),
   'a feed line written by hand drifts from the row it is about');
 // The tray shell sends every new window to the real browser, so a plain
 // target=_blank link IS the "open in browser" button — no shell code, and the
@@ -620,7 +622,9 @@ const homeWatch = read('server/data/home-watch.ts');
 check('this machine\'s skills and checkouts are followed by one home-directory watch, and the checkout dialog skips the walk where it runs',
   (homeWatch.match(/\bwatch\(/g) || []).length === 1 && /watch\(home, \{ recursive: true \}/.test(homeWatch)
   && /if \(process\.platform !== 'darwin' && process\.platform !== 'win32'\) return false;/.test(homeWatch)
-  && /if \(this\.watchingHome\) await Promise\.all\(\[refreshRepo\(this\.clones, item\.repo\), this\.refreshRemotes\(item\.repo\)\]\);\s*else await this\.rescanClones\(\);/.test(svc)
+  && /if \(this\.watchingHome\) await Promise\.all\(\[this\.rereadLocal\(clonePaths\(this\.clones, item\.repo\)\), this\.refreshRemotes\(item\.repo\)\]\);\s*else await this\.rescanClones\(\);/.test(svc)
+  // It says WHICH checkouts changed, and only those are read again: not the whole home on every branch switch.
+  && /\(dirs\) => void this\.rereadLocal\(dirs\)/.test(svc) && /onRepos: \(dirs: string\[\]\) => void/.test(homeWatch)
   && /this\.skillSync\.scan\(\[\.\.\.\(this\.watchingHome && this\.scannedSkills \? \[\] : \[''\]\), \.\.\.this\.allHosts\.filter\(\(host\) => !this\.watchedHosts\.includes\(host\)\)\]\)/.test(svc)
   // The watch only says WHEN to look; what it finds still comes from the same scan and the same walk.
   && !/runCmd|shOn|readFileSync/.test(homeWatch),
@@ -635,9 +639,22 @@ check('an ssh host is watched by a read-only script that ends with its connectio
   !/\b(rm|mv|cp|mkdir|touch|chmod|tee|git)\b|>(?!\/dev\/null)/.test(hostWatchScript.replace(/2>\/dev\/null/g, '')) && /\n  echo \.\n/.test(hostWatchScript)
   && /if \(!stopped\) retry = setTimeout\(connect, RETRY_MS\);/.test(hostWatch) && /if \(!WATCH_HOSTS \|\| this\.hostWatches\.has\(host\)\) return;/.test(svc)
   && /this\.hostWatches\.get\(host\)\?\.stop\(\);/.test(svc)
-  && /return refreshHostRepo\(remote, repo\)\.then\(undefined, \(err: Error\) => \{/.test(svc)
+  && /return this\.rereadRemote\(host, clonePaths\(remote\.index, repo\)/.test(svc)
+  && /\(dirs\.length \? this\.rereadRemote\(host, dirs\) : this\.walkRemote\(host\)\)/.test(svc) && /print "repo " g/.test(hostWatchScript)
   && /--no-optional-locks status --porcelain/.test(read('server/data/repo-scan.ts')) && /<<'GHD_CLONES'/.test(read('server/data/repo-scan.ts')),
   'a watch that writes on a machine it was only asked to look at, a script left running on a host nobody is connected to, or a checkout dialog that walks every host on every click');
+
+// The checkout and change-branch dialogs open on what is already known, and
+// only then run anything; a branch switch or a new clone reads that one
+// checkout again, never every checkout on every machine.
+check('the checkout dialogs draw from memory first, and an action re-reads only its own checkout',
+  /if \(!TWIN_SERVERS\) patchPicker\(patch, item, ctx, await githubService\.scan\(item, hosts, true\)\);/.test(srv)
+  && /if \(!TWIN_SERVERS\) await draw\(false\);/.test(srv)
+  && /quick \? \(onPRBranch \? \{ localHead: clone\.localHead, trackingHead: clone\.trackingHead \} : none\)/.test(read('server/data/repo-scan.ts'))
+  // The one walk of everything left on a click is the picker's, where the home directory cannot be watched.
+  && (svc.match(/this\.rescanClones\(\)/g) || []).length === 1 && /else await this\.rescanClones\(\);/.test(svc)
+  && /if \(githubService\.checkoutsChangedSince\(since\)\)/.test(srv),
+  'a dialog that waits for git status, ssh round trips or a fetch before it shows anything, or a branch switch that walks every machine again');
 
 // --- skills that differ between machines -------------------------------------
 const skillSync = read('server/data/skill-sync.ts');
@@ -707,12 +724,14 @@ check('the tray page holds the terminals dialog its rows open, and shows a TODO 
 
 // Read is a mark ON the event, kept in the model: nothing is deleted, so the old
 // notifications are simply the marked ones.
-check('a notification marked as read moves to the old ones, and "mark all" never reaches past what the page showed',
-  /if \(event\.id <= upTo && \(!item \|\| /.test(read('server/data/event-feed.ts')) && /event\.read = true/.test(read('server/data/event-feed.ts'))
+check('a notification marked as read moves to the old ones, one line at a time, and "mark all" never reaches past what the page showed',
+  /'id' in mark \? event\.id === mark\.id : event\.id <= mark\.upTo/.test(read('server/data/event-feed.ts'))
+  && /href\('\/api\/events-read', \{ id: event\.id \}, view\.query\)/.test(read('server/render/tray-html.ts'))
+  && !/SHOWN_EVENTS|earlier<\/span>/.test(read('server/render/tray-html.ts')) && /event\.read = true/.test(read('server/data/event-feed.ts'))
   && /filter\(\(event\) => event\.read === read\)/.test(svc) && /pathname === '\/api\/events-read' && req\.method === 'POST'/.test(srv)
   && /href\('\/api\/events-read', \{ upTo: newest \}, view\.query\)/.test(read('server/render/tray-html.ts'))
   && /<div data-show="\$_old" style="display:none">/.test(read('server/render/tray-html.ts')),
-  'read notifications that are deleted instead of kept, or a "mark all" that swallows an event nobody saw');
+  'read notifications that are deleted instead of kept, a line that cannot be marked as read on its own, or a "mark all" that swallows an event nobody saw');
 
 // --- the TODO panel: finishing a step, and looking again ----------------------
 // What is finished is the model's to remember (a restart must not bring a step
@@ -747,9 +766,11 @@ check('stacked cells are as wide as the row, the artifacts cell included',
 
 check('the judges know which teams I am in, so a review asked of my team is mine and never "ask the team"',
   /gh\(\['api', 'user\/teams', '--paginate'/.test(svc) && /judgeItem\(item, \{ login: this\.username, teams: this\.teams \}\)/.test(svc)
-  && /myTeams\(pr, me\),/.test(aiStatus) && /is a review I can give myself/.test(aiStatus)
+  && /myTeams\(pr, d, me\),/.test(aiStatus) && /so a review asked of one of them is one I can give/.test(aiStatus)
+  // ...except on my own PR, where GitHub never counts my approval: "self-review via my team" is wrong advice.
+  && /must come from ANOTHER member\. Never suggest that I review or approve my own PR\./.test(aiStatus)
   && /Never offer asking one of my own teams to review\./.test(deepSrc),
-  'a TODO that tells me to ask my own team for a review');
+  'a TODO that tells me to ask my own team for a review, or a status telling me to approve my own PR');
 
 check('on an ssh host the tmux of the server that is already running is the one called',
   /const WHERE_IS_TMUX = 'for p in \$\(pgrep -u "\$\(id -u\)" -f "\^tmux"[^']*readlink "\/proc\/\$p\/exe"[^']*command -v tmux \|\| true';/.test(read('server/data/tmux.ts'))
@@ -1003,7 +1024,7 @@ check('the dashboard reads artifacts where the skill writes them',
 // again — derived by the reader, so removing one renumbers nothing by hand —
 // and "fresh" is measured from the newest artifact, never from the clock.
 check('artifacts are a column of links in the Checkouts table, read with one command per machine, with older work behind one button',
-  /\(artifactsColumn \? `<th class="artifacts-col">Artifacts /.test(dashboard) && /artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === item\._checkoutPath\), artifactsOrigin, query, item\._checkoutPath\)/.test(dashboard)
+  /\(artifactsColumn \? plainHeading\(sort, 'artifacts-col', `Artifacts /.test(dashboard) && /artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === item\._checkoutPath\), artifactsOrigin, query, item\._checkoutPath\)/.test(dashboard)
   && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [^\n]*`http:\/\/\$\{[^`]*\}:\$\{ARTIFACTS_PORT\}`/.test(srv)
   && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
   && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, addr, artifact\.id, artifact\.open\)\}" target="_blank" rel="noopener"/.test(artView)
@@ -1042,7 +1063,7 @@ check('the artifacts prompt is the user\'s part of the installed skill, edited f
   && /function installScript\(\): string \{\s*const files = skillFiles\(\);/.test(skillInstall)
   && /if \(id === 'artifacts'\) return artifactsSection\(SLOT\);/.test(read('server/data/prompt-docs.ts'))
   && /if \(id === 'artifacts'\) \{\s*this\.skills\.changed\(\);\s*this\.installSkill\(null, \.\.\.this\.allHosts\);/.test(svc)
-  && /<th class="artifacts-col">Artifacts \$\{promptGear\(\{ id: 'artifacts' \}, query\)\}<\/th>/.test(dashboard),
+  && /plainHeading\(sort, 'artifacts-col', `Artifacts \$\{promptGear\(\{ id: 'artifacts' \}, query\)\}`, query\)/.test(dashboard),
   'a saved prompt that never reaches the installed skill changes nothing an agent reads');
 check('the in-depth judge reads the artifacts, and they are not part of its cache key',
   /await artifactsForJudge\(clone\.path\)/.test(deep) && /artifacts: artifacts \|\| '\(none\)',/.test(deep) && /\n\$\{artifacts\}\n/.test(deep) && !/artifact/i.test(deepKeyBody.replace(/\/\*[\s\S]*?\*\//g, '')),
@@ -1063,12 +1084,21 @@ check('a tagged terminal belongs to the checkout it is tagged with and to no oth
   && /set-option -t "\$_ghd_session" @ghs_checkout "\$_ghd_top"/.test(flowPicker) && /'@ghs_checkout', path/.test(flowTmux),
   'a terminal that cd-ed into another checkout shows up in that one\'s dialog, or the picker and the dashboard tag differently');
 check('a checkout to another branch asks before ending terminals, then ends the terminals, the artifacts and the log together',
-  /if \(leaving && !terminate\) \{\s*const open = await terminalsOf\(clonePath\);\s*if \(open\.length\) return \{ diverged: false, confirm: open \};/.test(flowSvc)
+  /if \(leaving && !terminate\) \{\s*const open = await terminalsOf\(addr\);\s*if \(open\.length\) return open;/.test(flowSvc)
+  // Both ways in go through that one switch: a PR's checkout dialog, and a checkout row's "change branch".
+  && /const open = await this\.switchBranch\(clonePath, branch, terminate\);\s*if \(open\) return \{ diverged: false, confirm: open \};/.test(flowSvc)
+  && /const open = await this\.switchBranch\(addr, branch, terminate\);/.test(flowSvc)
   // Nothing is ended before git has actually switched: a failed fetch must leave the clone with everything it had.
-  && /await runIn\(clonePath, 'git', \['checkout', branch\]\);[^;]*?if \(leaving\) \{\s*await killAll\(clonePath\);\s*await clearArtifacts\(clonePath\);\s*await forgetCooperation\(clonePath\);/.test(flowSvc)
-  && /if \(terminate\) requireLocal\(req\);/.test(flowSrv)
+  && /await runIn\(addr, 'git', \['checkout', branch\]\);[^;]*?if \(leaving\) \{\s*await killAll\(addr\);\s*await clearArtifacts\(addr\);\s*await forgetCooperation\(addr\);/.test(flowSvc)
+  && (flowSrv.match(/if \(terminate\) requireLocal\(req\);/g) || []).length === 2
   && /Are you sure you want to terminate these terminals and checkout \$\{escapeHtml\(confirm\.branch\)\}\?/.test(flowView) && /terminate: 1 \}/.test(flowView),
   'terminals killed without a yes, a yes accepted from another machine, or artifacts and the log surviving a branch they do not describe');
+check('deleting a checkout is asked for, this machine only, and rm -rf only ever gets the top of a working tree the walks found',
+  /if \(item\.section !== 'checkout'\) throw/.test(flowSvc)
+  && /if \(top !== here\) throw/.test(flowSvc) && /await runIn\(addr, 'rm', \['-rf', here\]\);/.test(flowSvc)
+  && /requireLocal\(req\);\s*await githubService\.deleteCheckout\(requireRow\(req\)\);/.test(flowSrv)
+  && /Are you sure you want to permanently delete/.test(read('server/render/checkout-actions-view.ts')),
+  'a crafted key or a subdirectory reaches rm -rf, a delete is accepted from another machine, or the button deletes without asking');
 check('the cooperation log ends only when a checkout SEEN with a terminal has none left',
   /else if \(this\.withTerminals\.delete\(addr\)\) await forgetCooperation\(addr\);/.test(flowSvc)
   && /log="\$git_dir\/ai-dashboard\/cooperation\.md"/.test(flowCoop) && /"\$d\/cooperation\.md"/.test(read('server/data/cooperation.ts')),
@@ -1098,6 +1128,16 @@ check('only settings are synced to the gist: no cache, no AI verdicts, nothing m
 check('the settings gist is secret, and an A/B container never syncs',
   /public: false/.test(settingsSync) && /if \(!TWIN_SERVERS\) new SettingsSync\(DATA_DIR\)\.start\(\)/.test(srv),
   'a container syncing would write test fixtures into the real account\'s settings through the gh proxy');
+
+// --- dragged column widths -------------------------------------------------
+// A width is a setting: saved per data directory, synced through the gist, and
+// laid on the page as ONE stylesheet so a table a patch draws again keeps it.
+check('column widths are saved, synced, and outlive a table being drawn again',
+  SYNCED_FILES.includes('column-widths.json')
+    && /<style id="column-widths">table\.cw-myPrs th\.repo-col \{ width: 12\.5%/.test(rendered)
+    && /<table class="cw-myPrs"/.test(rendered)
+    && /class="col-grip"[^>]*data-on:pointerup="[^"]*@post\('\/api\/column-widths\?table=myPrs/.test(rendered),
+  'a width that only lives in the drag\'s inline style is gone after the next patch or reload');
 
 let failed = 0;
 for (const r of results) {

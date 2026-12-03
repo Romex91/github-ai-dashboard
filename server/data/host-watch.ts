@@ -9,7 +9,7 @@
 //
 //   ready    it is running (after every connect: look at everything once)
 //   skills   a file under ~/.claude/skills was added, removed or edited
-//   repos    a checkout appeared, went away, or switched branch
+//   repo <dir>/.git  that checkout appeared, went away, or switched branch
 //   artifacts  an agent attached something to a checkout, or what was attached was cleared
 //   .        nothing; see below
 //
@@ -46,10 +46,19 @@ skills_were=; repos_were=; arts_were=; gits=; round=0
 while :; do
   skills=$( (cd "$HOME/.claude/skills" 2>/dev/null && { ${SKILL_FILES(`-c '%Y %s %n'`)} || ${SKILL_FILES(`-f '%m %z %N'`)}; }) | cksum )
   if [ $((round % ${FIND_EVERY})) -eq 0 ]; then gits=$(${HOST_FIND_GITS}); fi
-  repos=$(printf '%s\\n' "$gits" | while IFS= read -r g; do printf '%s ' "$g"; cat "$g/HEAD" 2>/dev/null; echo; done | cksum)
+  repos=$(printf '%s\\n' "$gits" | while IFS= read -r g; do [ -n "$g" ] && printf '%s\\t%s\\n' "$g" "$(cat "$g/HEAD" 2>/dev/null)"; done)
   if [ "$skills" != "$skills_were" ]; then [ -z "$skills_were" ] || echo skills; skills_were=$skills; fi
   arts=$(printf '%s\\n' "$gits" | while IFS= read -r g; do ls "$g/ai-dashboard/artifacts" 2>/dev/null; done | cksum)
-  if [ "$repos" != "$repos_were" ]; then [ -z "$repos_were" ] || echo repos; repos_were=$repos; fi
+  if [ "$repos" != "$repos_were" ]; then
+    # Which of them: a line in one listing and not in the other is a checkout that came, went or moved.
+    [ "$round" -eq 0 ] || { printf '%s\\n' "$repos_were"; printf '\\036\\n'; printf '%s\\n' "$repos"; } | awk -F '\\t' '
+      $0 == "\\036" { now = 1; next }
+      !now { was[$0] = 1; next }
+      { is[$0] = 1; if (!($0 in was)) moved[$1] = 1 }
+      END { for (l in was) if (!(l in is)) { split(l, f, "\\t"); moved[f[1]] = 1 }
+            for (g in moved) if (g != "") print "repo " g }'
+    repos_were=$repos
+  fi
   if [ "$arts" != "$arts_were" ]; then [ -z "$arts_were" ] || echo artifacts; arts_were=$arts; fi
   echo .
   round=$((round + 1))
@@ -67,10 +76,12 @@ export interface HostWatch {
 /**
  * Keep a watch on `host`. `onSkills`, `onRepos` and `onArtifacts` run when the
  * host reports a change, and the first two run each time the connection is
- * made — whatever happened while it was away was not seen. (`onRepos` is what
+ * made — whatever happened while it was away was not seen. `onRepos` gets the
+ * checkouts that changed, as directories on the host, once per round; with
+ * none, everything is to be looked at (a new connection). (`onRepos` is what
  * reads the artifacts then: they are read after every walk.)
  */
-export function watchHost(host: string, onSkills: () => void, onRepos: () => void, onArtifacts: () => void): HostWatch {
+export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: string[]) => void, onArtifacts: () => void): HostWatch {
   let child: ChildProcess | undefined;
   let retry: NodeJS.Timeout | undefined;
   let connected = false;
@@ -81,14 +92,17 @@ export function watchHost(host: string, onSkills: () => void, onRepos: () => voi
     const ssh = spawn('ssh', [...SSH_OPTIONS, '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2', '--', host, 'sh'], { stdio: ['pipe', 'pipe', 'ignore'] });
     child = ssh;
     let pending = '';
+    // The checkouts one round reported, handed on together when it ends (its dot).
+    let moved: string[] = [];
     ssh.stdout!.on('data', (chunk: Buffer) => {
       const lines = (pending + chunk.toString('utf8')).split('\n');
       pending = lines.pop()!;
       for (const line of lines) {
-        if (line === 'ready') { connected = true; console.log(`ssh host ${host}: watching its skills and checkouts`); onSkills(); onRepos(); }
+        if (line === 'ready') { connected = true; console.log(`ssh host ${host}: watching its skills and checkouts`); onSkills(); onRepos([]); }
         else if (line === 'skills') onSkills();
-        else if (line === 'repos') onRepos();
+        else if (line.startsWith('repo ')) moved.push(line.slice('repo '.length).replace(/\/\.git$/, ''));
         else if (line === 'artifacts') onArtifacts();
+        else if (line === '.' && moved.length) { onRepos(moved); moved = []; }
       }
     });
     // ssh itself could not be started. `close` follows and tries again.

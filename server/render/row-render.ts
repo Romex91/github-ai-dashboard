@@ -14,7 +14,8 @@
 // replaces exactly `#status-12`. A fragment without its id has nowhere to land.
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type ChipColors, type ChipTone, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide, type RowClone, type TerminalActivities } from '../../shared/types.ts';
+import { checkoutActions } from './checkout-actions-view.ts';
+import { parseCloneAddr, rowKey, type ChipColors, type ChipTone, type ColumnWidthMap, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type Ide, type RowClone, type TerminalActivities } from '../../shared/types.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -290,6 +291,7 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
       + `<br/>`
       + `<span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span> `
       + `${archiveBtn} `
+      + (item.section === 'checkout' ? checkoutActions(key, query) : '')
       + (showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogFor = ${attr(jsString(key))}; $_dialogReady = false; $_dialogOpen = true; ${attr(pickerGet(key, query))}">checkout</span>` : '')
       + toastSlot(`p${i}`)
     + `</td>`
@@ -540,6 +542,10 @@ export const ROW_CSS = `
         .dlg-x-corner { position:absolute;top:10px;right:12px; }
         .inline-action { cursor: pointer; color: #3fb950; font-size: 10px; margin-right: 6px; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
         th.sortable { cursor: pointer; user-select: none; }
+        th { position: relative; }
+        .col-grip { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
+        .col-grip:hover, .col-grip:active { background: #58a6ff55; }
+        th:last-child .col-grip { display: none; }
         th.sortable:hover { color: #e6edf3; }
         .sort-mark { color: #58a6ff; }
         .inline-action:hover { color: #56d364; border-color: #56d364; background: #223d22; }
@@ -721,13 +727,57 @@ export type SortKey = typeof SORT_KEYS[number];
  * signal `$_sort.<table>` — `<the column's class>:<1 or -1>`, or '' — which the
  * page keeps in localStorage, so it is still there after a reload.
  */
-export function sortHeading(table: SortKey, column: string, label: string, more = ''): string {
+export function sortHeading(table: SortKey, column: string, label: string, query: string, more = ''): string {
   const [up, down, now] = [`${column}:1`, `${column}:-1`, `$_sort.${table}`];
   return (
     `<th class="${attr(column)} sortable"${more} title="Sort by this column" data-on:click="${attr(`${now} = ${now} == '${up}' ? '${down}' : ${now} == '${down}' ? '' : '${up}'`)}">`
       + `${label}<span class="sort-mark" data-text="${attr(`${now} == '${up}' ? ' ▲' : ${now} == '${down}' ? ' ▼' : ''`)}"></span>`
+      + columnGrip(table, query)
     + `</th>`
   );
+}
+
+/** A heading that does not sort, but can still be made wider or narrower. */
+export function plainHeading(table: SortKey, column: string, inner: string, query: string): string {
+  return `<th class="${attr(column)}">${inner}${columnGrip(table, query)}</th>`;
+}
+
+/**
+ * The handle on a heading's right edge: drag it and this column and the next
+ * one trade width, so the table keeps its own. Pointer capture keeps the moves
+ * and the release on the handle however far the pointer goes. On release every
+ * column's width, as a share of the row, goes to the server — saved for this
+ * data directory and synced with the settings (column-widths.ts).
+ *
+ * `box-sizing` because a width is measured with its padding: without it every
+ * saved column would come back 16px wider than it was dragged to.
+ */
+function columnGrip(table: SortKey, query: string): string {
+  const down = `evt.stopPropagation(); el.setPointerCapture(evt.pointerId); const h = el.parentElement;`
+    + ` el.dataset.x = evt.clientX; el.dataset.a = h.offsetWidth; el.dataset.b = h.nextElementSibling.offsetWidth`;
+  const move = `if (el.hasPointerCapture(evt.pointerId)) { const h = el.parentElement, n = h.nextElementSibling, t = h.closest('tr').offsetWidth / 100,`
+    + ` a = +el.dataset.a, b = +el.dataset.b, d = Math.max(24 - a, Math.min(b - 24, evt.clientX - el.dataset.x));`
+    + ` h.style.boxSizing = n.style.boxSizing = 'border-box'; h.style.width = (a + d) / t + '%'; n.style.width = (b - d) / t + '%' }`;
+  const up = `if (el.hasPointerCapture(evt.pointerId)) { const r = el.closest('tr'), t = r.offsetWidth / 100, w = {};`
+    + ` [...r.children].forEach((h) => { const c = [...h.classList].find((k) => k.endsWith('-col')); if (c) w[c] = Math.round(h.offsetWidth / t * 10) / 10 });`
+    + ` @post('${href('/api/column-widths', { table }, query)}', {payload: {widths: w}}) }`;
+  return (
+    `<span class="col-grip" title="Drag to resize" data-on:click="evt.stopPropagation()"`
+      + ` data-on:pointerdown="${attr(down)}" data-on:pointermove="${attr(move)}" data-on:pointerup="${attr(up)}"></span>`
+  );
+}
+
+/**
+ * The widths the user dragged the columns to, for every table on the page: one
+ * stylesheet, so a table drawn again by a patch comes out as wide as before.
+ * Patched whole when a drag is saved, or the widths changed elsewhere.
+ * Table and column names are checked by the model (column-widths.ts) to be
+ * letters and `-col`, so they are safe in a selector.
+ */
+export function columnWidthStyle(widths: ColumnWidthMap): string {
+  const rules = Object.entries(widths).flatMap(([table, columns]) => Object.entries(columns)
+    .map(([column, percent]) => `table.cw-${table} th.${column} { width: ${percent}%; box-sizing: border-box; }`));
+  return `<style id="column-widths">${rules.join(' ')}</style>`;
 }
 
 /**
@@ -763,18 +813,18 @@ export function sectionHeading(tab: string, key: string, label: string): string 
  * archiving one has to move both, and they can only stay consistent if one
  * fragment carries them.
  */
-export function correspondenceSection(key: string, label: string, rowsHtml: string): string {
+export function correspondenceSection(key: string, label: string, rowsHtml: string, query: string): string {
   return (
     `<div id="corr-${attr(key)}">`
       + sectionHeading('correspondence', key, label)
-      + `<table${sortEffect('correspondence')}>`
+      + `<table class="cw-correspondence"${sortEffect('correspondence')}>`
         + `<thead>`
           + `<tr>`
-            + sortHeading('correspondence', 'repo-col', 'Repo')
-            + sortHeading('correspondence', 'title-col', 'Title', ' colspan="2"')
-            + sortHeading('correspondence', 'status-col', 'AI-Status')
-            + `<th class="ci-col"></th>`
-            + sortHeading('correspondence', 'days-col', 'Days')
+            + sortHeading('correspondence', 'repo-col', 'Repo', query)
+            + sortHeading('correspondence', 'title-col', 'Title', query, ' colspan="2"')
+            + sortHeading('correspondence', 'status-col', 'AI-Status', query)
+            + plainHeading('correspondence', 'ci-col', '', query)
+            + sortHeading('correspondence', 'days-col', 'Days', query)
           + `</tr>`
         + `</thead>`
         + `<tbody>${rowsHtml}</tbody>`

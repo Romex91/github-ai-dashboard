@@ -90,10 +90,12 @@ _ghd_picker() {
   done
 
   # None free: a new one, tagged the way the dashboard tags its own, so it is
-  # listed there and named there.
+  # listed there and named there, passing its title (Claude Code's status) on
+  # to the VS Code tab, and scrolling its history with the wheel.
   if [ -z "$_ghd_session" ]; then
     _ghd_session=$(tmux -u new-session -d -P -F '#{session_id}' -s "new-terminal-$$" -c "$_ghd_top" 2>/dev/null) &&
-      tmux -u set-option -t "$_ghd_session" @ghs_checkout "$_ghd_top" \; set-option -t "$_ghd_session" @ghs_autoname 1
+      tmux -u set-option -t "$_ghd_session" @ghs_checkout "$_ghd_top" \; set-option -t "$_ghd_session" @ghs_autoname 1 \
+        \; set-option -t "$_ghd_session" set-titles on \; set-option -t "$_ghd_session" set-titles-string '#{?#{==:#{pane_title},#{host}},#S,#T}' \; set-option -t "$_ghd_session" mouse on
   fi
 
   [ -n "$_ghd_session" ] && printf '%s\n' "$_ghd_session" > "$_ghd_dir/$$"

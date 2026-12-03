@@ -178,7 +178,15 @@ export async function createSession(addr: string): Promise<void> {
   const { host, path } = parseCloneAddr(addr);
   const name = `new-terminal-${randomBytes(2).toString('hex')}`;
   const id = await tmux(host, ['new-session', '-d', '-P', '-F', '#{session_id}', '-s', name, '-c', path, '-x', '120', '-y', '32'], `new terminal in ${addr}`);
-  await tmux(host, ['set-option', '-t', id, '@ghs_checkout', path, ';', 'set-option', '-t', id, '@ghs_autoname', '1'], 'tag the terminal with its checkout');
+  // set-titles: tmux passes the pane's title (Claude Code's status, spinner and
+  // task) on to the terminal around it, for a VS Code tab set to show it
+  // (terminal.integrated.tabs.title: ${sequence}). A pane nothing titled
+  // carries the host name; the session's name says more. mouse: the wheel scrolls tmux's history; without it a VS Code
+  // terminal turns the wheel into arrow keys. Per session, so the user's other
+  // tmux sessions keep theirs. tmux-picker.sh sets the same on its sessions.
+  await tmux(host, ['set-option', '-t', id, '@ghs_checkout', path, ';', 'set-option', '-t', id, '@ghs_autoname', '1',
+    ';', 'set-option', '-t', id, 'set-titles', 'on', ';', 'set-option', '-t', id, 'set-titles-string', '#{?#{==:#{pane_title},#{host}},#S,#T}',
+    ';', 'set-option', '-t', id, 'mouse', 'on'], 'tag the terminal with its checkout');
 }
 
 export async function killSession(addr: string, id: string): Promise<void> {

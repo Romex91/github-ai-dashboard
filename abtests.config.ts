@@ -25,12 +25,15 @@ const { control: CONTROL_PORT, experiment: EXPERIMENT_PORT } = assignPortsAutoma
 const PARALLELISM = Number(process.env.SHAKAPERF_PARALLELISM)
   || Math.max(1, Math.floor(os.cpus().length / 2));
 
-// The tray app's window, as a viewport. tray/main.mjs sizes its page from this
-// same file, so a `tray` capture is what the window shows and the two cannot
-// drift. Desktop Chromium at 1x, which is what Electron is.
+// The tray app's window, as a viewport. tray/main.mjs sizes its page as a share
+// of the screen, and tray/window.json holds the default share (the server's
+// /api/tray-window reads it too): here, that share of a 1440x900 laptop screen.
+// Desktop Chromium at 1x, which is what Electron is.
+const TRAY_SHARE = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'tray/window.json'), 'utf8')) as { width: number; height: number };
 const TRAY_VIEWPORT = {
   label: 'tray',
-  ...(JSON.parse(fs.readFileSync(path.join(process.cwd(), 'tray/window.json'), 'utf8')) as { width: number; height: number }),
+  width: Math.round(1440 * TRAY_SHARE.width / 100),
+  height: Math.round(900 * TRAY_SHARE.height / 100),
   formFactor: 'desktop' as const,
   deviceScaleFactor: 1,
 };

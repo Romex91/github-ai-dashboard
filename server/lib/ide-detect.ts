@@ -52,6 +52,21 @@ export async function detectIDEs(): Promise<DetectedIde[]> {
   return found;
 }
 
+/**
+ * The environment an IDE is started with: this server's, minus what says "you
+ * are inside tmux" or "you are an AI agent's shell". The server is often
+ * restarted from an agent's terminal, which is a tmux session, and the IDE
+ * hands its environment on to every terminal it opens: there the tmux picker
+ * (tmux-picker.sh) sees $TMUX or $CLAUDECODE and leaves the terminal a plain
+ * shell. The agent names are the picker's own list, plus Claude Code's family.
+ */
+const AGENT_VARS = ['AGENT', 'AI_AGENT', 'CLAUDECODE', 'CODEX', 'CODEX_CLI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CURSOR_AGENT',
+  'GEMINI_CLI', 'CLINE_ACTIVE', 'OPENCODE', 'OPENCODE_CLIENT', 'AMP_CURRENT_THREAD_ID', 'AUGMENT_AGENT', 'KIRO_AGENT_PATH', 'TRAE_AI_SHELL_ID'];
+export function ideEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) =>
+    !AGENT_VARS.includes(name) && !/^(CLAUDE_|TMUX|TERM_PROGRAM)/.test(name)));
+}
+
 /** The arguments that make `ide` open the clone at `addr` — a path here, or a folder on an ssh host. */
 export function ideArgs(ide: DetectedIde, addr: string): string[] {
   const { host, path } = parseCloneAddr(addr);

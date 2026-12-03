@@ -2,18 +2,18 @@
 // dashboard, and a desktop notification for every event the server reports.
 //
 // It is a SHELL and nothing more. The window shows a page the server renders —
-// `/tray`, from server/render/tray-html.tsx — at the size in window.json, which
-// abtests.config.ts registers as the `tray` viewport. So what this window shows
-// is A/B-tested like every other page, and nothing here draws content. What
+// `/tray`, from server/render/tray-html.ts — at a share of the screen the user
+// picks in its Settings tab (/api/tray-window). The default share, on a laptop
+// screen, is the `tray` viewport of abtests.config.ts (both read window.json),
+// so what this window shows is A/B-tested like every other page, and nothing
+// here draws content. What
 // counts as an event, and how it is worded, is the server's too
 // (/api/notifications).
 //
 // Run: npm run tray   (from the repo root; the dashboard server must be running)
 import { app, BrowserWindow, Menu, Notification, Tray, nativeImage, screen, shell } from 'electron';
-import { readFileSync } from 'node:fs';
 
 const SERVER = (process.env.GITHUB_STATUS_URL || `http://localhost:${process.env.PORT || 7777}`).replace(/\/$/, '');
-const SIZE = JSON.parse(readFileSync(new URL('window.json', import.meta.url), 'utf8'));
 const POLL_MS = 15_000;
 /** A window opened after this long shows a page older than the server's last refresh could be. */
 const STALE_MS = 5 * 60 * 1000;
@@ -72,8 +72,7 @@ app.whenReady().then(() => {
   let unseen = false;
 
   const win = new BrowserWindow({
-    ...SIZE,
-    // window.json is the size of the PAGE, which is what the A/B viewport measures.
+    // Sized by fit() before it is first shown. The share is of the PAGE, which is what the A/B viewport measures.
     useContentSize: true,
     show: false,
     frame: !POPOVER,
@@ -99,7 +98,7 @@ app.whenReady().then(() => {
     const text = `Cannot reach the dashboard at ${SERVER} (${reason}). Start it with ./enable.sh — this window reloads by itself.`;
     void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<body style="background:#0d1117;color:#8b949e;font:13px system-ui;padding:24px">${text}</body>`)}`);
   });
-  // A link that leaves the server belongs in the real browser, not in a 480px window.
+  // A link that leaves the server belongs in the real browser, not in the tray window.
   win.webContents.setWindowOpenHandler(({ url }) => { openInBrowser(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (event, url) => {
     if (isDashboard(url)) return;
@@ -129,8 +128,26 @@ app.whenReady().then(() => {
     );
   }
 
-  function show() {
+  /** The share of the screen the Settings tab asks for, of the display the window opens on. */
+  async function fit() {
+    const res = await fetch(`${SERVER}/api/tray-window`);
+    if (!res.ok) throw new Error(`${SERVER}/api/tray-window answered ${res.status} — is the server older than the tray app?`);
+    const share = await res.json();
+    const { workArea } = screen.getDisplayMatching(POPOVER ? tray.getBounds() : win.getBounds());
+    win.setContentSize(Math.round(workArea.width * share.width / 100), Math.round(workArea.height * share.height / 100));
+    if (POPOVER) placeByTray();
+  }
+  /** A server that is down keeps the window at the size it had: it opens anyway, on the "cannot reach" page. */
+  const fitOrReport = () => fit().catch((err) => console.error('sizing the tray window failed:', err.cause?.message ?? err.message));
+
+  // A size field in the Settings tab was saved: resize now, not at the next opening.
+  win.webContents.session.webRequest.onCompleted({ urls: ['*://*/api/tray-window*'] }, ({ method, url, statusCode }) => {
+    if (method === 'POST' && statusCode === 200 && isDashboard(url)) void fitOrReport();
+  });
+
+  async function show() {
     if (loadFailed || Date.now() - loadedAt > STALE_MS) load();
+    await fitOrReport();
     if (POPOVER) placeByTray();
     win.show();
     win.focus();
@@ -173,7 +190,7 @@ app.whenReady().then(() => {
   } else {
     tray.setContextMenu(menu);
   }
-  app.on('second-instance', show);
+  app.on('second-instance', () => { void show(); });
   // The window is only ever hidden, so this fires on quit alone; the default would quit on Windows and Linux anyway.
   app.on('window-all-closed', () => app.quit());
 
@@ -201,5 +218,5 @@ app.whenReady().then(() => {
   setInterval(() => { poll().catch(reportPollFailure); }, POLL_MS);
 
   load();
-  if (!POPOVER) show();
+  if (!POPOVER) void show();
 });

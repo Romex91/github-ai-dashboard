@@ -110,7 +110,7 @@ export function correspondenceFragments(view: CorrespondenceView): { sections: s
     visible += shown;
     const withAuthor = WITH_AUTHOR.includes(section);
     const rows = items.map((item) => correspondenceRow(item, ctxFor(item, query, view.ides), { includeAuthor: withAuthor, includeState: withAuthor }, ctx));
-    return correspondenceSection(key, label(user, shown), rows.join('\n'));
+    return correspondenceSection(key, label(user, shown), rows.join('\n'), query);
   });
   return {
     sections,

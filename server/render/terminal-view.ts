@@ -35,11 +35,15 @@ export interface TerminalDialog {
   query: string;
   /** The IDEs this machine has: the checkout's open-in-IDE buttons, as on its row. */
   ides: Ide[];
+  /** The VS Code-family editors to offer terminal titles in (see vscode-settings.ts); none: no offer. */
+  tabTitle?: string[];
   /**
    * Set when the dialog is a QUESTION: `branch` is about to be checked out in
    * this clone for the row `key`, and these terminals would be ended by it.
+   * `checkoutRow`: the row is the checkout itself (its "change branch"
+   * dialog), not a PR checked out in it.
    */
-  confirm?: { key: string; branch: string };
+  confirm?: { key: string; branch: string; checkoutRow?: boolean };
 }
 
 /** `$3` → `3`: tmux's session id as something an element id can hold. */
@@ -99,13 +103,18 @@ function installHint(addr: string, command: string): string {
  * another branch ends them, and the user gets to look at what they are doing
  * before agreeing.
  */
-export function terminalDialog({ addr, list, query, ides, confirm }: TerminalDialog): string {
+export function terminalDialog({ addr, list, query, ides, tabTitle = [], confirm }: TerminalDialog): string {
   const { sessions, install } = list;
+  const verb = confirm?.checkoutRow ? 'terminate and change branch' : 'terminate and checkout';
   const head = confirm
-    ? `<span class="term-path term-question" data-testid="term-question">Are you sure you want to terminate these terminals and checkout ${escapeHtml(confirm.branch)}?</span>`
+    ? (confirm.checkoutRow
+      ? `<span class="term-path term-question" data-testid="term-question">Are you sure you want to terminate these terminals and change branch to ${escapeHtml(confirm.branch)}?</span>`
+      : `<span class="term-path term-question" data-testid="term-question">Are you sure you want to terminate these terminals and checkout ${escapeHtml(confirm.branch)}?</span>`)
         + `<span class="inline-action term-kill" data-testid="term-confirm" data-indicator="_termBusy"`
-          + ` data-on:click="$_termBusy || @post('${href('/api/repo-sync', { key: confirm.key, action: 'checkout', clone: addr, branch: confirm.branch, terminate: 1 }, query)}')"`
-          + ` data-text="$_termBusy ? 'terminating…' : 'terminate and checkout'">terminate and checkout</span>`
+          + ` data-on:click="$_termBusy || @post('${confirm.checkoutRow
+            ? href('/api/checkout-branch', { key: confirm.key, branch: confirm.branch, terminate: 1 }, query)
+            : href('/api/repo-sync', { key: confirm.key, action: 'checkout', clone: addr, branch: confirm.branch, terminate: 1 }, query)}')"`
+          + ` data-text="$_termBusy ? 'terminating…' : '${verb}'">${verb}</span>`
         + closeCross('term-close', CLOSE)
     : `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(toHomePath(addr))}</span>`
         + (install ? '' : `<span class="inline-action" data-testid="term-new" data-on:click="@post('${href('/api/terminals/new', { clonePath: addr }, query)}')">+ new terminal</span>`)
@@ -122,9 +131,28 @@ export function terminalDialog({ addr, list, query, ides, confirm }: TerminalDia
       + `<div class="term-head">`
         + head
       + `</div>`
+      + (confirm ? '' : tabTitleOffer(tabTitle, query))
       + `<div id="term-list" class="term-list" data-testid="term-list">`
         + body
       + `</div>`
+    + `</div>`
+  );
+}
+
+/**
+ * A one-time question: VS Code shows a tmux terminal's tab as "tmux" unless its
+ * settings say to show the title the terminal sets — Claude Code's status.
+ * Empty, it is the answered question: the same id, so an answer patches it away.
+ */
+export function tabTitleOffer(editors: string[], query: string): string {
+  if (!editors.length) return `<div id="term-offer"></div>`;
+  const answer = (yes: boolean) => `@post('${href('/api/vscode-tab-title', { answer: yes ? 'yes' : 'no' }, query)}')`;
+  return (
+    `<div id="term-offer" class="term-offer" data-testid="term-offer">`
+      + `<span class="term-path">Show Claude's status in ${escapeHtml(editors.join(' and '))} tab titles instead of "tmux"?`
+        + ` This sets <code>"terminal.integrated.tabs.title": "\${sequence}"</code> in its user settings.</span>`
+      + `<span class="inline-action" data-testid="term-offer-yes" data-on:click="${attr(answer(true))}">turn on</span>`
+      + `<span class="inline-action term-kill" data-testid="term-offer-no" data-on:click="${attr(answer(false))}">no thanks</span>`
     + `</div>`
   );
 }
@@ -145,6 +173,8 @@ export const TERMINAL_CSS = `
         .term-kill, .term-kill:hover { color:#f85149;border-color:#f85149;background:#2d1517; }
         .term-empty { margin:auto;color:#8b949e;text-align:center; }
         .term-question { color:#e6edf3;font-weight:600; }
+        .term-offer { display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid #30363d;border-radius:6px;background:#0d1117; }
+        .term-offer .term-path { white-space:normal; }
         .term-install-cmd { display:inline-block;margin-top:6px;padding:6px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;cursor:pointer; }
         .term-install-cmd.copied { border-color:#3fb950; }
         tmux-term { display:block;flex:1;min-height:0;padding:4px;overflow:hidden; }`;

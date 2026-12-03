@@ -6,7 +6,8 @@
 //   not within fifteen minutes;
 // - a git checkout appeared, went away or switched branch — so the clone index
 //   (repo-scan.ts) is already right when the checkout dialog asks for it, and
-//   the dialog does not have to walk the home directory first.
+//   the dialog does not have to walk the home directory first. The watch says
+//   WHICH checkouts, so only those are read again, not the whole home.
 //
 // One recursive watch and not one per folder: where a new checkout will appear
 // is not known in advance. The operating system reports every change under the
@@ -71,25 +72,33 @@ function settled(ms: number, act: () => void): () => void {
   return () => { clearTimeout(timer); timer = setTimeout(act, ms); };
 }
 
+/** settled(), handing `act` every value the calls brought, once each. */
+function settledWith(ms: number, act: (values: string[]) => void): (value: string) => void {
+  const values = new Set<string>();
+  const run = settled(ms, () => { const all = [...values]; values.clear(); act(all); });
+  return (value) => { values.add(value); run(); };
+}
+
 /**
  * Watch the home directory. `onSkills` runs after a skill changed, `onRepos`
- * after a checkout appeared, left or switched branch, `onArtifacts` after
- * something was attached to a checkout or cleared from it. Returns false — and
- * watches nothing — where a whole home directory cannot be watched.
+ * after checkouts appeared, left or switched branch — with their directories —
+ * `onArtifacts` after something was attached to a checkout or cleared from it.
+ * Returns false — and watches nothing — where a whole home directory cannot be
+ * watched.
  */
-export function watchHome(onSkills: () => void, onRepos: () => void, onArtifacts: () => void): boolean {
+export function watchHome(onSkills: () => void, onRepos: (dirs: string[]) => void, onArtifacts: () => void): boolean {
   if (process.platform !== 'darwin' && process.platform !== 'win32') return false;
   const home = homedir();
   let roots = skillRoots(home);
   const skills = settled(SKILLS_SETTLE_MS, () => { roots = skillRoots(home); onSkills(); });
-  const repos = settled(REPOS_SETTLE_MS, onRepos);
+  const repos = settledWith(REPOS_SETTLE_MS, onRepos);
   const artifacts = settled(ARTIFACTS_SETTLE_MS, onArtifacts);
   watch(home, { recursive: true }, (_event, file) => {
     if (!file) return;
     if (roots.some((root) => file === root || file.startsWith(root + sep))) skills();
     else if (!file.includes('.git')) return;
     else if (isArtifactChange(file.split(sep))) artifacts();
-    else if (isCheckoutChange(file.split(sep))) repos();
+    else if (isCheckoutChange(file.split(sep))) repos(join(home, ...file.split(sep).slice(0, file.split(sep).indexOf('.git'))));
   }).on('error', (err) => console.error('home watch: it stopped, so skills and checkouts are no longer followed as they change —', err.message));
   return true;
 }

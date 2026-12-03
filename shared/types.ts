@@ -121,6 +121,8 @@ export interface CommentStamp {
   by: string | null;
   /** Absent for a review: `gh pr view` reports no address for one. */
   url?: string;
+  /** What was said; '' for a review with no text (a bare approval). */
+  body: string;
 }
 
 /**
@@ -249,7 +251,12 @@ export interface Scan {
   branch: string | null;
   /** Where a new clone could go, as clone addresses: this machine first, then one per connected ssh host. Never empty. */
   cloneTargets: string[];
+  /** Drawn from what was already known, before each clone was looked at: what is changed in it may be stale, and no divergence is known yet. */
+  quick: boolean;
 }
+
+/** Column widths the user dragged, in percent of their table: by table (its sort key), then column (its class). */
+export type ColumnWidthMap = Record<string, Record<string, number>>;
 
 /** The correspondence triage of one data directory, as the renderer reads it. */
 export interface TriageState {
@@ -300,6 +307,11 @@ export type PeriodValue = '7d' | '30d' | '90d' | 'all';
 export const DASH_EVENT_KINDS = ['comment', 'ci-failed', 'ci-passed', 'new', 'status'] as const;
 export type DashEventKind = typeof DASH_EVENT_KINDS[number];
 
+/** How big the tray window is, each side in percent of the screen it opens on (its work area: no menu bar, no Dock). */
+export interface TrayWindowShare { width: number; height: number }
+export const TRAY_SHARE_MIN = 20;
+export const TRAY_SHARE_MAX = 100;
+
 /** Something that happened to a row, as the service noticed it. Plain data; the wording is the renderer's. */
 export interface DashEvent {
   /** Rises with every event and never repeats, across restarts too: a reader asks for "everything after N". */
@@ -314,10 +326,10 @@ export interface DashEvent {
   /** Where a click goes: the newest comment for `comment` when GitHub gave it an address, otherwise the row. */
   url: string;
   statusText: string;
-  /** `comment` only: who wrote the newest one. */
+  /** `comment` only: who wrote it. One event per comment. */
   by: string | null;
-  /** `comment` only: how many arrived since the last look; 0 otherwise. */
-  comments: number;
+  /** `comment` only: what it says; '' otherwise. */
+  body: string;
   /** `ci-failed` only: the names of the failing checks. */
   checks: string[];
   /** I marked it as read: it has left the notifications and is listed under the old ones. */
@@ -334,11 +346,8 @@ export interface Notice {
   events: DashEvent[];
 }
 
-/** Which events a "mark as read" names: one item's, or — with no item — everyone's, never one newer than `upTo` (the newest the page was showing). */
-export interface ReadMark {
-  upTo: number;
-  item?: { section: string; repo: string; number: number };
-}
+/** Which events a "mark as read" names: the one with `id`, or — with no id — every event up to `upTo` (the newest the page was showing). */
+export type ReadMark = { id: number } | { upTo: number };
 
 /** A step of a TODO that is finished. */
 export interface DoneStep {
@@ -486,6 +495,12 @@ export interface TerminalActivities {
 }
 
 /** What the terminals dialog of a checkout shows. */
+/** What a checkout row's "checkout" dialog offers: the branch it is on (null when detached), and every other it could be on. */
+export interface CheckoutBranches {
+  current: string | null;
+  branches: string[];
+}
+
 export interface TerminalList {
   sessions: TmuxSession[];
   /** The checkout's machine has no tmux: the one command that installs it there. Null when it has. */

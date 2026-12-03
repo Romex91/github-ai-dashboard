@@ -123,20 +123,41 @@ async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clon
   return { remoteRepo, clone };
 }
 
+/** The paths of the clones of `repo` that `index` lists. */
+export const clonePaths = (index: CloneIndex, repo: string): string[] => (index.get(repo.toLowerCase()) ?? []).map((clone) => clone.path);
+
 /**
- * Look again at the clones of ONE repo that `index` already lists: their
- * branch and what is changed in them. For an index that is kept current as
- * checkouts come and go (home-watch.ts) — there the only thing that can be
- * stale about a known clone is its working tree, and a walk of the whole home
- * directory to refresh a handful of clones is the slow way.
+ * Put what was just read about the checkouts at `paths` into `index`: each of
+ * them leaves the repo it was listed under (its origin may point elsewhere
+ * now, or it may be gone), and the ones `found` has are listed again. One
+ * synchronous step, so a reader never sees a checkout half moved.
  */
-export async function refreshRepo(index: CloneIndex, repo: string): Promise<void> {
-  const key = repo.toLowerCase();
-  const known = index.get(key);
-  if (!known) return;
-  const fresh = await Promise.all(known.filter((clone) => existsSync(join(clone.path, '.git'))).map((clone) => readClone(clone.path)));
-  // A clone whose origin was pointed elsewhere since is no longer one of this repo's.
-  index.set(key, fresh.filter((found) => found?.remoteRepo.toLowerCase() === key).map((found) => found!.clone));
+function replaceClones(index: CloneIndex, paths: string[], found: { remoteRepo: string; clone: Clone }[]): void {
+  const leaving = new Set(paths);
+  for (const [key, clones] of index) {
+    const kept = clones.filter((clone) => !leaving.has(clone.path));
+    if (kept.length !== clones.length) {
+      if (kept.length) index.set(key, kept);
+      else index.delete(key);
+    }
+  }
+  for (const repo of found) addClone(index, repo.remoteRepo, repo.clone);
+}
+
+/** A checkout nested inside one `index` already lists: the walk does not report those, so neither does a re-read. */
+const nestedIn = (index: CloneIndex, path: string): boolean =>
+  [...index.values()].flat().some((clone) => path.startsWith(clone.path + '/'));
+
+/**
+ * Read the checkouts at these directories of this machine again, and only
+ * them: what the home watch saw change (one appeared, went away or switched
+ * branch), or the clones of one repo the checkout dialog is about to show.
+ * A directory with no `.git` left, or no GitHub origin, leaves the index.
+ */
+export async function rereadClones(index: CloneIndex, dirs: string[]): Promise<void> {
+  const wanted = [...new Set(dirs)].filter((dir) => !nestedIn(index, dir));
+  const found = await Promise.all(wanted.filter((dir) => existsSync(join(dir, '.git'))).map(readClone));
+  replaceClones(index, wanted, found.filter((repo) => repo !== null));
 }
 
 export async function buildCloneIndex(): Promise<CloneIndex> {
@@ -180,6 +201,7 @@ export const HOST_FIND_GITS = `find "$HOME" -mindepth 1 \\( -name .git -print -p
 
 /** Reads checkout directories, one per line, and prints one record for each that has an origin. */
 const HOST_RECORDS = `while IFS= read -r d; do
+      [ -e "$d/.git" ] || continue
       url=$(git -C "$d" config --get remote.origin.url 2>/dev/null) || continue
       branch=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null)
       head=; tracking=
@@ -239,20 +261,18 @@ export async function walkHost(host: string): Promise<HostWalk> {
 }
 
 /**
- * refreshRepo() for a host: look again at the clones of ONE repo its walk
- * already lists — one command, a `git status` in each of those and nowhere
- * else. For a host whose checkouts are followed as they come and go
- * (host-watch.ts). Still read-only.
+ * rereadClones() for a host: one command, a `git status` in each of these
+ * directories and nowhere else. `dirs` are paths ON the host. Still read-only.
  */
-export async function refreshHostRepo(walk: HostWalk, repo: string): Promise<void> {
-  const key = repo.toLowerCase();
-  const known = walk.index.get(key);
-  if (!known?.length) return;
+export async function rereadHostClones(walk: HostWalk, dirs: string[]): Promise<void> {
+  const addrs = [...new Set(dirs)].map((dir) => cloneAddr(walk.host, dir)).filter((addr) => !nestedIn(walk.index, addr));
+  if (!addrs.length) return;
   // The directories ride a here-document: a path is data, and never a word of the script.
-  const dirs = known.map((clone) => parseCloneAddr(clone.path).path);
-  const script = `cd "$HOME" || exit 1\nprintf '%s' "$HOME"\n${HOST_RECORDS} <<'GHD_CLONES'\n${dirs.join('\n')}\nGHD_CLONES\n`;
-  const out = await ssh(walk.host, 'sh', { stdin: script, reason: `clones of ${repo}: ${walk.host}`, timeout: 60000, display: `ssh ${walk.host} <clones of ${repo}>` });
-  walk.index.set(key, parseHostRecords(walk.host, out).index.get(key) ?? []);
+  const paths = addrs.map((addr) => parseCloneAddr(addr).path);
+  const script = `cd "$HOME" || exit 1\nprintf '%s' "$HOME"\n${HOST_RECORDS} <<'GHD_CLONES'\n${paths.join('\n')}\nGHD_CLONES\n`;
+  const out = await ssh(walk.host, 'sh', { stdin: script, reason: `${paths.length} clone(s): ${walk.host}`, timeout: 60000, display: `ssh ${walk.host} <${paths.length} clone(s)>` });
+  const found = [...parseHostRecords(walk.host, out).index].flatMap(([remoteRepo, clones]) => clones.map((clone) => ({ remoteRepo, clone })));
+  replaceClones(walk.index, addrs, found);
 }
 
 /** `dir/repo`, or `dir/repo_2`, `dir/repo_3`, ... — the first one `taken` does not claim. */
@@ -269,20 +289,27 @@ export async function scanForClones(
   headSha: string | null,
   index: CloneIndex,
   hosts: HostWalk[],
+  quick = false,
 ): Promise<Scan> {
   const key = repo.toLowerCase();
   const matches = [...(index.get(key) || []), ...hosts.flatMap((walk) => walk.index.get(key) || [])];
 
   const clones: ScannedClone[] = await Promise.all(matches.map(async (clone: Clone) => {
     const onPRBranch = branch ? clone.currentBranch === branch : false;
-    const { localHead, trackingHead } = branch ? await readHeads(clone.path, branch) : { localHead: null, trackingHead: null };
+    // `quick`: what the index already holds, and no command at all — the heads
+    // of the branch the clone is on, and no divergence. For a dialog to open on
+    // at once, before the full look below says more.
+    const none = { localHead: null, trackingHead: null };
+    const { localHead, trackingHead } = !branch ? none
+      : quick ? (onPRBranch ? { localHead: clone.localHead, trackingHead: clone.trackingHead } : none)
+        : await readHeads(clone.path, branch);
     const remoteHead = branch ? (headSha || trackingHead) : null;
 
     // Use headSha for divergence check, fall back to tracking ref if it doesn't exist locally.
     // If neither works but API says remote differs, assume behind (pull will do the real check).
-    let divergeStatus = await checkDivergence(clone.path, localHead, remoteHead)
+    let divergeStatus = quick ? null : await checkDivergence(clone.path, localHead, remoteHead)
       ?? await checkDivergence(clone.path, localHead, trackingHead);
-    if (!divergeStatus && localHead && remoteHead && localHead !== remoteHead) {
+    if (!quick && !divergeStatus && localHead && remoteHead && localHead !== remoteHead) {
       divergeStatus = 'behind';
     }
 
@@ -317,7 +344,7 @@ export async function scanForClones(
     }),
   ];
 
-  return { clones, repo, branch, cloneTargets };
+  return { clones, repo, branch, cloneTargets, quick };
 }
 
 /**

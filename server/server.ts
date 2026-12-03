@@ -12,13 +12,15 @@ import { Triage } from './data/triage.ts';
 import { SshHosts, configuredHosts } from './data/ssh-hosts.ts';
 import { SettingsSync } from './data/settings-sync.ts';
 import { EventSettings } from './data/event-settings.ts';
+import { TrayWindow } from './data/tray-window.ts';
+import { ColumnWidths } from './data/column-widths.ts';
 import { prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
-import { buildDashboardHtml } from './render/dashboard-html.ts';
+import { buildDashboardHtml, checkoutsCount, checkoutsPanel } from './render/dashboard-html.ts';
 import type { DashItem, Scan, SkillAction, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
-import { inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
-import { terminalDialog, terminalDialogClosed, terminalFrame } from './render/terminal-view.ts';
+import { columnWidthStyle, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
+import { tabTitleOffer, terminalDialog, terminalDialogClosed, terminalFrame } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
 import { artifactMime, artifactsCell } from './render/artifact-view.ts';
@@ -29,6 +31,7 @@ import { repoPicker } from './render/repo-picker-view.ts';
 import { notificationsJson } from './render/notification-view.ts';
 import { buildTrayHtml, trayLive, type TrayView } from './render/tray-html.ts';
 import { promptDialog, promptMeta } from './render/prompt-view.ts';
+import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
 import { skillDialogBody, skillDecisions } from './render/skills-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
@@ -79,12 +82,16 @@ const sshFor = (req: http.IncomingMessage) => new SshHosts(dataDirOf(req));
 const hostsOf = (req: http.IncomingMessage) => sshFor(req).connected();
 /** Which kinds of event this request's data directory wants — per directory, like the period. */
 const eventSettingsFor = (req: http.IncomingMessage) => new EventSettings(dataDirOf(req));
+/** How big this request's data directory wants the tray window. */
+const trayWindowFor = (req: http.IncomingMessage) => new TrayWindow(dataDirOf(req));
+/** How wide this request's data directory wants each table's columns. */
+const columnWidthsFor = (req: http.IncomingMessage) => new ColumnWidths(dataDirOf(req));
 /** The artifacts server as this request's browser reaches it: the same machine it reached this page on, one port up. */
 const artifactsOriginOf = (req: http.IncomingMessage) => `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${ARTIFACTS_PORT}`;
 /** The tray window: the TODO panel, and every event still held of the kinds switched on. */
 function trayView(req: http.IncomingMessage): TrayView {
   const kinds = eventSettingsFor(req).kinds();
-  return { todos: githubService.todos(), ides: githubService.ides, repoColors: githubService.repoColors, notices: githubService.notices(kinds, false), old: githubService.notices(kinds, true), kinds,
+  return { todos: githubService.todos(), ides: githubService.ides, repoColors: githubService.repoColors, notices: githubService.notices(kinds, false), old: githubService.notices(kinds, true), kinds, windowShare: trayWindowFor(req).share(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
@@ -128,7 +135,8 @@ async function correspondenceView(req: http.IncomingMessage, triage: Triage, sta
 }
 
 /** The checkout dialog for a row, drawn from `scan`. It does NOT open the dialog: a scan answering after Cancel must not bring it back. */
-function patchPicker(patch: Patcher, item: DashItem, ctx: RowCtx, scan: Scan): void {
+/** `first`: the dialog's first draw for this click, which also fills the new-clone path — a later one must not overwrite what the user typed there. */
+function patchPicker(patch: Patcher, item: DashItem, ctx: RowCtx, scan: Scan, first = true): void {
   patch.patchElements(repoPicker({
     key: ctx.key,
     isIssue: item.isIssue,
@@ -140,8 +148,9 @@ function patchPicker(patch: Patcher, item: DashItem, ctx: RowCtx, scan: Scan): v
     clones: scan.clones,
     cloneTargets: scan.cloneTargets,
     query: ctx.query,
+    checking: scan.quick,
   }));
-  signals(patch, { clonePath: scan.cloneTargets[0], _dialogReady: true });
+  if (first) signals(patch, { clonePath: scan.cloneTargets[0], _dialogReady: true });
 }
 
 /**
@@ -335,6 +344,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     artifactsOrigin: artifactsOriginOf(req),
     activity: githubService.terminalActivity(hosts),
     now: Date.now(),
+    columnWidths: columnWidthsFor(req).all(),
     live: !TWIN_SERVERS,
     build: BUILD,
     triage: triage.state(),
@@ -443,8 +453,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       req.on('close', () => { open = false; });
       let since = Number(param(req, 'since'));
       let sentActivity = '';
+      let sentWidths = '';
       while (open) {
         const hosts = hostsOf(req);
+        // Column widths dragged on another page, or come down from the settings gist.
+        const widths = columnWidthStyle(columnWidthsFor(req).all());
+        if (sentWidths && widths !== sentWidths) patch.patchElements(widths);
+        sentWidths = widths;
         const now = Date.now();
         const activity = JSON.stringify(terminalActivitySignals(githubService.terminalActivity(hosts)));
         if (activity !== sentActivity) patch.patchSignals(activity);
@@ -453,6 +468,15 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const attached = githubService.artifactsChangedSince(since, hosts);
         const artifacts = attached.length ? githubService.artifactRows(hosts) : [];
         for (const addr of attached) patch.patchElements(artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr));
+        // A checkout appeared, went away or changed branch, here or on a host: the Checkouts tab again, whole.
+        if (githubService.checkoutsChangedSince(since)) {
+          const checkouts = githubService.checkoutRows(hosts);
+          patch.patchElements(checkoutsPanel({
+            checkouts, artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
+            sshHosts: githubService.sshHosts(hosts, configuredHosts()), repoColors: githubService.repoColors, ides: githubService.ides, query: requestQuery(req),
+          }));
+          patch.patchElements(checkoutsCount(checkouts.length));
+        }
         since = now;
         await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
       }
@@ -491,6 +515,24 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // The switch decides which events the lists hold, so they are redrawn.
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
+  } else if (pathname === '/api/tray-window' && req.method === 'GET') {
+    // The tray app (tray/main.mjs) asks before it shows its window. JSON: the reader is not a page.
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(trayWindowFor(req).share()));
+  } else if (pathname === '/api/tray-window' && req.method === 'POST') {
+    // A size field in the tray's Settings tab. Nothing on the page changes: the
+    // tray app sees this request finish and resizes its window.
+    handlePost(req, res, () => {
+      trayWindowFor(req).set(param(req, 'side'), Number(param(req, 'percent')));
+      return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/column-widths' && req.method === 'POST') {
+    // A column heading's edge was dragged: every column of that table, in percent of it.
+    handlePost(req, res, (body: { widths: Record<string, number> }) => {
+      const widths = columnWidthsFor(req);
+      widths.set(param(req, 'table'), body.widths);
+      return sendPatches(req, res, (patch) => { patch.patchElements(columnWidthStyle(widths.all())); });
+    });
   } else if (pathname === '/api/todo-done' && req.method === 'POST') {
     // The checkbox on a TODO: its step is finished. The list is redrawn with the next one.
     handlePost(req, res, () => {
@@ -504,10 +546,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
   } else if (pathname === '/api/events-read' && req.method === 'POST') {
-    // "mark as read" on one notice (it names its item), or on all of them.
+    // "mark as read" on one notification line (it names its event), or on all of them.
     handlePost(req, res, () => {
-      const section = param(req, 'section');
-      githubService.markRead({ upTo: Number(param(req, 'upTo')), ...(section && { item: { section, repo: param(req, 'repo'), number: Number(param(req, 'number')) } }) });
+      const id = param(req, 'id');
+      githubService.markRead(id ? { id: Number(id) } : { upTo: Number(param(req, 'upTo')) });
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
   } else if (pathname === '/api/terminals' && req.method === 'GET') {
@@ -518,11 +560,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     const query = requestQuery(req);
     sendPatches(req, res, (patch) => runWithCmdLog(logTo(patch), async () => {
       const list = await githubService.terminals(addr, param(req, 'start') === '1');
-      patch.patchElements(terminalDialog({ addr, list, query, ides: githubService.ides }));
+      patch.patchElements(terminalDialog({ addr, list, query, ides: githubService.ides, tabTitle: githubService.tabTitleOffer() }));
       signals(patch, { _termOpen: true });
       // Naming asks claude, which takes seconds: the dialog is up first, and
       // the names follow on the same response.
-      if (list.sessions.length && await tmux.namePlaceholders(addr)) patch.patchElements(terminalDialog({ addr, list: await githubService.terminals(addr, false), query, ides: githubService.ides }));
+      if (list.sessions.length && await tmux.namePlaceholders(addr)) patch.patchElements(terminalDialog({ addr, list: await githubService.terminals(addr, false), query, ides: githubService.ides, tabTitle: githubService.tabTitleOffer() }));
     }));
   } else if (pathname.startsWith('/api/terminals/') && req.method === 'POST' && ['new', 'kill', 'rename'].includes(pathname.slice('/api/terminals/'.length))) {
     handlePost(req, res, async () => {
@@ -533,7 +575,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       else if (action === 'kill') await tmux.killSession(addr, param(req, 'id'));
       else await tmux.nameSession(addr, param(req, 'id'));
       const list = await githubService.terminals(addr, false);
-      return sendPatches(req, res, (patch) => { patch.patchElements(terminalDialog({ addr, list, query: requestQuery(req), ides: githubService.ides })); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(terminalDialog({ addr, list, query: requestQuery(req), ides: githubService.ides, tabTitle: githubService.tabTitleOffer() })); });
+    });
+  } else if (pathname === '/api/vscode-tab-title' && req.method === 'POST') {
+    // The terminals dialog's one-time question: it edits this machine's editor settings, so this machine only.
+    handlePost(req, res, () => {
+      requireLocal(req);
+      githubService.answerTabTitle(param(req, 'answer') === 'yes');
+      return sendPatches(req, res, (patch) => { patch.patchElements(tabTitleOffer([], requestQuery(req))); });
     });
   } else if (pathname === '/api/terminals/stream' && req.method === 'GET') {
     // One terminal, live, for as long as the page keeps the request open. Not a
@@ -565,15 +614,20 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     res.writeHead(204).end();
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
     // The scanning state is already on the page (see dialogHost and the
-    // `$_dialogReady` switch in repoPicker); this sends the result once the walk
-    // ends, which can take seconds. The row lookup stays OUTSIDE the stream:
+    // `$_dialogReady` switch in repoPicker). This answers twice: at once, from
+    // what the service already knows of the clones, then again once each of
+    // them was looked at — which can take seconds. Not twice in an A/B
+    // container: a capture waits for the page to go quiet, and the second
+    // patch would race it. The row lookup stays OUTSIDE the stream:
     // the SDK writes the 200 and the SSE headers the moment the generator is
     // built, so anything that still needs to answer 500 must run first.
     const item = requireRow(req);
     const ctx = rowCtx(req, item);
     sendPatches(req, res, async (patch) => {
       signals(patch, { _dialogOpen: true, _newClone: false });
-      patchPicker(patch, item, ctx, await githubService.picker(item, hostsOf(req)));
+      const hosts = hostsOf(req);
+      if (!TWIN_SERVERS) patchPicker(patch, item, ctx, await githubService.scan(item, hosts, true));
+      patchPicker(patch, item, ctx, await githubService.picker(item, hosts), TWIN_SERVERS);
     });
   } else if (pathname === '/api/repo-clone' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
@@ -640,6 +694,58 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         patchClones(patch, item, ctx);
         signals(patch, { _dialogOpen: false });
       });
+    });
+  } else if (pathname === '/api/checkout-dialog' && req.method === 'GET') {
+    // A checkout row's "change branch" or "delete" button. Its loading state is
+    // already on the page (checkoutDialogHost); this sends what to ask. The
+    // branches come twice: at once from the checkout's own refs, then again
+    // once origin was fetched (not in an A/B container — see /api/repo-picker).
+    const item = requireRow(req);
+    const ctx = rowCtx(req, item);
+    const addr = githubService.cloneAddr(item._checkoutPath ?? '');
+    sendPatches(req, res, async (patch) => {
+      if (param(req, 'kind') === 'delete') {
+        patch.patchElements(deleteDialog({ key: ctx.key, addr, changedFiles: await githubService.uncommitted(item), query: ctx.query }));
+        signals(patch, { coBranch: '', _coReady: true });
+        return;
+      }
+      const draw = async (fetch: boolean) => {
+        patch.patchElements(branchDialog({ key: ctx.key, addr, found: await githubService.branches(item, fetch), query: ctx.query, fetching: !fetch }));
+      };
+      if (!TWIN_SERVERS) await draw(false);
+      // Once, with the first draw: a second one must not empty what the user is typing.
+      signals(patch, { coBranch: '', _coReady: true });
+      await draw(true);
+    });
+  } else if (pathname === '/api/checkout-branch' && req.method === 'POST') {
+    handlePost(req, res, async (data) => {
+      const item = requireRow(req);
+      const ctx = rowCtx(req, item);
+      // A listed branch rides the URL; a typed one is the `coBranch` signal.
+      const branch = param(req, 'branch') || String(data.coBranch ?? '').trim();
+      const terminate = param(req, 'terminate') === '1';
+      // Ending terminals is a terminals route in all but name: this machine only.
+      if (terminate) requireLocal(req);
+      const open = await githubService.checkoutBranch(item, branch, terminate);
+      // Terminals are open there: nothing changed yet, and the terminals dialog asks.
+      if (open) {
+        return sendPatches(req, res, (patch) => {
+          patch.patchElements(terminalDialog({
+            addr: item._checkoutPath ?? '', list: { sessions: open, install: null }, query: ctx.query, ides: githubService.ides,
+            confirm: { key: ctx.key, branch, checkoutRow: true },
+          }));
+          signals(patch, { _coOpen: false, _termOpen: true });
+        });
+      }
+      // The row is another branch's now: its PR, status and buttons all start over.
+      return reloadPage(req, res);
+    });
+  } else if (pathname === '/api/checkout-delete' && req.method === 'POST') {
+    handlePost(req, res, async () => {
+      // It ends the checkout's terminals, so: this machine only.
+      requireLocal(req);
+      await githubService.deleteCheckout(requireRow(req));
+      return reloadPage(req, res);
     });
   } else if (pathname === '/api/open-ide' && req.method === 'POST') {
     handlePost(req, res, () => {

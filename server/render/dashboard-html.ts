@@ -1,8 +1,9 @@
 import { escapeHtml, todayStr } from '../lib/helpers.ts';
-import type { ArtifactRow, DashItem, DashboardModel, Ide, HostSkills, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
+import type { ArtifactRow, ColumnWidthMap, DashItem, DashboardModel, Ide, HostSkills, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
+import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { artifactsCell, ARTIFACT_CSS } from './artifact-view.ts';
 import { sshBar, sshDialog, SSH_CSS } from './ssh-view.ts';
@@ -22,7 +23,7 @@ import {
   ROW_CSS,
   type RowCtx,
   SAVE_SCROLL,
-  sectionHeading, sortEffect, sortHeading, SORT_KEYS, type SortKey,
+  columnWidthStyle, plainHeading, sectionHeading, sortEffect, sortHeading, SORT_KEYS, type SortKey,
   terminalActivitySignals,
 } from './row-render.ts';
 
@@ -47,6 +48,8 @@ export interface PageView {
   activity: TerminalActivities;
   /** The server's clock when the rows were read: the page's stream starts from what changed after it. */
   now: number;
+  /** The column widths dragged on this data directory's tables. */
+  columnWidths: ColumnWidthMap;
   /** Whether the page holds a stream open to be kept current — not in an A/B container. */
   live: boolean;
   /** Which start of the server drew this page — see liveStream(). */
@@ -56,7 +59,52 @@ export interface PageView {
 }
 
 /** Render the whole page. */
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, live, build, query }: PageView): string {
+/** One section's table: the same columns for PRs, issues and checkouts. */
+function dashTable(sort: SortKey, rows: string[], query: string, detailHeadings = true, artifactsColumn = false): string {
+  return (
+    `<table class="cw-${attr(sort)}"${sortEffect(sort)}>`
+        + `<thead>`
+          + `<tr>`
+            + sortHeading(sort, 'repo-col', 'Repo', query)
+            + sortHeading(sort, 'title-col', 'Title', query)
+            + (detailHeadings ? sortHeading(sort, 'branch-col', 'Branch', query) : plainHeading(sort, 'branch-col', '', query))
+            + sortHeading(sort, 'status-col', 'AI-Status', query)
+            + (artifactsColumn ? plainHeading(sort, 'artifacts-col', `Artifacts ${promptGear({ id: 'artifacts' }, query)}`, query) : '')
+            + (detailHeadings ? sortHeading(sort, 'ci-col', 'CI', query) : plainHeading(sort, 'ci-col', '', query))
+            + sortHeading(sort, 'days-col', 'Days', query)
+          + `</tr>`
+        + `</thead>`
+        + `<tbody>${rows.join('')}</tbody>`
+      + `</table>`
+      + `<hr class="subdivider"/>`
+  );
+}
+
+/** What the Checkouts tab is drawn from — on the page, and again on a live page when the checkouts change. */
+export type CheckoutsView = Pick<PageView, 'checkouts' | 'artifacts' | 'artifactsOrigin' | 'sshHosts' | 'repoColors' | 'ides' | 'query'>;
+
+/**
+ * The Checkouts tab's content as one patchable element, with the count on its
+ * tab next to it: a checkout that appears or goes changes both.
+ */
+export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, ides, query }: CheckoutsView): string {
+  const color = (repo: string) => repoColors[repo.split('/').pop() ?? repo] || '#8b949e';
+  return (
+    `<div id="checkouts-panel">`
+      + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>`
+      + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
+      + dashTable('repos', checkouts.map((item) => checkoutRow(item, rowCtx(item, query, ides), color(item.repo),
+        artifactsCell(artifacts.filter((row) => row.addr === item._checkoutPath), artifactsOrigin, query, item._checkoutPath))), query, true, true)
+    + `</div>`
+  );
+}
+
+/** The number on the Checkouts tab, patched with checkoutsPanel(). */
+export function checkoutsCount(count: number): string {
+  return `<span id="checkouts-count">${count}</span>`;
+}
+
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, ides, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, live, build, query }: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   const date = todayStr(model.fetchedAt);
   const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
@@ -181,23 +229,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
    * A section's table. Issue rows have no branch and no CI, so their two
    * columns stay — the tables must line up — but carry no heading.
    */
-  const table = (sort: SortKey, rows: string[], detailHeadings = true, artifactsColumn = false): string => (
-    `<table${sortEffect(sort)}>`
-        + `<thead>`
-          + `<tr>`
-            + sortHeading(sort, 'repo-col', 'Repo')
-            + sortHeading(sort, 'title-col', 'Title')
-            + (detailHeadings ? sortHeading(sort, 'branch-col', 'Branch') : `<th class="branch-col"></th>`)
-            + sortHeading(sort, 'status-col', 'AI-Status')
-            + (artifactsColumn ? `<th class="artifacts-col">Artifacts ${promptGear({ id: 'artifacts' }, query)}</th>` : '')
-            + (detailHeadings ? sortHeading(sort, 'ci-col', 'CI') : `<th class="ci-col"></th>`)
-            + sortHeading(sort, 'days-col', 'Days')
-          + `</tr>`
-        + `</thead>`
-        + `<tbody>${rows.join('')}</tbody>`
-      + `</table>`
-      + `<hr class="subdivider"/>`
-  );
+  const table = (sort: SortKey, rows: string[], detailHeadings = true): string => dashTable(sort, rows, query, detailHeadings);
 
   return '<!DOCTYPE html>\n' + (
     `<html lang="en">`
@@ -218,7 +250,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>`
         + `<style>${PAGE_CSS}</style>`
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
         + ` data-effect="localStorage.setItem('tab', $_tab); localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
@@ -230,6 +262,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             directory. */
         + `<div hidden data-testid="new-comments" data-init="@get('${href('/api/new-comments', {}, query)}')"></div>`
         + liveStream(query, live, build)
+        + columnWidthStyle(columnWidths)
         + `<div hidden data-effect="$_syscall && console.log($_syscall)"></div>`
         /* console.error is what error-banner.ts patches to raise the sticky
             banner, and a patch can change the DOM but cannot write to the console.
@@ -266,6 +299,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<div hidden data-init="scrollTo(0, +sessionStorage.getItem('scrollY.' + $_tab) || 0)"></div>`
         + popupHost()
         + dialogHost()
+        + checkoutDialogHost()
         + terminalHost()
         + promptHost()
         + sshDialog(sshHosts, query)
@@ -292,7 +326,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             + navTab('prs', 'Pull Requests')
             + navTab('issues', 'Issues')
             + correspondence.tab
-            + navTab('checkouts', `Checkouts (${checkouts.length})`)
+            + navTab('checkouts', `Checkouts (${checkoutsCount(checkouts.length)})`)
           + `</div>`
           + skillBar(skillHosts, query)
         + `</div>`
@@ -330,10 +364,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.archiveInfo
           + correspondence.unimportantInfo
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
-        + tabPanel('checkouts', `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>`
-          + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
-          + table('repos', checkouts.map((item) => checkoutRow(item, ctxFor(item), repoColor(shortName(item.repo)),
-            artifactsCell(artifacts.filter((row) => row.addr === item._checkoutPath), artifactsOrigin, query, item._checkoutPath))), true, true))
+        + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, ides, query }))
         + `<p class="footer">Generated ${date}</p>`
         /* Deferred, so it runs once the document is parsed and every data-*
             attribute above is already in the DOM. Vendored rather than CDN-loaded:
@@ -416,7 +447,7 @@ ${ROW_CSS}
         #archive-popup .archive-item a { color: #58a6ff; word-break: break-all; }
         #archive-popup .unarchive-btn { cursor: pointer; color: #3fb950; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; font-size: 11px; margin-left: 8px; white-space: nowrap; }
         #archive-popup .unarchive-btn:hover { color: #56d364; border-color: #56d364; background: #223d22; }
-${DIALOG_CSS}
+${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
 ${TERMINAL_CSS}
 ${ARTIFACT_CSS}
 ${SSH_CSS}

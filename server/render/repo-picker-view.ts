@@ -60,6 +60,8 @@ interface PickerData {
   cloneTargets: string[];
   /** The page's callback query — see pageQuery() in row-render.ts. */
   query: string;
+  /** Drawn from memory, and each clone is being looked at now (Scan.quick): the next patch replaces this one. */
+  checking?: boolean;
 }
 
 const SCANNING = (
@@ -136,6 +138,7 @@ export function repoPicker(data: PickerData): string {
           + closeCross('dlg-cancel', '$_dialogOpen = false', { corner: true, extra: { 'data-action': 'cancel' } })
           + `<div class="dlg-title">${escapeHtml(`${type} #${data.number} — ${data.title}`)}</div>`
           + (data.aiStatus ? `<div class="dlg-subtitle">${escapeHtml(data.aiStatus)}</div>` : '')
+          + (data.checking ? `<div class="dlg-subtitle" data-testid="dlg-checking"><span class="dlg-spinner"></span> Checking each clone…</div>` : '')
           + clones
           + newCloneArea
           + (newCloneBtn ? `<div class="dlg-footer">${newCloneBtn}</div>` : '')

@@ -8,12 +8,13 @@
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, type ArtifactRow, type DashEventKind, type Ide, type Notice, type TerminalActivities, type Todo } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type DashEvent, type DashEventKind, type DashItem, type Ide, type Notice, type TerminalActivities, type Todo, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
 import { attr, attrs, checkoutRow, ctxFor, href, itemRow, promptGear, ROW_CSS, terminalActivitySignals } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
+import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { artifactsCell, ARTIFACT_CSS } from './artifact-view.ts';
 
 export interface TrayView {
@@ -33,6 +34,8 @@ export interface TrayView {
   old: Notice[];
   /** The kinds switched on. */
   kinds: DashEventKind[];
+  /** The window's size, in percent of the screen. */
+  windowShare: TrayWindowShare;
   /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
   activity: TerminalActivities;
   /** Rendered against this clock, so "5m ago" is the caller's now. */
@@ -57,38 +60,64 @@ function ago(ms: number): string {
   return `${Math.floor(minutes / (24 * 60))}d ago`;
 }
 
-/** Why a row is in the list, one line per event: what happened, when, and — for a row that is gone — what it was. */
-const SHOWN_EVENTS = 3;
+/**
+ * The conversation the judge picked out of the row's thread, shown while the
+ * pointer is over a comment line; the line's own comment is marked. Only a
+ * correspondence row has one — the rest show none.
+ */
+function convoTooltip(event: DashEvent, row: DashItem | null): string {
+  const entries = row?.ai?.correspondence;
+  if (event.kind !== 'comment' || !entries?.length) return '';
+  return (
+    `<span class="event-convo" data-testid="event-convo">`
+      + entries.map((entry) => (
+        `<span class="corr-entry${entry.url && entry.url === event.url ? ' this' : ''}">`
+          + `<span class="corr-author">@${escapeHtml(entry.author ?? '')}:</span> ${escapeHtml(entry.text ?? '')}`
+        + `</span>`
+      )).join('')
+    + `</span>`
+  );
+}
 
 /**
- * One notice: why — "New comment from @alice", newest first — and under it the
- * row itself, exactly as its tab on the dashboard draws it (itemRow), so the
- * status, the branch, the failing checks and the buttons are all there. An item
- * that has left the dashboard has no row; it keeps the line it was announced with.
+ * One line per event: what happened — a comment is who said what — and when,
+ * and its own "mark as read" (not on an old one).
+ */
+function eventLine(event: DashEvent, row: DashItem | null, view: TrayView, old: boolean): string {
+  const convo = convoTooltip(event, row);
+  return (
+    `<div class="event-line" data-testid="event-line">`
+      // target=_blank: the tray shell hands every new window to the real browser.
+      + `<a class="event-head" href="${escapeHtml(event.url)}" target="_blank" rel="noopener"${attrs({ title: (!convo && event.body) || undefined })}>`
+        + `<span class="event-kind" data-testid="event-why">${escapeHtml(headline(event))}${event.checks.length > 0 ? `: ${escapeHtml(event.checks.join(', '))}` : ''}</span>`
+        + `<span class="event-age">${ago(view.now - event.at)}</span>`
+      + `</a>`
+      + (!old ? (`<span class="inline-action event-read" data-testid="mark-read" title="Mark as read: move this line to the old notifications"`
+        + ` data-on:click="@post('${href('/api/events-read', { id: event.id }, view.query)}')">✓</span>`) : '')
+      + convo
+    + `</div>`
+  );
+}
+
+/**
+ * One notice: why — one line per event, newest first, each marked as read on
+ * its own — and under it the row itself, exactly as its tab on the dashboard
+ * draws it (itemRow), so the status, the branch, the failing checks and the
+ * buttons are all there. An item that has left the dashboard has no row; it
+ * keeps the line it was announced with.
  *
- * An old notice (`old`) has no "mark as read", and draws its row only when the
- * notifications above do not: a row is patched by its id, and the page may hold
- * it once.
+ * An old notice (`old`) draws its row only when the notifications above do
+ * not: a row is patched by its id, and the page may hold it once.
  */
 function notice({ row, events }: Notice, view: TrayView, old = false): string {
   const drawn = row && !(old && view.notices.some((entry) => entry.row === row));
   const newest = events[0]!;
   const repo = newest.repo.split('/').pop() ?? newest.repo;
-  const earlier = events.length - SHOWN_EVENTS;
   return (
     `<tr class="notice-why ${attr(TONE[newest.kind])}" data-testid="event">`
         + `<td colspan="6">`
-          + events.slice(0, SHOWN_EVENTS).map((event) => (
-            // target=_blank: the tray shell hands every new window to the real browser.
-            `<a class="event-head" href="${escapeHtml(event.url)}" target="_blank" rel="noopener">`
-              + `<span class="event-kind" data-testid="event-why">${escapeHtml(headline(event))}${event.checks.length > 0 ? `: ${escapeHtml(event.checks.join(', '))}` : ''}</span>`
-              + `<span class="event-age">${ago(view.now - event.at)}</span>`
-            + `</a>`
-          )).join('')
-          + (earlier > 0 ? `<span class="event-detail">and ${earlier} earlier</span>` : '')
+          + events.map((event) => eventLine(event, row, view, old)).join('')
           + (!drawn ? `<span class="event-row" data-testid="event-gone">${escapeHtml(`${repo}#${newest.number}`)} ${escapeHtml(newest.title)}${!row ? `<span class="event-detail"> — no longer on the dashboard</span>` : ''}</span>` : '')
-          + (!old ? (`<span class="inline-action" data-testid="mark-read" title="Move this to the old notifications"`
-            + ` data-on:click="@post('${href('/api/events-read', { upTo: newest.id, section: newest.section, repo: newest.repo, number: newest.number }, view.query)}')">mark as read</span>`) : '')
         + `</td>`
       + `</tr>`
       + (drawn ? itemRow(row, ctxFor(row, view.query, view.ides), view.repoColors[repo] || '#8b949e') : '')
@@ -184,6 +213,17 @@ function kindSwitch(kind: DashEventKind, on: boolean, query: string): string {
   );
 }
 
+/** One side of the window's size. The tray app resizes its window as soon as this POST is answered. */
+function shareInput(side: 'width' | 'height', percent: number, query: string): string {
+  const url = href('/api/tray-window', { side }, query);
+  return (
+    `<label class="share"><span>${side === 'width' ? 'Width' : 'Height'}</span>`
+      + `<input type="number" data-testid="window-${side}" min="${TRAY_SHARE_MIN}" max="${TRAY_SHARE_MAX}" step="1" value="${percent}"`
+        + ` data-on:change="el.checkValidity() && @post('${attr(url)}&percent=' + el.value)"/> %`
+    + `</label>`
+  );
+}
+
 const todoCount = (view: TrayView): string =>
   `<span id="todo-count">(${view.todos.filter((todo) => todo.state !== 'failed' && todo.steps.length).length})</span>`;
 const count = (notices: Notice[]): number => notices.reduce((sum, entry) => sum + entry.events.length, 0);
@@ -210,7 +250,7 @@ export function buildTrayHtml(view: TrayView): string {
         + `<title>GitHub AI Dashboard</title>`
         + `<style>${TRAY_CSS}</style>`
       + `</head>`
-      + `<body data-signals="{_settings: false, _pane: 'feed', _old: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}">`
+      + `<body data-signals="{_pane: 'feed', _old: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}">`
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="$_reload && location.reload()"></div>`
         /* A shared row's "copied!" label, cleared 1.5s after the last one — as on the dashboard. */
@@ -224,17 +264,13 @@ export function buildTrayHtml(view: TrayView): string {
         + `<main id="tray">`
           + `<header>`
             + `<h1>GitHub AI Dashboard</h1>`
-            + `<button class="btn" data-testid="settings-toggle" data-on:click="$_settings = !$_settings">Settings</button>`
             + `<a class="btn" data-testid="open-dashboard" href="/${attr(view.query ? `?${view.query}` : '')}" target="_blank" rel="noopener">Open dashboard</a>`
           + `</header>`
           + `<div id="_err" style="display:none">There are errors in dev console!!!</div>`
-          + `<div id="settings" data-testid="settings" data-show="$_settings" style="display:none">`
-            + `<p>Show and notify about:</p>`
-            + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')
-          + `</div>`
           + `<nav>`
             + `<button class="pane-tab active" data-testid="pane-feed" data-class:active="$_pane === 'feed'" data-on:click="$_pane = 'feed'">🔔 Notifications ${feedCount(view)}</button>`
             + `<button class="pane-tab" data-testid="pane-todo" data-class:active="$_pane === 'todo'" data-on:click="$_pane = 'todo'">TODO ${todoCount(view)}</button>`
+            + `<button class="pane-tab" data-testid="pane-settings" data-class:active="$_pane === 'settings'" data-on:click="$_pane = 'settings'">⚙ Settings</button>`
           + `</nav>`
           + `<div data-show="$_pane === 'feed'">`
             + trayFeed(view)
@@ -251,11 +287,19 @@ export function buildTrayHtml(view: TrayView): string {
             + `</p>`
             + trayTodos(view)
           + `</div>`
+          + `<div id="settings" data-testid="settings" data-show="$_pane === 'settings'" style="display:none">`
+            + `<p>Show and notify about:</p>`
+            + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')
+            + `<p class="settings-gap">Window size, in % of the screen:</p>`
+            + shareInput('width', view.windowShare.width, view.query)
+            + shareInput('height', view.windowShare.height, view.query)
+          + `</div>`
         + `</main>`
         + promptHost()
         + terminalHost()
         /* What a row's checkout button opens, as on the dashboard. */
         + dialogHost()
+        + checkoutDialogHost()
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
         /* Defines the tmux-term element the terminals dialog is made of, as on the dashboard. */
         + `<script defer src="/public/terminal.ts"></script>`
@@ -274,13 +318,25 @@ const TRAY_CSS = `
         #_err { color: #f85149; padding: 6px 12px; border-bottom: 1px solid #30363d; }
         #settings { padding: 10px 12px; background: #161b22; border-bottom: 1px solid #30363d; }
         #settings p { margin: 0 0 6px; color: #8b949e; }
+        #settings .settings-gap { margin-top: 12px; }
+        .share { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+        .share span { width: 48px; }
+        .share input { width: 64px; font: inherit; color: #e6edf3; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 2px 6px; }
+        .share input:invalid { border-color: #f85149; }
         .switch { display: block; padding: 2px 0; cursor: pointer; }
         .notice-why td { border-left: 3px solid #30363d; }
         .notice-why.blue td { border-left-color: #58a6ff; } .notice-why.red td { border-left-color: #f85149; }
         .notice-why.green td { border-left-color: #3fb950; } .notice-why.purple td { border-left-color: #bc8cff; }
-        .event-head { display: flex; justify-content: space-between; gap: 8px; color: inherit; text-decoration: none; }
+        .event-line { position: relative; display: flex; align-items: baseline; gap: 8px; }
+        .event-head { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: 8px; color: inherit; text-decoration: none; }
         .event-head:hover .event-kind { text-decoration: underline; }
-        .event-kind { font-weight: 600; }
+        .event-kind { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .event-read { flex: none; }
+        .event-convo { display: none; position: absolute; z-index: 20; top: 100%; left: 0; right: 0; max-height: 60vh; overflow: auto; padding: 6px 8px; font-size: 11px; line-height: 1.5; background: #161b22; border: 1px solid #30363d; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.5); }
+        .event-line:hover .event-convo { display: block; }
+        .event-convo .corr-entry { display: block; margin-bottom: 4px; color: #8b949e; }
+        .event-convo .corr-entry.this { color: #e6edf3; }
+        .event-convo .corr-author { color: #d29922; font-weight: 500; }
         .event-age { color: #8b949e; white-space: nowrap; }
         .event-row, .event-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .event-detail { color: #8b949e; }
@@ -311,8 +367,7 @@ const TRAY_CSS = `
         .old-toggle { display: block; width: 100%; font: inherit; text-align: left; color: #8b949e; background: #161b22; border: none; border-top: 1px solid #30363d; border-bottom: 1px solid #30363d; padding: 6px 12px; cursor: pointer; }
         .old-toggle:hover { color: #e6edf3; }
         #feed-old { opacity: .75; }
-        .notice-why [data-testid="mark-read"] { float: right; margin-top: 2px; }
-        .ci-col, .status-col, .branch-col { font-size: 11px; }${ROW_CSS}${PROMPT_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}
+        .ci-col, .status-col, .branch-col { font-size: 11px; }${ROW_CSS}${PROMPT_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
         /* One terminal fills this narrow window; the next is a swipe to the side. */
         .term-card { min-width: 100%; }
     `;

@@ -2,8 +2,9 @@ import { abTest } from 'shaka-shared';
 import { DOCUMENT_CAPTURE, narrowViewports, perfTestSuite, UI_TIMEOUT_MS } from './shared';
 
 // The tray app (tray/main.mjs) draws nothing of its own: its window is the
-// server's `/tray`, in a page exactly as large as the `tray` viewport — both
-// read the size from tray/window.json. So this capture IS the tray window.
+// server's `/tray`, at a share of the screen; the `tray` viewport is the
+// default share (tray/window.json) of a laptop screen. So this capture IS the
+// tray window, at its default size.
 // A fresh container has seen no verdict change yet, so the feed is empty and
 // the page carries no clock-dependent text ("5m ago").
 //

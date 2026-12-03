@@ -96,26 +96,69 @@ export interface Me { login: string; teams: string[] }
  * TEAM for a review and CODEOWNERS names a team as an owner; a judge that does
  * not know I am in it offers "ask the team to review" — asking me to ask myself.
  */
-function myTeams(pr: DashItem, me: Me): string {
+/** My teams in the pull request's organisation, as GitHub slugs (`org/slug`). */
+function teamsIn(pr: DashItem, me: Me): string[] {
   const org = `${pr.repo.split('/')[0]!.toLowerCase()}/`;
-  const teams = me.teams.filter((team) => team.toLowerCase().startsWith(org));
+  return me.teams.filter((team) => team.toLowerCase().startsWith(org));
+}
+
+function myTeams(pr: DashItem, d: Details, me: Me): string {
+  const teams = teamsIn(pr, me);
   if (!teams.length) return `Me: @${me.login}. I am in no team of this organisation.`;
-  return `Me: @${me.login}. I am a member of these teams: ${teams.map((team) => `@${team}`).join(', ')}. A review requested from one of them, or required from one of them as a code owner (CODEOWNERS), is a review I can give myself — it is waiting on ME, not on somebody else.`;
+  const listed = teams.map((team) => `@${team}`).join(', ');
+  // GitHub never counts an author's approval of their own PR: on mine, a team
+  // of mine needs ANOTHER member, and "self-review via the team" is wrong advice.
+  if ((d.author?.login || pr.author) === me.login) {
+    return `Me: @${me.login}, the author of this PR. I am a member of these teams: ${listed}. GitHub never counts an author's approval of their own PR, so a review required from one of these teams must come from ANOTHER member. Never suggest that I review or approve my own PR.`;
+  }
+  return `Me: @${me.login}. I am a member of these teams: ${listed}, so a review asked of one of them is one I can give. Name it by the team, e.g. "@${teams[0]} review needed", not as "your review".`;
+}
+
+/**
+ * The review requests the judge is shown. A team is named by its slug
+ * (`@Popmenu/performance`), the way my team list names it — by its bare name
+ * the judge could not tell the team was mine. On somebody else's PR a team I am
+ * not in is theirs to chase, not mine, so it is left out. And when a team of
+ * mine is asked, a request to me by name is that same review: the team is
+ * what is shown.
+ */
+function pendingReviews(pr: DashItem, d: Details, me: Me): { shown: string[]; asked: string[]; myTeams: string[] } {
+  const mine = new Set(teamsIn(pr, me).map((team) => team.toLowerCase()));
+  const byMe = (d.author?.login || pr.author) === me.login;
+  const requests: { team: boolean; name: string }[] = (d.reviewRequests || []).map((r: any) => (r.__typename === 'Team'
+    ? { team: true, name: r.slug || r.name || 'unknown' }
+    : { team: false, name: r.login || r.name || 'unknown' }));
+  const myTeams = requests.filter((r) => r.team && mine.has(r.name.toLowerCase())).map((r) => r.name);
+  const shown = requests.filter((r) => (r.team
+    ? byMe || mine.has(r.name.toLowerCase())
+    : !(r.name === me.login && myTeams.length))).map((r) => `@${r.name}${r.team && mine.has(r.name.toLowerCase()) ? ' (my team)' : ''}`);
+  return { shown, asked: requests.filter((r) => !r.team).map((r) => r.name), myTeams };
 }
 
 function buildContextForPR(pr: DashItem, d: Details, me: Me): string {
   const timeline = buildTimeline(d);
   const checks: string[] = (d.statusCheckRollup || []).map((c: any) =>
     `  ${c.state || c.conclusion || c.status || ''} ${c.name || c.context || ''} ${c.detailsUrl || c.targetUrl || ''}`);
-  const pendingReviewers: string[] = (d.reviewRequests || []).map((r: any) => r.login || r.name || r.slug || 'unknown');
+  const pendingReviewers = pendingReviews(pr, d, me);
 
   // The review that counts per reviewer is their latest — except that a later
   // COMMENTED does not take back an APPROVED.
   const reviewState = new Map<string, string>();
+  const reviewedAt = new Map<string, string>();
   for (const r of d.reviews || []) {
     const login = r.author?.login;
-    if (login && !(r.state === 'COMMENTED' && reviewState.get(login) === 'APPROVED')) reviewState.set(login, r.state);
+    if (login && !(r.state === 'COMMENTED' && reviewState.get(login) === 'APPROVED')) {
+      reviewState.set(login, r.state);
+      reviewedAt.set(login, r.commit?.oid ?? '');
+    }
   }
+  // An approval of an older commit whose reviewer is asked again — by name, or
+  // through a team of mine still waiting (a code-owned file changed) — no
+  // longer counts. Said as such, or the judge reports "Approved by @me".
+  const asked = new Set(pendingReviewers.asked);
+  const stale = (login: string): boolean => reviewState.get(login) === 'APPROVED' && !!d.headRefOid
+    && !!reviewedAt.get(login) && reviewedAt.get(login) !== d.headRefOid
+    && (asked.has(login) || (login === me.login && pendingReviewers.myTeams.length > 0));
 
   // Reviewers whose every comment sits in an outdated thread, and who have not approved.
   const reviewComments: any[] = d.reviewComments || [];
@@ -127,13 +170,15 @@ function buildContextForPR(pr: DashItem, d: Details, me: Me): string {
     `Title: ${pr.title}`,
     `Repo: ${pr.repo}`,
     `Author: @${d.author?.login || pr.author || 'unknown'}`,
-    myTeams(pr, me),
+    myTeams(pr, d, me),
     `Type: ${SECTION_TYPE[pr.section] || 'Unknown'}`,
     pr.state ? `PR State: ${pr.state}` : null,
     `Draft: ${d.isDraft || false}`,
     `Review decision: ${d.reviewDecision || 'NONE'} (reflects branch protection rules — REVIEW_REQUIRED means approval requirements are NOT yet met)`,
-    `Pending review requests: ${pendingReviewers.join(', ') || 'none'}`,
-    `Latest reviews: ${[...reviewState].map(([login, state]) => `${login}: ${state}`).join(', ') || 'none'}`,
+    `Pending review requests (write each exactly as given, e.g. "@org/team review needed"): ${pendingReviewers.shown.join(', ') || 'none'}`,
+    `Latest reviews: ${[...reviewState].map(([login, state]) => stale(login)
+      ? `${login}: approved an older commit; that approval no longer counts and is not worth mentioning`
+      : `${login}: ${state}`).join(', ') || 'none'}`,
     needReReview.length ? `IMPORTANT! Need to re-request review from: ${needReReview.map((login) => '@' + login).join(', ')} (all their comments are in outdated threads)` : null,
     `Mergeable: ${d.mergeable || 'UNKNOWN'}`,
     `Merge state: ${mergeState(d.mergeStateStatus)}`,
@@ -314,12 +359,12 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     }
   }
 
-  // Who and where ride along with when: the event feed announces a new
-  // comment, links to it, and must not announce my own.
+  // Who, where and what ride along with when: the event feed announces each new
+  // comment by its text, links to it, and must not announce my own.
   const commentStamps: CommentStamp[] = [
-    ...(details.comments || []).map((c: any) => ({ at: c.createdAt, by: c.author?.login ?? null, url: c.url })),
-    ...(details.reviews || []).map((r: any) => ({ at: r.submittedAt, by: r.author?.login ?? null })),
-    ...(details.reviewComments || []).map((rc: any) => ({ at: rc.created_at, by: rc.user?.login ?? null, url: rc.url })),
+    ...(details.comments || []).map((c: any) => ({ at: c.createdAt, by: c.author?.login ?? null, url: c.url, body: c.body || '' })),
+    ...(details.reviews || []).map((r: any) => ({ at: r.submittedAt, by: r.author?.login ?? null, body: r.body || '' })),
+    ...(details.reviewComments || []).map((rc: any) => ({ at: rc.created_at, by: rc.user?.login ?? null, url: rc.url, body: rc.body || '' })),
   ].filter((stamp) => stamp.at).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const lastCommentAt = commentStamps.at(-1)?.at ?? null;
 

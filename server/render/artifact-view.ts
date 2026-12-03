@@ -8,7 +8,7 @@
 //   next to it;
 // - another port is another origin, so nothing it runs is part of this page.
 import { escapeHtml } from '../lib/helpers.ts';
-import type { Artifact, ArtifactRow } from '../../shared/types.ts';
+import { parseCloneAddr, type Artifact, type ArtifactRow } from '../../shared/types.ts';
 import { attr, attrs, promptGear, rowSlot, toHomePath } from './row-render.ts';
 
 const MIME: Record<string, string> = {
@@ -58,17 +58,26 @@ function copyPath(artifact: Artifact): string {
 }
 
 /**
- * One artifact: a link that reads as the file's path — from the checkout's
- * root, or from `~/` for a file outside it — with its title and the state of
- * the code it describes on hover. `gear` closes the last fresh one: the rules
- * the agents attached by.
+ * Where an artifact was attached from, from `~/` (with its host, on an ssh
+ * host). A piped one was never a file anywhere else, so it is the kept copy.
+ */
+function sourcePath(addr: string, artifact: Artifact): string {
+  if (artifact.source.startsWith('/')) return toHomePath(addr.slice(0, addr.length - parseCloneAddr(addr).path.length) + artifact.source);
+  const piped = artifact.source === artifact.file && artifact.open.startsWith('file/');
+  return toHomePath(piped ? addr.slice(0, addr.length - parseCloneAddr(addr).path.length) + artifact.path : `${addr}/${artifact.source}`);
+}
+
+/**
+ * One artifact: a link that reads as the file's name, with its full path from
+ * `~/`, its title and the state of the code it describes on hover. `gear`
+ * closes the last fresh one: the rules the agents attached by.
  */
 function line(origin: string, { addr, artifact }: ArtifactRow, gear: string | false = false): string {
-  const state = `${artifact.title}\n${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`
+  const state = `${sourcePath(addr, artifact)}\n${artifact.title}\n${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`
     + (artifact.changedFiles ? ` + ${artifact.changedFiles} uncommitted` : '');
   return (
     `<div class="art-row" data-testid="artifact">`
-      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, addr, artifact.id, artifact.open)}" target="_blank" rel="noopener" title="${escapeHtml(state)}">${escapeHtml(artifact.source.startsWith('/') ? toHomePath(artifact.source) : artifact.source)}</a>`
+      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, addr, artifact.id, artifact.open)}" target="_blank" rel="noopener" title="${escapeHtml(state)}">${escapeHtml(artifact.source.split('/').pop()!)}</a>`
       + ` ${versionChip(artifact)}`
       + ` ${copyPath(artifact)}`
       + (gear || '')

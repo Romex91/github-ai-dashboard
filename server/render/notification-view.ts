@@ -21,12 +21,17 @@ export const KIND_LABELS: Record<DashEventKind, string> = {
   status: 'Other status changes',
 };
 
-/** One event in a few words. The feed and the notification title both start with it. */
+/** A comment's text on one line: newlines and runs of spaces become one space. */
+export function commentText(event: DashEvent): string {
+  return event.body.replace(/\s+/g, ' ').trim();
+}
+
+/** One event in a few words: a comment is who said it and what. The feed line and the notification title both are this. */
 export function headline(event: DashEvent): string {
   if (event.kind === 'comment') {
-    const what = event.comments > 1 ? `${event.comments} new comments` : 'New comment';
-    if (!event.by) return what;
-    return event.comments > 1 ? `${what}, latest from @${event.by}` : `${what} from @${event.by}`;
+    const who = event.by ? `@${event.by}` : 'Someone';
+    const text = commentText(event);
+    return text ? `${who}: ${text}` : `${who} commented`;
   }
   if (event.kind === 'ci-failed') return 'CI failed';
   if (event.kind === 'ci-passed') return 'CI passed';
@@ -41,8 +46,9 @@ export function notificationsJson(events: DashEvent[]): string {
       id: event.id,
       // Why, then the row it is about — repo, number, title, failing checks, status — as text:
       // the operating system draws a notification, so this is as much of the row as it can carry.
-      title: headline(event),
-      body: [`${event.repo.split('/').pop()} #${event.number} ${event.title}`, event.checks.join(', '), event.statusText].filter(Boolean).join('\n'),
+      // A comment's text is too long for a title: the title says who, the body starts with what.
+      title: event.kind === 'comment' ? `Comment from ${event.by ? `@${event.by}` : 'someone'}` : headline(event),
+      body: [event.kind === 'comment' ? commentText(event) : '', `${event.repo.split('/').pop()} #${event.number} ${event.title}`, event.checks.join(', '), event.statusText].filter(Boolean).join('\n'),
       url: event.url,
     })),
   });
