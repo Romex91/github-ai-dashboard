@@ -13,6 +13,9 @@ import { SshHosts, configuredHosts } from './data/ssh-hosts.ts';
 import { SettingsSync } from './data/settings-sync.ts';
 import { EventSettings } from './data/event-settings.ts';
 import { TrayWindow } from './data/tray-window.ts';
+import { TodoOrder } from './data/todo-order.ts';
+import { models } from './data/models.ts';
+import { limits } from './data/limits.ts';
 import { ColumnWidths } from './data/column-widths.ts';
 import { prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
@@ -29,7 +32,7 @@ import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patc
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
 import { repoPicker } from './render/repo-picker-view.ts';
 import { notificationsJson } from './render/notification-view.ts';
-import { buildTrayHtml, trayLive, type TrayView } from './render/tray-html.ts';
+import { buildTrayHtml, todoOrderSetting, trayLive, type TrayView } from './render/tray-html.ts';
 import { promptDialog, promptMeta } from './render/prompt-view.ts';
 import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
 import { skillDialogBody, skillDecisions } from './render/skills-view.ts';
@@ -84,6 +87,8 @@ const hostsOf = (req: http.IncomingMessage) => sshFor(req).connected();
 const eventSettingsFor = (req: http.IncomingMessage) => new EventSettings(dataDirOf(req));
 /** How big this request's data directory wants the tray window. */
 const trayWindowFor = (req: http.IncomingMessage) => new TrayWindow(dataDirOf(req));
+/** The order of the TODO list's groups this request's data directory wants. */
+const todoOrderFor = (req: http.IncomingMessage) => new TodoOrder(dataDirOf(req));
 /** How wide this request's data directory wants each table's columns. */
 const columnWidthsFor = (req: http.IncomingMessage) => new ColumnWidths(dataDirOf(req));
 /** The artifacts server as this request's browser reaches it: the same machine it reached this page on, one port up. */
@@ -91,7 +96,11 @@ const artifactsOriginOf = (req: http.IncomingMessage) => `http://${(req.headers.
 /** The tray window: the TODO panel, and every event still held of the kinds switched on. */
 function trayView(req: http.IncomingMessage): TrayView {
   const kinds = eventSettingsFor(req).kinds();
-  return { todos: githubService.todos(), ides: githubService.ides, repoColors: githubService.repoColors, notices: githubService.notices(kinds, false), old: githubService.notices(kinds, true), kinds, windowShare: trayWindowFor(req).share(),
+  const triage = triageFor(req);
+  // What I archived or the judge found unimportant is not waiting on me.
+  const hidden = new Set([...Object.keys(triage.archived()), ...Object.keys(triage.unimportant())]);
+  const todoOrder = todoOrderFor(req).order();
+  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, ides: githubService.ides, repoColors: githubService.repoColors, notices: githubService.notices(kinds, false), old: githubService.notices(kinds, true), kinds, windowShare: trayWindowFor(req).share(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
@@ -414,7 +423,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // commented on since comes back — badged, or up for a fresh verdict.
     const triage = triageFor(req);
     sendPatches(req, res, (patch) => runWithCmdLog(logTo(patch), async () => {
-      const { changed, autoUnarchived } = await triage.revive();
+      const { changed, autoUnarchived } = triage.revive((url) => githubService.commentStamps(url));
       if (changed) patchCorrespondence(patch, await correspondenceView(req, triage, { ...triage.state(), autoUnarchived }));
     }));
   } else if (pathname === '/tray' && req.method === 'GET') {
@@ -464,7 +473,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const activity = JSON.stringify(terminalActivitySignals(githubService.terminalActivity(hosts)));
         if (activity !== sentActivity) patch.patchSignals(activity);
         sentActivity = activity;
-        for (const row of githubService.restatedSince(since, triageFor(req).period(), hosts)) patchStatus(patch, row, rowCtx(req, row));
+        const triage = triageFor(req);
+        for (const row of githubService.restatedSince(since, triage.period(), hosts)) patchStatus(patch, row, rowCtx(req, row));
+        // Verdicts that landed since — the sweep's, a refresh's — on the rows this page shows.
+        const judged = githubService.judgedSince(since, triage.period(), hosts);
+        const hidden = { ...triage.archived(), ...triage.unimportant() };
+        for (const row of judged) if (!hidden[row.html_url]) patchVerdict(patch, row, rowCtx(req, row));
+        // A row the AI just judged trivial has to disappear from this page.
+        if (triage.hideTrivial(judged)) patchCorrespondence(patch, await correspondenceView(req, triage));
         const attached = githubService.artifactsChangedSince(since, hosts);
         const artifacts = attached.length ? githubService.artifactRows(hosts) : [];
         for (const addr of attached) patch.patchElements(artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr));
@@ -496,6 +512,18 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       if (!version) throw new Error(`Prompt ${id} has no version ${n}.`);
       signals(patch, { _prompt: { [id]: version.text }, _promptViewing: { [id]: n } });
     });
+  } else if (pathname === '/api/prompt-model' && req.method === 'POST') {
+    // The model picker in a prompt's dialog: saved at once, and what it writes is judged again.
+    handlePost(req, res, () => {
+      githubService.promptChanged(models.set(promptId(param(req, 'id')), param(req, 'model')));
+      return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/prompt-limit' && req.method === 'POST') {
+    // The length limit in a prompt's dialog: saved at once, and what it writes is judged again.
+    handlePost(req, res, () => {
+      githubService.promptChanged(limits.set(promptId(param(req, 'id')), param(req, 'limit')));
+      return sendPatches(req, res);
+    });
   } else if (pathname === '/api/prompt' && req.method === 'POST') {
     handlePost(req, res, (data) => {
       const id = promptId(param(req, 'id'));
@@ -507,6 +535,18 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       return sendPatches(req, res, (patch) => {
         patch.patchElements(promptMeta(promptDoc(id), requestQuery(req)));
         signals(patch, { _promptViewing: { [id]: saved.n } });
+      });
+    });
+  } else if (pathname === '/api/prompt-reset' && req.method === 'POST') {
+    handlePost(req, res, () => {
+      const id = promptId(param(req, 'id'));
+      const inUse = prompts.versions(id).at(-1)!.n;
+      const saved = prompts.reset(id);
+      if (saved.n !== inUse) githubService.promptChanged(id);
+      return sendPatches(req, res, (patch) => {
+        patch.patchElements(promptMeta(promptDoc(id), requestQuery(req)));
+        // The editor shows what is now in use.
+        signals(patch, { _prompt: { [id]: saved.text }, _promptViewing: { [id]: saved.n } });
       });
     });
   } else if (pathname === '/api/event-settings' && req.method === 'POST') {
@@ -526,12 +566,26 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       trayWindowFor(req).set(param(req, 'side'), Number(param(req, 'percent')));
       return sendPatches(req, res);
     });
+  } else if (pathname === '/api/refresh' && req.method === 'POST') {
+    // The page's refresh button. Answers when it is all done; what it learned
+    // has reached the page over its stream by then, row by row.
+    handlePost(req, res, async () => {
+      await githubService.refreshNow(triageFor(req).period());
+      return sendPatches(req, res);
+    });
   } else if (pathname === '/api/column-widths' && req.method === 'POST') {
     // A column heading's edge was dragged: every column of that table, in percent of it.
     handlePost(req, res, (body: { widths: Record<string, number> }) => {
       const widths = columnWidthsFor(req);
       widths.set(param(req, 'table'), body.widths);
       return sendPatches(req, res, (patch) => { patch.patchElements(columnWidthStyle(widths.all())); });
+    });
+  } else if (pathname === '/api/todo-order' && req.method === 'POST') {
+    // An arrow in the Settings tab: one TODO group up or down. The arrows and the list are redrawn.
+    handlePost(req, res, () => {
+      todoOrderFor(req).move(param(req, 'group'), param(req, 'move'));
+      const view = trayView(req);
+      return sendPatches(req, res, (patch) => { patch.patchElements(todoOrderSetting(view.todoOrder, view.query) + trayLive(view)); });
     });
   } else if (pathname === '/api/todo-done' && req.method === 'POST') {
     // The checkbox on a TODO: its step is finished. The list is redrawn with the next one.
@@ -585,23 +639,36 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       return sendPatches(req, res, (patch) => { patch.patchElements(tabTitleOffer([], requestQuery(req))); });
     });
   } else if (pathname === '/api/terminals/stream' && req.method === 'GET') {
-    // One terminal, live, for as long as the page keeps the request open. Not a
-    // Datastar response: its reader is public/terminal.ts, and what it carries
-    // is bytes for xterm.js, not elements.
+    // Every terminal of one dialog, live, on ONE response for as long as the
+    // page keeps it open. One, because a browser holds at most six connections
+    // to a host: a stream per terminal used them all up at four terminals, and
+    // the keystrokes then waited behind them forever. Not a Datastar response:
+    // its reader is public/terminal.ts, and what it carries is bytes for
+    // xterm.js, not elements.
     requireLocal(req);
     const addr = githubService.cloneAddr(param(req, 'clonePath'));
-    handleRaw(req, res, async () => {
-      const hold = await tmux.attach(
-        addr, param(req, 'id'), Number(param(req, 'cols')), Number(param(req, 'rows')),
-        (bytes) => res.write(terminalFrame('out', bytes.toString('base64'))),
-        (reason, failed) => res.end(terminalFrame(failed ? 'fail' : 'exit', reason)),
-      );
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-      res.write(terminalFrame('sid', hold.sid));
-      // The RESPONSE's close: that is the page letting go of the stream. The
-      // request's own `close` only says its (empty) body has been read.
-      res.on('close', hold.close);
-    });
+    const ids = reqUrl(req).searchParams.getAll('id');
+    // Answered before any terminal is attached: their bytes start at once. A
+    // terminal that cannot be attached is that terminal's `fail`, which its
+    // element logs; the others go on.
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    let left = ids.length;
+    const ended = (id: string, reason: string, failed: boolean) => {
+      res.write(terminalFrame(failed ? 'fail' : 'exit', id, reason));
+      if (--left === 0) res.end();
+    };
+    const holds = ids.map((id) => tmux.attach(
+      addr, id, Number(param(req, 'cols')), Number(param(req, 'rows')),
+      (bytes) => res.write(terminalFrame('out', id, bytes.toString('base64'))),
+      (reason, failed) => ended(id, reason, failed),
+    ).then((hold) => {
+      res.write(terminalFrame('sid', id, hold.sid));
+      return hold;
+    }, (err: Error) => { ended(id, err.message, true); return null; }));
+    // The RESPONSE's close: that is the page letting go of the stream. The
+    // request's own `close` only says its (empty) body has been read. A hold
+    // still being made when it closes is let go of once it is there.
+    res.on('close', () => holds.forEach((hold) => void hold.then((made) => made?.close())));
   } else if (pathname === '/api/terminals/input' && req.method === 'POST') {
     requireLocal(req);
     handleRaw(req, res, async () => {

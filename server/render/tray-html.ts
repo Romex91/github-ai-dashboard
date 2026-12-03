@@ -8,9 +8,9 @@
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type DashEvent, type DashEventKind, type DashItem, type Ide, type Notice, type TerminalActivities, type Todo, type TrayWindowShare } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type DashEvent, type DashEventKind, type DashItem, type Ide, type Notice, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
-import { attr, attrs, checkoutRow, ctxFor, href, itemRow, promptGear, ROW_CSS, terminalActivitySignals } from './row-render.ts';
+import { attr, attrs, checkoutRow, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, terminalActivitySignals } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
@@ -36,6 +36,8 @@ export interface TrayView {
   kinds: DashEventKind[];
   /** The window's size, in percent of the screen. */
   windowShare: TrayWindowShare;
+  /** The TODO groups, in the order the list shows them. */
+  todoOrder: TodoGroup[];
   /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
   activity: TerminalActivities;
   /** Rendered against this clock, so "5m ago" is the caller's now. */
@@ -143,7 +145,27 @@ function stepId(subject: string, title: string): string {
   return hash.toString(36);
 }
 
+const GROUP_LABELS: Record<TodoGroup, string> = {
+  reply: 'Needs my reply',
+  review: 'Review requested',
+  mine: 'My pull requests',
+};
+
+/**
+ * A TODO with nothing checked out to judge in: no step to name, so only its row
+ * as the PRs or the Issues tab draws it — title, status and all. A comment
+ * waiting on me that neither tab lists is drawn the way that tab would.
+ */
+function rowTodo(todo: Todo, view: TrayView): string {
+  const repo = todo.repo.split('/').pop() ?? todo.repo;
+  const color = view.repoColors[repo] || '#8b949e';
+  const ctx = ctxFor(todo.row, view.query, view.ides);
+  const fromTab = ['mine', 'review', 'assigned-issue', 'created-issue'].includes(todo.row.section);
+  return fromTab ? itemRow(todo.row, ctx, color) : todo.row.isIssue ? issueRow(todo.row, ctx, color) : prRow(todo.row, ctx, color, true);
+}
+
 function todoItem(todo: Todo, view: TrayView): string {
+  if (todo.state === 'none') return rowTodo(todo, view);
   const step = todo.steps[0];
   const repo = todo.repo.split('/').pop() ?? todo.repo;
   const ctx = ctxFor(todo.row, view.query, view.ides);
@@ -173,11 +195,34 @@ function todoItem(todo: Todo, view: TrayView): string {
   );
 }
 
-/** The TODO panel: per checked-out PR, the one step to take next and the checkout's row. */
+/**
+ * The TODO panel, group by group in the order the settings give: what waits on
+ * my reply, what I was asked to review, my own PRs. A checked-out one shows the
+ * step to take next and its checkout's row; any other, its own row.
+ */
 function trayTodos(view: TrayView): string {
-  return view.todos.length
-    ? `<table id="todos" data-testid="todos"><tbody>${view.todos.map((todo) => todoItem(todo, view)).join('')}</tbody></table>`
-    : `<p id="todos" data-testid="todos" class="empty">Nothing to do yet. A branch shows up here once it is checked out in a clone on this machine or on a connected ssh host.</p>`;
+  if (!view.todos.length) return `<p id="todos" data-testid="todos" class="empty">Nothing waits on you: no unanswered correspondence, no review requests, no open pull requests of yours.</p>`;
+  const groups = view.todoOrder.map((group) => [group, view.todos.filter((todo) => todo.group === group)] as const).filter(([, todos]) => todos.length);
+  return (
+    `<table id="todos" data-testid="todos"><tbody>`
+      + groups.map(([group, todos]) => (
+        `<tr class="todo-group" data-testid="todo-group-${attr(group)}"><td colspan="6">${escapeHtml(GROUP_LABELS[group])} (${todos.length})</td></tr>`
+          + todos.map((todo) => todoItem(todo, view)).join('')
+      )).join('')
+    + `</tbody></table>`
+  );
+}
+
+/** The TODO groups' order in the Settings tab, under its own id: an arrow's answer patches it. */
+export function todoOrderSetting(order: TodoGroup[], query: string): string {
+  const arrow = (group: TodoGroup, move: 'up' | 'down', shown: boolean, glyph: string) => (shown
+    ? `<button class="order-arrow" data-testid="todo-order-${move}-${attr(group)}" title="Move ${move}" data-on:click="@post('${attr(href('/api/todo-order', { group, move }, query))}')">${glyph}</button>`
+    : `<span class="order-arrow"></span>`);
+  return (
+    `<ol id="todo-order" class="todo-order" data-testid="todo-order">`
+      + order.map((group, at) => `<li>${arrow(group, 'up', at > 0, '↑')}${arrow(group, 'down', at < order.length - 1, '↓')} ${escapeHtml(GROUP_LABELS[group])}</li>`).join('')
+    + `</ol>`
+  );
 }
 
 /** The list itself, under one id: the settings route patches it in place when a switch changes what it holds. */
@@ -225,7 +270,7 @@ function shareInput(side: 'width' | 'height', percent: number, query: string): s
 }
 
 const todoCount = (view: TrayView): string =>
-  `<span id="todo-count">(${view.todos.filter((todo) => todo.state !== 'failed' && todo.steps.length).length})</span>`;
+  `<span id="todo-count">(${view.todos.filter((todo) => todo.state === 'none' || (todo.state !== 'failed' && todo.steps.length)).length})</span>`;
 const count = (notices: Notice[]): number => notices.reduce((sum, entry) => sum + entry.events.length, 0);
 const feedCount = (view: TrayView): string => `<span id="feed-count">(${count(view.notices)})</span>`;
 const oldCount = (view: TrayView): string => `<span id="old-count">(${count(view.old)})</span>`;
@@ -239,6 +284,9 @@ export function trayLive(view: TrayView): string {
   return `${feedCount(view)}${oldCount(view)}${todoCount(view)}${trayFeed(view)}${trayOld(view)}${trayTodos(view)}`;
 }
 
+const PANES = ['feed', 'todo', 'settings'];
+const PANE_SIGNAL = `${JSON.stringify(PANES)}.find(p => p === localStorage.getItem('trayPane')) ?? 'feed'`;
+
 export function buildTrayHtml(view: TrayView): string {
   const activity = terminalActivitySignals(view.activity);
   return '<!DOCTYPE html>\n' + (
@@ -250,7 +298,9 @@ export function buildTrayHtml(view: TrayView): string {
         + `<title>GitHub AI Dashboard</title>`
         + `<style>${TRAY_CSS}</style>`
       + `</head>`
-      + `<body data-signals="{_pane: 'feed', _old: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}">`
+      /* The open tab outlives a reload — a branch change from a TODO reloads the page — as the dashboard's tab does. */
+      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}"`
+        + ` data-effect="localStorage.setItem('trayPane', $_pane)">`
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="$_reload && location.reload()"></div>`
         /* A shared row's "copied!" label, cleared 1.5s after the last one — as on the dashboard. */
@@ -290,6 +340,8 @@ export function buildTrayHtml(view: TrayView): string {
           + `<div id="settings" data-testid="settings" data-show="$_pane === 'settings'" style="display:none">`
             + `<p>Show and notify about:</p>`
             + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')
+            + `<p class="settings-gap">TODO order, the first group on top:</p>`
+            + todoOrderSetting(view.todoOrder, view.query)
             + `<p class="settings-gap">Window size, in % of the screen:</p>`
             + shareInput('width', view.windowShare.width, view.query)
             + shareInput('height', view.windowShare.height, view.query)
@@ -319,6 +371,11 @@ const TRAY_CSS = `
         #settings { padding: 10px 12px; background: #161b22; border-bottom: 1px solid #30363d; }
         #settings p { margin: 0 0 6px; color: #8b949e; }
         #settings .settings-gap { margin-top: 12px; }
+        .todo-group td { padding: 8px 12px 4px; color: #8b949e; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; border-top: 1px solid #30363d; }
+        .todo-order { margin: 0; padding: 0; list-style: none; }
+        .todo-order li { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+        .order-arrow { display: inline-block; width: 22px; font: inherit; color: #e6edf3; background: #21262d; border: 1px solid #30363d; border-radius: 4px; padding: 0; cursor: pointer; text-align: center; }
+        span.order-arrow { visibility: hidden; }
         .share { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
         .share span { width: 48px; }
         .share input { width: 64px; font: inherit; color: #e6edf3; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 2px 6px; }

@@ -19,7 +19,7 @@ import { shOn, shq } from '../lib/helpers.ts';
 import { prompts } from './prompts.ts';
 
 export const SKILL_NAME = 'github-ai-dashboard-superpowers';
-const SKILL_FILES = ['SKILL.md', 'scripts/artifact', 'scripts/coop', 'scripts/status', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html', 'assets/console-screenshot.html'];
+const SKILL_FILES = ['SKILL.md', 'scripts/artifact', 'scripts/coop', 'scripts/status', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html', 'assets/console-screenshot.html', 'assets/decision.html'];
 /** What this skill was called before it grew past artifacts. An installed copy under that name is this skill, out of date. */
 const OLD_NAME = 'dashboard-artifacts';
 /** Ends the line that sources the picker, so a second install finds the first one's. */

@@ -125,11 +125,13 @@ That skill, `github-ai-dashboard-superpowers`, is the ONE place for everything a
 agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
 `<git dir>/ai-dashboard/cooperation.md`), the checkout's status line (`scripts/status`) and the VS Code terminal picker
 (`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
-add a second skill; add a section. Four things share a contract across the
+add a second skill; add a section. Five things share a contract across the
 skill and the server, so change both sides together:
 
 - a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it);
-- the cooperation log's path (`scripts/coop` writes it, `server/data/cooperation.ts` deletes it);
+- the cooperation log's path (`scripts/coop` writes it, `server/data/cooperation.ts` deletes it
+  and writes `[agent-name] left the room.` when a terminal of the checkout ends);
+- a session's agent name is the `[name]` at the start of its `@ghs_status` (`scripts/coop` sets it, `tmux.ts` reads it);
 - the status file (`<git dir>/ai-dashboard/status.md`: `scripts/status` and `server/data/checkout-status.ts` both write its lines, the latter reads them, `cooperation.ts` deletes it);
 - a checkout to another branch ends the stretch of work: terminals, artifacts
   and the log go together, in `GithubService.sync`, and only after the user
@@ -177,6 +179,30 @@ Consequences worth knowing before you change something:
   wrote its verdict on, and a background refresh cannot shift what a page's
   buttons point at.
 - `bin/check-invariants.mjs` asserts these and a dozen other silent traps. Run it.
+
+## GitHub calls
+
+GitHub gives the user 5,000 REST calls an hour, plus 30 searches a minute, for
+everything they run, not just this dashboard. On 2026-12-03 the dashboard used
+them up in one morning. Know which `gh` calls your change makes, and how
+often. `runCmd > gh` lines in the pm2 out log show every one.
+
+1. **Never load the same data twice outside the refresh policy.** Not per page
+   load, per request or per restart. If the data is already held (a list, a
+   verdict, the comments a verdict lists), use it. If you need something new,
+   fetch it within the policy below and keep it.
+2. **Data left stale for too long is a bug in the refresh, too.** The fix is
+   the refresh policy, never an extra fetch on the side.
+3. **A restart triggers no refresh.** The lists (`data/github-lists.json`) and
+   the verdicts (`data/verdicts.json`) are saved and taken back, and the next
+   pass is due when the saved one is due. The policy:
+   - the search lists: every 15 minutes (`REFRESH_MS`);
+   - a row whose `updated_at` moved: at the pass that sees it move;
+   - a row updated in the last 3 days: re-checked every 15 minutes, even if
+     unchanged; older rows: once a day (`verdictTtl` in `github-service.ts`);
+   - my PR with checks still running: every pass;
+   - the user's global refresh button: everything, most recent first, sent to
+     the open page as patches, without rebuilding the page.
 
 ## Skill and prompt edits need the user's review
 

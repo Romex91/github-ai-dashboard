@@ -14,9 +14,11 @@
 //   editable (the gear's dialog) and say nothing about format, so an edit can change
 //   what the answer SAYS and never what shape it has.
 import { createHash } from 'node:crypto';
-import { askClaude } from './claude.ts';
+import { askClaude, askWithin, overLimit } from './claude.ts';
+import { DEFAULT_LIMIT, limits } from './limits.ts';
 import { readCacheEntry, writeCacheEntry } from './ai-cache.ts';
 import { prompts } from './prompts.ts';
+import { models } from './models.ts';
 import { terminalLogs } from './tmux.ts';
 import { artifactsForJudge } from './artifacts.ts';
 import { parseCloneAddr, type AiVerdict, type Clone, type DashItem, type NextStep } from '../../shared/types.ts';
@@ -94,10 +96,13 @@ export interface Progress {
 export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone, stamp: string): string {
   return createHash('md5').update(JSON.stringify([
     // The number is the fixed wording's: raise it when assemble() changes what is asked, or old answers stay.
-    // (Not raised for the 200-character limit: fifty opus runs to shorten texts that are clipped on the way out anyway.)
     'deep/5', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
     clone.path, clone.localHead, clone.dirty,
     prompts.text('deepJudge'), prompts.text('nextSteps'),
+    // Only a picked model is in the key: on the default one, the answers given before the picker existed stay valid.
+    ...(models.isDefault('deepJudge') ? [] : [models.of('deepJudge')]),
+    // The same for a length limit: the default one is the wording the old answers were given under.
+    ...(limits.of('deepJudge') === DEFAULT_LIMIT ? [] : [`limit ${limits.of('deepJudge')}`]),
   ])).digest('hex');
 }
 
@@ -282,15 +287,22 @@ export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, userna
   const prompt = assemble({
     judge: prompts.fill('deepJudge', { username }), steps: prompts.fill('nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history),
   });
-  const raw = await askClaude({
-    model: 'opus', prompt, checkout: clone.path, flags: FENCES, timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}`,
-  });
-  const reply = JSON.parse(raw);
-  const answer = reply.structured_output as DeepVerdict | undefined;
-  // The CLI validates against ANSWER. This is for the reply that has no answer at all.
-  if (reply.is_error || !answer || answer.nextSteps?.length !== STEPS) {
-    throw new Error(`in-depth judge gave no usable answer in ${clone.path}: ${String(reply.result ?? raw).slice(0, 500)}`);
-  }
+  const limit = limits.of('deepJudge');
+  const answer = await askWithin(prompt, async (asked) => {
+    const raw = await askClaude({
+      model: models.of('deepJudge'), prompt: asked, checkout: clone.path, flags: FENCES, timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}`,
+    });
+    const reply = JSON.parse(raw);
+    const found = reply.structured_output as DeepVerdict | undefined;
+    // The CLI validates against ANSWER. This is for the reply that has no answer at all.
+    if (reply.is_error || !found || found.nextSteps?.length !== STEPS) {
+      throw new Error(`in-depth judge gave no usable answer in ${clone.path}: ${String(reply.result ?? raw).slice(0, 500)}`);
+    }
+    return found;
+  }, (found) => overLimit([
+    ['statusText', found.statusText],
+    ...found.nextSteps.flatMap((step, n): [string, string][] => [[`nextSteps[${n}].title`, step.title], [`nextSteps[${n}].detail`, step.detail]]),
+  ], limit), `in-depth judgement in ${clone.path}`);
   const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, stepDone: answer.stepDone === true, nextSteps: answer.nextSteps, at: Date.now() };
   const { at, ...kept } = verdict;
   writeCacheEntry(key, { ...kept, timestamp: new Date(at).toISOString() });

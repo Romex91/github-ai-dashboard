@@ -7,7 +7,7 @@
 // only reads them, through runIn() like every other command in a clone:
 //
 //   <git dir>/ai-dashboard/artifacts/<id>/
-//     meta              title, file, open, source, created, commit, branch — key=value lines
+//     meta              title, file, open, source, created, commit, branch, seen, terminal — key=value lines
 //     file/<name>       a copy of the artifact, as it was when attached
 //     dir               a link to the folder it was attached from (not for piped input)
 //     status            `git status --short` when it was attached
@@ -81,6 +81,8 @@ function parse(out: string): Artifact[] {
       source: text('source') || file,
       changedFiles: Number(field.get('changed')),
       bytes: Number(field.get('bytes')),
+      seen: text('seen'),
+      terminal: text('terminal'),
       version: 0,
       versions: 0,
     };
@@ -132,9 +134,16 @@ done`, paths, `artifacts of ${paths.length} checkouts${host ? ` on ${host}` : ''
   });
 }
 
-/** Is this what the latest stretch of work left: the newest version, attached close to the newest artifact of all? */
+/**
+ * Is this what the latest stretch of work left: the newest version, attached
+ * close to the newest artifact of all — and not before the user last typed in
+ * one of the checkout's terminals, as the newest artifact recorded it. What
+ * came before that keystroke they have seen; what several agents attached
+ * since stays fresh together.
+ */
 function isFresh(artifact: Artifact, newest: Artifact): boolean {
-  return artifact.version === artifact.versions && Date.parse(newest.created) - Date.parse(artifact.created) <= FRESH_MS;
+  return artifact.version === artifact.versions && Date.parse(newest.created) - Date.parse(artifact.created) <= FRESH_MS
+    && !(newest.seen && Date.parse(artifact.created) < Date.parse(newest.seen));
 }
 
 /** One file of an artifact's directory, whole. base64 on the way, because a command's output is text. */

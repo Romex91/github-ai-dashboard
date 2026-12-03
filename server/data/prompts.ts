@@ -220,7 +220,7 @@ export class PromptStore {
    * word for word an older version is that version, restored.
    */
   save(id: PromptId, text: string): PromptVersion {
-    if (!text.trim()) throw new Error('A prompt cannot be empty. To go back to the built-in text, pick "Built-in" in its history and save.');
+    if (!text.trim()) throw new Error('A prompt cannot be empty. To go back to the built-in text, press "Reset to default".');
     const versions = this.versions(id);
     const current = versions.at(-1)!;
     if (current.text === text) return current;
@@ -230,6 +230,14 @@ export class PromptStore {
     writeJson(join(this.dir, `${id}.json`), saved, 1);
     this.saved.set(id, saved);
     return version;
+  }
+
+  /**
+   * Back to the built-in text, as a NEW version restored from it: the history
+   * keeps every version before it, like any other save.
+   */
+  reset(id: PromptId): PromptVersion {
+    return this.save(id, DEFINITIONS[id].builtIn);
   }
 
 }

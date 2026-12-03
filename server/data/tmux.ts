@@ -107,18 +107,22 @@ export async function installCommand(addr: string): Promise<string | null> {
   return INSTALL.find(([name]) => name === manager)?.[1] ?? 'install tmux with this machine\'s package manager';
 }
 
-/** One line of `list-panes -a`: a session, where its active pane is, and the checkout it is tagged with. */
-interface Pane { id: string; name: string; pane: string; cwd: string; checkout: string; auto: string }
+/**
+ * One line of `list-panes -a`: a session, where its active pane is, the
+ * checkout it is tagged with, and the last line `coop log` was given in it
+ * (`[agent-name] text`, the skill's scripts/coop sets `@ghs_status`).
+ */
+interface Pane { id: string; name: string; pane: string; cwd: string; checkout: string; auto: string; status: string }
 
 /** Every session on a machine. None when it has no tmux, or no tmux server running. */
 async function panes(host: string | null): Promise<Pane[]> {
   if (!await installed(host)) return [];
-  const fields = ['#{session_id}', '#{session_name}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}'];
+  const fields = ['#{session_id}', '#{session_name}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{@ghs_status}'];
   const out = await tmux(host, ['list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t')], `terminals${host ? ` on ${host}` : ''}`)
     .catch((err: Error) => { if (NO_SERVER.test(err.message)) return ''; throw err; });
   return out.split('\n').filter(Boolean).map((line) => {
-    const [id = '', name = '', pane = '', cwd = '', checkout = '', auto = ''] = line.split('\t');
-    return { id, name, pane, cwd, checkout, auto };
+    const [id = '', name = '', pane = '', cwd = '', checkout = '', auto = '', ...status] = line.split('\t');
+    return { id, name, pane, cwd, checkout, auto, status: status.join('\t') };
   });
 }
 
@@ -147,19 +151,25 @@ export async function withSessions(host: string | null, paths: string[]): Promis
  * Only the checkouts that have a terminal are in it. This is what is compared
  * from one look to the next to tell a terminal at work from one standing still
  * (terminal-activity.ts), so it is the screen alone and not the scrollback.
+ * With it, from the same look, who is in each checkout's terminals.
  */
-export async function screens(host: string | null, paths: string[]): Promise<Map<string, string>> {
+export async function screens(host: string | null, paths: string[]): Promise<{ shown: Map<string, string>; present: Map<string, Present[]> }> {
   const all = await panes(host);
   const shown = new Map<string, string>();
+  const present = new Map<string, Present[]>();
   for (const path of paths) {
     const mine = all.filter((pane) => belongs(pane, path));
     if (!mine.length) continue;
+    present.set(path, mine.map((pane) => ({ id: pane.id, name: /^\[([^\]]+)\]/.exec(pane.status)?.[1] ?? pane.name })));
     // One tmux call per checkout, whatever the number of its terminals.
     const capture = mine.flatMap((pane, n) => [...(n ? [';'] : []), 'capture-pane', '-p', '-t', pane.pane]);
     shown.set(path, await tmux(host, capture, `watch the terminals of ${path}`));
   }
-  return shown;
+  return { shown, present };
 }
+
+/** A terminal of a checkout, by who works in it: the name its agent last logged under, or the session's own. */
+export interface Present { id: string; name: string }
 
 /** End every terminal of the checkout, and whatever runs in them. */
 export async function killAll(addr: string): Promise<void> {
@@ -326,6 +336,8 @@ class Attached {
   private primed = false;
   private stderr = '';
   private ended = false;
+  /** The second this page last typed, as last told to tmux. */
+  private typedAt = 0;
   private readonly onData: (bytes: Buffer) => void;
   private readonly onEnd: (reason: string, failed: boolean) => void;
 
@@ -415,6 +427,14 @@ class Attached {
     for (let at = 0; at < data.length; at += 256) {
       const hex = [...data.subarray(at, at + 256)].map((byte) => byte.toString(16).padStart(2, '0')).join(' ');
       this.command(`send-keys -t ${this.pane} -H ${hex}`);
+    }
+    // The user typed here: `artifact add` reads this to tell which artifacts
+    // they have already seen. A terminal tmux owns has that in its client's
+    // activity time; this client's does not move on send-keys. Once a second.
+    const now = Math.floor(Date.now() / 1000);
+    if (now !== this.typedAt) {
+      this.typedAt = now;
+      this.command(`set-option -t ${this.pane} @ghs_input ${now}`);
     }
   }
 

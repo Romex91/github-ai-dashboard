@@ -250,7 +250,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>`
         + `<style>${PAGE_CSS}</style>`
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
         + ` data-effect="localStorage.setItem('tab', $_tab); localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
@@ -327,6 +327,11 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             + navTab('issues', 'Issues')
             + correspondence.tab
             + navTab('checkouts', `Checkouts (${checkoutsCount(checkouts.length)})`)
+            /* Everything from GitHub again, the newest rows first. The answers
+                come over the page's stream, row by row: nothing is redrawn whole. */
+            + `<span class="inline-action refresh-all" data-testid="refresh-all" title="Ask GitHub for everything again, newest first. Rows update as their answers arrive."`
+              + ` data-indicator="_refreshing" data-attr:disabled="$_refreshing" data-text="$_refreshing ? 'refreshing…' : 'refresh'"`
+              + ` data-on:click="$_refreshing || @post('${href('/api/refresh', {}, query)}')">refresh</span>`
           + `</div>`
           + skillBar(skillHosts, query)
         + `</div>`
@@ -431,6 +436,7 @@ ${ROW_CSS}
         @keyframes scan-spin { to { transform: rotate(360deg); } }
         .sticky-header { position: sticky; top: 0; z-index: 100; background: #0d1117; padding-bottom: 0; }
         .nav-tabs { display: flex; gap: 0; margin-bottom: 16px; border-bottom: 1px solid #21262d; }
+        .refresh-all { margin-left: auto; align-self: center; }
         .nav-tab { color: #8b949e; text-decoration: none; padding: 8px 16px; font-size: 13px; border-bottom: 2px solid transparent; cursor: pointer; }
         .nav-tab:hover { color: #c9d1d9; }
         .nav-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }

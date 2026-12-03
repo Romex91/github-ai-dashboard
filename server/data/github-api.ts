@@ -65,34 +65,10 @@ export const fetchCommentedPRs = (since: string) =>
 export const fetchCommentedIssues = (since: string) =>
   search(`commenter:@me+type:issue+${WINDOW(since)}`, 'commented issues');
 
-/** One comment as the AI prompt quotes it. */
-export interface RecentComment {
-  author: string;
-  body: string;
-  createdAt: string;
-  url: string;
-}
-
 // The detail fetchers below read deep GraphQL/REST payloads. Their node shapes
 // are external, deeply nested and only partly consumed, so the nodes are
 // explicitly `any` rather than mirrored here — the value is in typing what this
 // file HANDS BACK, which is done.
-export async function fetchRecentComments(
-  repo: string,
-  number: number,
-  { isPR }: { isPR?: boolean } = {},
-): Promise<RecentComment[]> {
-  const fetches = [gh(['api', `repos/${repo}/issues/${number}/comments?per_page=100`], { reason: `comments for ${repo}#${number}` })];
-  if (isPR) fetches.push(gh(['api', `repos/${repo}/pulls/${number}/comments?per_page=100`], { reason: `review comments for ${repo}#${number}` }));
-  const pages = await Promise.all(fetches);
-  return pages.flatMap((raw) => JSON.parse(raw) as any[]).map((c) => ({
-    author: c.user?.login || 'unknown',
-    body: c.body || '',
-    createdAt: c.created_at,
-    url: c.html_url,
-  }));
-}
-
 /** Per comment that has any, its reactions as `THUMBS_UP:alice,bob HEART:carol`, keyed by the comment's database id. */
 function reactionsByComment(comments: any[]): Map<number, string> {
   const byComment = new Map<number, string>();

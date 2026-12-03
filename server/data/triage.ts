@@ -1,7 +1,6 @@
 import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
-import { urlsWithNewComments } from './ai-status.ts';
-import type { DashItem, ItemMap, PeriodValue, TriageState } from '../../shared/types.ts';
+import type { CommentStamp, DashItem, ItemMap, PeriodValue, TriageState } from '../../shared/types.ts';
 
 const VALID_PERIODS: PeriodValue[] = ['7d', '30d', '90d', 'all'];
 
@@ -127,11 +126,17 @@ export class Triage {
    * only what came back THIS time, for the next load to badge once. Returns the
    * badges the CURRENT page should show: the ones it painted plus the new ones.
    */
-  async revive(): Promise<{ changed: boolean; autoUnarchived: string[] }> {
+  revive(stampsOf: (url: string) => CommentStamp[] | undefined): { changed: boolean; autoUnarchived: string[] } {
     const badged = this.autoUnarchived();
     this.write('auto-unarchived.json', { urls: [] });
-    const unarchived = await urlsWithNewComments(this.archived());
-    const reset = await urlsWithNewComments(this.unimportant());
+    // From what the verdicts already hold: no GitHub call. A thread that moved
+    // was judged again at the pass that saw it move, and its verdict lists
+    // every comment. One not listed, or not judged yet, waits for that.
+    const since = (map: ItemMap) => Object.entries(map)
+      .filter(([url, entry]) => (stampsOf(url) ?? []).some((said) => !entry.lastCommentAt || said.at > entry.lastCommentAt))
+      .map(([url]) => url);
+    const unarchived = since(this.archived());
+    const reset = since(this.unimportant());
     if (!unarchived.length && !reset.length) return { changed: false, autoUnarchived: badged };
     const archive = this.archived();
     for (const url of unarchived) delete archive[url];

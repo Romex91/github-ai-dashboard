@@ -12,6 +12,8 @@ import { DEEP_FORMAT, deepFrame, type DeepData } from './deep-judge.ts';
 import { nameFrame } from './tmux.ts';
 import { artifactsSection } from './skill-install.ts';
 import { describe, prompts } from './prompts.ts';
+import { models, statusPromptOf } from './models.ts';
+import { limits } from './limits.ts';
 import type { PromptDoc, PromptId, PromptPart } from '../../shared/types.ts';
 
 /** Where the editable text goes in a frame: a byte no prompt holds. */
@@ -52,8 +54,9 @@ export function promptDoc(id: PromptId, of: PromptData = {}): PromptDoc {
   const [before = [], after = []] = frame(id, data).replace(/‹[^›]*›/g, (line) => (line.includes(OPEN) ? line : mark(line))).split(SLOT).map(parts);
   const filled = Boolean(id === 'deepJudge' || id === 'nextSteps' ? of.deep : id === 'terminalName' ? of.screen !== undefined : of.haiku);
   const sameRun = DEEP.includes(id) ? DEEP.filter((other) => other !== id) : [];
+  const status = statusPromptOf(id);
   return {
-    id, ...describe(id), versions: prompts.versions(id), before, after, filled, format: DEEP.includes(id) ? DEEP_FORMAT : '',
+    id, model: status && models.of(status), limit: status && limits.of(status), ...describe(id), versions: prompts.versions(id), before, after, filled, format: DEEP.includes(id) ? DEEP_FORMAT : '',
     sameRun: sameRun.map((other) => ({ id: other, title: describe(other).title })),
   };
 }

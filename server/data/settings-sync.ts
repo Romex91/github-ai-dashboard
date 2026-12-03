@@ -31,6 +31,8 @@ export const SYNCED_FILES = [
   'correspondence-important.json',
   'event-settings.json',
   'column-widths.json',
+  'models.json',
+  'limits.json',
   ...PROMPT_IDS.map((id) => `prompts/${id}.json`),
 ];
 

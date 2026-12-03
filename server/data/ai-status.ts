@@ -1,10 +1,12 @@
 import { runIn, gh, daysSince } from '../lib/helpers.ts';
-import { askClaude } from './claude.ts';
+import { askClaude, askWithin, overLimit } from './claude.ts';
+import { limits } from './limits.ts';
 import { readCacheEntry, writeCacheEntry, hashPrompt } from './ai-cache.ts';
-import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData, fetchRecentComments } from './github-api.ts';
+import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData } from './github-api.ts';
 import { checkDivergence } from './repo-scan.ts';
 import { prompts } from './prompts.ts';
-import type { AiVerdict, CiState, CommentStamp, DashItem, DivergeStatus, FailingCheck, ItemMap, PromptId, Section } from '../../shared/types.ts';
+import { models, type StatusPrompt } from './models.ts';
+import type { AiVerdict, CiState, CommentStamp, DashItem, DivergeStatus, FailingCheck, PromptId, Section } from '../../shared/types.ts';
 
 /**
  * The GitHub payload for one row: a deep GraphQL response that nothing here
@@ -369,12 +371,20 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
   const lastCommentAt = commentStamps.at(-1)?.at ?? null;
 
   const prompt = buildPrompt(item, details, me);
-  const cacheKey = hashPrompt(prompt);
+  const model = models.of(promptIdFor(item) as StatusPrompt);
+  // Another model is another question: its answer is cached apart.
+  const cacheKey = hashPrompt(`${model}\n${prompt}`);
   let entry = readCacheEntry(cacheKey);
   if (!entry) {
-    const raw = await askClaude({ model: 'haiku', prompt });
-    const match = raw.match(/\{[\s\S]*\}/);
-    const parsed = JSON.parse(match ? match[0] : raw);
+    const limit = limits.of(promptIdFor(item) as StatusPrompt);
+    const parsed = await askWithin(prompt, async (asked) => {
+      const raw = await askClaude({ model, prompt: asked });
+      const match = raw.match(/\{[\s\S]*\}/);
+      return JSON.parse(match ? match[0] : raw);
+    }, (answer) => overLimit([
+      ['statusText', answer.statusText],
+      ...((answer.correspondence || []) as { text?: string }[]).map((entry, n): [string, string | undefined] => [`correspondence[${n}].text`, entry.text]),
+    ], limit), `${item.repo}#${item.number}`);
     entry = {
       statusText: parsed.statusText || 'Unknown',
       statusClass: parsed.statusClass || 'warning',
@@ -400,22 +410,3 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
   };
 }
 
-/** The urls in `urlMap` that gained a comment since the AI last saw one. */
-export async function urlsWithNewComments(urlMap: ItemMap): Promise<string[]> {
-  const hits: string[] = [];
-  for (const [url, entry] of Object.entries(urlMap)) {
-    const match = url.match(/github\.com\/([^/]+\/[^/]+)\/(pull|issues)\/(\d+)/);
-    if (!match) continue;
-    const [, repo, type, number] = match;
-    let comments: Awaited<ReturnType<typeof fetchRecentComments>>;
-    // eslint-disable-next-line no-restricted-syntax -- skip items where comment fetch fails (deleted repo, permissions, etc)
-    try {
-      comments = await fetchRecentComments(repo!, parseInt(number!), { isPR: type === 'pull' });
-    } catch {
-      continue;
-    }
-    if (entry.lastCommentAt) comments = comments.filter((c) => c.createdAt > entry.lastCommentAt!);
-    if (comments.length) hits.push(url);
-  }
-  return hits;
-}

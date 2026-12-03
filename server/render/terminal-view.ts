@@ -63,7 +63,7 @@ function card(addr: string, session: TmuxSession, query: string): string {
         + `<span class="inline-action term-kill" data-testid="term-kill" title="End this terminal and everything running in it" data-on:click="@post('${href('/api/terminals/kill', at, query)}')">kill</span>`
       + `</div>`
       + `<tmux-term id="tmux-term-${domId(session)}" data-ignore-morph`
-        + ` stream="${href('/api/terminals/stream', at, query)}"`
+        + ` stream="${href('/api/terminals/stream', { clonePath: addr }, query)}" session="${attr(session.id)}"`
         + ` input="${href('/api/terminals/input', {}, query)}"`
         + ` resize="${href('/api/terminals/resize', {}, query)}"></tmux-term>`
     + `</div>`
@@ -178,8 +178,12 @@ export function tabTitleOffer(editors: string[], query: string): string {
 }
 
 /** One event of a terminal's stream, as public/terminal.ts reads it. `data` must hold no newline. */
-export function terminalFrame(event: 'sid' | 'out' | 'exit' | 'fail', data: string): string {
-  return `event: ${event}\ndata: ${data.replace(/\s+/g, ' ')}\n\n`;
+/**
+ * One event on a dialog's terminal stream. Every frame names its terminal (a
+ * tmux session id, which has no space in it), because one stream carries them all.
+ */
+export function terminalFrame(event: 'sid' | 'out' | 'exit' | 'fail', session: string, data: string): string {
+  return `event: ${event}\ndata: ${session} ${data.replace(/\s+/g, ' ')}\n\n`;
 }
 
 export const TERMINAL_CSS = `
@@ -187,7 +191,7 @@ export const TERMINAL_CSS = `
         .term-head { display:flex;align-items:center;gap:8px; }
         .term-path { flex:1;color:#8b949e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
         .term-list { flex:1;min-height:0;display:flex;gap:8px;overflow-x:auto; }
-        .term-card { flex:1 1 0;min-width:360px;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117; }
+        .term-card { flex:1 1 0;min-width:600px;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117; }
         .term-title { display:flex;align-items:center;gap:6px;padding:4px 8px;background:#161b22;border-bottom:1px solid #30363d; }
         .term-name { flex:1;color:#e6edf3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
         .term-kill, .term-kill:hover { color:#f85149;border-color:#f85149;background:#2d1517; }

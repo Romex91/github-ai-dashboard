@@ -12,8 +12,8 @@
 // NOT uploaded with every other request the page makes, and named explicitly
 // in the one request that saves it.
 import { escapeHtml } from '../lib/helpers.ts';
-import type { PromptDoc, PromptPart, PromptVersion } from '../../shared/types.ts';
-import { attr, closeCross, dayAndTime, href, type PromptAt } from './row-render.ts';
+import { MODELS, type PromptDoc, type PromptPart, type PromptVersion } from '../../shared/types.ts';
+import { attr, attrs, closeCross, dayAndTime, href, type PromptAt } from './row-render.ts';
 
 /** The dialog as a page ships it: closed and empty, filled by the first click on a gear. */
 export function promptHost(): string {
@@ -72,6 +72,24 @@ function fixed(parts: PromptPart[], side: 'before' | 'after', paint: () => numbe
  * The dialog for one prompt, top to bottom the prompt as it is sent: fixed
  * text, the editor, fixed text. Patched in by id.
  */
+/** Which model writes this status. A pick saves at once and judges again, like a saved prompt. */
+function modelPicker(doc: PromptDoc, query: string): string {
+  return (
+    ` <label class="prompt-model">Model: <select data-testid="prompt-model"`
+      + ` data-on:change="@post('${attr(href('/api/prompt-model', { id: doc.id }, query))}&model=' + el.value)">`
+      + MODELS.map((model) => `<option value="${model}"${attrs({ selected: model === doc.model })}>${model}</option>`).join('')
+    + `</select></label>`
+  );
+}
+
+/** How long each text this status's AI writes may be. A change saves at once and judges again; the AI is asked to retry, never cut. */
+function limitField(doc: PromptDoc, query: string): string {
+  return (
+    ` <label class="prompt-model" title="A hard limit: an answer over it is sent back to the AI to write again, never cut.">Max characters: <input type="number" min="40" max="2000" step="10" data-testid="prompt-limit" value="${doc.limit}"`
+      + ` data-on:change="@post('${attr(href('/api/prompt-limit', { id: doc.id }, query))}&limit=' + el.value)"></label>`
+  );
+}
+
 export function promptDialog(doc: PromptDoc, at: PromptAt, query: string): string {
   // One colour per piece of data, in the order the prompt carries them.
   let piece = 0;
@@ -98,6 +116,8 @@ export function promptDialog(doc: PromptDoc, at: PromptAt, query: string): strin
       + `</div>`
       + `<p class="prompt-used-by">`
         + `${escapeHtml(doc.usedBy)}.${placeholders || ''}`
+        + (doc.model ? modelPicker(doc, query) : '')
+        + (doc.limit ? limitField(doc, query) : '')
         + (hasFixed ? (`<span data-show="$_promptFixed" style="display:none"> Grey text is sent with it and is fixed${!hasData ? '.' : doc.filled ? '; the coloured parts are the data of the line this gear is on.' : `; the coloured <code>‹…›</code> lines stand for the data of the row being judged.`}`
             + `</span>`) : '')
       + `</p>`
@@ -118,6 +138,10 @@ export function promptDialog(doc: PromptDoc, at: PromptAt, query: string): strin
           + `<span data-show="$_promptSaving" style="display:none">Saving…</span>`
         + `</button>`
         + `<span class="prompt-used-by" data-testid="prompt-on-save">${escapeHtml(doc.onSave)}</span>`
+        // Saves the built-in text as a new version: the history stays whole.
+        + `<button class="prompt-reset" data-testid="prompt-reset" title="Save the built-in text as a new version. Earlier versions stay in the history."`
+          + ` data-indicator="_promptSaving" data-attr:disabled="$_promptSaving"`
+          + ` data-on:click="@post('${href('/api/prompt-reset', { id: doc.id }, query)}', {filterSignals: {include: /^$/}})">Reset to default</button>`
       + `</div>`
     + `</div>`
   );
@@ -136,6 +160,9 @@ export const PROMPT_CSS = `
         .prompt-title { flex:1;font-size:15px;font-weight:600;color:#e6edf3; }
         .prompt-used-by { color:#8b949e;font-size:12px;margin:0; }
         .prompt-used-by code { color:#c9d1d9; }
+        .prompt-model { margin-left:8px;white-space:nowrap; }
+        .prompt-model input { width:64px;font:inherit;color:#e6edf3;background:#0d1117;border:1px solid #30363d;border-radius:4px;padding:1px 4px; }
+        .prompt-model select { font:inherit;color:#e6edf3;background:#0d1117;border:1px solid #30363d;border-radius:4px;padding:1px 4px; }
         .prompt-body { flex:1;min-height:0;display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;overflow-y:auto; }
         .prompt-draft { flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:6px; }
         .prompt-fixed { margin:0;padding:8px 10px;max-height:38vh;overflow-y:auto;flex:none;white-space:pre-wrap;word-break:break-word;color:#8b949e;background:#0d1117;border:1px dashed #30363d;border-radius:6px;font:12px/1.5 'JetBrains Mono', ui-monospace, monospace;cursor:not-allowed; }
@@ -147,6 +174,9 @@ ${DATA_COLOURS.map((colour, n) => `        .prompt-data-${n} { color:${colour}; 
         .prompt-save { font:inherit;font-size:12px;color:#fff;background:#238636;border:1px solid #2ea043;border-radius:6px;padding:5px 14px;cursor:pointer; }
         .prompt-save:hover { background:#2ea043; }
         .prompt-save:disabled { opacity:0.6;cursor:default; }
+        .prompt-reset { margin-left:auto;font:inherit;font-size:12px;color:#fff;background:#da3633;border:1px solid #f85149;border-radius:6px;padding:5px 14px;cursor:pointer; }
+        .prompt-reset:hover { background:#f85149; }
+        .prompt-reset:disabled { opacity:0.6;cursor:default; }
         .prompt-meta { flex:0 1 280px;font-size:12px;position:sticky;top:0; }
         .prompt-meta h3 { font-size:12px;font-weight:600;color:#8b949e;margin:0 0 6px; }
         .prompt-note { color:#d29922;margin:0 0 6px; }

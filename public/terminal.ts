@@ -7,9 +7,14 @@
 //
 // It is deliberately only the PIPE. The server decides which terminals exist
 // and draws everything around them (server/render/terminal-view.ts); this
-// element takes three URLs from its attributes and moves bytes:
+// element takes three URLs and its tmux session from its attributes and moves bytes:
 //   stream  — an event stream: `sid` (this hold's id), `out` (base64 bytes to
-//             draw), `exit` (the terminal ended), `fail` (it could not attach)
+//             draw), `exit` (the terminal ended), `fail` (it could not attach),
+//             each `<session> <data>`. The terminals with the same `stream`
+//             SHARE one: a browser holds at most six connections to a host, and
+//             with a stream each, four terminals and the page's own streams
+//             used them all — every keystroke then waited for a free one forever.
+//   session — which tmux session this element shows
 //   input   — POST what was typed, with ?sid=
 //   resize  — POST ?sid=&cols=&rows= when the element changes size
 // A terminal that ends says so with a bubbling `term-exit` event, which the
@@ -41,6 +46,60 @@ function loadXterm(): Promise<void> {
   })();
   return xterm;
 }
+
+/** What a stream's frames are handed to: one terminal's element. */
+interface Member {
+  size(): { cols: number; rows: number };
+  on(event: 'sid' | 'out' | 'exit' | 'fail', data: string): void;
+}
+
+/**
+ * One stream, for every terminal that names it. When one joins or leaves, the
+ * stream is opened again with the new set — on the next microtask, so a
+ * dialog's terminals, which all connect in one patch, open it once. Opening
+ * again attaches every terminal anew; each starts from a clean screen.
+ */
+class Hub {
+  private readonly members = new Map<string, Member>();
+  private source: EventSource | null = null;
+  private queued = false;
+  private readonly url: string;
+  constructor(url: string) { this.url = url; }
+
+  join(session: string, member: Member): void { this.members.set(session, member); this.reopen(); }
+  leave(session: string): void { this.members.delete(session); this.reopen(); }
+
+  private reopen(): void {
+    if (this.queued) return;
+    this.queued = true;
+    queueMicrotask(() => {
+      this.queued = false;
+      this.source?.close();
+      this.source = null;
+      if (!this.members.size) { hubs.delete(this.url); return; }
+      const target = new URL(this.url, location.href);
+      for (const session of this.members.keys()) target.searchParams.append('id', session);
+      const { cols, rows } = [...this.members.values()][0]!.size();
+      target.searchParams.set('cols', String(cols));
+      target.searchParams.set('rows', String(rows));
+      const source = new EventSource(target.href);
+      for (const event of ['sid', 'out', 'exit', 'fail'] as const) {
+        source.addEventListener(event, (frame) => {
+          const data = (frame as MessageEvent).data as string;
+          const space = data.indexOf(' ');
+          this.members.get(data.slice(0, space))?.on(event, data.slice(space + 1));
+        });
+      }
+      source.onerror = () => {
+        // CONNECTING is the browser retrying by itself (a server restart). CLOSED
+        // is a refusal — a non-200 answer — which it never retries.
+        if (source.readyState === EventSource.CLOSED) console.error(`terminal stream refused: ${this.url}`);
+      };
+      this.source = source;
+    });
+  }
+}
+const hubs = new Map<string, Hub>();
 
 class TmuxTerm extends HTMLElement {
   stop: (() => void) | null = null;
@@ -93,30 +152,30 @@ class TmuxTerm extends HTMLElement {
       sent = done.then(undefined, () => undefined);
     };
 
-    const source = new EventSource(url('stream', { cols: term.cols, rows: term.rows }));
-    source.addEventListener('sid', (event) => {
-      // Also after a reconnect, which is a new hold: start from a clean screen
-      // and say how large this terminal is now.
-      sid = (event as MessageEvent).data;
-      term.reset();
-      post('resize', { cols: term.cols, rows: term.rows });
+    const session = this.getAttribute('session')!;
+    const streamUrl = this.getAttribute('stream')!;
+    const hub = hubs.get(streamUrl) ?? new Hub(streamUrl);
+    hubs.set(streamUrl, hub);
+    hub.join(session, {
+      size: () => ({ cols: term.cols, rows: term.rows }),
+      on: (event, data) => {
+        if (event === 'sid') {
+          // Also after a reconnect, which is a new hold: start from a clean
+          // screen and say how large this terminal is now.
+          sid = data;
+          term.reset();
+          post('resize', { cols: term.cols, rows: term.rows });
+        } else if (event === 'out') {
+          term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)));
+        } else if (event === 'exit') {
+          sid = '';
+          this.dispatchEvent(new CustomEvent('term-exit', { bubbles: true }));
+        } else {
+          sid = '';
+          console.error(`terminal failed: ${data}`);
+        }
+      },
     });
-    source.addEventListener('out', (event) => {
-      term.write(Uint8Array.from(atob((event as MessageEvent).data), (char) => char.charCodeAt(0)));
-    });
-    source.addEventListener('exit', () => {
-      source.close();
-      this.dispatchEvent(new CustomEvent('term-exit', { bubbles: true }));
-    });
-    source.addEventListener('fail', (event) => {
-      source.close();
-      console.error(`terminal failed: ${(event as MessageEvent).data}`);
-    });
-    source.onerror = () => {
-      // CONNECTING is the browser retrying by itself (a server restart). CLOSED
-      // is a refusal — a non-200 answer — which it never retries.
-      if (source.readyState === EventSource.CLOSED) console.error(`terminal stream refused: ${this.getAttribute('stream')}`);
-    };
 
     term.onData((data: string) => post('input', {}, data));
     term.onResize(({ cols, rows }: { cols: number; rows: number }) => post('resize', { cols, rows }));
@@ -127,7 +186,7 @@ class TmuxTerm extends HTMLElement {
     this.stop = () => {
       stopped = true;
       observer.disconnect();
-      source.close();
+      hub.leave(session);
       term.dispose();
     };
   }

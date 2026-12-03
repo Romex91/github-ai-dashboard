@@ -367,7 +367,19 @@ export interface NextStep {
 }
 
 /** One PR in the tray's TODO panel: what the in-depth judge made of it. */
+/**
+ * The groups of the TODO list, in their default order:
+ * - `reply`: correspondence where someone asked me something and I have not answered
+ * - `review`: pull requests I was asked to review
+ * - `mine`: my own pull requests, and checkouts of branches that have none
+ *
+ * Each group lists its newest first. The order of the groups is a setting.
+ */
+export const TODO_GROUPS = ['reply', 'review', 'mine'] as const;
+export type TodoGroup = typeof TODO_GROUPS[number];
+
 export interface Todo {
+  group: TodoGroup;
   repo: string;
   /** The PR's title, or the branch's name when it has no PR. */
   title: string;
@@ -375,13 +387,16 @@ export interface Todo {
   url: string;
   /** What the in-depth judge was asked about: names this TODO in a request. */
   subject: string;
-  /** `running`: the judge is at work, and `steps` are the previous answer's, if there was one. */
-  state: 'running' | 'ready' | 'failed';
+  /**
+   * `running`: the judge is at work, and `steps` are the previous answer's, if there was one.
+   * `none`: nothing is checked out to judge in, so there are no steps: the row's status says what is up.
+   */
+  state: 'running' | 'ready' | 'failed' | 'none';
   /** What is left to do, the step to take now first. Never a step that is in `done`. */
   steps: NextStep[];
   /** The steps finished lately, the latest first: shown crossed out above the next one. */
   done: DoneStep[];
-  /** That checkout's own row, as the Checkouts tab shows it: the TODO list draws the same row. */
+  /** The row the TODO list draws under it: the checkout's own row when it is checked out (state is not `none`), the PR's or issue's row otherwise. */
   row: DashItem;
 }
 
@@ -411,8 +426,16 @@ export interface PromptVersion {
 export interface PromptPart { text: string; data: boolean }
 
 /** A prompt as its editor shows it: its whole history, and the fixed part of the prompt around it. */
+/** The models an AI status can be written by, as `claude --model` takes them. */
+export const MODELS = ['haiku', 'sonnet', 'opus'] as const;
+export type ModelName = typeof MODELS[number];
+
 export interface PromptDoc {
   id: PromptId;
+  /** The model that writes the status this prompt is part of; null for a prompt that writes no status. */
+  model: ModelName | null;
+  /** How many characters each text that status's AI writes may have; null for a prompt that writes no status. */
+  limit: number | null;
   title: string;
   /** Which agent reads it, and when. */
   usedBy: string;
@@ -463,6 +486,14 @@ export interface Artifact {
   /** Files `git status` listed at that moment. */
   changedFiles: number;
   bytes: number;
+  /**
+   * ISO time, UTC: when the user last typed in a terminal of the checkout, as
+   * of attaching. Whatever was attached before it, they have seen. Empty
+   * where there was no tmux to ask.
+   */
+  seen: string;
+  /** The tmux session it was attached from — where a question about it waits. Empty outside tmux. */
+  terminal: string;
   /**
    * Attaching a file under a name the checkout already has an artifact for is
    * a new VERSION of that artifact: 1 for the first, counting up. `versions` is

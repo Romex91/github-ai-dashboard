@@ -5,8 +5,13 @@
 //
 // One pass every REFRESH_MS: the nine search queries, the clone walk and the
 // update check, then a sweep that judges every row that is new, moved on,
-// older than VERDICT_TTL_MS, or mine with checks still running. A page rendered after that carries every verdict
-// in its HTML; a row the sweep has not reached yet asks for its own.
+// whose verdict is older than verdictTtl(), or mine with checks still running.
+// A page rendered after that carries every verdict in its HTML; a row the sweep
+// has not reached yet asks for its own.
+//
+// A restart costs GitHub nothing (CLAUDE.md, "GitHub calls"): the last lists
+// and every verdict are saved under data/ and taken back, and the next pass
+// comes when the saved one is due, not because the process started.
 
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -20,10 +25,10 @@ import { judgeItem, promptIdFor } from './ai-status.ts';
 import { claudeVersion } from './claude.ts';
 import { deepData, deepJudge, deepKey, type DeepVerdict, type Progress } from './deep-judge.ts';
 import { promptDoc } from './prompt-docs.ts';
-import { createSession, installCommand, killAll, newLines, screenOf, screens, sessions as terminalsOf, withSessions } from './tmux.ts';
-import { clip, statusLines, updateStatus, writeStatus, type StatusLine } from './checkout-status.ts';
+import { createSession, installCommand, killAll, newLines, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
+import { statusLines, updateStatus, writeStatus, type StatusLine } from './checkout-status.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
-import { forget as forgetCooperation, held as heldCooperation } from './cooperation.ts';
+import { forget as forgetCooperation, held as heldCooperation, leftTheRoom } from './cooperation.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { EventFeed } from './event-feed.ts';
 import { SkillInstaller } from './skill-install.ts';
@@ -34,8 +39,8 @@ import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.t
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
-  cloneAddr, parseCloneAddr, rowKey, type AiVerdict, type ArtifactRow, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type UpdateInfo,
+  cloneAddr, parseCloneAddr, rowKey, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -45,17 +50,44 @@ const REFRESH_MS = 15 * 60 * 1000;
 /**
  * The last search pass of each period. GitHub allows 30 searches a minute and a
  * pass is 8, so a few restarts in a row used to 403 the page; now a restart
- * reuses a pass younger than REFRESH_MS and searches nothing.
+ * takes the saved pass back, whatever its age, and searches nothing.
  */
 const SAVED_LISTS = new URL('../../data/github-lists.json', import.meta.url).pathname;
 type SavedLists = Partial<Record<PeriodValue, { at: number; lists: Lists }>>;
+/**
+ * Every row's verdict, by rowKey. A verdict is three to five GitHub calls (the
+ * PR, its diff, its review threads; for a checkout also the PR on its branch
+ * and that branch's tip), and after a restart every row used to be fetched
+ * again. Taken back as a row is first seen: a listed row drops it as usual if
+ * it moved on (dropStaleVerdict); a checkout takes it only while it is on the
+ * branch it was judged on, with the PR found for that branch.
+ */
+const SAVED_VERDICTS = new URL('../../data/verdicts.json', import.meta.url).pathname;
+/**
+ * What a checkout row learned about itself when it was judged: the PR on its
+ * branch (discoverPr in ai-status.ts). Kept for one with no PR as well: its
+ * `updated_at` is when it was first seen, and the verdict is checked against it.
+ */
+const DISCOVERED = ['title', 'html_url', 'number', 'state', 'updated_at', 'days', '_checkoutPRDiscovered'] as const;
+interface SavedVerdict { ai: AiVerdict; branch?: string | null; pr?: Partial<DashItem> }
+/** A saved verdict nobody listed for this long is let go. */
+const VERDICT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** Where this machine's home directory cannot be watched (home-watch.ts), what is attached is read again this often. */
 const ARTIFACTS_MS = 60 * 1000;
 /** A finished step stays on the TODO panel, crossed out, for this long — and at most this many per TODO. */
 const DONE_SHOWN_MS = 12 * 60 * 60 * 1000;
 const DONE_SHOWN = 3;
-/** Re-judge an untouched row this often: CI can move without updated_at moving. A PR of mine with checks still running does not wait for it — see sweep(). */
-const VERDICT_TTL_MS = 60 * 60 * 1000;
+/**
+ * How long a verdict stands while nothing on its row moved — CI can move
+ * without updated_at moving. A row worked on lately is asked about every
+ * RECENT_TTL_MS, an older one once a day. A row that moved is asked about at
+ * the next pass (dropStaleVerdict), and a PR of mine with checks still running
+ * does not wait at all — see sweep().
+ */
+const RECENT_MS = 3 * 24 * 60 * 60 * 1000;
+const RECENT_TTL_MS = REFRESH_MS;
+const OLD_TTL_MS = 24 * 60 * 60 * 1000;
+const verdictTtl = (row: DashItem): number => (Date.now() - Date.parse(row.updated_at) < RECENT_MS ? RECENT_TTL_MS : OLD_TTL_MS);
 /** The host proxy caps claude at 16 across both A/B sides regardless, so this cannot run away. */
 const SWEEP_WORKERS = 8;
 /**
@@ -252,9 +284,9 @@ const emptyRemote = (host: string, error: string | null = null): Remote => ({ ho
 
 /** The in-depth judge's words replace the haiku judge's on a verdict; everything else on it stays. */
 function applyDeep(ai: AiVerdict, deep: DeepVerdict): void {
-  ai.statusText = clip(deep.statusText);
+  ai.statusText = deep.statusText;
   ai.statusClass = deep.statusClass;
-  ai.nextSteps = deep.nextSteps.map((step) => ({ title: clip(step.title), detail: clip(step.detail) }));
+  ai.nextSteps = deep.nextSteps.map((step) => ({ title: step.title, detail: step.detail }));
 }
 
 /** Days since a checkout was last worked on, or undefined for none and for one with no commit. */
@@ -284,6 +316,8 @@ export class GithubService {
   private artifactsAgain = false;
   /** The checkouts seen with a terminal open. One leaving this set is a stretch of work ending — see noteTerminals. */
   private withTerminals = new Set<string>();
+  /** Who was in each checkout's terminals at the last look — see notePresent. */
+  private readonly present = new Map<string, Present[]>();
   /** Which checkouts' terminals are being worked in — see terminal-activity.ts and onActivity. */
   private activity = new TerminalActivity((addr) => this.onActivity(addr));
   /** By clone address: the statuses written into the checkout, oldest first — see checkout-status.ts. */
@@ -298,6 +332,11 @@ export class GithubService {
   private teams: string[] = [];
   updateInfo: UpdateInfo | null = null;
   repoColors: RepoColorMap = loadRepoColors();
+  /** The verdicts saved by an earlier run of the server, and by this one — see SAVED_VERDICTS. */
+  private savedVerdicts: Record<string, SavedVerdict> = readJson(SAVED_VERDICTS, {});
+  private verdictsDue: NodeJS.Timeout | null = null;
+  /** When each row's verdict last landed, by rowKey — see judgedSince. */
+  private judgedAt = new Map<string, number>();
   /** THE rows, by rowKey. Every read hands out these same objects — see DashItem. */
   rows = new Map<string, DashItem>();
   judging = new Map<string, Promise<AiVerdict>>();
@@ -348,7 +387,6 @@ export class GithubService {
    */
   async start(period: PeriodValue, hosts: string[]): Promise<void> {
     const tick = () => this.refreshAll().then(() => this.sweep()).catch(reportFailure);
-    setInterval(tick, REFRESH_MS).unref();
     setInterval(() => void this.watchTerminals(), SAMPLE_MS).unref();
     this.asked.set(period, Date.now());
     // Named before the first pass, so that pass walks them with everything else.
@@ -368,18 +406,26 @@ export class GithubService {
     // No home watch (Linux): look for itself. Not for the hosts: one that is connected is watched, and one that is away cannot be read.
     if (!this.watchingHome) setInterval(() => this.rescanArtifacts(), ARTIFACTS_MS).unref();
     await this.refresh(period, true);
+    // The next pass is due REFRESH_MS after the one the lists came from — at
+    // once, if the server was down longer than that. A restart itself asks
+    // GitHub nothing.
+    setTimeout(() => {
+      void tick();
+      setInterval(tick, REFRESH_MS).unref();
+    }, Math.max(0, (this.fetchedAt ?? 0) + REFRESH_MS - Date.now())).unref();
     void this.sweep().catch(reportFailure);
   }
 
   /**
    * Coalesced PER PERIOD: two pages wanting the same window share one pass.
-   * `reuseSaved`: a first pass after a restart takes the saved lists when they
-   * are younger than REFRESH_MS — the timer's passes always search.
+   * `reuseSaved`: a first look at a period after a restart takes the saved
+   * lists, whatever their age — the timer's next pass is set by that age (see
+   * start()). The timer's passes always search.
    */
   refresh(period: PeriodValue, reuseSaved = false): Promise<void> {
     return coalesce(this.loading, period, async () => {
       const saved = reuseSaved ? readJson<SavedLists>(SAVED_LISTS, {})[period] : undefined;
-      const restored = saved && Date.now() - saved.at < REFRESH_MS ? saved : null;
+      const restored = saved ?? null;
       const [lists, clones, , , updateInfo] = await Promise.all([
         restored ? restored.lists : fetchLists(sinceFor(period)),
         buildCloneIndex(),
@@ -430,6 +476,29 @@ export class GithubService {
     }
   }
 
+  /**
+   * The user's refresh: the lists searched again, then every row judged again,
+   * the most recently updated first. An open page gets each verdict as it
+   * lands (judgedSince), so nothing is drawn whole. One at a time: a second
+   * click while one runs joins it.
+   */
+  refreshNow(period: PeriodValue): Promise<void> {
+    return coalesce(this.loading, 'refresh-now', async () => {
+      this.asked.set(period, Date.now());
+      await this.refresh(period);
+      await this.sweep(true);
+    });
+  }
+
+  /**
+   * The rows of a page — `period`'s lists and the checkouts of `hosts` — whose
+   * verdict landed after `since`: what an open page still shows the old cells for.
+   */
+  judgedSince(since: number, period: PeriodValue, hosts: string[]): DashItem[] {
+    const listed = this.lists.has(period) ? this.listedRows([period]) : [];
+    return [...listed, ...this.checkoutRows(hosts)].filter((row) => (this.judgedAt.get(rowKey(row)) ?? 0) > since);
+  }
+
   /** No CLI calls and no waiting, unless this is a period never fetched before. */
   async model(period: PeriodValue): Promise<DashboardModel> {
     this.asked.set(period, Date.now());
@@ -459,7 +528,12 @@ export class GithubService {
   private canon(fresh: DashItem): DashItem {
     const key = rowKey(fresh);
     const row = this.rows.get(key);
-    if (!row) { this.rows.set(key, fresh); return fresh; }
+    if (!row) {
+      const saved = this.savedVerdicts[key];
+      if (saved) { fresh.ai = saved.ai; dropStaleVerdict(fresh); }
+      this.rows.set(key, fresh);
+      return fresh;
+    }
     Object.assign(row, fresh);
     dropStaleVerdict(row);
     // A pull request checked out somewhere: its Days follow the work in that checkout too. Known once the row is judged — the branch is the verdict's.
@@ -808,15 +882,18 @@ export class GithubService {
         const paths = [...index.values()].flat().map((clone) => parseCloneAddr(clone.path).path);
         // No checkout known there: nothing to ask, and for an ssh host no connection to open.
         if (!paths.length) return;
-        const shown = await screens(host, paths).catch((err: Error) => {
+        const looked = await screens(host, paths).catch((err: Error) => {
           console.error(`terminals${host ? ` on ${host}` : ''}: could not be watched —`, err.message);
           return null;
         });
-        if (shown) this.activity.sample(
-          (addr) => parseCloneAddr(addr).host === host,
-          new Map([...shown].map(([path, screen]) => [cloneAddr(host, path), screen])),
-          Date.now(),
-        );
+        if (looked) {
+          this.activity.sample(
+            (addr) => parseCloneAddr(addr).host === host,
+            new Map([...looked.shown].map(([path, screen]) => [cloneAddr(host, path), screen])),
+            Date.now(),
+          );
+          await Promise.all(paths.map((path) => this.notePresent(cloneAddr(host, path), looked.present.get(path) ?? [])));
+        }
         // The same round reads what the agents there say of their own work: with or without a terminal.
         const said = await statusLines(host, paths).catch((err: Error) => {
           console.error(`statuses${host ? ` on ${host}` : ''}: could not be read —`, err.message);
@@ -825,6 +902,18 @@ export class GithubService {
         if (said) for (const path of paths) this.noteStatus(cloneAddr(host, path), said.get(path) ?? []);
       }));
     });
+  }
+
+  /**
+   * Who is in the checkout's terminals now. A terminal there at the last look
+   * and gone at this one is an agent that left: the agents still at work read
+   * that in the cooperation log. The first look at a checkout only learns.
+   */
+  private async notePresent(addr: string, now: Present[]): Promise<void> {
+    const was = this.present.get(addr);
+    if (now.length) this.present.set(addr, now); else this.present.delete(addr);
+    const gone = (was ?? []).filter((terminal) => !now.some((still) => still.id === terminal.id));
+    if (gone.length) await leftTheRoom(addr, gone.map((terminal) => terminal.name));
   }
 
   /** The statuses of the checkout at `addr`, as just read or just written. A new newest one goes on its rows. */
@@ -965,6 +1054,8 @@ export class GithubService {
         // Otherwise only the working tree moved, and the PR the AI pass
         // discovered for it — title, number, state — is still right.
         if (!row || row._checkoutBranch !== fresh._checkoutBranch) {
+          const saved = this.savedVerdicts[key];
+          if (saved && saved.branch === fresh._checkoutBranch) Object.assign(fresh, saved.pr, { ai: saved.ai });
           this.rows.set(key, fresh);
           rows.push(fresh);
           continue;
@@ -1005,15 +1096,38 @@ export class GithubService {
     const key = rowKey(item);
     return coalesce(this.judging, key, () => judgeItem(item, { login: this.username, teams: this.teams }).then(
       (ai) => {
-        // No text an AI wrote for the page is longer than the limit, whatever its prompt was edited into.
-        ai.statusText = clip(ai.statusText);
-        for (const entry of ai.correspondence ?? []) entry.text = clip(entry.text);
         item.ai = ai; delete item.aiFailed;
+        this.judgedAt.set(key, Date.now());
+        this.saveVerdicts();
         if (item.html_url && ai.branch && item.section !== 'checkout') item._lastEditDays = editDays(this.cloneOn(item.repo, ai.branch));
         this.deepen(item, ai); this.restate(item); this.feed.note(key, item, ai, this.username); return ai;
       },
       (err: unknown) => { item.aiFailed = true; throw err; },
     ));
+  }
+
+  /** Write the verdicts down a few seconds after the last one landed: a sweep lands dozens in a row. */
+  private saveVerdicts(): void {
+    this.verdictsDue ??= setTimeout(() => {
+      this.verdictsDue = null;
+      const kept = Object.entries(this.savedVerdicts).filter(([, saved]) => Date.now() - saved.ai.at < VERDICT_KEEP_MS);
+      const now = [...this.rows].filter(([, row]) => row.ai).map(([key, row]): [string, SavedVerdict] => [key, row.section === 'checkout'
+        ? { ai: row.ai!, branch: row._checkoutBranch, pr: Object.fromEntries(DISCOVERED.map((field) => [field, row[field]])) }
+        : { ai: row.ai! }]);
+      this.savedVerdicts = Object.fromEntries([...kept, ...now]);
+      writeJson(SAVED_VERDICTS, this.savedVerdicts);
+    }, 3000);
+    this.verdictsDue.unref();
+  }
+
+  /**
+   * What was said on a listed row, from its verdict: the comments, reviews and
+   * review comments, oldest first. Undefined for a row not listed or not judged
+   * yet. What triage.ts compares with the time a thread was archived.
+   */
+  commentStamps(url: string): CommentStamp[] | undefined {
+    for (const row of this.rows.values()) if (row.html_url === url && row.section !== 'checkout') return row.ai?.commentStamps;
+    return undefined;
   }
 
   /** A clone with `branch` checked out: on this machine if there is one, otherwise on an ssh host. */
@@ -1142,18 +1256,65 @@ export class GithubService {
    * The TODO panel: every PR the in-depth judge has been asked about, the most
    * recently changed first — each with the row of the checkout it was judged in.
    */
-  todos(): Todo[] {
-    const rows = new Map(this.checkoutRows(this.allHosts).map((row) => [row._checkoutPath, row]));
-    return [...this.deeps.entries()]
-      .sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt) || a.repo.localeCompare(b.repo) || a.number - b.number)
-      // A checkout that is gone has no row, and nothing to do in it.
-      .flatMap(([subject, deep]): Todo[] => {
-        const row = rows.get(deep.clone);
-        return row ? [{
-          subject, url: deep.url, repo: deep.repo, title: deep.title, state: deep.state,
-          steps: this.stepsLeft(subject), done: this.progress.done(subject).filter((step) => Date.now() - step.at < DONE_SHOWN_MS).slice(0, DONE_SHOWN), row,
-        }] : [];
-      });
+  /**
+   * The TODO list: what waits on me, group by group in `order`, the newest
+   * first in each. A row in `hidden` (archived, or judged unimportant) is left
+   * out. A PR is listed once, in the first group that claims it.
+   *
+   * A row checked out somewhere carries the in-depth judge's steps and draws
+   * its checkout; any other draws its own row, whose status says what is up.
+   * Checkouts the lists do not hold — a branch without a PR, a PR outside the
+   * period — come with my own PRs, after them.
+   */
+  todos(period: PeriodValue, hidden: ReadonlySet<string>, order: readonly TodoGroup[]): Todo[] {
+    const checkouts = new Map(this.checkoutRows(this.allHosts).map((row) => [row._checkoutPath, row]));
+    const lists = this.lists.has(period) ? this.sections(period) : { prs: [], issues: [], correspondence: [] };
+    const wanted = (row: DashItem) => !!row.html_url && !hidden.has(row.html_url);
+    const claims: Record<TodoGroup, DashItem[]> = {
+      // The judge's "bad" also means "my comment was ignored": that waits on others.
+      // So the last word must be someone else's — when it is mine, the ball is in their court.
+      reply: lists.correspondence.filter((row) => wanted(row) && row.ai?.statusClass === 'bad' && this.othersSpokeLast(row.ai)),
+      review: lists.prs.filter((row) => row.section === 'review' && wanted(row)),
+      mine: lists.prs.filter((row) => row.section === 'mine' && wanted(row)),
+    };
+    // A comment waiting on me is about a PR or an issue: the TODO draws that PR's or issue's row, as its own tab does, when the tab has it.
+    const tabRows = new Map([...lists.prs, ...lists.issues].map((row) => [row.html_url, row]));
+    const seen = new Set<string>();
+    const todos: Todo[] = [];
+    for (const group of order) {
+      for (const row of claims[group].sort((a, b) => b.updated_at.localeCompare(a.updated_at))) {
+        if (seen.has(row.html_url)) continue;
+        seen.add(row.html_url);
+        const deep = this.deeps.get(row.html_url);
+        const checkout = deep && checkouts.get(deep.clone);
+        todos.push(checkout ? this.deepTodo(group, row.html_url, deep, checkout)
+          : { group, subject: row.html_url, url: row.html_url, repo: row.repo, title: row.title, state: 'none', steps: [], done: [], row: tabRows.get(row.html_url) ?? row });
+      }
+      if (group !== 'mine') continue;
+      const rest = [...this.deeps.entries()]
+        .filter(([subject, deep]) => !seen.has(subject) && !hidden.has(deep.url))
+        .sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt) || a.repo.localeCompare(b.repo) || a.number - b.number);
+      for (const [subject, deep] of rest) {
+        // A checkout that is gone has no row, and nothing to do in it.
+        const checkout = checkouts.get(deep.clone);
+        if (checkout) todos.push(this.deepTodo(group, subject, deep, checkout));
+      }
+    }
+    return todos;
+  }
+
+  /** Whether the newest comment or review on a row is someone else's: then it may wait on my reply. */
+  private othersSpokeLast(ai: AiVerdict): boolean {
+    const last = ai.commentStamps.at(-1);
+    return !!last && last.by?.toLowerCase() !== this.username.toLowerCase();
+  }
+
+  /** A TODO the in-depth judge has steps for, drawn as its checkout. */
+  private deepTodo(group: TodoGroup, subject: string, deep: Deep, row: DashItem): Todo {
+    return {
+      group, subject, url: deep.url, repo: deep.repo, title: deep.title, state: deep.state,
+      steps: this.stepsLeft(subject), done: this.progress.done(subject).filter((step) => Date.now() - step.at < DONE_SHOWN_MS).slice(0, DONE_SHOWN), row,
+    };
   }
 
   /** The prompt whose answer a row's status shows: the in-depth judge's once it has spoken, the haiku judge's otherwise. */
@@ -1225,12 +1386,12 @@ export class GithubService {
    * not abandon the rest of the pass, and a row without a verdict falls back
    * to asking for its own when it scrolls into view.
    */
-  async sweep(): Promise<void> {
+  async sweep(all = false): Promise<void> {
     // A row listed under two periods is the same object, so the Set holds it once.
     const rows = new Set([...this.checkoutRows(this.allHosts), ...this.listedRows()]);
     const due = [...rows]
       // Running checks on my PR finish within minutes, and the feed owes me the result.
-      .filter((row) => !row.ai || Date.now() - row.ai.at > VERDICT_TTL_MS || (row.section === 'mine' && row.ai.ci === 'pending'))
+      .filter((row) => all || !row.ai || Date.now() - row.ai.at > verdictTtl(row) || (row.section === 'mine' && row.ai.ci === 'pending'))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     const total = due.length;
     const worker = async (): Promise<void> => {

@@ -701,7 +701,7 @@ const text = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
 const dialogText = text(skillDialogBody(hostSkills, ''));
 check('one resolver per ssh host, and its options say in plain words what they do',
   barHtml.includes('Resolve 2 differing skills between this machine and m1') && skillBar([], '') === ''
-  && /navTab\('checkouts', `Checkouts \([^\n]*\n\s*\+ `<\/div>`\n\s*\+ skillBar\(skillHosts, query\)/.test(dashboard)
+  && /navTab\('checkouts', `Checkouts \([^\n]*\n[\s\S]{0,800}?\n\s*\+ `<\/div>`\n\s*\+ skillBar\(skillHosts, query\)/.test(dashboard)
   && ['copy skill from this machine to m1', 'copy skill from m1 to this machine', 'delete skill on this machine', 'ignore the difference in this skill'].every((label) => dialogText.includes(label))
   // A skill the host does not have cannot be copied from it; a delete is offered only for a skill one side lacks.
   && dialogText.split('copy skill from m1 to this machine').length === 2 && dialogText.split('delete skill on this machine').length === 2
@@ -894,18 +894,22 @@ check('the A/B containers can only "ssh" to the fake host',
 // status the row already shows.
 {
   const cs = read('server/data/checkout-status.ts');
-  const { clip, TEXT_LIMIT } = await import('../server/data/checkout-status.ts');
-  const long = 'One sentence that is short. ' + 'word '.repeat(80);
   check('terminal activity asks the small status question, and only when there is news',
     /if \(!DEEP_JUDGE \|\| this\.updating\.has\(addr\)\) return;/.test(svc) && /const lines = await newLines\(addr\);\s*if \(!lines\) return;/.test(svc)
     && /if \(answer\.statusText === current\) return;/.test(svc) && /'--tools', ''/.test(cs) && !/checkout:/.test(cs.slice(cs.indexOf('askClaude({')))
     && /deepKey\(item, ai, clone, progress\.stamp\);/.test(svc),
     'minutes of opus reading the repository every time a terminal prints, for as long as an agent works');
-  check('no AI text reaches the page longer than 200 characters',
-    TEXT_LIMIT === 200 && clip(long).length <= 200 && clip('short').length === 5 && clip('x'.repeat(500)).length <= 200
-    && /ai\.statusText = clip\(ai\.statusText\);/.test(svc) && /ai\.statusText = clip\(deep\.statusText\);/.test(svc) && /cut -c1-200/.test(read('skills/github-ai-dashboard-superpowers/scripts/status')),
-    'a status that fills half the row');
-  check('the status file is one contract: the skill writes it, the server reads it, and it ends with the stretch of work',
+  // Nothing an AI writes is cut to fit: an answer over its limit goes back to be written again.
+  const { askWithin, overLimit } = await import('../server/data/claude.ts');
+  const sent = [];
+  const answers = ['x'.repeat(250), 'short enough'];
+  const got = await askWithin('the prompt', async (prompt) => { sent.push(prompt); return answers.shift(); }, (a) => overLimit([['statusText', a]], 200), 'test');
+  const fails = await askWithin('p', async () => 'y'.repeat(300), (a) => overLimit([['statusText', a]], 200), 'test').then(() => false, (err) => /still over the length limit/.test(err.message));
+  check('an AI text over its limit is asked for again, never cut',
+    got === 'short enough' && sent.length === 2 && sent[1].startsWith('the prompt') && /statusText: 250 characters, at most 200/.test(sent[1]) && fails
+    && !/\bclip\(|TEXT_LIMIT|\.slice\(0, *TEXT|…`/.test([svc, cs, aiStatus, deep].join('\n'))
+    && [aiStatus, deep, cs].every((src) => /await askWithin\(prompt,/.test(src)),
+    'a status that ends in "…" mid-thought, or one that fills half the row');  check('the status file is one contract: the skill writes it, the server reads it, and it ends with the stretch of work',
     /printf '%s\\t%s\\t%s\\t%s\\n' "\$\(date \+%s\)" "\$cmd" "\$name" "\$text" >> "\$file"/.test(read('skills/github-ai-dashboard-superpowers/scripts/status'))
     && /const \[path = '', at = '', kind = '', by = '', \.\.\.text\] = line\.split\('\\t'\);/.test(cs)
     && /"\$d\/status\.md"/.test(read('server/data/cooperation.ts')) && /'scripts\/status'/.test(read('server/data/skill-install.ts')),
@@ -1139,6 +1143,42 @@ check('column widths are saved, synced, and outlive a table being drawn again',
     && /<table class="cw-myPrs"/.test(rendered)
     && /class="col-grip"[^>]*data-on:pointerup="[^"]*@post\('\/api\/column-widths\?table=myPrs/.test(rendered),
   'a width that only lives in the drag\'s inline style is gone after the next patch or reload');
+
+// --- a dialog's terminals share ONE stream ---------------------------------
+// A browser holds at most six connections to a host. A stream per terminal used
+// them all at four terminals, and every keystroke POST then waited forever.
+{
+  const termEl = read('public/terminal.ts');
+  check('the terminals of a dialog share one stream, so keystrokes always find a free connection',
+    (termEl.match(/new EventSource\(/g) || []).length === 1
+      && /class Hub \{/.test(termEl)
+      && /searchParams\.getAll\('id'\)/.test(srv)
+      && /stream="\$\{href\('\/api\/terminals\/stream', \{ clonePath: addr \}, query\)\}" session=/.test(read('server/render/terminal-view.ts')),
+    'four terminals in one dialog and nothing typed reaches any of them');
+}
+
+// --- an agent whose terminal ended is announced in the cooperation log ------
+check('a terminal that ends is announced in its checkout\'s cooperation log, under the name its agent logged as',
+  /set-option @ghs_status "\[\$name\] \$text"/.test(read('skills/github-ai-dashboard-superpowers/scripts/coop'))
+    && /'#\{@ghs_status\}'/.test(read('server/data/tmux.ts'))
+    && /left the room\./.test(read('server/data/cooperation.ts'))
+    && /this\.notePresent\(cloneAddr\(host, path\), looked\.present\.get\(path\) \?\? \[\]\)/.test(read('server/data/github-service.ts')),
+  'the agents still at work keep waiting on one that is gone');
+
+// --- GitHub calls: none per page load, none per restart (CLAUDE.md) -------
+{
+  const svc = read('server/data/github-service.ts');
+  const apiSrc = read('server/data/github-api.ts') + read('server/data/ai-status.ts') + read('server/data/triage.ts');
+  check('a restart and a page load ask GitHub nothing: lists and verdicts are saved, and the comment check reads the verdicts',
+    /const restored = saved \?\? null;/.test(svc)
+      && /const saved = this\.savedVerdicts\[key\];/.test(svc)
+      && /writeJson\(SAVED_VERDICTS, this\.savedVerdicts\)/.test(svc)
+      && /\(this\.fetchedAt \?\? 0\) \+ REFRESH_MS - Date\.now\(\)/.test(svc)
+      && !/setInterval\(tick, REFRESH_MS\)\.unref\(\);\n\s*setInterval\(\(\) => void this\.watchTerminals/.test(svc)
+      && !/\/comments\?per_page/.test(apiSrc)
+      && /triage\.revive\(\(url\) => githubService\.commentStamps\(url\)\)/.test(srv),
+    'each restart and each page load spent hundreds of GitHub calls; on 2026-12-03 that used up the hourly allowance');
+}
 
 let failed = 0;
 for (const r of results) {
