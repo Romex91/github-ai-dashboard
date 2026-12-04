@@ -27,6 +27,13 @@ const NO_SERVER = /no server running|error connecting to [^\n]*\((?:No such file
 const LOG_LINES = 80;
 /** How far back a terminal on the page can be scrolled when it is opened. What is printed after that adds to it. */
 const SCROLLBACK_LINES = 2000;
+/**
+ * What a terminal sends with nobody typing: focus in/out (ESC [ I, ESC [ O,
+ * when the window gains or loses focus), answers to a program's questions
+ * (cursor position, device attributes, modes: CSI … R / c / n / $y) and OSC /
+ * DCS replies (colours, clipboard). Not mouse reports: those are a hand.
+ */
+const TERMINAL_REPLIES = /\x1b\[[IO]|\x1b\[[?>=]?[\d;]*(?:R|c|n|\$y)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\/g;
 /** A shell that has only printed its prompt has nothing to be named after. */
 const NAMEABLE_LINES = 3;
 
@@ -494,8 +501,10 @@ class Attached {
     // The user typed here: `artifact add` reads this to tell which artifacts
     // they have already seen. A terminal tmux owns has that in its client's
     // activity time; this client's does not move on send-keys. Once a second.
+    // Not for what the terminal answers by itself (TERMINAL_REPLIES): those
+    // come with nobody at the keyboard, e.g. when the screen locks.
     const now = Math.floor(Date.now() / 1000);
-    if (now !== this.typedAt) {
+    if (now !== this.typedAt && data.toString('latin1').replace(TERMINAL_REPLIES, '') !== '') {
       this.typedAt = now;
       this.command(`set-option -t ${this.pane} @ghs_input ${now}`);
     }

@@ -1824,7 +1824,7 @@ export class GithubService {
   /** How many files are changed or untracked in a checkout right now: what its delete question warns about. */
   async uncommitted(item: DashItem): Promise<number> {
     const addr = this.cloneAddr(item._checkoutPath ?? '');
-    return (await runIn(addr, 'git', ['status', '--porcelain'])).split('\n').filter(Boolean).length;
+    return (await runIn(addr, 'git', ['--no-optional-locks', 'status', '--porcelain'])).split('\n').filter(Boolean).length;
   }
 
   /**

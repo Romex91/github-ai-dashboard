@@ -4,10 +4,14 @@
 // - a skill under ~/.claude/skills was edited, added or removed — so the
 //   comparison with the ssh hosts (skill-sync.ts) is redone when it happens,
 //   not within fifteen minutes;
-// - a git checkout appeared, went away or switched branch — so the clone index
-//   (repo-scan.ts) is already right when the checkout dialog asks for it, and
-//   the dialog does not have to walk the home directory first. The watch says
-//   WHICH checkouts, so only those are read again, not the whole home.
+// - a git checkout appeared, went away, switched branch or had its index
+//   written (a commit, an add) — so the clone index (repo-scan.ts) is already
+//   right when the checkout dialog asks for it, the dialog does not have to
+//   walk the home directory first, and a row's "N changed" chip follows a
+//   commit. The watch says WHICH checkouts, so only those are read again, not
+//   the whole home. An edit to a file in the working tree is NOT followed:
+//   every save would run a `git status`. The count catches up with the next
+//   git command that writes the index.
 //
 // One recursive watch and not one per folder: where a new checkout will appear
 // is not known in advance. The operating system reports every change under the
@@ -48,15 +52,16 @@ function skillRoots(home: string): string[] {
 }
 
 /**
- * Is this the `.git` of a checkout the clone walk would list, or its HEAD (the
- * branch it is on)? The walk skips hidden folders and the ones in
+ * Is this the `.git` of a checkout the clone walk would list, its HEAD (the
+ * branch it is on) or its index (written by a commit, an add, a checkout)?
+ * Not `index.lock`: git writes that first and renames it to `index`. The walk skips hidden folders and the ones in
  * SKIP_HOME_DIRS, so a change under those is not about a checkout it knows.
  */
 function isCheckoutChange(parts: string[]): boolean {
   const git = parts.indexOf('.git');
   if (git < 1) return false;
   const inside = parts.slice(git + 1);
-  if (inside.length > 1 || (inside.length === 1 && inside[0] !== 'HEAD')) return false;
+  if (inside.length > 1 || (inside.length === 1 && inside[0] !== 'HEAD' && inside[0] !== 'index')) return false;
   return !parts.slice(0, git).some((part) => part.startsWith('.') || SKIP_HOME_DIRS.has(part));
 }
 

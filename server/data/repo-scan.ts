@@ -136,7 +136,8 @@ async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clon
   const remoteRepo = originUrl && extractRepoFromRemote(originUrl);
   if (!originUrl || !remoteRepo) return null;
   const currentBranch = readCurrentBranch(gitDir);
-  const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
+  // `--no-optional-locks`: a plain `git status` may write .git/index, which the home watch (home-watch.ts) answers by reading the checkout again — for ever.
+  const status = await runCmd('git', ['--no-optional-locks', 'status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
   const changedFiles = status ? status.split('\n') : [];
   // The newest commit on any local branch. `--branches` and not HEAD: a clone with no commit yet then answers nothing instead of failing.
   const committed = Number(await runCmd('git', ['log', '-1', '--format=%ct', '--branches'], { cwd: dir, reason: `last commit: ${remoteRepo}` })) * 1000;

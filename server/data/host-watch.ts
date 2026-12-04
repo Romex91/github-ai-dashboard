@@ -9,7 +9,8 @@
 //
 //   ready    it is running (after every connect: look at everything once)
 //   skills   a file under ~/.claude/skills was added, removed or edited
-//   repo <dir>/.git  that checkout appeared, went away, or switched branch
+//   repo <dir>/.git  that checkout appeared, went away, switched branch, or had
+//                    its index written (a commit, an add): its "N changed" chip
 //   artifacts  an agent attached something to a checkout, or what was attached was cleared
 //   .        nothing; see below
 //
@@ -29,7 +30,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { SSH_OPTIONS } from '../lib/helpers.ts';
 import { HOST_FIND_GITS } from './repo-scan.ts';
 
-/** Between two looks at the skills and at the branch of every known checkout. */
+/** Between two looks at the skills and at the branch and index of every known checkout. */
 const ROUND_SECONDS = 3;
 /** Every this many rounds the home directory is searched for checkouts again; that is the expensive look. */
 const FIND_EVERY = 5;
@@ -46,7 +47,7 @@ skills_were=; repos_were=; arts_were=; gits=; round=0
 while :; do
   skills=$( (cd "$HOME/.claude/skills" 2>/dev/null && { ${SKILL_FILES(`-c '%Y %s %n'`)} || ${SKILL_FILES(`-f '%m %z %N'`)}; }) | cksum )
   if [ $((round % ${FIND_EVERY})) -eq 0 ]; then gits=$(${HOST_FIND_GITS}); fi
-  repos=$(printf '%s\\n' "$gits" | while IFS= read -r g; do [ -n "$g" ] && printf '%s\\t%s\\n' "$g" "$(cat "$g/HEAD" 2>/dev/null)"; done)
+  repos=$(printf '%s\\n' "$gits" | while IFS= read -r g; do [ -n "$g" ] && printf '%s\\t%s %s\\n' "$g" "$(cat "$g/HEAD" 2>/dev/null)" "$(stat -c %Y "$g/index" 2>/dev/null || stat -f %m "$g/index" 2>/dev/null)"; done)
   if [ "$skills" != "$skills_were" ]; then [ -z "$skills_were" ] || echo skills; skills_were=$skills; fi
   arts=$(printf '%s\\n' "$gits" | while IFS= read -r g; do ls "$g/ai-dashboard/artifacts" 2>/dev/null; done | cksum)
   if [ "$repos" != "$repos_were" ]; then

@@ -689,6 +689,18 @@ check('this machine\'s skills and checkouts are followed by one home-directory w
   && !/runCmd|shOn|readFileSync/.test(homeWatch),
   'a checkout dialog that walks the home directory on every click, or a second watcher on the same tree');
 
+// A row's "N changed" chip follows a commit or an add: the watches answer the
+// checkout's index being written, here and on a host — and nothing else in the
+// working tree, or every save would run a `git status`. The dashboard's own
+// `git status` must not write the index, or reading a checkout makes the watch
+// read it again, for ever.
+const gitStatusCalls = ['server/data/repo-scan.ts', 'server/data/github-service.ts'].map(read).join('\n').match(/'status', '--porcelain'|git\b[^\n]*\bstatus --porcelain/g) || [];
+check('the "N changed" chip follows a commit, by the index only, and the dashboard\'s own git status writes no index',
+  /inside\[0\] !== 'HEAD' && inside\[0\] !== 'index'/.test(homeWatch) && /stat -c %Y "\$g\/index"/.test(read('server/data/host-watch.ts'))
+  && gitStatusCalls.length >= 3 && ['server/data/repo-scan.ts', 'server/data/github-service.ts'].map(read).join('\n').split('\n')
+    .filter((line) => /'status', '--porcelain'|\bstatus --porcelain/.test(line)).every((line) => line.includes('--no-optional-locks')),
+  'a chip that reads "27 changed" after the commit, or a git status that rewrites the index the watch is following');
+
 // The same for an ssh host, by a script that runs ON the host over one held
 // connection. It may only look, it must end when its reader is gone, and no
 // A/B container starts one.
