@@ -510,7 +510,15 @@ class Attached {
     }
   }
 
-  resize(cols: number, rows: number): void {
+  /**
+   * The page's terminal changed size, or the page was hidden or shown. A hidden
+   * page (the tray window when it hides, a browser tab behind another) keeps its
+   * hold, but stops sizing the window (`ignore-size`): with `window-size
+   * smallest`, a VS Code terminal on the same session would otherwise stay as
+   * small as the tray's.
+   */
+  resize(cols: number, rows: number, hidden: boolean): void {
+    this.command(`refresh-client -f ${hidden ? '' : '!'}ignore-size`);
     this.command(`refresh-client -C ${size(cols, rows)}`);
   }
 
@@ -552,4 +560,4 @@ function held(sid: string): Attached {
 }
 
 export const typeInto = (sid: string, data: Buffer): void => held(sid).write(data);
-export const resize = (sid: string, cols: number, rows: number): void => held(sid).resize(cols, rows);
+export const resize = (sid: string, cols: number, rows: number, hidden: boolean): void => held(sid).resize(cols, rows, hidden);

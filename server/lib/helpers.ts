@@ -82,7 +82,7 @@ export function runCmd(
       if (code !== 0) entry.error = said;
       cmdLogStorage.getStore()?.onLog?.(entry);
       if (code === 0) resolve(stdout.trim());
-      else reject(new Error(code === null ? `Command timed out after ${timeout / 1000}s: ${cmd}` : `Command failed: ${cmd}\n${said}`));
+      else reject(Object.assign(new Error(code === null ? `Command timed out after ${timeout / 1000}s: ${cmd}` : `Command failed: ${cmd}\n${said}`), { exitCode: code }));
     });
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -127,6 +127,34 @@ export const SSH_OPTIONS = [
 export function ssh(host: string, script: string, options: RunCmdOptions = {}): Promise<string> {
   // `--` so a host can never be read as an option, whatever reached this far.
   return runCmd('ssh', [...SSH_OPTIONS, '--', host, script], { display: `ssh ${host} ${script}`, ...options });
+}
+
+/**
+ * ssh could not reach the host, as opposed to the command failing there: ssh
+ * exits 255 for its own failures (no such name, refused, no route, the
+ * connection dropped). Often only for a moment — a laptop just woke, the VPN
+ * is still coming up — so it is worth asking again (retryUnreachable).
+ */
+export function sshUnreachable(err: unknown): boolean {
+  return (err as { exitCode?: unknown }).exitCode === 255;
+}
+
+/** The pauses before each new try of a host ssh could not reach: about 20 s in all. */
+const UNREACHABLE_RETRIES_MS = [2_000, 5_000, 15_000];
+
+/**
+ * `work` against `host`, tried again while ssh cannot reach the host
+ * (sshUnreachable), after each pause of UNREACHABLE_RETRIES_MS. Any other
+ * failure, and the last one, is thrown as it is.
+ */
+export function retryUnreachable<T>(host: string, what: string, work: () => Promise<T>, pauses = UNREACHABLE_RETRIES_MS): Promise<T> {
+  if (!pauses.length) return work();
+  const [pause, ...rest] = pauses as [number, ...number[]];
+  return work().catch((err: unknown) => {
+    if (!sshUnreachable(err)) throw err;
+    console.log(`ssh host ${host}: ${what} could not reach it; trying again in ${pause / 1000}s`);
+    return new Promise<void>((resolve) => setTimeout(resolve, pause)).then(() => retryUnreachable(host, what, work, rest));
+  });
 }
 
 /**

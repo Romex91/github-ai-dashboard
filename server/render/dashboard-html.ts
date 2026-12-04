@@ -6,7 +6,7 @@ import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { artifactFrameHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
-import { sshBar, sshDialog, SSH_CSS } from './ssh-view.ts';
+import { sshBar, sshDialog, sshHostList, SSH_CSS } from './ssh-view.ts';
 import { skillBar, skillDialogHost, SKILLS_CSS } from './skills-view.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { sortAgain, type Patcher } from './stream-patch.ts';
@@ -119,7 +119,7 @@ export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts
   const color = (repo: string) => repoColors[repo.split('/').pop() ?? repo] || '#8b949e';
   return (
     `<div id="checkouts-panel">`
-      + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts, query)}</h1>`
+      + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>`
       + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
       + dashTable('repos', checkouts.map((item) => checkoutWithArtifacts(item, rowCtx(item, query, vscode), color(item.repo), artifacts, artifactsOrigin, true)), query, true, true)
     + `</div>`
@@ -135,6 +135,7 @@ export function checkoutsCount(count: number): string {
 export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   patch.patchElements(checkoutsPanel(view));
   patch.patchElements(checkoutsCount(view.checkouts.length));
+  patch.patchElements(sshHostList(view.sshHosts, view.query));
   sortAgain(patch);
 }
 

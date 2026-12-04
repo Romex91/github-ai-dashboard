@@ -235,7 +235,15 @@ export interface SshHost {
   error: string | null;
   /** Why the artifacts skill could not be installed there, or null — see skill-install.ts. */
   skillError: string | null;
+  /**
+   * A connected host, now: `ok` (walked), `connecting` (being walked, and not
+   * walked well before, or failing), `unreachable` (the last walk failed; it is
+   * tried again by itself). null for a host that is not connected.
+   */
+  state: SshState | null;
 }
+
+export type SshState = 'ok' | 'connecting' | 'unreachable';
 
 /** What the version check found, or null when there is nothing to report. */
 export interface UpdateInfo {

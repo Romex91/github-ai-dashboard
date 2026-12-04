@@ -15,7 +15,7 @@
 
 import { spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
-import { gh, daysSince, runCmd, runIn } from '../lib/helpers.ts';
+import { gh, daysSince, retryUnreachable, runCmd, runIn } from '../lib/helpers.ts';
 import { clonePaths, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
 import { watchHome } from './home-watch.ts';
 import { TodoProgress } from './todo-progress.ts';
@@ -45,13 +45,15 @@ import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
   cloneAddr, MANUAL_REVIEW, parseCloneAddr, rowKey, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
+  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type SshState, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
 } from './github-api.ts';
 
 const REFRESH_MS = 15 * 60 * 1000;
+/** How long a host whose walk failed waits before it is walked again (walkAgainLater). */
+const UNREACHABLE_WALK_MS = 30 * 1000;
 /**
  * The last search pass of each period. GitHub allows 30 searches a minute and a
  * pass is 8, so a few restarts in a row used to 403 the page; now a restart
@@ -636,16 +638,48 @@ export class GithubService {
    * Walk one ssh host, coalesced. A host that cannot be reached is NOT a
    * failed pass: it is recorded on the host — the Checkouts tab says so in red
    * — and its clones leave the page until a walk succeeds again. A laptop off
-   * the VPN must still get its dashboard.
+   * the VPN must still get its dashboard. ssh failing to reach it is asked
+   * again a few times first (retryUnreachable): right after a wake or a VPN
+   * reconnect the name or the route is often missing for seconds.
    */
   private walkRemote(host: string): Promise<void> {
-    return coalesce(this.loading, `ssh:${host}`, () => walkHost(host).then(
-      (found) => { if (this.remotes.has(host)) this.remotes.set(host, { ...found, error: null }); },
+    return coalesce(this.loading, `ssh:${host}`, () => { this.walking.add(host); this.noteCheckouts(); return retryUnreachable(host, 'the walk', () => walkHost(host)).then(
+      (found) => { this.walked.add(host); if (this.remotes.has(host)) this.remotes.set(host, { ...found, error: null }); },
       (err: Error) => {
         console.error(`ssh host ${host}: walk failed —`, err.message);
         if (this.remotes.has(host)) this.remotes.set(host, emptyRemote(host, err.message));
+        this.walkAgainLater(host);
       },
-    ).then(() => this.noteCheckouts()));
+    ).finally(() => this.walking.delete(host)).then(() => this.noteCheckouts()); });
+  }
+
+  /** Hosts being walked now, and hosts walked well at least once: what hostState() tells apart. */
+  private walking = new Set<string>();
+  private walked = new Set<string>();
+
+  /** A connected host's state (SshHost.state). */
+  private hostState(host: string): SshState {
+    const failing = !!this.remotes.get(host)?.error;
+    if (this.walking.has(host) && (failing || !this.walked.has(host))) return 'connecting';
+    return failing ? 'unreachable' : 'ok';
+  }
+
+  /**
+   * A host whose walk failed is walked again every UNREACHABLE_WALK_MS until
+   * one succeeds, so nobody has to press Reconnect. Its watch, while away, is
+   * left to bring it back: it walks the host the moment it connects. The net
+   * under a watch that is up while the walk failed, which nothing else redoes
+   * before the next pass.
+   */
+  private walkAgain = new Map<string, NodeJS.Timeout>();
+  private walkAgainLater(host: string): void {
+    clearTimeout(this.walkAgain.get(host));
+    this.walkAgain.set(host, setTimeout(() => {
+      this.walkAgain.delete(host);
+      const watch = this.hostWatches.get(host);
+      if (!this.remotes.get(host)?.error || (watch && !watch.connected)) return;
+      void this.walkRemote(host).then(() => this.scanArtifacts()).catch(reportFailure);
+    }, UNREACHABLE_WALK_MS).unref());
   }
 
   /**
@@ -690,6 +724,7 @@ export class GithubService {
     const places = [this.clones, ...[...this.remotes.values()].map((remote) => remote.index)];
     const seen = JSON.stringify([
       [...this.remotes.values()].map((remote) => remote.error),
+      [...this.remotes.keys()].map((host) => this.hostState(host)),
       places.flatMap((index) => [...index.values()].flat().map((clone) =>
         [clone.path, clone.currentBranch, clone.changedFiles.length, clone.localHead, clone.trackingHead, clone.lastEditAt])),
     ]);
@@ -816,6 +851,7 @@ export class GithubService {
         clones: remote ? [...remote.index.values()].reduce((n, clones) => n + clones.length, 0) : 0,
         error: remote?.error ?? null,
         skillError: remote ? this.skills.error(host) : null,
+        state: remote ? this.hostState(host) : null,
       };
     });
   }

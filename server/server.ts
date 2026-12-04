@@ -784,7 +784,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     });
   } else if (pathname === '/api/terminals/resize' && req.method === 'POST') {
     requireLocal(req);
-    tmux.resize(param(req, 'sid'), Number(param(req, 'cols')), Number(param(req, 'rows')));
+    tmux.resize(param(req, 'sid'), Number(param(req, 'cols')), Number(param(req, 'rows')), param(req, 'hidden') === '1');
     res.writeHead(204).end();
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
     // The scanning state is already on the page (see dialogHost and the

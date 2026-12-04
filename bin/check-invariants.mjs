@@ -1376,6 +1376,19 @@ check('a terminal that ends is announced in its checkout\'s cooperation log, und
     && /this\.notePresent\(cloneAddr\(host, path\), looked\.present\.get\(path\) \?\? \[\]\)/.test(read('server/data/github-service.ts')),
   'the agents still at work keep waiting on one that is gone');
 
+check('a host walk asks again when ssh could not reach the host, and only then',
+  /retryUnreachable\(host, 'the walk', \(\) => walkHost\(host\)\)/.test(read('server/data/github-service.ts'))
+    && /exitCode === 255/.test(read('server/lib/helpers.ts'))
+    && /\{ exitCode: code \}/.test(read('server/lib/helpers.ts')),
+  'a host whose name or route is missing for a few seconds after a wake is marked unreachable until the next pass, and Reconnect fails at once');
+
+check('an unreachable host is walked again by itself, and an open page sees its state change: the ssh button and the dialog\'s list',
+  /this\.walkAgainLater\(host\)/.test(read('server/data/github-service.ts'))
+    && /this\.hostState\(host\)\),/.test(read('server/data/github-service.ts'))
+    && /patch\.patchElements\(sshHostList\(view\.sshHosts, view\.query\)\)/.test(read('server/render/dashboard-html.ts'))
+    && !/reconnectButton/.test(read('server/render/ssh-view.ts').slice(read('server/render/ssh-view.ts').indexOf('export function sshBar'), read('server/render/ssh-view.ts').indexOf('function stateCell'))),
+  'the user has to press Reconnect, or reload the page, to see a host come back');
+
 // --- GitHub calls: none per page load, none per restart (CLAUDE.md) -------
 {
   const svc = read('server/data/github-service.ts');

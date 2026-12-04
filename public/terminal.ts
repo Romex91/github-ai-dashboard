@@ -16,7 +16,9 @@
 //             used them all — every keystroke then waited for a free one forever.
 //   session — which tmux session this element shows
 //   input   — POST what was typed, with ?sid=
-//   resize  — POST ?sid=&cols=&rows= when the element changes size
+//   resize  — POST ?sid=&cols=&rows=&hidden= when the element changes size, or
+//             the page is hidden or shown: a hidden page must not keep the
+//             session as small as itself (tmux.ts, `resize`)
 // A terminal that ends says so with a bubbling `term-exit` event, which the
 // dialog answers with an ordinary `@get` for its list.
 
@@ -166,6 +168,8 @@ class TmuxTerm extends HTMLElement {
       sent = done.then(undefined, () => undefined);
     };
 
+    const sendSize = (): void => post('resize', { cols: term.cols, rows: term.rows, hidden: document.hidden ? 1 : 0 });
+
     const session = this.getAttribute('session')!;
     const streamUrl = this.getAttribute('stream')!;
     const hub = hubs.get(streamUrl) ?? new Hub(streamUrl);
@@ -178,7 +182,7 @@ class TmuxTerm extends HTMLElement {
           // screen and say how large this terminal is now.
           sid = data;
           term.reset();
-          post('resize', { cols: term.cols, rows: term.rows });
+          sendSize();
         } else if (event === 'out') {
           term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)));
         } else if (event === 'exit') {
@@ -192,7 +196,8 @@ class TmuxTerm extends HTMLElement {
     });
 
     term.onData((data: string) => post('input', {}, data));
-    term.onResize(({ cols, rows }: { cols: number; rows: number }) => post('resize', { cols, rows }));
+    term.onResize(sendSize);
+    document.addEventListener('visibilitychange', sendSize);
     const observer = new ResizeObserver(() => fit.fit());
     observer.observe(this);
     term.focus();
@@ -200,6 +205,7 @@ class TmuxTerm extends HTMLElement {
     this.stop = () => {
       stopped = true;
       observer.disconnect();
+      document.removeEventListener('visibilitychange', sendSize);
       hub.leave(session);
       term.dispose();
     };
