@@ -28,11 +28,16 @@
     "sections"   in the order to read them; only the ones that apply:
 
   { "type": "code", "title": "...", "files": [{ "path": "src/a.ts", "diff": "<unified diff of this file>",
-      "notes": [{ "line": "+42", "text": "at most 25 words", "decision": "D1" }] }] }
+      "annotations": [{ "label": "at most 15 words", "decision": "D1",
+                        "left": { "line": 40, "ok": false }, "right": { "line": 42, "ok": true } }] }] }
       "diff" is `git diff -U3 -- <path>` output from the first @@ on (the
-      lines before it are ignored). "line" is "+N" (new file line N), "-N" (old
-      file line N), or "N" (same as "+N"). The note is drawn under that line.
-      Leave out files that only move code around; say so in one note instead.
+      lines before it are ignored). The diff is drawn side by side: the old
+      file on the left, the new one on the right, a gap between them.
+      Annotations: as the shots' below, in the gap. Each draws its label there
+      and an arrow to a line on each side it names: "left" is a line of the old
+      file, "right" of the new one; give one side or both. "ok": true draws
+      that arrow green, false red, left out grey. "decision" is optional.
+      Leave out files that only move code around; say so in one annotation instead.
 
   { "type": "shots", "title": "...", "shots": [before, after], "annotations": [...] }
       Only when the change shows on screen. Shot and annotation format: as the
@@ -80,7 +85,6 @@
   .decision ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); }
   .nav { position: sticky; top: 0; z-index: 3; display: flex; gap: 8px; align-items: center; padding: 8px 0; margin: 0 0 12px; background: #fff; border-bottom: 1px solid var(--line); overflow-x: auto; }
   .nav button { flex: 0 0 auto; padding: 5px 12px; font: 600 13px/1.2 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 16px; cursor: pointer; }
-  .nav .mode { margin-left: auto; border-radius: 6px; }
   .section { margin: 0 0 28px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 56px; }
   .section > h2 { margin: 0 0 12px; font-size: 21px; }
   .broken { padding: 10px 14px; margin: 0 0 12px; color: #fff; background: var(--bad); border-radius: 8px; font-weight: 600; }
@@ -98,10 +102,14 @@
   .del { background: var(--del); } .del mark { background: var(--del-strong); }
   td.empty { background: #f6f8fa; }
   mark { color: inherit; border-radius: 2px; }
-  tr.note td { padding: 6px 10px 8px 64px; background: #fff; }
-  .note-card { display: inline-block; max-width: 760px; padding: 6px 12px; border: 1px solid #d4a72c; border-left: 4px solid #d4a72c; border-radius: 6px; background: #fff8c5; font: 14px/1.45 system-ui, sans-serif; white-space: normal; }
-  .note-card a { margin-left: 8px; font-size: 12px; }
-  .marker { display: inline-block; width: 18px; height: 18px; margin-right: 2px; border-radius: 50%; background: #d4a72c; color: #fff; font: 700 11px/18px system-ui, sans-serif; text-align: center; }
+  /* the gap between the two sides, where the annotations are drawn */
+  .file { position: relative; }
+  table.diff td.gap { padding: 0; background: #fff; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+  table.diff td.aimed { box-shadow: inset 0 0 0 2px var(--aim, var(--muted)); }
+  .ann-layer { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
+  .ann-layer svg { position: absolute; left: 0; top: 0; overflow: visible; }
+  .ann-layer line { stroke-width: 2; stroke: var(--muted); } .ann-layer line.good { stroke: var(--good); } .ann-layer line.bad { stroke: var(--bad); }
+  .ann { position: absolute; box-sizing: border-box; padding: 4px 8px; background: #fff; border: 1px solid var(--ink); border-radius: 6px; font: 600 13px/1.35 system-ui, sans-serif; text-align: center; }
   /* steps, measure, image */
   .steps { margin: 0; padding-left: 24px; } .steps li { margin: 6px 0; }
   .expect { margin: 10px 0 0; padding: 8px 12px; border-left: 4px solid var(--good); background: #f0f7f2; }
@@ -145,7 +153,7 @@
   ],
   "sections": [
     { "type": "code", "title": "The change", "files": [
-      { "path": "{{PATH}}", "diff": "@@ -1,1 +1,1 @@\n-{{OLD_LINE}}\n+{{NEW_LINE}}", "notes": [{ "line": "+1", "text": "{{NOTE}}", "decision": "D1" }] }
+      { "path": "{{PATH}}", "diff": "@@ -1,1 +1,1 @@\n-{{OLD_LINE}}\n+{{NEW_LINE}}", "annotations": [{ "label": "{{WHAT_CHANGED_AND_WHY}}", "decision": "D1", "left": { "line": 1 }, "right": { "line": 1 } }] }
     ] }
   ]
 }
@@ -204,7 +212,7 @@
     return side === '-' ? null : `https://github.com/${R.pr.repo}/blob/${R.pr.sha}/${path}#L${n}`;
   }
 
-  // ---- the diff: parsed once, drawn unified or split
+  // ---- the diff: parsed once, drawn side by side
   function parse(text) {
     const hunks = [];
     let h = null, o = 0, n = 0;
@@ -238,61 +246,95 @@
     }
     return rows;
   }
-  const key = (l) => (l.t === '-' ? `-${l.o}` : `+${l.n}`);
-  const noteKey = (line) => (/^[+-]/.test(String(line)) ? String(line) : `+${line}`);
+  /** The width of the gap between the two sides, where the annotations go. */
+  const GAP = 240;
 
   function fileBox(f) {
     const box = el('div', 'file');
     const head = el('div', 'path', esc(f.path));
     box.append(head);
     const hunks = parse(f.diff);
-    const notes = new Map();
-    const all = new Set(hunks.flatMap((h) => h.lines.map(key)).concat(hunks.flatMap((h) => h.lines.filter((l) => l.t === ' ').map((l) => `-${l.o}`))));
-    (f.notes || []).forEach((note, i) => {
-      limit(`note ${i + 1} on ${f.path}`, note.text, 25);
-      if (note.decision && !decisionIds.has(note.decision)) throw new Error(`a note on ${f.path} names decision ${note.decision}, which is not in "decisions"`);
-      const k = noteKey(note.line);
-      if (!all.has(k)) throw new Error(`a note on ${f.path} points at line ${note.line}, which this diff does not show`);
-      notes.set(k, [...(notes.get(k) || []), { ...note, i: [...notes.values()].flat().length + 1 }]);
+    const shown = { left: new Set(hunks.flatMap((h) => h.lines.filter((l) => l.o != null).map((l) => l.o))), right: new Set(hunks.flatMap((h) => h.lines.filter((l) => l.n != null).map((l) => l.n))) };
+    const anns = (f.annotations || []).map((a, i) => {
+      const what = `annotation ${i + 1} on ${f.path}`;
+      limit(what, a.label, 15);
+      if (!String(a.label ?? '').trim()) throw new Error(`${what} has no "label"`);
+      if (a.decision && !decisionIds.has(a.decision)) throw new Error(`${what} names decision ${a.decision}, which is not in "decisions"`);
+      if (!a.left && !a.right) throw new Error(`${what} points at no line: give "left", "right" or both`);
+      for (const side of ['left', 'right']) {
+        if (a[side] && !shown[side].has(Number(a[side].line))) throw new Error(`${what} points at ${side} line ${a[side].line}, which this diff does not show on that side`);
+      }
+      return a;
     });
     if (R.pr) lineUrl(f.path, '+', hunks[0].lines.find((l) => l.n)?.n ?? 1).then((url) => { if (url) head.append(el('a', '', 'on GitHub')); const a = head.lastChild; if (url) { a.href = url; a.target = '_blank'; } });
-    const tables = { unified: unified(f, hunks, notes), split: split(f, hunks, notes) };
-    box.append(tables.unified, tables.split);
-    box.tables = tables;
+    const table = split(f, hunks);
+    box.append(table);
+    box.draw = () => drawAnnotations(box, table, anns);
     return box;
   }
   const num = (f, side, n) => (n == null ? '<td class="n"></td>' : `<td class="n" data-path="${esc(f.path)}" data-side="${side}" data-line="${n}">${n}</td>`);
-  function noteRows(f, list, span) {
-    return (list || []).map((note) => `<tr class="note"><td colspan="${span}"><span class="note-card"><span class="marker">${note.i}</span>`
-      + `${note.decision ? `<span class="badge">${esc(note.decision)}</span>` : ''}${esc(note.text)}`
-      + `<a class="gh" data-path="${esc(f.path)}" data-side="${noteKey(note.line)[0]}" data-line="${noteKey(note.line).slice(1)}" hidden>on GitHub</a></span></td></tr>`).join('');
-  }
-  const markerFor = (list) => (list?.length ? list.map((n) => `<span class="marker">${n.i}</span>`).join('') : '');
-  /** git's own order, each line once; a changed line's differing part marked against the line it replaced. */
-  function unified(f, hunks, notes) {
-    const t = el('table', 'diff unified');
-    // A fixed table takes its widths from the first row, which is a hunk header spanning them all: the columns say them.
-    t.innerHTML = '<colgroup><col style="width:48px"><col style="width:48px"><col style="width:16px"><col></colgroup>' + hunks.map((h) => {
-      const marks = new Map();
-      for (const [a, b] of pairs(h.lines)) if (a && b && a !== b) { const [ma, mb] = marked(a.s, b.s); marks.set(a, ma); marks.set(b, mb); }
-      return `<tr class="hunk"><td colspan="4">${esc(h.header)}</td></tr>` + h.lines.map((l) => {
-        const list = notes.get(key(l));
-        const cls = l.t === '+' ? 'add' : l.t === '-' ? 'del' : '';
-        return `<tr class="${cls}">${num(f, '-', l.o)}${num(f, '+', l.n)}<td class="sign">${l.t.trim()}</td><td>${markerFor(list)}${marks.get(l) ?? esc(l.s)}</td></tr>` + noteRows(f, list, 4);
-      }).join('');
-    }).join('');
-    return t;
-  }
-  function split(f, hunks, notes) {
+  /** The old file on the left, the new one on the right, the gap between them: each changed line's differing part marked against the line it replaced. */
+  function split(f, hunks) {
     const t = el('table', 'diff split');
-    t.innerHTML = '<colgroup><col style="width:48px"><col style="width:16px"><col><col style="width:48px"><col style="width:16px"><col></colgroup>' + hunks.map((h) => `<tr class="hunk"><td colspan="6">${esc(h.header)}</td></tr>` + pairs(h.lines).map(([a, b]) => {
+    const gap = '<td class="gap"></td>';
+    t.innerHTML = `<colgroup><col style="width:48px"><col style="width:16px"><col><col style="width:${GAP}px"><col style="width:48px"><col style="width:16px"><col></colgroup>` + hunks.map((h) => `<tr class="hunk"><td colspan="7">${esc(h.header)}</td></tr>` + pairs(h.lines).map(([a, b]) => {
       const same = a && b && a === b;
       const [ma, mb] = a && b && !same ? marked(a.s, b.s) : [a && esc(a.s), b && esc(b.s)];
-      const left = a ? `${num(f, '-', a.o)}<td class="sign">${same ? '' : '-'}</td><td class="${same ? '' : 'del'}">${markerFor(notes.get(`-${a.o}`))}${ma}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
-      const right = b ? `${num(f, '+', b.n)}<td class="sign">${same ? '' : '+'}</td><td class="${same ? '' : 'add'}">${markerFor(notes.get(`+${b.n}`))}${mb}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
-      return `<tr>${left}${right}</tr>` + noteRows(f, [...(a ? notes.get(`-${a.o}`) || [] : []), ...(b ? notes.get(`+${b.n}`) || [] : [])], 6);
+      const left = a ? `${num(f, '-', a.o)}<td class="sign">${same ? '' : '-'}</td><td class="${same ? '' : 'del'}" data-left="${a.o}">${ma}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
+      const right = b ? `${num(f, '+', b.n)}<td class="sign">${same ? '' : '+'}</td><td class="${same ? '' : 'add'}" data-right="${b.n}">${mb}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
+      return `<tr>${left}${gap}${right}</tr>`;
     }).join('')).join('');
     return t;
+  }
+  /**
+   * Each annotation's label in the gap, level with the lines it names, and an
+   * arrow from the label to each of them: the shots' couple, for code. Labels
+   * never overlap: one that would is moved down, and its arrows slant.
+   * Drawn from the laid-out page, so again whenever the width changes.
+   */
+  function drawAnnotations(box, table, anns) {
+    box.querySelector('.ann-layer')?.remove();
+    for (const cell of box.querySelectorAll('.aimed')) cell.classList.remove('aimed');
+    if (!anns.length) return;
+    const layer = el('div', 'ann-layer');
+    const svg = document.createElementNS(NS, 'svg');
+    layer.append(svg);
+    box.append(layer);
+    const bx = box.getBoundingClientRect();
+    const gapCell = table.querySelector('td.gap').getBoundingClientRect();
+    const left = gapCell.left - bx.left + 10, width = gapCell.width - 20;
+    const placed = anns.map((a) => {
+      const ends = ['left', 'right'].filter((side) => a[side]).map((side) => {
+        const cell = table.querySelector(`td[data-${side}="${Number(a[side].line)}"]`);
+        const r = cell.getBoundingClientRect();
+        cell.classList.add('aimed');
+        cell.style.setProperty('--aim', a[side].ok === true ? 'var(--good)' : a[side].ok === false ? 'var(--bad)' : 'var(--muted)');
+        return { side, ok: a[side].ok, x: (side === 'left' ? r.right : r.left) - bx.left, y: r.top + r.height / 2 - bx.top };
+      });
+      const label = el('div', 'ann', `${a.decision ? `<span class="badge">${esc(a.decision)}</span>` : ''}${esc(a.label)}`);
+      label.style.left = `${left}px`; label.style.width = `${width}px`;
+      layer.append(label);
+      return { ends, label, h: label.getBoundingClientRect().height, want: ends.reduce((sum, e) => sum + e.y, 0) / ends.length };
+    }).sort((p, q) => p.want - q.want);
+    let floor = 0;
+    for (const p of placed) {
+      p.top = Math.max(p.want - p.h / 2, floor);
+      floor = p.top + p.h + 8;
+      p.label.style.top = `${p.top}px`;
+      for (const e of p.ends) {
+        const line = document.createElementNS(NS, 'line');
+        const from = e.side === 'left' ? left : left + width;
+        const t = tone(e.ok);
+        for (const [k, v] of Object.entries({ x1: from, y1: p.top + p.h / 2, x2: e.x, y2: e.y, class: t, 'marker-end': `url(#${box.dataset.id}-${t || 'n'})` })) line.setAttribute(k, v);
+        svg.append(line);
+      }
+    }
+    const height = Math.max(bx.height, floor);
+    svg.setAttribute('width', bx.width); svg.setAttribute('height', height);
+    svg.insertAdjacentHTML('afterbegin', '<defs>' + [['good', '#1b7f3b'], ['bad', '#c8102e'], ['n', '#5b6470']].map(([t, c]) =>
+      `<marker id="${box.dataset.id}-${t}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join('') + '</defs>');
+    // A label moved down past the last line still shows: the box grows to hold it.
+    box.style.paddingBottom = floor > bx.height ? `${floor - bx.height + 8}px` : '';
   }
   // ---- the other sections
   function steps(s) {
@@ -390,7 +432,7 @@
     card.id = `s${i}`;
     card.append(el('h2', '', esc(s.title || s.type)));
     try {
-      if (s.type === 'code') for (const f of s.files || []) { const box = fileBox(f); files.push(box); card.append(box); }
+      if (s.type === 'code') for (const f of s.files || []) { const box = fileBox(f); box.dataset.id = `f${files.length}`; files.push(box); card.append(box); }
       else if (s.type === 'shots') card.append(shots(s));
       else if (s.type === 'steps') card.append(steps(s));
       else if (s.type === 'measure') card.append(measure(s));
@@ -404,22 +446,18 @@
     nav.append(b);
   });
 
-  // Unified or split: one button for every file, remembered by the browser.
-  const mode = el('button', 'mode');
-  const show = (m) => {
-    for (const box of files) { box.tables.unified.hidden = m !== 'unified'; box.tables.split.hidden = m !== 'split'; }
-    mode.textContent = m === 'split' ? 'Unified diff' : 'Split diff';
-    localStorage.setItem('chunkReviewMode', m);
-  };
-  mode.onclick = () => show(localStorage.getItem('chunkReviewMode') === 'split' ? 'unified' : 'split');
-  if (files.length) { nav.append(mode); show(localStorage.getItem('chunkReviewMode') || 'unified'); }
+  // Annotations are placed from the laid-out page: once it is, and again when its width changes.
+  const drawAll = () => { for (const box of files) { try { box.draw(); } catch (err) { fail(box, err); } } };
+  requestAnimationFrame(drawAll);
+  let lastWidth = innerWidth;
+  addEventListener('resize', () => { if (innerWidth !== lastWidth) { lastWidth = innerWidth; drawAll(); } });
 
-  // Line numbers and notes link to GitHub once the chunk has a PR.
+  // Line numbers link to GitHub once the chunk has a PR.
   if (R.pr) {
     for (const n of document.querySelectorAll('[data-path][data-line]')) {
       lineUrl(n.dataset.path, n.dataset.side, n.dataset.line).then((url) => {
         if (!url) return;
-        if (n.tagName === 'A') { n.href = url; n.target = '_blank'; n.hidden = false; } else n.innerHTML = `<a href="${esc(url)}" target="_blank">${n.textContent}</a>`;
+        n.innerHTML = `<a href="${esc(url)}" target="_blank">${n.textContent}</a>`;
       });
     }
   }

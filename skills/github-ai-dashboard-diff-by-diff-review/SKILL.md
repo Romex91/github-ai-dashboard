@@ -5,39 +5,33 @@ description: Use whenever the user wants to review something — a diff, a branc
 
 # Diff-by-diff review
 
-The user reviews a change chunk by chunk. For each chunk they get ONE page that
-shows the change, and ONE question per decision in it, which they answer by
-picking an option. You change the code as they decide, show the chunk again,
-and move on when every decision in it is approved.
+The user reviews a change chunk by chunk. For each chunk they get ONE HTML report demonstrating the change, and ONE question per decision in it, which they answer by picking an option. You change the code as they decide, and show the next chunk whenever applicable.
 
 This skill builds on **github-ai-dashboard-superpowers**: its cooperation log,
 `status` and `artifact` scripts are used here. Read that skill first if you
-have not this session. `<superpowers>` below is its directory
-(`~/.claude/skills/github-ai-dashboard-superpowers`); `<skill dir>` is this one's.
+have not this session.
 
 ## Rules that hold everywhere
 
 - **No walls of text.** Not in a report, not in a question, not in your
   messages during the review. A report string over its word limit draws a red
-  box; fix it by cutting, never by moving the words somewhere else.
+  box; fix it by making the texts smaller, never by moving the words somewhere else.
 - **Show, then ask.** A question about a decision comes after its chunk's report
   is attached, never before.
 - **Measure rather than draw.** A number in a report comes from something you
   ran, and the report says how. A picture comes from a tool (a screenshot, a
   profile, `dot` for a call graph). Draw by hand only when nothing can be
-  measured and the drawing shows what words cannot.
-- **Every question is answerable by a click.** Options, recommended first. The
-  user can always type their own; you never need a free-text question.
+  measured and the drawing shows what words cannot. Actual console output is way more valuable than AI generated one. Imagine you want to draw a diagram to demonstrate something, creating a throw-away instrumentation script and running the repro one time per variant and screenshoting the output would be way more valuable! You are a scientist not a bullshiter.
 
 ## 1. What is under review
 
 Find the change: what the user named, otherwise in this order — staged
-changes, uncommitted changes, the branch against its base
-(`git merge-base HEAD origin/main`). When two of these are non-empty and the
-user did not say which, ask with the prompt tool. Note whether the branch is
-pushed and has a PR: `gh pr view --json url,headRefOid,headRepository,headRepositoryOwner`.
-Pushed means its head on GitHub is the commit you review (`headRefOid` equals
-`git rev-parse HEAD`).
+changes, uncommitted changes, the branch against its merge base. When you are reviewing a PR that is a part of the stack, and user did not mention whether they want you to review the entire stack or just one PR, ask them using the prompt tool.
+
+The PR is stacked. What do you want me to review?
+1. The entire stack from top to bottom
+2. A part of the stack from <name of this PR> against <name of main branch>
+3. <name of this PR> against <name of previous RP in the stack>
 
 Log it: `sh <superpowers>/scripts/coop log <name> "Review: <what>, <N> files"`.
 
@@ -48,10 +42,11 @@ behaviour: a new endpoint with its renderer and its test; a rename across
 twenty files is one chunk; a fix and an unrelated cleanup in the same file are
 two. Order the chunks so each one only needs the ones before it.
 
-Show the split with the prompt tool before building anything:
-one question, "Review in these N chunks?", the chunks as a short list in the
-question (title, files), options "Yes" (recommended), "Fewer, larger chunks",
-"More, smaller chunks". Adjust and ask again until the answer is yes.
+Use your discression to split the PR into chunks. Each chunk should demonstrate some aspect of the PR including all the related changes.
+
+Code diffs can overlap between chunks, but do it only when necessary. Cumulatively the chunks should cover all the diffs in the reviewed change.
+
+In each report, sort the diffs starting from the most interesting to the least interesting to the user subjectively. For example, if you add a function, first show one usage example, then the annotated implementation, then some tricky side-effect-fixes, then the rest of the usages (that are similar to the inital usage example). Think of it this way: the user is unfamiliar with the change, in what order you should introduce it to click AHA moment in them at every step.
 
 ## 3. A report per chunk
 
@@ -67,21 +62,23 @@ What goes in, only where it applies:
    a name, a data shape, where code lives, a default, what is NOT done. One
    line each, with the alternatives you would offer. A chunk with no decision
    still gets one: "Accept this chunk as it is".
-2. **code**: the chunk's hunks, `git diff -U3`, one entry per file. A note on
-   each line a decision lives on, tagged with the decision. Notes say what the
-   diff cannot: why, what else depends on it. Never a note that repeats the code.
+2. **code**: the chunk's hunks, `git diff -U3`, one entry per file, drawn side
+   by side. An annotation on each line a decision lives on, tagged with the
+   decision: its label sits between the two sides, with an arrow to the old
+   line, the new line, or both. Annotations say what the diff cannot: why,
+   what else depends on it. Never one that repeats the code.
 3. **shots**: when the chunk changes what a screen shows. Before and after,
    same page, same viewport, same scroll; every visible difference annotated.
 4. **steps**: when the chunk fixes a bug or adds a feature: how the user sees
    it work, and what they see.
 5. **pr**: when the chunk is pushed and has a PR, fill `pr`; every file and
-   note then links to its lines on GitHub.
+   line number then links to its lines on GitHub.
 6. **measure / image**: when the chunk is about speed, size, or how calls
    flow: a profile, a benchmark, a count, a call graph drawn by `dot` — run
    it on both sides and put in the numbers or the picture.
 
 Open each report in a browser before attaching it: no red box, every arrow on
-its target, the split-diff button switches both ways. Then attach it:
+its target, no two labels on top of each other. Then attach it:
 
 ```sh
 sh <superpowers>/scripts/artifact add <git dir>/ai-dashboard/review/review-2-red-branch-button.html "Review 2/5: red change-branch button"
