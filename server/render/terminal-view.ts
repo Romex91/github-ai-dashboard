@@ -178,7 +178,15 @@ export function terminalDialog({ addr, list, query, vscode, tabTitle = false, ch
         + body
       + `</div>`
       + `<div class="term-foot" data-testid="term-foot">`
-        + terminalRow(addr, { checkout, repoColors, artifacts, artifactsOrigin, query, vscode })
+        // A fixed height, so a long status or a pile of artifacts never pushes the
+        // terminals up, and every cell scrolls on its own. Its top edge drags
+        // (up: taller): the row sits at the bottom of the screen, where a CSS
+        // resize corner has no room to be pulled down. The height is a page
+        // signal: a redraw of the dialog (a terminal ends, one is added) keeps it.
+        + `<div class="term-row-box" data-testid="term-row-box" data-signals__ifmissing="{_termRowH: 100}" data-style:height="$_termRowH + 'px'">`
+          + `<div class="term-row-grip" data-testid="term-row-grip" title="Drag to resize the row" data-on:pointerdown="${attr(ROW_DRAG)}"></div>`
+          + terminalRow(addr, { checkout, repoColors, artifacts, artifactsOrigin, query, vscode })
+        + `</div>`
         + `<span class="term-actions">${actions}</span>`
       + `</div>`
       // Its own stream: the row above as it changes — a status, a chip, an artifact. 'cleanup' ends it when the dialog is emptied or closed.
@@ -186,6 +194,11 @@ export function terminalDialog({ addr, list, query, vscode, tabTitle = false, ch
     + `</div>`
   );
 }
+
+/** The grip's drag: the pointer held on it, the row as tall as it was plus how far up it moved; at least 40px, and the terminals keep 150. */
+const ROW_DRAG = 'evt.preventDefault(); const y0 = evt.clientY, h0 = $_termRowH; el.setPointerCapture(evt.pointerId); '
+  + 'el.onpointermove = (move) => { $_termRowH = Math.round(Math.max(40, Math.min(innerHeight - 150, h0 + y0 - move.clientY))) }; '
+  + 'el.onpointerup = () => { el.onpointermove = null }';
 
 /**
  * The checkout's row at the foot of its dialog: the same drawing as on the
@@ -265,8 +278,17 @@ export const TERMINAL_CSS = `
         .term-empty { margin:auto;color:#8b949e;text-align:center; }
         .term-question { color:#e6edf3;font-weight:600; }
         .term-foot { display:flex;align-items:flex-end;gap:12px; }
-        .term-row { flex:1;min-width:0;border-collapse:collapse; }
-        .term-row td { padding:2px 6px;vertical-align:top; }
+        .term-row-box { flex:1;min-width:0;height:100px;display:flex;flex-direction:column;overflow:hidden; }
+        .term-row-grip { flex:none;height:5px;cursor:ns-resize;border-top:2px solid #fff;touch-action:none; }
+        .term-row-grip:hover { border-top-color:#58a6ff; }
+        .term-row { border-collapse:collapse; }
+        .term-row-box table.term-row { flex:1;min-height:0; }
+        .term-row-box .term-row > tbody, .term-row-box .term-row tr { height:100%; }
+        .term-row td { padding:2px 6px;vertical-align:top;overflow-x:hidden;overflow-y:auto; }
+        /* A styled scrollbar is a classic one: drawn whenever the cell overflows, and only then. macOS hid the overlay one until the wheel moved, so a cut-off cell looked whole. */
+        .term-row td::-webkit-scrollbar { width:8px; }
+        .term-row td::-webkit-scrollbar-track { background:#21262d; }
+        .term-row td::-webkit-scrollbar-thumb { background:#fff;border-radius:4px; }
         /* The Checkouts tab's own column widths, in a narrower table: a long repo name or path breaks rather than runs into its neighbour. */
         .term-row .repo-col, .term-row .title-col { overflow-wrap:anywhere; }
         /* The row's button that opens this very dialog: only the table needs it. */
