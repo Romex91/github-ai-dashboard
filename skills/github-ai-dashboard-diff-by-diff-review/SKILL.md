@@ -77,8 +77,10 @@ What goes in, only where it applies:
    flow: a profile, a benchmark, a count, a call graph drawn by `dot` — run
    it on both sides and put in the numbers or the picture.
 
-Open each report in a browser before attaching it: no red box, every arrow on
-its target, no two labels on top of each other. Then attach it:
+Run `sh <superpowers>/scripts/check-report <report.html>` on each report and
+fix every red box it prints, until it says "no red box". Then open the report
+in a browser: every arrow on its target, no two labels on top of each other.
+Then attach it:
 
 ```sh
 sh <superpowers>/scripts/artifact add <git dir>/ai-dashboard/review/review-2-red-branch-button.html "Review 2/5: red change-branch button"

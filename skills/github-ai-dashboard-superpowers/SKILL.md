@@ -159,6 +159,20 @@ sh <skill dir>/scripts/artifact rm 20261130-101502-4242
 
 `add` prints the new artifact's id. That is the whole API: `add`, `list`, `rm`.
 
+**Check an HTML report before you attach it.** A report built from a template
+in `assets/` (or the review skill's) draws a red box where its JSON breaks a
+rule. `scripts/check-report` loads it in headless Chrome and prints every red
+box and console error; it exits 1 when there is one. Fix them all, run it
+again, then `add`:
+
+```sh
+sh <skill dir>/scripts/check-report /path/to/report.html && sh <skill dir>/scripts/artifact add /path/to/report.html "Why the login spec is flaky"
+```
+
+It exits 2 when it could not check (no Chrome on the machine): that is not a
+clean report. It cannot tell whether an arrow points at the right thing; look
+at the page for that.
+
 **The file is served from where it lies.** `add` keeps a copy and a link to the
 file's folder; the user's link opens the file in that folder. So:
 
@@ -238,8 +252,8 @@ fixes, keep or drop — you ask in a way they can answer in seconds.
 - Always one **steps** section. Say what you could not verify.
 - Screenshots follow the annotated diff's rules: same page, same viewport,
   same scroll for every option. Inline them as `data:` URIs.
-- Open the page in a browser before attaching it: every arrow on its target,
-  no red "This section is broken" box, no `{{PLACEHOLDER}}` left.
+- Run `scripts/check-report` on the page until it says "no red box", then
+  open it in a browser: every arrow on its target, no `{{PLACEHOLDER}}` left.
 
 # Code review
 

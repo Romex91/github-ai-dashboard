@@ -25,8 +25,8 @@ export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
   {
     name: SKILL_NAME,
-    files: ['SKILL.md', 'scripts/artifact', 'scripts/coop', 'scripts/status', 'scripts/tmux', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html', 'assets/console-screenshot.html', 'assets/decision.html'],
-    commands: ['scripts/artifact', 'scripts/coop', 'scripts/status'],
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/check-report', 'scripts/coop', 'scripts/status', 'scripts/tmux', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html', 'assets/console-screenshot.html', 'assets/decision.html'],
+    commands: ['scripts/artifact', 'scripts/check-report', 'scripts/coop', 'scripts/status'],
   },
   { name: 'github-ai-dashboard-diff-by-diff-review', files: ['SKILL.md', 'assets/chunk-review.html'], commands: [] },
 ];
