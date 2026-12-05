@@ -11,13 +11,24 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ActiveEvent, Plugin, PluginApi, PluginChip } from '../../shared/plugin.ts';
+import type { ActiveEvent, Plugin, PluginApi, PluginChip, PluginOutput, PluginTab } from '../../shared/plugin.ts';
+import type { PluginPromptId } from '../../shared/types.ts';
+import { guarded, prompts, registerPluginPrompt } from './prompts.ts';
 
 const HOME = join(homedir(), '.config', 'github-ai-dashboard');
 const DIR = join(HOME, 'plugins');
 
-/** What the dashboard offers every plugin; `dataDir`, `log` and `setChip` are added per plugin. */
-export type SharedApi = Omit<PluginApi, 'dataDir' | 'log' | 'setChip'>;
+/** What the dashboard offers every plugin; the rest is added per plugin. */
+export type SharedApi = Omit<PluginApi, 'dataDir' | 'log' | 'setChip' | 'setTab' | 'prompt'>;
+
+/** The id a plugin's prompt has in the dashboard's prompt store: letters and digits of both names, so it is a signal key. */
+export function pluginPromptId(plugin: string, id: string): PluginPromptId {
+  const clean = (name: string): string => name.replace(/[^A-Za-z0-9]/g, '');
+  return `plugin_${clean(plugin)}_${clean(id)}`;
+}
+
+/** A plugin's tab, as the dashboard keeps it: whose, and when it last changed. */
+export interface HeldTab { plugin: string; tab: PluginTab; at: number }
 
 /** Report what a plugin's call threw, under its name. The call's own result is not waited for elsewhere. */
 function reported(plugin: Plugin, what: string, call: () => unknown): void {
@@ -28,6 +39,8 @@ export class Plugins {
   private loaded: Plugin[] = [];
   /** By checkout, then by plugin: the chips the plugins set. Read when a row is drawn; no plugin code runs then. */
   private chipsOf = new Map<string, Map<string, PluginChip>>();
+  /** By plugin: the tab it set. Read when a page is drawn; no plugin code runs then. */
+  private tabsOf = new Map<string, HeldTab>();
 
   /**
    * Load every plugin in the folder and start it. None under TWIN_SERVERS: an
@@ -54,13 +67,38 @@ export class Plugins {
         if (of.size) this.chipsOf.set(checkout, of); else this.chipsOf.delete(checkout);
         chipChanged(checkout);
       };
-      reported(loaded, 'start', () => loaded.start?.({ ...api, dataDir, setChip, log: (text) => console.log(`plugin ${loaded.name}: ${text}`) }));
+      for (const declared of loaded.prompts ?? []) {
+        const { id: _, ...definition } = declared;
+        registerPluginPrompt(pluginPromptId(loaded.name, declared.id), definition);
+      }
+      const setTab = (tab: PluginTab | null): void => {
+        if (tab) this.tabsOf.set(loaded.name, { plugin: loaded.name, tab, at: Date.now() });
+        else this.tabsOf.delete(loaded.name);
+        this.tabsChangedAt = Date.now();
+      };
+      const prompt = (id: string): string => guarded(prompts.text(pluginPromptId(loaded.name, id)));
+      reported(loaded, 'start', () => loaded.start?.({ ...api, dataDir, setChip, setTab, prompt, log: (text) => console.log(`plugin ${loaded.name}: ${text}`) }));
     }
   }
 
   /** The user is at work on a checkout (see ActiveEvent). */
   active(event: ActiveEvent): void {
     for (const plugin of this.loaded) if (plugin.active) reported(plugin, 'active', () => plugin.active!(event));
+  }
+
+  /** When a tab last appeared, changed or went away. */
+  tabsChangedAt = 0;
+
+  /** Every tab the plugins hold now, in the order they loaded. */
+  tabs(): HeldTab[] {
+    return [...this.tabsOf.values()];
+  }
+
+  /** The AI output a gear or `bad` on a plugin's row names; a row gone meanwhile is a page to reload. */
+  output(plugin: string, row: string, cell: number): PluginOutput {
+    const found = this.tabsOf.get(plugin)?.tab.rows.find((each) => each.id === row)?.outputs?.find((each) => each.cell === cell);
+    if (!found) throw new Error(`The ${plugin} tab has no such row any more. Reload the page.`);
+    return found;
   }
 
   /** The chips the plugins set on a checkout's row. */

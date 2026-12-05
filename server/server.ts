@@ -21,7 +21,8 @@ import { ColumnWidths } from './data/column-widths.ts';
 import { prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
 import { buildDashboardHtml, patchCheckouts } from './render/dashboard-html.ts';
-import type { DashItem, Scan, SkillAction, UpdateInfo } from '../shared/types.ts';
+import { pluginPanel } from './render/plugin-tab-view.ts';
+import type { DashItem, ModelPick, Scan, SkillAction, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
@@ -123,6 +124,12 @@ function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDial
 /** A checkout's terminals page (or its branch-change question), with its checkout's row and that row's stream. */
 function terminalsDialog(req: http.IncomingMessage, dialog: Pick<TerminalDialog, 'addr' | 'list' | 'tabTitle' | 'confirm'>): string {
   return terminalDialog({ ...dialog, ...checkoutFor(req, dialog.addr), live: !TWIN_SERVERS });
+}
+
+/** The cell of a plugin's row a gear or `bad` was on, or nothing when it was on none. */
+function pluginAt(req: http.IncomingMessage): { plugin: string; row: string; cell: number } | null {
+  const plugin = param(req, 'plugin');
+  return plugin ? { plugin, row: param(req, 'row'), cell: Number(param(req, 'cell')) } : null;
 }
 
 /** The query every URL this request renders has to carry back; see pageQuery(). */
@@ -380,6 +387,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     repoColors: githubService.repoColors,
     vscode: githubService.vscode,
     query: requestQuery(req),
+    pluginTabs: githubService.pluginTabs(),
   });
   if (COVERAGE) assertNoInlineScripts(html);
   return html;
@@ -424,10 +432,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     sendPatches(req, res, async (patch) => {
       const given = (name: string): string | undefined => param(req, name) || undefined;
       const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') ? Number(given('event')) : undefined };
-      // A terminal's screen, and the terminals an in-depth prompt quotes, are as private as the terminal.
-      if (at.session || at.key || at.url) requireLocal(req);
+      const onPlugin = pluginAt(req);
+      // A terminal's screen, and the terminals an in-depth prompt quotes, are as private as the terminal. A plugin's row quotes what the plugin sent.
+      if (at.session || at.key || at.url || onPlugin) requireLocal(req);
       const item = at.key ? requireRow(req) : at.url ? githubService.rowOfUrl(at.url) : undefined;
-      const doc = await githubService.promptFor(
+      const doc = onPlugin ? githubService.pluginPrompt(onPlugin) : await githubService.promptFor(
         param(req, 'id') ? promptId(param(req, 'id')) : undefined, item,
         at.session ? { addr: at.clonePath ?? '', id: at.session } : undefined,
         at.event ? githubService.event(at.event) : undefined,
@@ -435,20 +444,22 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const inUse = doc.versions.at(-1)!;
       // The draft first: the editor binds to it the moment it is on the page.
       signals(patch, { _prompt: { [doc.id]: inUse.text }, _promptViewing: { [doc.id]: inUse.n }, _promptOpen: true });
-      patch.patchElements(promptDialog(doc, at, requestQuery(req)));
+      patch.patchElements(promptDialog(doc, { ...at, ...onPlugin }, requestQuery(req)));
     });
   } else if (pathname === '/api/bad-output' && req.method === 'GET') {
     // A `bad` next to a gear: the dialog is up at once, opus's guess follows on the same response.
     sendPatches(req, res, async (patch) => {
       const given = (name: string): string | undefined => param(req, name) || undefined;
       const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') ? Number(given('event')) : undefined };
+      const onPlugin = pluginAt(req);
       // Its prompt quotes what the gear's own does: a terminal's screen, a checkout's terminals.
       requireLocal(req);
       const item = at.key ? requireRow(req) : at.url ? githubService.rowOfUrl(at.url) : undefined;
-      const { id, title, guesser, rule } = await githubService.badRule(
+      const pending = (name: string, picked: ModelPick): void => { patch.patchElements(badPending(name, picked.model)); signals(patch, { _promptOpen: true }); };
+      const { id, title, guesser, rule } = onPlugin ? await githubService.pluginBadRule(onPlugin, pending) : await githubService.badRule(
         param(req, 'id') ? promptId(param(req, 'id')) : undefined, item,
         at.session ? { addr: at.clonePath ?? '', id: at.session } : undefined,
-        (name, picked) => { patch.patchElements(badPending(name, picked.model)); signals(patch, { _promptOpen: true }); },
+        pending,
         at.event ? githubService.event(at.event) : undefined,
       );
       // The draft first: the editor binds to it the moment it is on the page.
@@ -521,6 +532,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const attached = githubService.artifactsChangedSince(since, hosts);
         const artifacts = attached.length ? githubService.artifactRows(hosts) : [];
         for (const addr of attached) patch.patchElements(artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr));
+        // A plugin's tab changed: its panel again, whole. (One that appeared after this page was drawn shows on the next load.)
+        if (githubService.pluginTabsChangedSince(since)) for (const held of githubService.pluginTabs()) patch.patchElements(pluginPanel(held, now, requestQuery(req)));
         // A checkout appeared, went away or changed branch, here or on a host: the Checkouts tab again, whole.
         if (githubService.checkoutsChangedSince(since)) {
           patchCheckouts(patch, {

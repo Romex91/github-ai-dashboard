@@ -479,6 +479,10 @@ export const MANUAL_REVIEW = 'Review PR manually';
  */
 export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'commentTriage', 'reviewReason'] as const;
 export type PromptId = typeof PROMPT_IDS[number];
+/** A prompt a plugin declared (shared/plugin.ts): `plugin_<plugin>_<its id>`, letters, digits and `_` only, so it is a signal key like the others. */
+export type PluginPromptId = `plugin_${string}`;
+/** Any prompt the editor can open: a built-in one, or a plugin's. */
+export type AnyPromptId = PromptId | PluginPromptId;
 
 /** One saved state of a prompt. Versions are only ever added: restoring an old one saves it again as the newest. */
 export interface PromptVersion {
@@ -512,7 +516,7 @@ export type AiJob = typeof AI_JOBS[number];
 export interface ModelPick { job: AiJob; label: string; model: ModelName }
 
 export interface PromptDoc {
-  id: PromptId;
+  id: AnyPromptId;
   /** The model this prompt is sent to; null for a prompt no model of the dashboard's reads (the skill's). */
   model: ModelName | null;
   /** The model pickers the dialog shows: this prompt's, and any other question that shares its row or cell. */

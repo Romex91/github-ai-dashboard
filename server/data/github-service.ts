@@ -23,9 +23,10 @@ import { watchHost, type HostWatch } from './host-watch.ts';
 import { assertHostName } from './ssh-hosts.ts';
 import { judgeItem, promptIdFor } from './ai-status.ts';
 import { askJson, claudeVersion } from './claude.ts';
-import { Plugins } from './plugins.ts';
+import { Plugins, pluginPromptId, type HeldTab } from './plugins.ts';
 import { deepData, deepJudge, deepKey, type DeepVerdict, type Progress } from './deep-judge.ts';
 import { promptDoc } from './prompt-docs.ts';
+import { isPluginPrompt } from './prompts.ts';
 import { guessRule, type BadOutput } from './bad-output.ts';
 import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
@@ -45,7 +46,7 @@ import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
   cloneAddr, MANUAL_REVIEW, parseCloneAddr, rowKey, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type SshState, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
+  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type SshState, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -1600,8 +1601,10 @@ export class GithubService {
    * The pull request is what the judge WAS sent. The checkout, its terminals
    * and its artifacts are read now, and so is a terminal's screen.
    */
-  async promptFor(id: PromptId | undefined, item?: DashItem, terminal?: { addr: string; id: string }, event?: DashEvent): Promise<PromptDoc> {
+  async promptFor(id: AnyPromptId | undefined, item?: DashItem, terminal?: { addr: string; id: string }, event?: DashEvent): Promise<PromptDoc> {
     if (!id && !item) throw new Error('A prompt dialog needs a prompt id or a row.');
+    // A plugin's prompt opened from no row of its tab: the text alone.
+    if (id && isPluginPrompt(id)) return promptDoc(id);
     const wanted = id ?? this.promptOf(item!);
     // A notification's question, around that notification: its row as the AI reads it, and the comment.
     if (wanted === 'commentTriage' || wanted === 'reviewReason') {
@@ -1630,7 +1633,8 @@ export class GithubService {
    * it sits next to, and opus's guess at a rule against what is wrong with it.
    * `found` hears which prompt it is before opus is asked, so the dialog can name it while opus reads.
    */
-  async badRule(id: PromptId | undefined, item: DashItem | undefined, terminal: { addr: string; id: string } | undefined, found: (title: string, guesser: ModelPick) => void, event?: DashEvent): Promise<{ id: PromptId; title: string; guesser: ModelPick; rule: string }> {
+  async badRule(id: AnyPromptId | undefined, item: DashItem | undefined, terminal: { addr: string; id: string } | undefined, found: (title: string, guesser: ModelPick) => void, event?: DashEvent): Promise<{ id: AnyPromptId; title: string; guesser: ModelPick; rule: string }> {
+    if (id && isPluginPrompt(id)) throw new Error('A "bad" on a plugin\'s prompt needs the row it is on. Reload the page.');
     const doc = await this.promptFor(id, item, terminal, event);
     const output = event ? eventOutput(event) : await this.outputOf(doc.id, item, terminal);
     const guesser = models.pick('badRule');
@@ -1638,8 +1642,33 @@ export class GithubService {
     return { id: doc.id, title: doc.title, guesser, rule: await guessRule(doc, output, guesser.model) };
   }
 
+  /** The tabs the plugins hold now. */
+  pluginTabs(): HeldTab[] {
+    return this.plugins.tabs();
+  }
+
+  /** Whether a plugin's tab appeared, changed or went away after `since`. */
+  pluginTabsChangedSince(since: number): boolean {
+    return this.plugins.tabsChangedAt > since;
+  }
+
+  /** The prompt behind one AI-written cell of a plugin's row, around what that plugin sent with it. */
+  pluginPrompt(at: { plugin: string; row: string; cell: number }): PromptDoc {
+    const output = this.plugins.output(at.plugin, at.row, at.cell);
+    return promptDoc(pluginPromptId(at.plugin, output.prompt), { plugin: output });
+  }
+
+  /** A `bad` on a plugin's row: as badRule(), with the output the plugin kept with the row. */
+  async pluginBadRule(at: { plugin: string; row: string; cell: number }, found: (title: string, guesser: ModelPick) => void): Promise<{ id: AnyPromptId; title: string; guesser: ModelPick; rule: string }> {
+    const doc = this.pluginPrompt(at);
+    const output = this.plugins.output(at.plugin, at.row, at.cell);
+    const guesser = models.pick('badRule');
+    found(doc.title, guesser);
+    return { id: doc.id, title: doc.title, guesser, rule: await guessRule(doc, { label: output.label, text: output.text }, guesser.model) };
+  }
+
   /** What the agent behind `id` answered, for the row or terminal a `bad` sat next to. */
-  private async outputOf(id: PromptId, item?: DashItem, terminal?: { addr: string; id: string }): Promise<BadOutput> {
+  private async outputOf(id: AnyPromptId, item?: DashItem, terminal?: { addr: string; id: string }): Promise<BadOutput> {
     if (id === 'terminalName') {
       const session = terminal && (await terminalsOf(terminal.addr)).find((entry) => entry.id === terminal.id);
       if (!session) throw new Error('That terminal is gone. Reload the page.');
@@ -1667,7 +1696,9 @@ export class GithubService {
     this.promptChanged(job);
   }
 
-  promptChanged(id: PromptId): void {
+  promptChanged(id: AnyPromptId): void {
+    // A plugin reads its prompt each time it asks; nothing here was computed from it.
+    if (isPluginPrompt(id)) return;
     // The naming prompt is read when a terminal is named; no verdict was computed from it.
     if (id === 'terminalName') return;
     // Nor from the notifications' two: the next notification is read with the new text, and one already shown keeps its answer.

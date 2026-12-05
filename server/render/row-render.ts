@@ -353,8 +353,8 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
   );
 }
 
-/** What a gear sat next to: a row (`key`, or the tray's `url`), a terminal (`session` in `clonePath`), or a notification (`event`, its id). */
-export type PromptAt = { key?: string; url?: string; clonePath?: string; session?: string; event?: number };
+/** What a gear sat next to: a row (`key`, or the tray's `url`), a terminal (`session` in `clonePath`), a notification (`event`, its id), or a cell of a plugin's row (`plugin`, `row`, `cell`). */
+export type PromptAt = { key?: string; url?: string; clonePath?: string; session?: string; event?: number; plugin?: string; row?: string; cell?: number };
 
 /**
  * The gear next to an agent's output: opens the prompt that agent was given
@@ -364,7 +364,7 @@ export type PromptAt = { key?: string; url?: string; clonePath?: string; session
  */
 export function promptGear(of: { id?: string } & PromptAt, query: string): string {
   // Next to an output — a row, a TODO, a terminal — a `bad` too: opus guesses what is wrong with it (bad-output-view.ts).
-  const bad = of.key || of.url || of.session || of.event
+  const bad = of.key || of.url || of.session || of.event || of.plugin
     ? `<span class="prompt-bad" data-testid="prompt-bad" role="button" title="This AI output is bad: let opus guess why, and add a rule against it to the prompt"`
       + ` data-on:click="@get('${href('/api/bad-output', of, query)}')">bad</span>`
     : '';
@@ -683,6 +683,19 @@ export function navTab(tab: string, label: string, isDefault = tab === 'prs'): s
       + ` data-attr:aria-selected="$_tab === '${attr(tab)}' ? 'true' : 'false'"`
       + ` data-on:keydown="(evt.key === 'Enter' || evt.key === ' ') && (evt.preventDefault(), ${attr(select)})"`
       + ` data-on:click="${attr(select)}">${label}</span>`
+  );
+}
+
+/**
+ * A tab's panel. aria-labelledby is the other half of the tab's aria-controls:
+ * the tab names its panel, the panel names its tab. Without it a screen reader
+ * lands in the panel with no idea which tab produced it.
+ */
+export function tabPanel(tab: string, isDefault: boolean, content: string): string {
+  return (
+    `<div id="tab-${attr(tab)}" class="tab-panel${attr(isDefault ? ' active' : '')}" role="tabpanel"`
+      + ` aria-labelledby="nav-tab-${attr(tab)}"`
+      + ` data-testid="tab-panel-${attr(tab)}" data-class:active="$_tab === '${attr(tab)}'">${content}</div>`
   );
 }
 

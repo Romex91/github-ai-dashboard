@@ -6,6 +6,7 @@
 //
 // Run: node bin/check-invariants.mjs
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 
 // A check that greps a path that no longer exists PASSES VACUOUSLY — "pattern
@@ -247,8 +248,34 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [], stacks: [{ repo: 'me/x', number: 7, base: 'main', prs: ['https://x/1'], conflicts: ['stack is missing locally'] }] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, query: '',
+  period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, query: '', pluginTabs: [],
 });
+
+// A plugin's tab: there only while a plugin holds one, drawn from its data, with a gear and `bad` on what an AI wrote.
+{
+  const sampleTab = {
+    title: 'Sample <tab>', from: 0, legend: 'bars: work',
+    lanes: [{ label: '/repo', spans: [{ start: 1000, stop: null, label: 'a span' }], marks: [{ at: 2000, label: 'a mark' }] }],
+    columns: ['When', 'Name'], rows: [{ id: 'r1', cells: ['now', 'an AI name'], outputs: [{ prompt: 'naming', cell: 1, label: 'name', text: 'an AI name', before: [], after: [] }] }],
+  };
+  const withTab = buildDashboardHtml({
+    model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
+    checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
+    period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: 3_600_000 * 5, columnWidths: {}, query: '', live: false, build: 'b',
+    pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab }],
+  });
+  check('no plugin, no plugin tab: the page carries no trace of one',
+    !/nav-tab-plugin-|tab-panel-plugin-|pt-timeline|\.pt-span/.test(rendered));
+  check('a plugin tab: its button, its panel, its timeline, escaped, with gear and bad on the AI cell',
+    /id="nav-tab-plugin-someplugin"/.test(withTab) && /id="tab-plugin-someplugin"/.test(withTab) && /data-testid="plugin-span"/.test(withTab)
+      && /Sample &lt;tab&gt;/.test(withTab) && /\/api\/prompt-editor\?plugin=some-plugin&row=r1&cell=1/.test(withTab) && /\/api\/bad-output\?plugin=some-plugin&row=r1&cell=1/.test(withTab)
+      && /'plugin-someplugin'\]\.find\(t => t === localStorage\.getItem\('tab'\)\)/.test(withTab));
+  // Nothing in this repository names a plugin or what one does (CLAUDE.md, Plugins).
+  const named = [new RegExp('ticket' + '-timer', 'i'), new RegExp('\\btog' + 'gl\\b', 'i'), new RegExp('short' + 'cut\\.com', 'i')];
+  const mentions = execSync(`git ls-files -co --exclude-standard server shared public bin twin-servers ab-tests CLAUDE.md`, { encoding: 'utf8' }).split('\n').filter(Boolean)
+    .filter((file) => existsSync(file) && !file.includes('/vendor/') && named.some((name) => name.test(readFileSync(file, 'utf8'))));
+  check('no plugin is named in the repository', mentions.length === 0, `named in: ${mentions.join(', ')}`);
+}
 // The guard THROWS, and try-catch is banned here, so the rejection is turned
 // into a value the same way the app does it — with .then/.catch.
 const inlineScriptError = await Promise.resolve()
@@ -585,7 +612,7 @@ check('a gear names the line it is on, and the dialog is filled with that line\'
   && /const stepsPrompt = todo\.group === 'review' \? 'reviewSteps' : 'nextSteps';/.test(read('server/render/tray-html.ts')) && /promptGear\(todo\.url \? \{ id: stepsPrompt, url: todo\.url \} : \{ id: stepsPrompt, key: ctx\.key \}, view\.query\)/.test(read('server/render/tray-html.ts'))
   && /\{ deep: \{ \.\.\.await deepData\(ai, clone, this\.progressOf\(subject\), this\.historyOf\(clone\.path\), review\), username: this\.username, review \} \}/.test(svc) && /\{ screen: await screenOf\(terminal\.addr, terminal\.id\) \}/.test(svc)
   && /\{ haiku: \{ username: this\.username, context: ai\.prContext \} \}/.test(svc)
-  && /if \(at\.session \|\| at\.key \|\| at\.url\) requireLocal\(req\);/.test(srv)
+  && /if \(at\.session \|\| at\.key \|\| at\.url \|\| onPlugin\) requireLocal\(req\);/.test(srv)
   && /\{ id: other\.id, \.\.\.at \}/.test(settingsView),
   'a dialog back to ‹placeholders›, or a terminal\'s screen served to another machine');
 // A review request nobody checked out offers ONE clone: one nobody works in.
@@ -832,7 +859,7 @@ check('saving a prompt rewrites the built-in text only when this checkout\'s dat
     const dev = read('server/data/prompt-defaults.ts');
     return /if \(process\.env\.TWIN_SERVERS === 'true' \|\| !existsSync\(FLAG\)\) return false;/.test(dev)
       && /new URL\('\.\.\/\.\.\/data\/dev\.json', import\.meta\.url\)/.test(dev)
-      && /if \(promptsAsDefaults\(\) && normalized\(text\) !== DEFINITIONS\[id\]\.builtIn\)/.test(read('server/data/prompts.ts'))
+      && /if \(!isPluginPrompt\(id\) && promptsAsDefaults\(\) && normalized\(text\) !== DEFINITIONS\[id\]\.builtIn\)/.test(read('server/data/prompts.ts'))
       && !/dev\.json/.test(read('server/data/settings-sync.ts'));
   })(),
   'an A/B run or a synced machine rewrites prompts.ts behind the user\'s back');

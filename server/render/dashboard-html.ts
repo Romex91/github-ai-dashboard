@@ -9,6 +9,7 @@ import { artifactFrameHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifa
 import { sshBar, sshDialog, sshHostList, SSH_CSS } from './ssh-view.ts';
 import { skillBar, skillDialogHost, SKILLS_CSS } from './skills-view.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
+import { pluginNavTab, pluginPanel, pluginTabName, type PluginTabView } from './plugin-tab-view.ts';
 import { sortAgain, type Patcher } from './stream-patch.ts';
 import {
   attr,
@@ -24,7 +25,7 @@ import {
   type RowCtx,
   SAVE_SCROLL,
   columnWidthStyle, plainHeading, sectionHeading, sortEffect, sortHeading, SORT_KEYS, type SortKey,
-  terminalActivitySignals,
+  terminalActivitySignals, tabPanel as sharedTabPanel,
 } from './row-render.ts';
 
 /** Everything the page is rendered from: plain data the service built. Nothing here asks for more. */
@@ -56,6 +57,8 @@ export interface PageView {
   build: string;
   /** `test_run_id=<run>`, or '' — see pageQuery() in row-render.ts. */
   query: string;
+  /** The tabs the plugins hold: none without plugins, and none under TWIN_SERVERS. */
+  pluginTabs: PluginTabView[];
 }
 
 /** Render the whole page. */
@@ -139,7 +142,7 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, live, build, query }: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, live, build, query, pluginTabs }: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   const date = todayStr(model.fetchedAt);
   const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
@@ -165,7 +168,9 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
     correspondence: CORRESPONDENCE_FOLD_KEYS,
     checkouts: ['repos'],
   };
+  // A plugin's tab folds nothing; it is in the list so a reload comes back to it.
   const TABS = Object.keys(sections);
+  const allTabs = [...TABS, ...pluginTabs.map(({ plugin }) => pluginTabName(plugin))];
 
   // ---- Datastar wiring -------------------------------------------------
   // There is no browser file behind any of this. `$_tab` and `$_fold.<tab>.<key>`
@@ -211,17 +216,10 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   // attribute: `data-signals="{tab: ["` was all the browser ever saw, Datastar
   // failed to compile it with "Unexpected token ')'", and every signal on the
   // page — tabs, folds, toasts, the dialogs — silently never existed.
-  const tabList = `[${TABS.map((tab) => `'${tab}'`).join(', ')}]`;
+  const tabList = `[${allTabs.map((tab) => `'${tab}'`).join(', ')}]`;
   const tabSignal = `${tabList}.find(t => t === localStorage.getItem('tab')) ?? 'prs'`;
 
-  // aria-labelledby is the other half of the tab's aria-controls: the tab names
-  // its panel, the panel names its tab. Without it a screen reader lands in the
-  // panel with no idea which tab produced it.
-  const tabPanel = (tab: string, content: string): string => (
-    `<div id="tab-${attr(tab)}" class="tab-panel${attr(tab === 'prs' ? ' active' : '')}" role="tabpanel"`
-      + ` aria-labelledby="nav-tab-${attr(tab)}"`
-      + ` data-testid="tab-panel-${attr(tab)}" data-class:active="$_tab === '${attr(tab)}'">${content}</div>`
-  );
+  const tabPanel = (tab: string, content: string): string => sharedTabPanel(tab, tab === 'prs', content);
 
   // The SAME slot the routes compute for a row (a hash of its key), so a patch
   // lands on the cell the page painted. A position here and a hash there put
@@ -367,6 +365,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             + navTab('issues', 'Issues')
             + correspondence.tab
             + navTab('checkouts', `Checkouts (${checkoutsCount(checkouts.length)})`)
+            + pluginTabs.map(pluginNavTab).join('')
             /* Everything from GitHub again, the newest rows first. The answers
                 come over the page's stream, row by row: nothing is redrawn whole. */
             + `<span class="inline-action refresh-all" data-testid="refresh-all" title="Ask GitHub for everything again, newest first. Rows update as their answers arrive."`
@@ -410,6 +409,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.unimportantInfo
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
         + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query }))
+        + pluginTabs.map((held) => pluginPanel(held, now, query)).join('')
         + `<p class="footer">Generated ${date}</p>`
         /* Deferred, so it runs once the document is parsed and every data-*
             attribute above is already in the DOM. Vendored rather than CDN-loaded:

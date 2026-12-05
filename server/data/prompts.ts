@@ -18,7 +18,7 @@
 import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { normalized, promptsAsDefaults, writeBuiltIn } from './prompt-defaults.ts';
-import { PROMPT_IDS, type PromptId, type PromptVersion } from '../../shared/types.ts';
+import { PROMPT_IDS, type AnyPromptId, type PluginPromptId, type PromptId, type PromptVersion } from '../../shared/types.ts';
 
 /**
  * Around the user's text in every prompt that writes a status. The text can be
@@ -34,7 +34,7 @@ export function guarded(text: string): string {
   return `${USER_PROMPT_START}\n${text}\n${USER_PROMPT_END}`;
 }
 
-interface Definition {
+export interface Definition {
   title: string;
   usedBy: string;
   placeholders: string[];
@@ -115,7 +115,19 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - statusText: one or two sentences on the real state and what blocks it. Prefix usernames with @.
 - good: nothing is needed from me, or it is ready to merge
 - warning: it moves, but something needs my attention soon
-- bad: it is blocked on me, broken, or going stale`,
+- bad: it is blocked on me, broken, or going stale
+
+# Never suggest pressoing enter or finishing half-typed text. Think about the goals, do not teach users to interact with terminasls.
+BAD status: Press Enter in split-tray-notifications: your note on dashboard disconnects is unsent. It fixed skill Apply with spinners and error popups…
+GOOD status: graceful-degrader is working on error popups, look at the bug report and review the pending fix.
+
+# Open with the work and what it waits on; never spend the status on git bookkeeping (no PR, N uncommitted, not pushed) the row already shows.
+BAD status: No PR. 10 files uncommitted, HEAD not pushed.
+GOOD status: Retry skill Apply on roman-cc and tell split-tray-notifications if it was fixed.
+
+# Lead with the work running in the checkout's terminals and what it waits on. Only restate CI, and approvals when terminals don't have something more recent/interesting.
+BAD status: Only the @Popmenu/performance review blocks the PR. @lesley-r approved and CI is green. Main bundle grows 0.25 KB; the bar…
+GOOD status: Coverage audit re-running; visreg vs parent tip 9465e8f2fb next. AI prepares additional artifacts for <user-or-team> review.`,
   },
   nextSteps: {
     title: 'Next steps for the TODO panel',
@@ -242,21 +254,37 @@ Use plain markdown instead only when nothing changed — a plan, an investigatio
   },
 };
 
+/** The prompts the plugins declared, by id (plugins.ts registers them when a plugin loads). Their built-in text is the plugin's; it is never written to a source file. */
+const PLUGIN_DEFINITIONS = new Map<PluginPromptId, Definition>();
+
+export const isPluginPrompt = (id: AnyPromptId): id is PluginPromptId => id.startsWith('plugin_');
+
+/** A plugin's prompt: from now on the store, the editor and the `bad` button know it. */
+export function registerPluginPrompt(id: PluginPromptId, definition: Definition): void {
+  PLUGIN_DEFINITIONS.set(id, definition);
+}
+
+function definition(id: AnyPromptId): Definition {
+  const found = isPluginPrompt(id) ? PLUGIN_DEFINITIONS.get(id) : DEFINITIONS[id];
+  if (!found) throw new Error(`Unknown prompt: ${id}`);
+  return found;
+}
+
 export class PromptStore {
   private readonly dir: string;
   /** Saved versions by prompt, as last read or written. One process owns the directory, so this cannot go stale. */
-  private saved = new Map<PromptId, PromptVersion[]>();
+  private saved = new Map<AnyPromptId, PromptVersion[]>();
 
   constructor(dir: string) { this.dir = dir; }
 
   /** Every version of one prompt, oldest first, starting with the built-in. */
-  versions(id: PromptId): PromptVersion[] {
+  versions(id: AnyPromptId): PromptVersion[] {
     let saved = this.saved.get(id);
     if (!saved) {
       saved = readJson<PromptVersion[]>(join(this.dir, `${id}.json`), []);
       this.saved.set(id, saved);
     }
-    return [{ n: 0, at: null, text: DEFINITIONS[id].builtIn, restoredFrom: null }, ...saved];
+    return [{ n: 0, at: null, text: definition(id).builtIn, restoredFrom: null }, ...saved];
   }
 
   /** The files changed underneath (settings-sync.ts pulled a newer history): read them again on next use. */
@@ -265,12 +293,12 @@ export class PromptStore {
   }
 
   /** The text in use: the newest version. */
-  text(id: PromptId): string {
+  text(id: AnyPromptId): string {
     return this.versions(id).at(-1)!.text;
   }
 
   /** The text in use, with each `{name}` it may use replaced. A `{word}` that is not one of them stays as written. */
-  fill(id: PromptId, values: Record<string, string | number>): string {
+  fill(id: AnyPromptId, values: Record<string, string | number>): string {
     return this.text(id).replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
   }
 
@@ -279,10 +307,11 @@ export class PromptStore {
    * use is not a new version, and the current one is returned. Text that is
    * word for word an older version is that version, restored.
    */
-  save(id: PromptId, text: string): PromptVersion {
+  save(id: AnyPromptId, text: string): PromptVersion {
     if (!text.trim()) throw new Error('A prompt cannot be empty. To go back to the built-in text, press "Reset to default".');
     // Development only (prompt-defaults.ts): what is saved is the built-in text from now on, in this file too.
-    if (promptsAsDefaults() && normalized(text) !== DEFINITIONS[id].builtIn) {
+    // A plugin's built-in text is the plugin's own: never written here.
+    if (!isPluginPrompt(id) && promptsAsDefaults() && normalized(text) !== DEFINITIONS[id].builtIn) {
       writeBuiltIn(id, normalized(text));
       DEFINITIONS[id].builtIn = normalized(text);
     }
@@ -301,22 +330,22 @@ export class PromptStore {
    * Back to the built-in text, as a NEW version restored from it: the history
    * keeps every version before it, like any other save.
    */
-  reset(id: PromptId): PromptVersion {
-    return this.save(id, DEFINITIONS[id].builtIn);
+  reset(id: AnyPromptId): PromptVersion {
+    return this.save(id, definition(id).builtIn);
   }
 
 }
 
 /** What a prompt is called, who reads it, and the `{name}` placeholders it may use. */
-export function describe(id: PromptId): Pick<Definition, 'title' | 'usedBy' | 'placeholders' | 'onSave'> {
-  const { title, usedBy, placeholders, onSave } = DEFINITIONS[id];
+export function describe(id: AnyPromptId): Pick<Definition, 'title' | 'usedBy' | 'placeholders' | 'onSave'> {
+  const { title, usedBy, placeholders, onSave } = definition(id);
   return { title, usedBy, placeholders, onSave };
 }
 
 /** A URL or a signal named a prompt: make sure it is one. */
-export function promptId(name: string): PromptId {
-  if (!(PROMPT_IDS as readonly string[]).includes(name)) throw new Error(`Unknown prompt: ${name}`);
-  return name as PromptId;
+export function promptId(name: string): AnyPromptId {
+  if (!(PROMPT_IDS as readonly string[]).includes(name) && !PLUGIN_DEFINITIONS.has(name as PluginPromptId)) throw new Error(`Unknown prompt: ${name}`);
+  return name as AnyPromptId;
 }
 
 export const prompts = new PromptStore(new URL('../../data/prompts/', import.meta.url).pathname);

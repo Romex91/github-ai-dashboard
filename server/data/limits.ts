@@ -3,14 +3,14 @@
 // (settings-sync.ts). Nothing an AI writes is cut to fit: it is asked again
 // (claude.ts, askWithin) until it keeps to the limit.
 import { readJson, writeJson } from '../lib/json-file.ts';
-import type { PromptId } from '../../shared/types.ts';
+import type { AnyPromptId } from '../../shared/types.ts';
 
 /** The prompts that write a text the page shows: a row's status, a notification's reason. `nextSteps` rides in the `deepJudge` run, and shares its cell. */
 const STATUS_PROMPTS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'commentTriage', 'reviewReason'] as const;
 export type StatusPrompt = typeof STATUS_PROMPTS[number];
 
 /** The status prompt `id` writes into, or null for a prompt that writes no status. */
-export function statusPromptOf(id: PromptId): StatusPrompt | null {
+export function statusPromptOf(id: AnyPromptId): StatusPrompt | null {
   if (id === 'nextSteps' || id === 'reviewSteps') return 'deepJudge';
   return (STATUS_PROMPTS as readonly string[]).includes(id) ? id as StatusPrompt : null;
 }
@@ -30,7 +30,7 @@ class LimitStore {
     return Number.isInteger(set) ? set! : DEFAULT_LIMIT;
   }
 
-  set(id: PromptId, value: string): StatusPrompt {
+  set(id: AnyPromptId, value: string): StatusPrompt {
     const status = statusPromptOf(id);
     if (!status) throw new Error(`Prompt ${id} writes no status; it has no length limit.`);
     const limit = Number(value);

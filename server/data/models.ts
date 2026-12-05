@@ -2,7 +2,7 @@
 // for the whole machine, like the prompts: it is how the dashboard thinks, not
 // a view of one data directory. Synced with the other settings (settings-sync.ts).
 import { readJson, writeJson } from '../lib/json-file.ts';
-import { AI_JOBS, MODELS, type AiJob, type ModelName, type ModelPick, type PromptId } from '../../shared/types.ts';
+import { AI_JOBS, MODELS, type AiJob, type ModelName, type ModelPick, type AnyPromptId } from '../../shared/types.ts';
 
 const DEFAULTS: Record<AiJob, ModelName> = {
   prStatus: 'haiku', prCorrespondence: 'haiku', issueStatus: 'haiku', issueCorrespondence: 'haiku',
@@ -18,7 +18,7 @@ const LABELS: Record<AiJob, string> = {
 };
 
 /** The question `id` is part of: `nextSteps` rides in the in-depth run. Null for the skill's prompt, which agents read, not the dashboard. */
-export function jobOf(id: PromptId): AiJob | null {
+export function jobOf(id: AnyPromptId): AiJob | null {
   if (id === 'nextSteps' || id === 'reviewSteps') return 'deepJudge';
   return (AI_JOBS as readonly string[]).includes(id) ? id as AiJob : null;
 }

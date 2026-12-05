@@ -12,11 +12,12 @@ import { DEEP_FORMAT, deepFrame, type DeepData } from './deep-judge.ts';
 import { nameFrame } from './tmux.ts';
 import { artifactsSection } from './skill-install.ts';
 import { eventFrame, type EventData } from './event-judge.ts';
-import { describe, prompts, USER_PROMPT_END, USER_PROMPT_START } from './prompts.ts';
+import { describe, isPluginPrompt, prompts, USER_PROMPT_END, USER_PROMPT_START } from './prompts.ts';
 import { jobOf, models } from './models.ts';
 import { limits, statusPromptOf } from './limits.ts';
 import { promptsAsDefaults } from './prompt-defaults.ts';
-import type { PromptDoc, PromptId, PromptPart } from '../../shared/types.ts';
+import type { AnyPromptId, PluginPromptId, PromptDoc, PromptId, PromptPart } from '../../shared/types.ts';
+import type { PluginOutput } from '../../shared/plugin.ts';
 
 /** Where the editable text goes in a frame: a byte no prompt holds. */
 const SLOT = '\x00';
@@ -47,7 +48,20 @@ function parts(text: string): PromptPart[] {
   return text.split(/\x01([^\x02]*)\x02/).map((piece, at) => ({ text: piece, data: at % 2 === 1 })).filter((part) => part.text);
 }
 
-export function promptDoc(id: PromptId, of: PromptData = {}): PromptDoc {
+/**
+ * A plugin's prompt: the plugin built its fixed part, and kept it with the row
+ * the gear is on (PluginOutput). Opened from no row, there is only the text.
+ * No model picker and no length limit: the plugin picks those itself.
+ */
+function pluginDoc(id: PluginPromptId, output?: PluginOutput): PromptDoc {
+  return {
+    id, asDefault: false, model: null, models: [], limit: null, ...describe(id), versions: prompts.versions(id),
+    before: output?.before ?? [], after: output?.after ?? [], filled: Boolean(output), format: '', sameRun: [],
+  };
+}
+
+export function promptDoc(id: AnyPromptId, of: PromptData & { plugin?: PluginOutput } = {}): PromptDoc {
+  if (isPluginPrompt(id)) return pluginDoc(id, of.plugin);
   // The in-depth frame fills {username} into its OTHER text: that is wording, and stays unmarked.
   const data: PromptData = {
     haiku: marked(of.haiku), screen: of.screen === undefined ? undefined : mark(of.screen), event: of.event && { ...marked(of.event)!, username: of.event.username },

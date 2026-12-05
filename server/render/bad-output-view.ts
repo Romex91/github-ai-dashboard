@@ -6,7 +6,7 @@
 // The draft lives in the page as `$_badRule`, underscore-prefixed so it is NOT
 // uploaded with every other request, and named in the one request that appends it.
 import { escapeHtml } from '../lib/helpers.ts';
-import type { ModelName, ModelPick, PromptId } from '../../shared/types.ts';
+import type { AnyPromptId, ModelName, ModelPick } from '../../shared/types.ts';
 import { attr, closeCross, href, modelPicker } from './row-render.ts';
 
 /** While the model reads: the dialog is up at once, and the rule follows on the same response. */
@@ -23,7 +23,7 @@ export function badPending(title: string, model: ModelName): string {
 }
 
 /** The guess, as an editable rule for the prompt `title`. The text itself arrives as the `_badRule` signal. */
-export function badDialog(id: PromptId, title: string, guesser: ModelPick, query: string): string {
+export function badDialog(id: AnyPromptId, title: string, guesser: ModelPick, query: string): string {
   const only = `{filterSignals: {include: /^_badRule$/, exclude: /^$/}}`;
   return (
     `<div id="prompt-modal" class="prompt-modal bad-modal" data-testid="bad-modal">`
