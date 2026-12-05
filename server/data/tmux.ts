@@ -125,6 +125,8 @@ interface Pane { id: string; name: string; pane: string; cwd: string; checkout: 
 
 /** Starts the lines of the second listing in the same tmux call: who is attached where, and when they last typed. */
 const CLIENT = 'client';
+/** How long after a client attaches its activity is still the attach itself, in seconds. */
+const ATTACH_SECONDS = 5;
 
 /**
  * Every session on a machine. None when it has no tmux, or no tmux server running.
@@ -141,13 +143,15 @@ async function panes(host: string | null): Promise<Pane[]> {
   const out = await tmux(host, [
     'list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t'),
     // Not the control-mode clients: those are the dashboard's own terminals (Attached), whose activity moves on every command it sends, typed or not.
-    ';', 'list-clients', '-F', `${CLIENT}\t#{session_id}\t#{client_activity}\t#{client_control_mode}`,
+    ';', 'list-clients', '-F', `${CLIENT}\t#{session_id}\t#{client_activity}\t#{client_control_mode}\t#{client_created}`,
   ], `terminals${host ? ` on ${host}` : ''}`)
     .catch((err: Error) => { if (NO_SERVER.test(err.message)) return ''; throw err; });
   const lines = out.split('\n').filter(Boolean).map((line) => line.split('\t'));
   const clientTyped = new Map<string, number>();
-  for (const [kind, session = '', at = '', control = ''] of lines) {
-    if (kind === CLIENT && control !== '1') clientTyped.set(session, Math.max(clientTyped.get(session) ?? 0, Number(at) || 0));
+  for (const [kind, session = '', at = '', control = '', created = ''] of lines) {
+    // Attaching sets a client's activity to that moment (and its terminal's first replies land just after): a VS Code
+    // window reconnecting after sleep is not a keystroke. Only activity after those first seconds counts.
+    if (kind === CLIENT && control !== '1' && Number(at) > Number(created) + ATTACH_SECONDS) clientTyped.set(session, Math.max(clientTyped.get(session) ?? 0, Number(at) || 0));
   }
   return lines.filter(([kind]) => kind !== CLIENT).map(([id = '', name = '', pane = '', cwd = '', checkout = '', auto = '', input = '', ...status]) =>
     ({ id, name, pane, cwd, checkout, auto, status: status.join('\t'), typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));

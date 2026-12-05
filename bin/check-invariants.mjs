@@ -25,6 +25,12 @@ const rowRender = read('server/render/row-render.ts');
 const picker = read('server/render/repo-picker-view.ts');
 const popup = read('server/render/correspondence-view.ts');
 const patchSrc = read('server/render/stream-patch.ts');
+// A tmux client's attach is not typing: a VS Code window reconnecting after sleep started a work timer (2026-12-05).
+{
+  const tmuxSrc = readFileSync(new URL('../server/data/tmux.ts', import.meta.url), 'utf8');
+  check('a tmux client attaching does not count as typing',
+    /#\{client_created\}/.test(tmuxSrc) && /Number\(at\) > Number\(created\) \+ ATTACH_SECONDS/.test(tmuxSrc));
+}
 const banner = read('public/error-banner.ts');
 const aiStatus = read('server/data/ai-status.ts');
 const svc = read('server/data/github-service.ts');
