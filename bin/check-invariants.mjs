@@ -1190,6 +1190,30 @@ check('every terminal route answers this machine only',
   && /req\.socket\.remoteAddress/.test(srv) && /req\.headers\.origin/.test(srv),
   termRoutes.length !== 6 ? `expected 6 terminal routes, found ${termRoutes.length}, so this proved nothing`
     : 'a terminal route without requireLocal() serves a shell to the network');
+// The tray never scans, so a PR row drew a checkout's buttons but not its path.
+// And a checkout made from one row of a PR left its other rows (a notification's,
+// a stack's) saying it was checked out nowhere.
+{
+  const rowSrc = read('server/render/row-render.ts');
+  const svc = read('server/data/github-service.ts');
+  check("a PR row draws its clones' path and chips at once, and every row of the PR learns a checkout",
+    /const clone = cloneDecorations\(ctx, pr\.clones \?\? \[\]\)/.test(rowSrc) && /\$\{clone\.badges\}/.test(rowSrc)
+    && !/item\.clones = /.test(svc) && (svc.match(/this\.setClones\(/g) ?? []).length === 3,
+    'a PR row waits for a scan to show where it is checked out, or a checkout reaches only the row it was made from');
+}
+// The terminals dialog's checkout row: a fixed height the user drags from its
+// top edge (it sits at the screen's bottom), each cell scrolling on its own,
+// and a height that outlives a redraw of the dialog.
+check("the terminals dialog's checkout row has a fixed, draggable height and scrolls per cell",
+  /data-signals__ifmissing="\{_termRowH: 100\}" data-style:height="\$_termRowH \+ 'px'"/.test(termView)
+  && /data-testid="term-row-grip"[^`]*data-on:pointerdown/.test(termView) && /\.term-row td \{[^}]*overflow-y:auto/.test(termView) && /\.term-row td::-webkit-scrollbar-thumb/.test(termView),
+  'a long status or many artifacts push the terminals up, or the row cannot be resized');
+// A checkout from the question dialog kills the terminals it shows, and the
+// server then ends their shared stream. The browser reopens an ended stream by
+// itself; a terminal still in it was asked for again and failed: "No terminal $7".
+check('a terminal that exits leaves the shared stream at once',
+  /event === 'exit'\) \{[^}]*hub\.leave\(session\)/.test(termEl) && /if \(!ended\) hub\.leave\(session\)/.test(termEl),
+  'an exited terminal stays in the stream, and its reconnect fails with "No terminal"');
 // The terminals dialog shows its checkout's row — the Checkouts tab's own
 // drawing, artifacts and all — and keeps it current over a stream of its own,
 // which must end with the dialog: a stream left open per dialog ever shown is a

@@ -7,7 +7,7 @@ import type { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node
 import type { CmdLogEntry } from '../lib/helpers.ts';
 import type { DashItem } from '../../shared/types.ts';
 import {
-  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, scanTrigger, checkoutTitleCell, hasDetailCells,
+  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, cloneDecorations, scanTrigger, checkoutTitleCell, hasDetailCells,
   type RowCtx,
 } from './row-render.ts';
 
@@ -87,7 +87,9 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   // A checkout on no branch is judged too: its cell keeps what checkoutRow() painted, "(detached)" and its chips.
   const branch = ai?.branch || (item.section === 'checkout' ? item._checkoutBranch ?? '(detached)' : '');
   if (hasDetailCells(item)) {
-    patch.patchElements(branchCell(ctx.i, branch ? branchName(ctx.i, branch) + chips : chips));
+    // A PR row keeps the chips of its clones: the verdict redraws the cell they sit in.
+    const slot = item.section === 'checkout' ? undefined : cloneDecorations(ctx, item.clones ?? []).chips;
+    patch.patchElements(branchCell(ctx.i, branch ? branchName(ctx.i, branch) + chips : chips, false, slot));
     patch.patchElements(ciCell(ctx.i, ai?.failing ?? []));
   }
   if (item.section === 'checkout') {

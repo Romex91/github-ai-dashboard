@@ -242,8 +242,9 @@ export function branchName(index: number, branch: string): string {
   );
 }
 
-export function branchCell(index: number, inner: string, loading = false): string {
-  return `<td class="branch-col${attr(loading ? ' status-loading' : '')}" id="branch-${index}" data-testid="branch">${inner}${cloneSlot('chips', index, '')}</td>`;
+/** `chips`: the clone chips slot, from cloneDecorations; empty for a row with no clone of its PR. */
+export function branchCell(index: number, inner: string, loading = false, chips = cloneSlot('chips', index, '')): string {
+  return `<td class="branch-col${attr(loading ? ' status-loading' : '')}" id="branch-${index}" data-testid="branch">${inner}${chips}</td>`;
 }
 
 export function ciCell(index: number, failing?: FailingCheck[] | null, loading = false): string {
@@ -407,8 +408,6 @@ function cloneSlot(kind: 'badges' | 'chips', i: number, inner: string): string {
   return `<span id="clone-${attr(kind)}-${i}">${inner}</span>`;
 }
 
-/** The empty badge slot every scannable row's title cell ships with. */
-export const cloneBadgeSlot = (i: number): string => cloneSlot('badges', i, '');
 
 /**
  * Everything a row shows about the clones its PR is checked out in, as the
@@ -712,14 +711,17 @@ export function correspondenceTab(visibleCount: number): string {
  */
 export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAuthor: boolean): string {
   const i = ctx.i;
+  // The clones the service already holds for this PR, drawn at once: a page no
+  // scan reaches (the tray) showed the buttons of a checkout but not its path.
+  const clone = cloneDecorations(ctx, pr.clones ?? []);
   return (
     `<tr data-testid="pr-row"${attrs(rowAttrs(ctx, 'Pr'))}>`
       + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(pr.repo.split('/').pop() ?? pr.repo)}</td>`
       + `<td class="title-col" id="title-${i}" data-testid="title">`
         + `<a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>`
-        + ` ${includeAuthor ? `<span class="author">@${escapeHtml(pr.author ?? '')}</span>` : ''}${cloneBadgeSlot(i)}`
+        + ` ${includeAuthor ? `<span class="author">@${escapeHtml(pr.author ?? '')}</span>` : ''}${clone.badges}`
       + `</td>`
-      + (pr.ai ? branchCell(i, branchName(i, pr.ai.branch)) : branchCell(i, 'queued...', true))
+      + (pr.ai ? branchCell(i, branchName(i, pr.ai.branch), false, clone.chips) : branchCell(i, 'queued...', true, clone.chips))
       + statusCell(pr, ctx)
       + (pr.ai ? ciCell(i, pr.ai.failing) : ciCell(i, null, true))
       + daysCell(null, pr)

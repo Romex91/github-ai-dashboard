@@ -490,6 +490,7 @@ export class GithubService {
       this.fetchedAt = restored ? restored.at : Date.now();
       if (!restored) writeJson(SAVED_LISTS, { ...readJson<SavedLists>(SAVED_LISTS, {}), [period]: { at: this.fetchedAt, lists } });
       this.prune();
+      this.fillClones();
       if (known) this.noteArrivals(period, known);
       this.repoColors = updateRepoColors([...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))]);
     });
@@ -730,6 +731,7 @@ export class GithubService {
   private checkoutsSeen = '';
   private checkoutsAt = 0;
   private noteCheckouts(): void {
+    this.fillClones();
     const places = [this.clones, ...[...this.remotes.values()].map((remote) => remote.index)];
     const seen = JSON.stringify([
       [...this.remotes.values()].map((remote) => remote.error),
@@ -1276,6 +1278,7 @@ export class GithubService {
         this.judgedAt.set(key, Date.now());
         this.saveVerdicts();
         if (item.html_url && ai.branch && item.section !== 'checkout') item._lastEditAt = editAt(this.cloneOn(item.repo, ai.branch));
+        this.fillClones();
         this.deepen(item, ai); this.restate(item); this.feed.note(key, item, ai, { login: this.username, teams: this.teams }); return ai;
       },
       (err: unknown) => { item.aiFailed = true; item.aiError = err instanceof Error ? err.message : String(err); throw err; },
@@ -1822,8 +1825,44 @@ export class GithubService {
     // The queue only sequences; a failure is still the caller's, through `run`.
     this.scanQueue = run.then(() => undefined, () => undefined);
     const scan = await run;
-    item.clones = scan.clones.filter(usable);
-    return item.clones;
+    this.setClones(item, scan.clones.filter(usable));
+    return item.clones!;
+  }
+
+  /**
+   * Where a PR is checked out, on EVERY row of it: the same PR is a review
+   * request, a notification's row and a stack member at once, and a checkout
+   * made from one of them left the others saying it was checked out nowhere.
+   */
+  private setClones(item: DashItem, clones: RowClone[]): void {
+    for (const row of this.rows.values()) {
+      if (row !== item && (row.html_url !== item.html_url || row.section === 'checkout')) continue;
+      row.clones = clones;
+      this.fromIndex.delete(row);
+    }
+  }
+
+  /** Rows whose clones fillClones guessed from the index, not a scan: guessed again whenever the index changes. */
+  private readonly fromIndex = new WeakSet<DashItem>();
+
+  /**
+   * Where each PR is checked out, from the clone index the server already
+   * keeps: no command. A row a scan has not reached yet showed no checkout —
+   * all of them after a restart, and the tray's for good, since only the
+   * dashboard page asks for scans. A scan's answer (setClones) replaces this,
+   * and says more: dirty files, behind or ahead.
+   */
+  private fillClones(): void {
+    for (const row of this.rows.values()) {
+      if (row.section === 'checkout' || !row.html_url || !row.ai?.branch) continue;
+      if (row.clones && !this.fromIndex.has(row)) continue;
+      const branch = row.ai.branch;
+      row.clones = [this.clones, ...this.walks(this.allHosts).map((walk) => walk.index)]
+        .flatMap((index) => index.get(row.repo.toLowerCase()) ?? [])
+        .filter((clone) => clone.currentBranch === branch)
+        .map((clone) => ({ path: clone.path, dirty: clone.dirty, changedFiles: clone.changedFiles, divergeStatus: null }));
+      this.fromIndex.add(row);
+    }
   }
 
   /** Clone the row's repo to `clonePath` and check its branch out. */
@@ -1834,7 +1873,7 @@ export class GithubService {
     const { host } = parseCloneAddr(clonePath);
     await cloneRepo(item.repo, clonePath, branch, host ? this.remotes.get(host)!.index.get(item.repo.toLowerCase())?.[0]?.originUrl : undefined);
     await this.rereadCheckout(clonePath);
-    item.clones = [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, dirty: false, changedFiles: [], divergeStatus: null }];
+    this.setClones(item, [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, dirty: false, changedFiles: [], divergeStatus: null }]);
   }
 
   /** The address of a clone a command may be run in for a page — a terminal, its artifacts: one of an ssh host this server is connected to, or a local one. */
@@ -1982,7 +2021,7 @@ export class GithubService {
     const scan = await this.scan(item, hosts);
     const seen = scan.clones.find((c) => c.path === clonePath);
     const synced: RowClone = { path: clonePath, dirty: seen?.dirty ?? false, changedFiles: seen?.changedFiles ?? [], divergeStatus: null };
-    item.clones = [...scan.clones.filter((c) => usable(c) && c.path !== clonePath), synced];
+    this.setClones(item, [...scan.clones.filter((c) => usable(c) && c.path !== clonePath), synced]);
     return { diverged: false };
   }
 }
