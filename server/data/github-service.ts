@@ -639,12 +639,18 @@ export class GithubService {
    * Walk one ssh host, coalesced. A host that cannot be reached is NOT a
    * failed pass: it is recorded on the host — the Checkouts tab says so in red
    * — and its clones leave the page until a walk succeeds again. A laptop off
-   * the VPN must still get its dashboard. ssh failing to reach it is asked
-   * again a few times first (retryUnreachable): right after a wake or a VPN
-   * reconnect the name or the route is often missing for seconds.
+   * the VPN must still get its dashboard.
+   *
+   * `retry`: when ssh fails to reach it, ask again a few times first
+   * (retryUnreachable) — right after a wake or a VPN reconnect the name or the
+   * route is often missing for seconds. Only where nobody is kept waiting by
+   * it, or where the user asked for exactly that (Reconnect): a page load or a
+   * click waits for its walk, and one flaky host would hold it up for the
+   * retries too. A walk that fails is walked again anyway (walkAgainLater).
    */
-  private walkRemote(host: string): Promise<void> {
-    return coalesce(this.loading, `ssh:${host}`, () => { this.walking.add(host); this.noteCheckouts(); return retryUnreachable(host, 'the walk', () => walkHost(host)).then(
+  private walkRemote(host: string, { retry = false } = {}): Promise<void> {
+    const walk = retry ? () => retryUnreachable(host, 'the walk', () => walkHost(host)) : () => walkHost(host);
+    return coalesce(this.loading, `ssh:${host}`, () => { this.walking.add(host); this.noteCheckouts(); return walk().then(
       (found) => { this.walked.add(host); if (this.remotes.has(host)) this.remotes.set(host, { ...found, error: null }); },
       (err: Error) => {
         console.error(`ssh host ${host}: walk failed —`, err.message);
@@ -679,7 +685,7 @@ export class GithubService {
       this.walkAgain.delete(host);
       const watch = this.hostWatches.get(host);
       if (!this.remotes.get(host)?.error || (watch && !watch.connected)) return;
-      void this.walkRemote(host).then(() => this.scanArtifacts()).catch(reportFailure);
+      void this.walkRemote(host, { retry: true }).then(() => this.scanArtifacts()).catch(reportFailure);
     }, UNREACHABLE_WALK_MS).unref());
   }
 
@@ -746,7 +752,7 @@ export class GithubService {
       host,
       () => void this.skillSync.scan([host]),
       // The checkouts the host said changed, or — on a new connection — all of them.
-      (dirs) => void (dirs.length ? this.rereadRemote(host, dirs) : this.walkRemote(host)).then(() => this.scanArtifacts()).catch(reportFailure),
+      (dirs) => void (dirs.length ? this.rereadRemote(host, dirs) : this.walkRemote(host, { retry: true })).then(() => this.scanArtifacts()).catch(reportFailure),
       () => this.rescanArtifacts(),
     ));
   }
@@ -777,7 +783,7 @@ export class GithubService {
   }
 
   private async walkRemotes(): Promise<void> {
-    await Promise.all([...this.remotes.keys()].map((host) => this.walkRemote(host)));
+    await Promise.all([...this.remotes.keys()].map((host) => this.walkRemote(host, { retry: true })));
   }
 
   private get allHosts(): string[] {
@@ -835,7 +841,7 @@ export class GithubService {
   async reconnectHost(host: string): Promise<void> {
     if (!this.remotes.has(host)) throw new Error(`Not connected to ssh host ${host}. Reload the page.`);
     this.hostWatches.get(host)?.retryNow();
-    await this.walkRemote(host);
+    await this.walkRemote(host, { retry: true });
     const error = this.remotes.get(host)?.error;
     if (error) throw new Error(`Still cannot reach ${host}:\n${error}`);
     await Promise.all([this.skillSync.scan([host]), this.scanArtifacts()]);

@@ -760,7 +760,7 @@ check('an ssh host is watched by a read-only script that ends with its connectio
   && /if \(!stopped\) retry = setTimeout\(connect, RETRY_MS\);/.test(hostWatch) && /if \(!WATCH_HOSTS \|\| this\.hostWatches\.has\(host\)\) return;/.test(svc)
   && /this\.hostWatches\.get\(host\)\?\.stop\(\);/.test(svc)
   && /return this\.rereadRemote\(host, clonePaths\(remote\.index, repo\)/.test(svc)
-  && /\(dirs\.length \? this\.rereadRemote\(host, dirs\) : this\.walkRemote\(host\)\)/.test(svc) && /print "repo " g/.test(hostWatchScript)
+  && /\(dirs\.length \? this\.rereadRemote\(host, dirs\) : this\.walkRemote\(host, \{ retry: true \}\)\)/.test(svc) && /print "repo " g/.test(hostWatchScript)
   && /--no-optional-locks status --porcelain/.test(read('server/data/repo-scan.ts')) && /<<'GHD_CLONES'/.test(read('server/data/repo-scan.ts')),
   'a watch that writes on a machine it was only asked to look at, a script left running on a host nobody is connected to, or a checkout dialog that walks every host on every click');
 
@@ -1436,7 +1436,7 @@ check('a terminal that ends is announced in its checkout\'s cooperation log, und
   'the agents still at work keep waiting on one that is gone');
 
 check('a host walk asks again when ssh could not reach the host, and only then',
-  /retryUnreachable\(host, 'the walk', \(\) => walkHost\(host\)\)/.test(read('server/data/github-service.ts'))
+  /retryUnreachable\(host, 'the walk', \(\) => walkHost\(host\)\) : \(\) => walkHost\(host\)/.test(read('server/data/github-service.ts'))
     && /exitCode === 255/.test(read('server/lib/helpers.ts'))
     && /\{ exitCode: code \}/.test(read('server/lib/helpers.ts')),
   'a host whose name or route is missing for a few seconds after a wake is marked unreachable until the next pass, and Reconnect fails at once');
