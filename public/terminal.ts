@@ -154,6 +154,7 @@ class TmuxTerm extends HTMLElement {
     // posted side by side can arrive swapped.
     let sid = '';
     let stopped = false;
+    let ended = false;
     let sent: Promise<void> = Promise.resolve();
     const post = (attribute: string, params: Record<string, string | number>, body?: string): void => {
       const done = sent.then(async () => {
@@ -187,6 +188,13 @@ class TmuxTerm extends HTMLElement {
           term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)));
         } else if (event === 'exit') {
           sid = '';
+          // Out of the shared stream at once. Once its last terminal ends, the
+          // server ends the stream, and the browser opens it again by itself,
+          // naming this session: under the checkout question (which keeps its
+          // terminals on screen while the checkout kills them) that reconnect
+          // failed with "No terminal $7".
+          ended = true;
+          hub.leave(session);
           this.dispatchEvent(new CustomEvent('term-exit', { bubbles: true }));
         } else {
           sid = '';
@@ -206,7 +214,7 @@ class TmuxTerm extends HTMLElement {
       stopped = true;
       observer.disconnect();
       document.removeEventListener('visibilitychange', sendSize);
-      hub.leave(session);
+      if (!ended) hub.leave(session);
       term.dispose();
     };
   }
