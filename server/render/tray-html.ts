@@ -43,7 +43,8 @@ export interface TrayView {
   /** The TODO groups, in the order the list shows them. */
   todoOrder: TodoGroup[];
   /** Pieces of a clone's path that keep it from being offered for a review checkout. */
-  reviewIgnore: string[];
+  /** Pieces of a path that keep a checkout off the dashboard (the Settings field). */
+  ignoredCheckouts: string[];
   /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
   activity: TerminalActivities;
   /** Rendered against this clock, so "5m ago" is the caller's now. */
@@ -420,10 +421,10 @@ export function buildTrayHtml(view: TrayView): string {
             + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')
             + `<p class="settings-gap">TODO order, the first group on top:</p>`
             + todoOrderSetting(view.todoOrder, view.query)
-            + `<p class="settings-gap">Never offer for a review checkout a clone whose path contains (comma-separated):</p>`
-            + `<input type="text" class="review-ignore" data-testid="review-ignore" placeholder="e.g. _control, _experiment" value="${attr(view.reviewIgnore.join(', '))}"`
+            + `<p class="settings-gap">Ignore checkouts whose path contains (comma-separated) — never listed or read, here or on the ssh hosts:</p>`
+            + `<input type="text" class="ignored-checkouts" data-testid="ignored-checkouts" placeholder="e.g. _control, _experiment" value="${attr(view.ignoredCheckouts.join(', '))}"`
               // href() ends in '?' or in the page query: the typed value goes after it.
-              + ` data-on:change="@post('${attr(href('/api/review-ignore', {}, view.query) + (view.query ? '&' : ''))}substrings=' + encodeURIComponent(el.value))"/>`
+              + ` data-on:change="@post('${attr(href('/api/ignored-checkouts', {}, view.query) + (view.query ? '&' : ''))}pieces=' + encodeURIComponent(el.value))"/>`
             + `<p class="settings-gap">Window size, in % of the screen:</p>`
             + shareInput('width', view.windowShare.width, view.query)
             + shareInput('height', view.windowShare.height, view.query)
@@ -490,7 +491,7 @@ const TRAY_CSS = `
         .pane-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
         #todos { list-style: none; margin: 0; padding: 0; }
         .todo-check { cursor: pointer; margin: 0 4px 0 0; vertical-align: -1px; }
-        .review-ignore { width: 100%; max-width: 420px; box-sizing: border-box; }
+        .ignored-checkouts { width: 100%; max-width: 420px; box-sizing: border-box; }
         .todo-error { margin: 4px 0 0 20px; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; color: #f85149; background: #2d1517; border-radius: 4px; font-size: 11px; max-height: 160px; overflow: auto; }
         .todo-done td { color: #8b949e; }
         .todo-done input { margin: 0 4px 0 0; vertical-align: -1px; }

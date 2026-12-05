@@ -641,10 +641,10 @@ check('a gear names the line it is on, and the dialog is filled with that line\'
 // Once it is checked out, its TODO steps come from the review prompt, and that
 // prompt is part of the cache key only for those PRs.
 check('a PR offers a free clone to check out to, every TODO has a checkbox, and review steps come from the review prompt',
-  /const checkoutTo = group !== 'reply' && row\.ai\.branch \? this\.freeClone\(row\.repo, reviewIgnore\) : null;/.test(svc)
+  /const checkoutTo = group !== 'reply' && row\.ai\.branch \? this\.freeClone\(row\.repo\) : null;/.test(svc)
   // Every TODO has its box: a step, a checkout offer, a step done by hand, or loading... while its step is not known.
   && /function loadingStep\(\)/.test(read('server/render/tray-html.ts')) && /!step \? \(todo\.state === 'loading' \? loadingStep\(\) : manualStep\(todo, view\)\)/.test(read('server/render/tray-html.ts'))
-  && /\.filter\(\(clone\) => !clone\.dirty && !this\.withTerminals\.has\(clone\.path\) && !ignore\.some\(\(piece\) => clone\.path\.includes\(piece\)\)\)/.test(svc)
+  && /\.filter\(\(clone\) => !clone\.dirty && !this\.withTerminals\.has\(clone\.path\)\)/.test(svc)
   && /steps: prompts\.fill\(review \? 'reviewSteps' : 'nextSteps'/.test(deep)
   && /\.\.\.\(review \? \['review', prompts\.text\('reviewSteps'\)\] : \[\]\)/.test(deep)
   && /pathname === '\/api\/todo-checkout'/.test(srv) && /githubService\.cloneAddr\(param\(req, 'to'\)\)/.test(srv)
@@ -750,11 +750,27 @@ check('the "N changed" chip follows a commit, by the index only, and the dashboa
     .filter((line) => /'status', '--porcelain'|\bstatus --porcelain/.test(line)).every((line) => line.includes('--no-optional-locks')),
   'a chip that reads "27 changed" after the commit, or a git status that rewrites the index the watch is following');
 
+// A checkout the user ignored (Settings) is never walked, listed or read: by
+// the same rule as an "ignored-by-dashboard" path, here and in the scripts a
+// host runs — set before the first walk, and a change walks everything again.
+{
+  const scan = read('server/data/repo-scan.ts');
+  check('an ignored checkout is never walked, here or on a host, from the first walk on',
+    /const ignored = \(path: string\): boolean => ignoredPieces\.some\(\(piece\) => path\.includes\(piece\)\);/.test(scan)
+    && /if \(ignored\(full\)\) continue;/.test(scan) && /ignoredPieces\.map\(\(piece\) => `-o -path '\*\$\{piece\}\*'`\)/.test(scan)
+    && /gits=\$\(\$\{hostFindGits\(\)\}\)/.test(read('server/data/host-watch.ts')) && /ssh\.stdin!\.end\(script\(\)\);/.test(read('server/data/host-watch.ts'))
+    && /\{ stdin: hostWalkScript\(\),/.test(scan)
+    && /async start\(period: PeriodValue, hosts: string\[\], ignored: readonly string\[\]\): Promise<void> \{\n[^\n]*\n    ignoreCheckouts\(ignored\);/.test(svc)
+    && /new IgnoredCheckouts\(DATA_DIR\)\.pieces\(\)\);/.test(srv) && /await githubService\.ignoreCheckoutsNow\(/.test(srv),
+    'a "_control" in Settings while the _control checkouts are still listed, or a host walk that reads them anyway');
+}
+
 // The same for an ssh host, by a script that runs ON the host over one held
 // connection. It may only look, it must end when its reader is gone, and no
 // A/B container starts one.
 const hostWatch = read('server/data/host-watch.ts');
-const hostWatchScript = hostWatch.slice(hostWatch.indexOf('const SCRIPT = `'), hostWatch.indexOf('done\n`;'));
+// From the template's backtick on: the `=>` before it is not a redirect.
+const hostWatchScript = hostWatch.slice(hostWatch.indexOf('const script = (): string => `') + 'const script = (): string => '.length, hostWatch.indexOf('done\n`;'));
 check('an ssh host is watched by a read-only script that ends with its connection, and a click reads only that repo\'s clones there',
   !/\b(rm|mv|cp|mkdir|touch|chmod|tee|git)\b|>(?!\/dev\/null)/.test(hostWatchScript.replace(/2>\/dev\/null/g, '')) && /\n  echo \.\n/.test(hostWatchScript)
   && /if \(!stopped\) retry = setTimeout\(connect, RETRY_MS\);/.test(hostWatch) && /if \(!WATCH_HOSTS \|\| this\.hostWatches\.has\(host\)\) return;/.test(svc)
@@ -1045,7 +1061,7 @@ const repoScan = read('server/data/repo-scan.ts');
 const walkScript = repoScan.match(/const HOST_RECORDS = `[\s\S]*?done`;/)?.[0] ?? '';
 check('the walk of an ssh host is read-only',
   /--no-optional-locks status/.test(walkScript) && !/git -C "\$d" (?!config --get|symbolic-ref|rev-parse|log -1 --format=%ct|--no-optional-locks status)/.test(walkScript)
-  && /\| \$\{HOST_RECORDS\}\n`;/.test(repoScan) && !/\bgit\b/.test(repoScan.match(/export const HOST_FIND_GITS = `[^\n]*/)?.[0].replace(/-name \.git/, '') ?? 'git'),
+  && /\| \$\{HOST_RECORDS\}\n`;/.test(repoScan) && !/\bgit\b/.test(repoScan.match(/export const hostFindGits = \(\): string =>\n[^\n]*/)?.[0].replace(/-name \.git/, '') ?? 'git'),
   'a plain `git status` refreshes the index of a machine that was only asked to be looked at');
 // Sorting moves rows the server drew; the choice lives in one declared signal
 // per table and in localStorage. Days is the smaller of GitHub's and the checkout's.

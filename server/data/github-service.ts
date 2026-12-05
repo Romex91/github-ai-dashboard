@@ -16,7 +16,7 @@
 import { spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
 import { gh, daysSince, retryUnreachable, runCmd, runIn } from '../lib/helpers.ts';
-import { clonePaths, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
+import { clonePaths, ignoreCheckouts, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
 import { watchHome } from './home-watch.ts';
 import { TodoProgress } from './todo-progress.ts';
 import { watchHost, type HostWatch } from './host-watch.ts';
@@ -414,7 +414,9 @@ export class GithubService {
    * must NOT gate the port on it, or a broken `gh` becomes a dead port instead
    * of a rendered error. See the bottom of server.ts.
    */
-  async start(period: PeriodValue, hosts: string[]): Promise<void> {
+  async start(period: PeriodValue, hosts: string[], ignored: readonly string[]): Promise<void> {
+    // Before the first walk, here and on the hosts: an ignored checkout is never read, not even once.
+    ignoreCheckouts(ignored);
     const tick = () => this.refreshAll().then(() => this.sweep()).catch(reportFailure);
     void this.plugins.load({
       context: async (checkout) => ({ statuses: this.statuses.get(checkout) ?? [], log: await logLines(checkout) }),
@@ -878,6 +880,23 @@ export class GithubService {
   resolveSkills(host: string, decisions: SkillDecision[]): Promise<void> {
     this.requireConnected(`ssh://${host}/`);
     return this.skillSync.apply(host, decisions);
+  }
+
+  /**
+   * The user changed which checkouts are ignored (IgnoredCheckouts). Every
+   * checkout is looked for again under the new rule: this machine's walk, and
+   * each host's watch started over — its script carries the rule, and a new
+   * connection walks the host whole. A host with no watch is walked here.
+   */
+  ignoreCheckoutsNow(pieces: readonly string[]): Promise<void> {
+    ignoreCheckouts(pieces);
+    for (const host of [...this.hostWatches.keys()]) {
+      this.hostWatches.get(host)!.stop();
+      this.hostWatches.delete(host);
+      this.watchRemote(host);
+    }
+    return Promise.all([buildCloneIndex(), WATCH_HOSTS ? undefined : this.walkRemotes()])
+      .then(([clones]) => { this.clones = clones; this.noteCheckouts(); return this.scanArtifacts().then(() => this.scanTerminals()); });
   }
 
   /** Stop walking `host`, and forget what was found there. */
@@ -1458,7 +1477,7 @@ export class GithubService {
    * Checkouts the lists do not hold — a branch without a PR, a PR outside the
    * period — come with my own PRs, after them.
    */
-  todos(period: PeriodValue, hidden: ReadonlySet<string>, order: readonly TodoGroup[], reviewIgnore: readonly string[] = []): Todo[] | null {
+  todos(period: PeriodValue, hidden: ReadonlySet<string>, order: readonly TodoGroup[]): Todo[] | null {
     // The lists are not read yet (just after a start): what waits on me is not known, which is not "nothing".
     if (!this.lists.has(period)) return null;
     const checkouts = new Map(this.checkoutRows(this.allHosts).map((row) => [row._checkoutPath, row]));
@@ -1482,7 +1501,7 @@ export class GithubService {
         seen.add(row.html_url);
         const deep = this.deeps.get(row.html_url);
         const checkout = deep && checkouts.get(deep.clone);
-        todos.push(checkout ? this.deepTodo(group, row.html_url, deep, checkout) : this.rowTodo(group, row, tabRows.get(row.html_url) ?? row, reviewIgnore));
+        todos.push(checkout ? this.deepTodo(group, row.html_url, deep, checkout) : this.rowTodo(group, row, tabRows.get(row.html_url) ?? row));
       }
       // Within a group, what has a checkout comes first: its next steps are ready to take. The rest keeps its order (most recent first).
       all.push(...todos.filter((todo) => todo.state !== 'none'), ...todos.filter((todo) => todo.state === 'none'));
@@ -1497,7 +1516,7 @@ export class GithubService {
    * a free clone, a step done by hand, or `loading` while what it is is not
    * known — the row not judged yet, or its checkout's in-depth answer not read back.
    */
-  private rowTodo(group: TodoGroup, row: DashItem, drawn: DashItem, reviewIgnore: readonly string[]): Todo {
+  private rowTodo(group: TodoGroup, row: DashItem, drawn: DashItem): Todo {
     const base = { group, subject: row.html_url, url: row.html_url, repo: row.repo, title: row.title, steps: [], row: drawn };
     const done = this.progress.done(row.html_url);
     const clone = row.ai && this.cloneFor(row, row.ai);
@@ -1510,7 +1529,7 @@ export class GithubService {
     // No AI could read it: the review is mine to do by hand, and the error says why.
     if (!row.ai) return { ...base, state: 'none', manual: MANUAL_REVIEW, failure: row.aiError ?? '(no message)', done: done.filter((step) => step.title === MANUAL_REVIEW) };
     // A PR checked out nowhere: to a free clone, where the in-depth judge then names the steps.
-    const checkoutTo = group !== 'reply' && row.ai.branch ? this.freeClone(row.repo, reviewIgnore) : null;
+    const checkoutTo = group !== 'reply' && row.ai.branch ? this.freeClone(row.repo) : null;
     if (checkoutTo) return { ...base, state: 'none', checkoutTo, done: [] };
     const last = row.ai.commentStamps.at(-1)?.by;
     const manual = group === 'reply' ? `Reply to ${last ? `@${last}` : 'the thread'}` : group === 'review' ? MANUAL_REVIEW : 'Follow up on GitHub';
@@ -1533,11 +1552,11 @@ export class GithubService {
    * master, then the one left longest. This machine wins a tie. A clone whose
    * path holds a piece of `ignore` (a Settings field) is never offered.
    */
-  private freeClone(repo: string, ignore: readonly string[]): { addr: string; host: string; path: string } | null {
+  private freeClone(repo: string): { addr: string; host: string; path: string } | null {
     const places = [{ host: null as string | null, index: this.clones }, ...this.walks(this.allHosts)];
     const busy = (host: string | null) => [...this.withTerminals].filter((addr) => parseCloneAddr(addr).host === host).length;
     const free = places.flatMap(({ host, index }, at) => (index.get(repo.toLowerCase()) ?? [])
-      .filter((clone) => !clone.dirty && !this.withTerminals.has(clone.path) && !ignore.some((piece) => clone.path.includes(piece)))
+      .filter((clone) => !clone.dirty && !this.withTerminals.has(clone.path))
       .map((clone) => ({ clone, host, at, busy: busy(host), main: ['main', 'master'].includes(clone.currentBranch ?? '') })));
     free.sort((a, b) => a.busy - b.busy || a.at - b.at || Number(b.main) - Number(a.main) || (a.clone.lastEditAt ?? 0) - (b.clone.lastEditAt ?? 0));
     const best = free[0];

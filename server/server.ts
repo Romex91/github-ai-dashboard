@@ -14,7 +14,7 @@ import { SettingsSync } from './data/settings-sync.ts';
 import { EventSettings } from './data/event-settings.ts';
 import { TrayWindow } from './data/tray-window.ts';
 import { TodoOrder } from './data/todo-order.ts';
-import { ReviewIgnore } from './data/review-ignore.ts';
+import { IgnoredCheckouts } from './data/ignored-checkouts.ts';
 import { aiJob } from './data/models.ts';
 import { limits } from './data/limits.ts';
 import { ColumnWidths } from './data/column-widths.ts';
@@ -93,7 +93,7 @@ const eventSettingsFor = (req: http.IncomingMessage) => new EventSettings(dataDi
 const trayWindowFor = (req: http.IncomingMessage) => new TrayWindow(dataDirOf(req));
 /** The order of the TODO list's groups this request's data directory wants. */
 const todoOrderFor = (req: http.IncomingMessage) => new TodoOrder(dataDirOf(req));
-const reviewIgnoreFor = (req: http.IncomingMessage) => new ReviewIgnore(dataDirOf(req));
+const ignoredCheckoutsFor = (req: http.IncomingMessage) => new IgnoredCheckouts(dataDirOf(req));
 /** How wide this request's data directory wants each table's columns. */
 const columnWidthsFor = (req: http.IncomingMessage) => new ColumnWidths(dataDirOf(req));
 /** The artifacts server as this request's browser reaches it: the same machine it reached this page on, one port up. */
@@ -105,8 +105,7 @@ function trayView(req: http.IncomingMessage): TrayView {
   // What I archived or the judge found unimportant is not waiting on me.
   const hidden = new Set([...Object.keys(triage.archived()), ...Object.keys(triage.unimportant())]);
   const todoOrder = todoOrderFor(req).order();
-  const reviewIgnore = reviewIgnoreFor(req).substrings();
-  return { todos: githubService.todos(triage.period(), hidden, todoOrder, reviewIgnore), todoOrder, reviewIgnore, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(),
+  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
@@ -663,10 +662,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       githubService.finishManual(param(req, 'subject'), param(req, 'title'));
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
-  } else if (pathname === '/api/review-ignore' && req.method === 'POST') {
-    // The Settings field: clones whose path holds one of these are never offered for a review checkout.
-    handlePost(req, res, () => {
-      reviewIgnoreFor(req).set(param(req, 'substrings'));
+  } else if (pathname === '/api/ignored-checkouts' && req.method === 'POST') {
+    // The Settings field: checkouts whose path holds one of these are never walked, listed or read.
+    handlePost(req, res, async () => {
+      await githubService.ignoreCheckoutsNow(ignoredCheckoutsFor(req).set(param(req, 'pieces')));
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
   } else if (pathname === '/api/todo-refresh' && req.method === 'POST') {
@@ -1119,7 +1118,7 @@ http.createServer((req, res) => {
 // where the user will actually read it. The rejection is deliberately NOT
 // caught here so it reaches the unhandledRejection handler, which logs the
 // whole reason where a local `.catch` logged only `err.message`.
-githubService.start(new Triage(DATA_DIR).period(), new SshHosts(DATA_DIR).connected());
+githubService.start(new Triage(DATA_DIR).period(), new SshHosts(DATA_DIR).connected(), new IgnoredCheckouts(DATA_DIR).pieces());
 
 // Settings follow the gh account to its other machines — see settings-sync.ts.
 // Never in an A/B container: its data/ is a test fixture, and its `gh` is a

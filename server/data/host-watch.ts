@@ -28,7 +28,7 @@
 // the connection ends, and it is tried again every RETRY_MS until stop().
 import { spawn, type ChildProcess } from 'node:child_process';
 import { SSH_OPTIONS } from '../lib/helpers.ts';
-import { HOST_FIND_GITS } from './repo-scan.ts';
+import { hostFindGits } from './repo-scan.ts';
 
 /** Between two looks at the skills and at the branch and index of every known checkout. */
 const ROUND_SECONDS = 3;
@@ -40,13 +40,14 @@ const RETRY_MS = 30_000;
 const SKILL_FILES = (stat: string): string =>
   `find -L . -type f ! -path '*/node_modules/*' ! -path '*/.git/*' ! -path '*/__pycache__/*' ! -name .DS_Store -exec stat ${stat} {} + 2>/dev/null`;
 
-const SCRIPT = `
+/** Built at each connect: the checkouts it finds follow the ignored pieces as they stand then (repo-scan.ts). */
+const script = (): string => `
 cd "$HOME" || exit 1
 echo ready
 skills_were=; repos_were=; arts_were=; gits=; round=0
 while :; do
   skills=$( (cd "$HOME/.claude/skills" 2>/dev/null && { ${SKILL_FILES(`-c '%Y %s %n'`)} || ${SKILL_FILES(`-f '%m %z %N'`)}; }) | cksum )
-  if [ $((round % ${FIND_EVERY})) -eq 0 ]; then gits=$(${HOST_FIND_GITS}); fi
+  if [ $((round % ${FIND_EVERY})) -eq 0 ]; then gits=$(${hostFindGits()}); fi
   repos=$(printf '%s\\n' "$gits" | while IFS= read -r g; do [ -n "$g" ] && printf '%s\\t%s %s\\n' "$g" "$(cat "$g/HEAD" 2>/dev/null)" "$(stat -c %Y "$g/index" 2>/dev/null || stat -f %m "$g/index" 2>/dev/null)"; done)
   if [ "$skills" != "$skills_were" ]; then [ -z "$skills_were" ] || echo skills; skills_were=$skills; fi
   arts=$(printf '%s\\n' "$gits" | while IFS= read -r g; do ls "$g/ai-dashboard/artifacts" 2>/dev/null; done | cksum)
@@ -121,7 +122,7 @@ export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: st
     });
     // A host that is away closes the pipe before the script is written. That is the ordinary case this module is built around, and `close` reports it.
     ssh.stdin!.on('error', () => undefined);
-    ssh.stdin!.end(SCRIPT);
+    ssh.stdin!.end(script());
   };
   connect();
 

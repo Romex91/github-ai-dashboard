@@ -100,8 +100,9 @@ function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): vo
   // eslint-disable-next-line no-restricted-syntax -- see above
   try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
   for (const e of entries) {
-    if (!e.isDirectory() || e.name.startsWith('.') || skipDirs.has(e.name) || ignored(e.name)) continue;
+    if (!e.isDirectory() || e.name.startsWith('.') || skipDirs.has(e.name)) continue;
     const full = join(dir, e.name);
+    if (ignored(full)) continue;
     if (existsSync(join(full, '.git'))) gitDirs.push(full);
     else findGitRepos(full, skipDirs, gitDirs);
   }
@@ -113,7 +114,27 @@ function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): vo
  * (SKILL.md, "Throwaway checkouts") tells agents to name theirs so.
  */
 const IGNORED_MARK = 'ignored-by-dashboard';
-const ignored = (path: string): boolean => path.includes(IGNORED_MARK);
+/** The mark, and what the user typed in the tray's Settings (ignored-checkouts.ts): the same rule for both. */
+let ignoredPieces: readonly string[] = [IGNORED_MARK];
+const ignored = (path: string): boolean => ignoredPieces.some((piece) => path.includes(piece));
+
+/**
+ * A character that means something to `find -path` or to the shell's single
+ * quotes the host walk puts a piece in. A piece holding one is refused rather
+ * than escaped: a path piece a person types has no use for them.
+ */
+const UNSAFE_PIECE = /['*?[\]\\]/;
+
+/**
+ * From now on, also never walk into, list or read a checkout whose path holds
+ * one of `pieces` — here and on every ssh host. Takes effect at the next walk;
+ * the caller walks again. Throws on a piece the host walk cannot carry.
+ */
+export function ignoreCheckouts(pieces: readonly string[]): void {
+  const unsafe = pieces.find((piece) => UNSAFE_PIECE.test(piece));
+  if (unsafe) throw new Error(`Ignored checkouts: "${unsafe}" holds one of ' * ? [ ] \\ — leave those out.`);
+  ignoredPieces = [IGNORED_MARK, ...pieces];
+}
 
 // Top-level dirs under $HOME that never contain user git checkouts. Shared with
 // twin-servers/stage-checkouts.mjs so both repo scanners skip the same dirs.
@@ -227,10 +248,12 @@ export interface HostWalk {
  * refreshing the index of a machine that only asked to be looked at.
  */
 /**
- * Lists the `.git` of every checkout under $HOME, one per line. Exported for
- * host-watch.ts, which runs it on the host to notice a checkout appear or go.
+ * Lists the `.git` of every checkout under $HOME, one per line, as the
+ * ignored pieces stand now. Exported for host-watch.ts, which runs it on the
+ * host to notice a checkout appear or go.
  */
-export const HOST_FIND_GITS = `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} -o -name '*${IGNORED_MARK}*' \\) -prune \\) 2>/dev/null`;
+export const hostFindGits = (): string =>
+  `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} ${ignoredPieces.map((piece) => `-o -path '*${piece}*'`).join(' ')} \\) -prune \\) 2>/dev/null`;
 
 /** Reads checkout directories, one per line, and prints one record for each that has an origin. */
 const HOST_RECORDS = `while IFS= read -r d; do
@@ -247,10 +270,10 @@ const HOST_RECORDS = `while IFS= read -r d; do
       printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$branch" "$head" "$tracking" "$edited" "$status"
     done`;
 
-const HOST_WALK_SCRIPT = `
+const hostWalkScript = (): string => `
 cd "$HOME" || exit 1
 printf '%s' "$HOME"
-${HOST_FIND_GITS} \\
+${hostFindGits()} \\
   | LC_ALL=C sort \\
   | awk '{ d = $0; sub(/\\/\\.git$/, "", d); n = split(d, part, "/"); p = ""; nested = 0
           for (i = 2; i < n; i++) { p = p "/" part[i]; if (p in seen) { nested = 1; break } }
@@ -287,7 +310,7 @@ function parseHostRecords(host: string, out: string): { home: string; index: Clo
  * the command line is read by whatever shell that user logs in with.
  */
 export async function walkHost(host: string): Promise<HostWalk> {
-  const out = await ssh(host, 'sh', { stdin: HOST_WALK_SCRIPT, reason: `clone walk: ${host}`, timeout: 120000, display: `ssh ${host} <clone walk>` });
+  const out = await ssh(host, 'sh', { stdin: hostWalkScript(), reason: `clone walk: ${host}`, timeout: 120000, display: `ssh ${host} <clone walk>` });
   const { home, index, count } = parseHostRecords(host, out);
   console.log(`Clone index of ${host}: ${count} repos scanned, ${index.size} unique remotes`);
   return { host, home, index };
