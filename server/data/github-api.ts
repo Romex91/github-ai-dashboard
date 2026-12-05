@@ -102,11 +102,22 @@ export async function fetchPRSummary(repo: string, number: number) {
   return JSON.parse(raw);
 }
 
+/**
+ * What the status prompt reads under `Diff:` when GitHub refuses to build the
+ * diff: it does for a PR of more than 300 files (HTTP 406, `too_large`). That
+ * PR is still judged, from everything else; any other failure still fails.
+ */
+const DIFF_TOO_LARGE = '(too large: over 300 files)';
+const tooLarge = (err: Error): string => {
+  if (!/PullRequest\.diff too_large/.test(err.message)) throw err;
+  return DIFF_TOO_LARGE;
+};
+
 export async function fetchPRPromptData(repo: string, number: number) {
   const [owner, name] = repo.split('/');
   const threadsQuery = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){pullRequest(number:${number}){url,comments(first:100){nodes{databaseId,reactions(first:20){nodes{content,user{login}}}}},commits(first:100){nodes{commit{oid,message,committedDate,author{user{login}}}}},reviewThreads(first:100){nodes{isOutdated,comments(first:100){nodes{databaseId,path,createdAt,body,author{login},replyTo{databaseId},line,originalLine,diffHunk}}}}}}}`;
   const [diffRaw, threadsRaw] = await Promise.all([
-    gh(['pr', 'diff', String(number), '--repo', repo], { reason: `PR diff for ${repo}#${number}` }),
+    gh(['pr', 'diff', String(number), '--repo', repo], { reason: `PR diff for ${repo}#${number}` }).catch(tooLarge),
     gh(['api', 'graphql', '-f', `query=${threadsQuery}`], { reason: `PR threads for ${repo}#${number}` }),
   ]);
   const prData = JSON.parse(threadsRaw).data.repository.pullRequest;
