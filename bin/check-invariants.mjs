@@ -72,6 +72,28 @@ check('error-banner listens for script load failures in the CAPTURE phase',
   && /instanceof\s+HTMLScriptElement/.test(banner),
   'element error events do not bubble to window.onerror');
 
+// --- every action tells the user it is running, and what failed -------------
+// A click whose request failed used to raise only "There are errors in dev
+// console" — easy to miss behind a dialog — and a click still running looked
+// exactly like one that did nothing (the skill Apply, 2026-12-04).
+check('a failure pops up with its message above every dialog, and a running request spins next to what was clicked',
+  /popup\.id = '_errPopup'/.test(banner) && /setAttribute\('role', 'alert'\)/.test(banner)
+    && /z-index: 2147483000/.test(banner)
+    && /console\.error = \(\.\.\.args: unknown\[\]\) => \{ origError\.apply\(console, args\); report\(args\); \}/.test(banner)
+    && /addEventListener\('datastar-fetch'/.test(banner)
+    && /type === 'started' && control\) mark\(control, 1\)/.test(banner) && /type === 'finished' && control\) mark\(control, -1\)/.test(banner)
+    && /type === 'error'\) console\.error/.test(banner) && /type === 'retries-failed'\) console\.error/.test(banner)
+    && /\[data-ghd-busy\]::after/.test(banner)
+    // A form field draws no ::after: its spinner goes on its label or row (a select's too).
+    && /el instanceof HTMLSelectElement\) return el\.closest\('label'\) \?\? el\.parentElement/.test(banner),
+  'the user clicks, nothing visible happens, and a failure is one red line at the top of the page');
+check('every page loads the error popup and logs the server\'s errors, and none uses alert()',
+  ['dashboard-html.ts', 'tray-html.ts', 'terminals-page-html.ts'].every((file) => {
+    const page = read(`server/render/${file}`);
+    return /error-banner/.test(page) && /data-effect="\$_streamError && console\.error\(\$_streamError\)"/.test(page);
+  }) && !readdirSync(new URL('../server/render/', import.meta.url)).some((file) => /\balert\(/.test(read(`server/render/${file}`))),
+  'a page where a failed click says nothing, or a modal alert() that blocks the whole page');
+
 // --- never answer confidently when you do not know --------------------------
 check('gh pr list has no `.catch(() => \'[]\')`',
   !/catch\(\(\)\s*=>\s*['"]\[\]['"]\)/.test(aiStatus),
@@ -764,10 +786,14 @@ check('listing the skills of a machine is read-only',
 // A copy overwrites files in ~/.claude/skills, and a delete removes a skill.
 // Both must copy what was there aside first, and refuse when the skill is no
 // longer what the user was shown — before anything is touched.
+check('a skill copy carries its archive inside the script: shOn() refuses a second stdin',
+  /base64 --decode <<'GHD_PACKED' \| tar -xzf - --strip-components 1\n\$\{packed\}\nGHD_PACKED/.test(skillSync)
+    && !/stdin: packed/.test(skillSync),
+  'every Apply that copies a skill to a machine fails with "shOn() sends its script on stdin"');
 check('a skill copy or delete backs up first and refuses a stale decision',
   (skillSync.match(/cp -RL "\$d" "\$HOME\/\.claude\/skills-backup\//g) || []).length === 2
   && skillSync.indexOf('cp -RL "$d"', skillSync.indexOf('private async remove(')) < skillSync.indexOf('rm -rf -- "$d"')
-  && skillSync.lastIndexOf('cp -RL "$d"') < skillSync.indexOf("base64 --decode | tar -xzf")
+  && skillSync.lastIndexOf('cp -RL "$d"') < skillSync.indexOf("base64 --decode <<'GHD_PACKED' | tar -xzf")
   && (skillSync.match(/rm -rf/g) || []).length === 1 && !/find [^\n]*-delete/.test(skillSync)
   && /if \(difference\?\.signature !== decision\.signature\) throw new Error/.test(skillSync)
   && skillSync.indexOf('difference?.signature !== decision.signature') < skillSync.indexOf("if (action === 'push') return this.copy("),
@@ -798,7 +824,7 @@ const barHtml = skillBar([hostSkills], '');
 const text = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
 const dialogText = text(skillDialogBody(hostSkills, ''));
 check('one resolver per ssh host, and its options say in plain words what they do',
-  barHtml.includes('Resolve 2 differing skills between this machine and m1') && skillBar([], '') === ''
+  barHtml.includes('Resolve 2 differing skills between this machine and m1') && skillBar([], '') === '<span id="skill-bar"></span>'
   && /navTab\('checkouts', `Checkouts \([^\n]*\n[\s\S]{0,800}?\n\s*\+ `<\/div>`\n\s*\+ skillBar\(skillHosts, query\)/.test(dashboard)
   && ['copy skill from this machine to m1', 'copy skill from m1 to this machine', 'delete skill on this machine', 'ignore the difference in this skill'].every((label) => dialogText.includes(label))
   // A skill the host does not have cannot be copied from it; a delete is offered only for a skill one side lacks.
@@ -807,6 +833,12 @@ check('one resolver per ssh host, and its options say in plain words what they d
   && dialogText.includes('copy skill from m1 to this machine (Recommended: newest)') && dialogText.includes('copy skill from this machine to m1 (Recommended: m1 does not have it)')
   && dialogText.includes('delete skill on this machine (removes the only copy)') && /order: order|\{ host, order \}/.test(skillsView),
   barHtml + dialogText);
+
+check('an Apply in the skills dialog answers in the dialog: what was done, what is left, and the buttons under the tabs counted again',
+  /patch\.patchElements\(skillDialogBody\(left, requestQuery\(req\), decisions\.map\(\(\{ skill, action \}\) => skillDone\(host, skill, action\)\)\)\)/.test(read('server/server.ts'))
+    && /patch\.patchElements\(skillBar\(githubService\.skillDifferences\(hostsOf\(req\)\), requestQuery\(req\)\)\)/.test(read('server/server.ts'))
+    && /data-testid="skill-done" role="status"/.test(skillsView),
+  'the user clicks Apply and cannot tell whether anything happened');
 
 // A row's button must find its dialog on EVERY page that draws the row: a patch
 // to a missing id is only a console warning, so the button just does nothing.

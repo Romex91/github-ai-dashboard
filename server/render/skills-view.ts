@@ -20,11 +20,11 @@ const name = (host: string): string => `<code>${escapeHtml(host)}</code>`;
 
 const openDialog = (host: string, query: string): string => `@get('${href('/api/skill-host', { host }, query)}')`;
 
-/** The row of buttons under the tabs: one per host with differing skills. Nothing at all when every skill is the same everywhere. */
+/** The row of buttons under the tabs: one per host with differing skills. Empty when every skill is the same everywhere; patched again after an Apply. */
 export function skillBar(hosts: HostSkills[], query: string): string {
-  if (!hosts.length) return '';
+  if (!hosts.length) return '<span id="skill-bar"></span>';
   return (
-    `<span class="skill-bar" data-testid="skill-bar">`
+    `<span id="skill-bar" class="skill-bar" data-testid="skill-bar">`
       + hosts.map(({ host, skills }) => (
         `<button class="skill-btn" data-testid="skill-host" data-on:click="${attr(openDialog(host, query))}">`
           + `Resolve ${skills.length} differing skill${skills.length === 1 ? '' : 's'} between ${HERE} and ${escapeHtml(host)}`
@@ -205,8 +205,25 @@ function skillRow(skill: SkillDifference, n: number, host: string): string {
   );
 }
 
-/** What `/api/skill-host` answers with: every differing skill of one host, to decide about. */
-export function skillDialogBody({ host, skills }: HostSkills, query: string): string {
+/** What one carried-out decision did, in words: the dialog says it after an Apply. */
+export function skillDone(host: string, skill: string, action: SkillAction): string {
+  // Plain text, escaped where it is drawn: not name(), which is markup.
+  const there = host;
+  switch (action) {
+    case 'push': return `Copied /${skill} from ${HERE} to ${there}.`;
+    case 'pull': return `Copied /${skill} from ${there} to ${HERE}.`;
+    case 'delete-there': return `Deleted /${skill} on ${there} (a copy is in ~/.claude/skills-backup there).`;
+    case 'delete-here': return `Deleted /${skill} on ${HERE} (a copy is in ~/.claude/skills-backup).`;
+    case 'ignore': return `Left /${skill} as it is on both, and stopped asking about this difference.`;
+  }
+}
+
+/**
+ * What `/api/skill-host` answers with: every differing skill of one host, to
+ * decide about. After an Apply, `done` says what it did, at the top: the
+ * dialog stays open on what is left, so the user sees the answer.
+ */
+export function skillDialogBody({ host, skills }: HostSkills, query: string, done: string[] = []): string {
   const only = '{filterSignals: {include: /^_skillDo\\./, exclude: /^$/}}';
   // Which skill each `s<n>` is, and the difference it was decided about: the decisions name positions.
   const order = skills.map((skill) => `${skill.skill}:${skill.signature}`).join(',');
@@ -214,6 +231,7 @@ export function skillDialogBody({ host, skills }: HostSkills, query: string): st
     `<div id="skill-dialog-body">`
       + closeCross('skill-close', '$_skillOpen = false', { corner: true })
       + `<div class="dlg-title" data-testid="skill-title">Skills that differ between ${HERE} and ${name(host)}</div>`
+      + (done.length ? `<div class="skill-done" data-testid="skill-done" role="status"><b>Done.</b>${done.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div>` : '')
       + `<div class="dlg-subtitle" data-testid="skill-summary">`
         + (skills.length ? 'The recommended decision is selected for every skill. Change the ones you disagree with, then apply once. Click a skill to see what differs. A copy makes the receiving side identical to the sending one.' : 'Every skill is the same on both now.')
       + `</div>`
@@ -255,6 +273,7 @@ export const SKILLS_CSS = `
         .skill-path { color:#e6edf3;margin-bottom:2px; }
         .skill-newer { color:#3fb950; }
         .skill-hint-good { color:#3fb950; }
+        .skill-done { margin:8px 0 12px;padding:8px 12px;border:1px solid #238636;border-radius:6px;background:#0f2a17;color:#7ee787; }
         .skill-hint-danger { color:#d29922; }
         .skill-hint code { color:inherit; }
         .skill-diff { margin:6px 0 0;background:#010409;border:1px solid #21262d;border-radius:4px;overflow-x:auto;color:#c9d1d9;line-height:1.45; }

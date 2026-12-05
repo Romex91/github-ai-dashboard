@@ -22,14 +22,23 @@ cell text plus a `_streamError` signal carrying the detail (`patchFailure` in
 **Frontend:** there is no frontend error code. `public/error-banner.ts` is the
 whole of it, and everything routes through `console.error`:
 
-1. `console.error` is patched to also show the sticky `#_err` banner. So anything
-   that reaches the console reaches the user.
+1. `console.error` is patched to also show the sticky `#_err` banner AND a
+   popup with the message itself, above every dialog, until the user closes it
+   (the banner opens it again). So anything that reaches the console reaches
+   the user, in words.
 2. `window.onerror` and `unhandledrejection` feed into it, which covers every
    uncaught throw and every rejected `@post`.
 3. A CAPTURE-phase `error` listener catches a `<script>` that fails to LOAD —
    those fire on the element, do not bubble, and never reach `window.onerror`.
    Without it, a 404 on the datastar bundle renders a page where nothing works
    and the banner stays hidden.
+
+Every click that sends a request shows that it is running: `error-banner.ts`
+hears Datastar's `datastar-fetch` events and puts a spinner after the element
+that sent it (`data-ghd-busy`) until the answer is in. So a button needs no
+busy text or indicator of its own to be honest; add one only to say more. A
+request answered with an error status, or given up after Datastar's retries,
+reaches the popup too.
 
 The server puts things IN the console the same way: it patches a signal and a
 one-line `data-effect` in `dashboard-html.ts` logs it. That is why the

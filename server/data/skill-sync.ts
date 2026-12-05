@@ -67,7 +67,7 @@ for d in */; do
 done`;
 
 /** Run a script on a machine: '' is this one. */
-function runOn(machine: string, script: string, options: { stdin?: string; reason: string; timeout?: number }): Promise<string> {
+function runOn(machine: string, script: string, options: { reason: string; timeout?: number }): Promise<string> {
   const display = `${options.reason}${machine ? ` on ${machine}` : ''}`;
   return shOn(machine || null, script, { ...options, display });
 }
@@ -287,8 +287,11 @@ else
 fi
 cd "$d"
 ${dropped.map((path) => `rm -f -- ${shq(path)}`).join('\n')}
-base64 --decode | tar -xzf - --strip-components 1`;
-    await runOn(to, script, { stdin: packed, timeout: INSTALL_TIMEOUT, reason: `copy the skill /${skill}` });
+base64 --decode <<'GHD_PACKED' | tar -xzf - --strip-components 1
+${packed}
+GHD_PACKED`;
+    // The archive rides IN the script, as a here-document: the script itself is shOn's stdin (base64 holds no quote and no line that ends it).
+    await runOn(to, script, { timeout: INSTALL_TIMEOUT, reason: `copy the skill /${skill}` });
   }
 
   /**

@@ -39,7 +39,7 @@ import { buildTrayHtml, todoOrderSetting, trayLive, type TrayView } from './rend
 import { promptDialog, promptMeta } from './render/prompt-view.ts';
 import { badDialog, badPending } from './render/bad-output-view.ts';
 import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
-import { skillDialogBody, skillDecisions } from './render/skills-view.ts';
+import { skillBar, skillDialogBody, skillDecisions, skillDone } from './render/skills-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
 // repo root — DATA_DIR and the /public static route are both resolved from it.
@@ -257,7 +257,7 @@ function handlePost(req: http.IncomingMessage, res: http.ServerResponse, handler
       // of a failed response, so a 500 reached the console as "request failed
       // (500)" and the reason stayed on the server. The page logs this signal
       // with console.error, which raises the banner.
-      if (!res.headersSent) await sendPatches(req, res, (patch) => patchError(patch, `${req.url} failed: ${(err as Error).message}`));
+      if (!res.headersSent) await sendPatches(req, res, (patch) => patchError(patch, `${reqUrl(req).pathname} failed: ${(err as Error).message}`));
     }
   })();
 }
@@ -953,12 +953,20 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // `order` says which skill, and which state of it, each decided position is.
       const order = param(req, 'order').split(',').map((entry) => entry.split(':'));
       const decided = Object.entries((data._skillDo ?? {}) as Record<string, string>).filter(([, action]) => action);
-      await githubService.resolveSkills(param(req, 'host'), decided.map(([position, action]) => {
+      const host = param(req, 'host');
+      const decisions = decided.map(([position, action]) => {
         const [skill, signature] = order[Number(position.slice(1))] ?? [];
         return { skill: skill ?? '', signature: signature ?? '', action: action as SkillAction };
-      }));
-      // The nav button's count changed, or the button is gone.
-      return reloadPage(req, res);
+      });
+      await githubService.resolveSkills(host, decisions);
+      // The dialog stays open and says what was done, over what is left to decide; the buttons under the tabs count again.
+      const left = await githubService.hostSkills(host);
+      return sendPatches(req, res, (patch) => {
+        patch.patchElements(skillDialogBody(left, requestQuery(req), decisions.map(({ skill, action }) => skillDone(host, skill, action))));
+        patch.patchElements(skillBar(githubService.skillDifferences(hostsOf(req)), requestQuery(req)));
+        signals(patch, { _skillDo: null });
+        signals(patch, { _skillDo: skillDecisions(left) });
+      });
     });
   } else if (pathname === '/api/ssh/connect' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
@@ -1057,7 +1065,7 @@ const server = http.createServer((req, res) => {
     // A Datastar request gets the reason as a `_streamError` patch, for the same
     // reason handlePost sends one: the page cannot read a failed response.
     if (!res.headersSent && req.headers['datastar-request']) {
-      void sendPatches(req, res, (patch) => patchError(patch, `${req.url} failed: ${(err as Error).message}`));
+      void sendPatches(req, res, (patch) => patchError(patch, `${reqUrl(req).pathname} failed: ${(err as Error).message}`));
       return;
     }
     if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });
