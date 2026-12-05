@@ -83,7 +83,7 @@ function card(addr: string, session: TmuxSession, query: string): string {
           + ` data-on:keydown="${attr(`evt.key === 'Enter' ? (@post('${href('/api/terminals/rename', at, query)}', {filterSignals: {include: /^_termName$/, exclude: /^$/}}), $_termRenaming = '') : evt.key === 'Escape' ? $_termRenaming = '' : null`)}"`
           + ` data-on:blur="$_termRenaming = ''">`
         + (session.vscode ? `<span class="chip term-vscode" data-testid="term-vscode" title="A VS Code terminal shows this session too. Both are as wide as the narrower one.">open in VS Code</span>` : '')
-        + `<span class="inline-action term-kill" data-testid="term-kill" title="End this terminal and everything running in it" data-on:click="@post('${href('/api/terminals/kill', at, query)}')">kill</span>`
+        + `<span class="inline-action term-kill" data-testid="term-kill" title="End this terminal and everything running in it" data-on:click="@post('${href('/api/terminals/kill', at, query)}')">terminate</span>`
       + `</div>`
       + `<tmux-term id="tmux-term-${domId(session)}" data-ignore-morph`
         + ` stream="${href('/api/terminals/stream', { clonePath: addr }, query)}" session="${attr(session.id)}"`
