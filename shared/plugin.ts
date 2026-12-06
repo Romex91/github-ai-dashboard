@@ -22,6 +22,12 @@ import type { ModelName, PromptPart } from './types.ts';
  */
 export interface ActiveEvent {
   kind: 'typing' | 'terminals' | 'artifact';
+  /**
+   * `typing` only: the line the cursor was on in the terminal typed in, at the
+   * look that saw the keystroke — what the user is typing, a command or a message
+   * to an agent, as far as it got. Absent when the line was empty (after Enter).
+   */
+  line?: string;
   /** `artifact` only: which one. */
   artifact?: { id: string; title: string };
   /** The checkout, as a clone address: a path here, `ssh://host/path` on a connected host. */
@@ -80,43 +86,58 @@ export interface PluginPrompt {
   builtIn: string;
 }
 
-/** A stretch of time on the tab's timeline. */
+/** One line of a span's hover card: "Ticket: 184189". `tone` colours the value: good (green), bad (red), muted (grey). */
+export interface PluginFact {
+  name: string;
+  value: string;
+  tone?: 'good' | 'bad' | 'muted';
+}
+
+/** A stretch of time on the tab's timeline, drawn as a bar in its own column. Everything there is to know about it is on the card its hover opens. */
 export interface PluginSpan {
+  /** Unique on the tab, stable while the span exists: its gear and `bad` name it. */
+  id: string;
   start: number;
   /** Null: still going, drawn up to now. */
   stop: number | null;
-  /** Shown on hover. */
-  label: string;
+  /** The card's headline: what it was. */
+  title: string;
+  /** The rest of the card, under the headline and the times. */
+  facts?: PluginFact[];
   /** A CSS colour; the dashboard's accent when left out. */
   color?: string;
-}
-
-/** A moment on the tab's timeline. */
-export interface PluginMark {
-  at: number;
-  /** Shown on hover. */
-  label: string;
-  color?: string;
-}
-
-/** One row of the timeline: a label on the left, its spans and marks along the time axis. */
-export interface PluginLane {
-  label: string;
-  spans: PluginSpan[];
-  marks: PluginMark[];
+  /** What an AI wrote for it, if anything: the bar gets a gear and `bad`. */
+  output?: PluginOutput;
 }
 
 /**
- * What an AI wrote into one cell of a row, the way it was asked: the gear next
- * to it opens the prompt with `before` and `after` around the editable text, and
- * `bad` hands all of it to the guesser. Kept with the row, so a dialog never
- * waits on the plugin.
+ * Something that happened, on the tab's timeline: a box of its own, at its
+ * time and as long as it lasted, in one of the narrow columns next to the
+ * spans — a column per lane, the same lanes every day.
+ */
+export interface PluginEvent {
+  at: number;
+  /** When it ended, for one that lasted (a sentence typed over a minute); a moment when left out. */
+  until?: number;
+  /** Its column, e.g. "typing · repo": what kind of thing, where. Its card's headline. */
+  lane: string;
+  /** What happened, e.g. "User typed `make it blue`": on the box, as much as fits, and on its card. */
+  label: string;
+  /** A muted second line under it: what came of it. */
+  detail?: string;
+  /** The lane's colour, a CSS colour; the first event of a lane decides. */
+  color?: string;
+}
+
+/**
+ * What an AI wrote for a span, the way it was asked: the gear on the bar opens
+ * the prompt with `before` and `after` around the editable text, and `bad`
+ * hands all of it to the guesser. Kept with the span, so a dialog never waits
+ * on the plugin.
  */
 export interface PluginOutput {
   /** The prompt's id, as the plugin declared it (PluginPrompt.id). */
   prompt: string;
-  /** Which cell of the row it is. */
-  cell: number;
   /** What kind of thing it is, as the `bad` guesser is told: "time entry name". */
   label: string;
   text: string;
@@ -125,31 +146,23 @@ export interface PluginOutput {
   after: PromptPart[];
 }
 
-/** One row of the tab's table. */
-export interface PluginRow {
-  /** Unique in the table, stable while the row exists: the gear and `bad` name it. */
-  id: string;
-  /** One text per column. */
-  cells: string[];
-  /** Muted: e.g. a row still waiting for something. */
-  dim?: boolean;
-  outputs?: PluginOutput[];
-}
-
 /**
- * A tab of the plugin's own on the dashboard: a timeline above, a table below.
- * The dashboard shows it for as long as the plugin has one set (setTab), and
- * draws the timeline from `from` up to now.
+ * A tab of the plugin's own on the dashboard: a timeline. Time runs down, one
+ * column per day, each day its events in lanes next to the spans; the user picks
+ * the period (today, yesterday, the last 7 or 30 days) and zooms. The plugin
+ * hands over everything it keeps, from `from` on.
  */
 export interface PluginTab {
   title: string;
-  /** Where the timeline starts, in ms. */
+  /** The oldest moment the data covers, in ms: a longer period shows nothing before it. */
   from: number;
-  lanes: PluginLane[];
+  events: PluginEvent[];
+  spans: PluginSpan[];
+  /** What the two timeline columns are called, e.g. "activity", "entries". */
+  eventsTitle: string;
+  spansTitle: string;
   /** A line under the timeline: e.g. what the colours mean. */
   legend?: string;
-  columns: string[];
-  rows: PluginRow[];
 }
 
 /** What the dashboard does for a plugin. */

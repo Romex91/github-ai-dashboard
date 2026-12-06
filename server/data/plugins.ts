@@ -94,10 +94,10 @@ export class Plugins {
     return [...this.tabsOf.values()];
   }
 
-  /** The AI output a gear or `bad` on a plugin's row names; a row gone meanwhile is a page to reload. */
-  output(plugin: string, row: string, cell: number): PluginOutput {
-    const found = this.tabsOf.get(plugin)?.tab.rows.find((each) => each.id === row)?.outputs?.find((each) => each.cell === cell);
-    if (!found) throw new Error(`The ${plugin} tab has no such row any more. Reload the page.`);
+  /** The AI output a gear or `bad` on a plugin's span names; a span gone meanwhile is a page to reload. */
+  output(plugin: string, span: string): PluginOutput {
+    const found = this.tabsOf.get(plugin)?.tab.spans.find((each) => each.id === span)?.output;
+    if (!found) throw new Error(`The ${plugin} tab has no such entry any more. Reload the page.`);
     return found;
   }
 

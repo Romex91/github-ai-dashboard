@@ -31,6 +31,13 @@ const patchSrc = read('server/render/stream-patch.ts');
   check('a tmux client attaching does not count as typing',
     /#\{client_created\}/.test(tmuxSrc) && /Number\(at\) > Number\(created\) \+ ATTACH_SECONDS/.test(tmuxSrc));
 }
+// The line typed on is read from the screen, frames and prompt sign off: a password the terminal hides is never on it.
+{
+  const { typedLine } = await import('../server/data/tmux.ts');
+  check('the typed line drops an input box frame and the prompt sign',
+    typedLine('│ > make it   blue          │') === 'make it blue' && typedLine('❯ git status') === 'git status' && typedLine('   ') === ''
+      && typedLine('sh-3.2$ alala oohoo') === 'alala oohoo' && typedLine('me@mac ~/repo % echo a > b') === 'echo a > b' && typedLine('│ >  │') === '');
+}
 const banner = read('public/error-banner.ts');
 const aiStatus = read('server/data/ai-status.ts');
 const svc = read('server/data/github-service.ts');
@@ -282,21 +289,27 @@ const rendered = buildDashboardHtml({
 // A plugin's tab: there only while a plugin holds one, drawn from its data, with a gear and `bad` on what an AI wrote.
 {
   const sampleTab = {
-    title: 'Sample <tab>', from: 0, legend: 'bars: work',
-    lanes: [{ label: '/repo', spans: [{ start: 1000, stop: null, label: 'a span' }], marks: [{ at: 2000, label: 'a mark' }] }],
-    columns: ['When', 'Name'], rows: [{ id: 'r1', cells: ['now', 'an AI name'], outputs: [{ prompt: 'naming', cell: 1, label: 'name', text: 'an AI name', before: [], after: [] }] }],
+    title: 'Sample <tab>', from: 0, legend: 'bars: work', eventsTitle: 'activity', spansTitle: 'work',
+    spans: [{ id: 's1', start: Date.now() - 3_600_000, stop: null, title: 'a <span>', facts: [{ name: 'Ticket', value: '42', tone: 'good' }], output: { prompt: 'naming', label: 'name', text: 'an AI name', before: [], after: [] } },
+      { id: 'old', start: 1000, stop: 2000, title: 'not in today' }],
+    events: [{ at: Date.now() - 1_800_000, lane: 'typing · <repo>', label: 'typed in <here>', detail: 'kept it' }],
   };
   const withTab = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: 3_600_000 * 5, columnWidths: {}, query: '', live: false, build: 'b',
-    pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab }],
+    period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, query: '', live: false, build: 'b',
+    pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }],
   });
   check('no plugin, no plugin tab: the page carries no trace of one',
-    !/nav-tab-plugin-|tab-panel-plugin-|pt-timeline|\.pt-span/.test(rendered));
-  check('a plugin tab: its button, its panel, its timeline, escaped, with gear and bad on the AI cell',
+    !/nav-tab-plugin-|tab-panel-plugin-|plugin-timeline|\.pt-bar|\.pt-event/.test(rendered));
+  check('a plugin tab: its button, its panel, its calendar (a box per event with what happened, in lanes; spans), the period it picked, escaped, with gear and bad on the bar an AI wrote for, zoomable, no table',
     /id="nav-tab-plugin-someplugin"/.test(withTab) && /id="tab-plugin-someplugin"/.test(withTab) && /data-testid="plugin-span"/.test(withTab)
-      && /Sample &lt;tab&gt;/.test(withTab) && /\/api\/prompt-editor\?plugin=some-plugin&row=r1&cell=1/.test(withTab) && /\/api\/bad-output\?plugin=some-plugin&row=r1&cell=1/.test(withTab)
+      && /data-testid="plugin-event"[^>]*><div class="pt-event-text">typed in &lt;here&gt;<\/div><div class="pt-pop"[^]*?pt-pop-note">typed in &lt;here&gt;/.test(withTab)
+      && /pt-pop-title">a &lt;span&gt;<\/span>[^]*?pt-pop-name">Ticket<\/span><span class="pt-tone-good">42</.test(withTab) && !withTab.includes('not in today')
+      && /\/api\/plugin-period\?plugin=some-plugin/.test(withTab)
+      && /Sample &lt;tab&gt;/.test(withTab) && /\/api\/prompt-editor\?plugin=some-plugin&span=s1/.test(withTab) && /\/api\/bad-output\?plugin=some-plugin&span=s1/.test(withTab)
+      && /data-testid="plugin-lane"/.test(withTab) && /pt-lane-key">[^]*?typing · &lt;repo&gt;/.test(withTab) && /pt-pop-detail">kept it/.test(withTab)
+      && /data-signals__ifmissing="\{_ptZoom: \d+\}"/.test(withTab) && /data-testid="plugin-zoom-in"/.test(withTab) && !/plugin-table|plugin-row/.test(withTab)
       && /'plugin-someplugin'\]\.find\(t => t === localStorage\.getItem\('tab'\)\)/.test(withTab));
   // Nothing in this repository names a plugin or what one does (CLAUDE.md, Plugins).
   const named = [new RegExp('ticket' + '-timer', 'i'), new RegExp('\\btog' + 'gl\\b', 'i'), new RegExp('short' + 'cut\\.com', 'i')];
@@ -540,7 +553,7 @@ check('the event settings filter what is read, never what is recorded',
 // A notification is about a row, and shows it: the same renderer as the
 // row's own tab, so what the tray says can never differ from the dashboard.
 check('a notice in the tray is the reason and the row itself, drawn by the dashboard\'s own row renderers',
-  /\(drawn && row \? itemRow\(row, ctxFor\(row, view\.query, view\.vscode, 'tray'\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
+  /\(drawn && row \? itemRow\(row, trayCtx\(row, view\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
   && /export function itemRow\(/.test(rowRender) && !/function prRow|function issueRow/.test(dashboard)
   && /title: event\.kind === 'comment' \? [^\n]*: headline\(event\),/.test(read('server/render/notification-view.ts'))
   && /const drawn = new Set<DashItem>\(\)/.test(svc),
@@ -1040,7 +1053,7 @@ check('the tray stream patches the lists and the counts, never a tab or a pane',
 // tab does not, and a verdict patched by id lands in both.
 check('the tray\'s TODO, the Checkouts tab and the terminals dialog draw a checkout with the same function',
   (rowRender.match(/export function checkoutRow\(/g) || []).length === 1 && !/function checkoutRow/.test(dashboard)
-  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = ctxFor\(todo\.row, view\.query, view\.vscode, 'tray'\);/.test(trayHtml) && /\+ checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
+  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = trayCtx\(todo\.row, view\);/.test(trayHtml) && /\{ \.\.\.ctxFor\(row, view\.query, view\.vscode, 'tray'\), \.\.\.\(stack && \{ stack \}\) \}/.test(trayHtml) && /\+ checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
   && /return checkoutRow\(item, ctx, repoColor, artifactsCell\(/.test(read('server/render/artifact-view.ts'))
   && /\$\{ROW_CSS\}/.test(dashboard) && /\$\{ROW_CSS\}/.test(trayHtml),
   'two renderers of one row, drifting apart');
@@ -1226,6 +1239,15 @@ check("the terminals dialog's checkout row has a fixed, draggable height and scr
   /data-signals__ifmissing="\{_termRowH: 100\}" data-style:height="\$_termRowH \+ 'px'"/.test(termView)
   && /data-testid="term-row-grip"[^`]*data-on:pointerdown/.test(termView) && /\.term-row td \{[^}]*overflow-y:auto/.test(termView) && /\.term-row td::-webkit-scrollbar-thumb/.test(termView),
   'a long status or many artifacts push the terminals up, or the row cannot be resized');
+// A stacked PR in the tray says where it sits: no stack group is drawn around it there.
+{
+  const rowSrc = read('server/render/row-render.ts');
+  const trayHtml = read('server/render/tray-html.ts');
+  check('a stacked PR in a notification or a TODO says "(2/5 in stack #N)"',
+    (rowSrc.match(/\$\{stackLabel\((ctx\.)?stack\)\}/g) ?? []).length === 3
+    && /stacks: githubService\.stackPlaces\(/.test(srv) && /\$\{stackLabel\(view\.stacks\[row\?\.html_url \|\| event\.url\]\)\}/.test(trayHtml) && !/ctxFor\([^)]*'tray'\)/.test(trayHtml.replace(/function trayCtx[\s\S]*?\n\}/, '')),
+    'a tray row is drawn without its stack place, or a PR title renderer lost the label');
+}
 // A checkout from the question dialog kills the terminals it shows, and the
 // server then ends their shared stream. The browser reopens an ended stream by
 // itself; a terminal still in it was asked for again and failed: "No terminal $7".

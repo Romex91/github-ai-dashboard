@@ -121,7 +121,7 @@ export async function installCommand(addr: string): Promise<string | null> {
  * checkout it is tagged with, and the last line `coop log` was given in it
  * (`[agent-name] text`, the skill's scripts/coop sets `@ghs_status`).
  */
-interface Pane { id: string; name: string; pane: string; cwd: string; checkout: string; auto: string; status: string; typed: number }
+interface Pane { id: string; name: string; pane: string; cwd: string; checkout: string; auto: string; cursorY: number; status: string; typed: number }
 
 /** Starts the lines of the second listing in the same tmux call: who is attached where, and when they last typed. */
 const CLIENT = 'client';
@@ -139,7 +139,7 @@ const ATTACH_SECONDS = 5;
  */
 async function panes(host: string | null): Promise<Pane[]> {
   if (!await installed(host)) return [];
-  const fields = ['#{session_id}', '#{session_name}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{@ghs_input}', '#{@ghs_status}'];
+  const fields = ['#{session_id}', '#{session_name}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{cursor_y}', '#{@ghs_input}', '#{@ghs_status}'];
   const out = await tmux(host, [
     'list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t'),
     // Not the control-mode clients: those are the dashboard's own terminals (Attached), whose activity moves on every command it sends, typed or not.
@@ -153,8 +153,8 @@ async function panes(host: string | null): Promise<Pane[]> {
     // window reconnecting after sleep is not a keystroke. Only activity after those first seconds counts.
     if (kind === CLIENT && control !== '1' && Number(at) > Number(created) + ATTACH_SECONDS) clientTyped.set(session, Math.max(clientTyped.get(session) ?? 0, Number(at) || 0));
   }
-  return lines.filter(([kind]) => kind !== CLIENT).map(([id = '', name = '', pane = '', cwd = '', checkout = '', auto = '', input = '', ...status]) =>
-    ({ id, name, pane, cwd, checkout, auto, status: status.join('\t'), typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));
+  return lines.filter(([kind]) => kind !== CLIENT).map(([id = '', name = '', pane = '', cwd = '', checkout = '', auto = '', cursorY = '', input = '', ...status]) =>
+    ({ id, name, pane, cwd, checkout, auto, cursorY: Number(cursorY) || 0, status: status.join('\t'), typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));
 }
 
 /** Does this session belong to the checkout at `path`? Its tag decides; only an untagged one goes by where it is. */
@@ -194,25 +194,51 @@ export async function withSessions(host: string | null, paths: string[]): Promis
  * Only the checkouts that have a terminal are in it. This is what is compared
  * from one look to the next to tell a terminal at work from one standing still
  * (terminal-activity.ts), so it is the screen alone and not the scrollback.
- * With it, from the same look, who is in each checkout's terminals and when the user last typed in one.
+ * With it, from the same look, who is in each checkout's terminals, when the user last typed in one,
+ * and the line the cursor is on in that one (typedLine).
  */
-export async function screens(host: string | null, paths: string[]): Promise<{ shown: Map<string, string>; present: Map<string, Present[]>; typed: Map<string, number> }> {
+export async function screens(host: string | null, paths: string[]): Promise<{ shown: Map<string, string>; present: Map<string, Present[]>; typed: Map<string, number>; line: Map<string, string> }> {
   const all = await panes(host);
   const shown = new Map<string, string>();
   const present = new Map<string, Present[]>();
   const typed = new Map<string, number>();
+  const line = new Map<string, string>();
   for (const path of paths) {
     const mine = all.filter((pane) => belongs(pane, path));
     if (!mine.length) continue;
     present.set(path, mine.map((pane) => ({ id: pane.id, name: /^\[([^\]]+)\]/.exec(pane.status)?.[1] ?? pane.name })));
     // When the user last typed in any of them, in ms; 0 when never.
     typed.set(path, Math.max(...mine.map((pane) => pane.typed)) * 1000);
-    // One tmux call per checkout, whatever the number of its terminals.
-    const capture = mine.flatMap((pane, n) => [...(n ? [';'] : []), 'capture-pane', '-p', '-t', pane.pane]);
-    shown.set(path, await tmux(host, capture, `watch the terminals of ${path}`));
+    // One tmux call per checkout, whatever the number of its terminals: their screens, then the cursor's line of the one typed in last.
+    const last = mine.reduce((a, b) => (b.typed > a.typed ? b : a));
+    const capture = [
+      ...mine.flatMap((pane, n) => [...(n ? [';'] : []), 'capture-pane', '-p', '-t', pane.pane]),
+      ';', 'display-message', '-p', '-t', last.pane, LINE_MARK,
+      ';', 'capture-pane', '-p', '-t', last.pane, '-S', String(last.cursorY), '-E', String(last.cursorY),
+    ];
+    const out = await tmux(host, capture, `watch the terminals of ${path}`);
+    const mark = out.lastIndexOf(`${LINE_MARK}\n`);
+    shown.set(path, out.slice(0, mark));
+    line.set(path, typedLine(out.slice(mark + LINE_MARK.length + 1)));
   }
-  return { shown, present, typed };
+  return { shown, present, typed, line };
 }
+
+/** Between a look's screens and the line the user typed on, in the output of the one tmux call: a line no screen shows. */
+const LINE_MARK = '@@ghs-typed-line-7f3a@@';
+
+/**
+ * The line the cursor is on, as the terminal shows it: what the user is typing
+ * there — a command, or a message to an agent. Frames drawn around an input box
+ * and the prompt sign before it are not what was typed. Input the terminal does
+ * not show (a password) is not on it.
+ */
+export const typedLine = (line: string): string => {
+  const text = line.replace(/[│┃╭╮╰╯─━┌┐└┘]/g, ' ').replace(/\s+/g, ' ').trim();
+  // The prompt: up to the first prompt sign near the start ("user@mac ~/repo % ", "sh-3.2$ ", an agent's "> ").
+  const prompt = /^.{0,80}?[>❯$%#›»➜]\s+/.exec(`${text} `);
+  return (prompt ? `${text} `.slice(prompt[0].length) : text).trim();
+};
 
 /** A terminal of a checkout, by who works in it: the name its agent last logged under, or the session's own. */
 export interface Present { id: string; name: string }

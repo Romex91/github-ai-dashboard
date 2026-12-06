@@ -15,13 +15,14 @@ import { EventSettings } from './data/event-settings.ts';
 import { TrayWindow } from './data/tray-window.ts';
 import { TodoOrder } from './data/todo-order.ts';
 import { IgnoredCheckouts } from './data/ignored-checkouts.ts';
+import { PluginPeriods } from './data/plugin-periods.ts';
 import { aiJob } from './data/models.ts';
 import { limits } from './data/limits.ts';
 import { ColumnWidths } from './data/column-widths.ts';
 import { prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
 import { buildDashboardHtml, patchCheckouts } from './render/dashboard-html.ts';
-import { pluginPanel } from './render/plugin-tab-view.ts';
+import { pluginPanel, type PluginTabView } from './render/plugin-tab-view.ts';
 import type { DashItem, ModelPick, Scan, SkillAction, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
@@ -94,6 +95,10 @@ const trayWindowFor = (req: http.IncomingMessage) => new TrayWindow(dataDirOf(re
 /** The order of the TODO list's groups this request's data directory wants. */
 const todoOrderFor = (req: http.IncomingMessage) => new TodoOrder(dataDirOf(req));
 const ignoredCheckoutsFor = (req: http.IncomingMessage) => new IgnoredCheckouts(dataDirOf(req));
+const pluginPeriodsFor = (req: http.IncomingMessage) => new PluginPeriods(dataDirOf(req));
+/** The plugins' tabs, each in the period picked on it for this page's data directory. */
+const pluginTabsFor = (req: http.IncomingMessage): PluginTabView[] =>
+  githubService.pluginTabs().map(({ plugin, tab }) => ({ plugin, tab, period: pluginPeriodsFor(req).of(plugin) }));
 /** How wide this request's data directory wants each table's columns. */
 const columnWidthsFor = (req: http.IncomingMessage) => new ColumnWidths(dataDirOf(req));
 /** The artifacts server as this request's browser reaches it: the same machine it reached this page on, one port up. */
@@ -105,7 +110,7 @@ function trayView(req: http.IncomingMessage): TrayView {
   // What I archived or the judge found unimportant is not waiting on me.
   const hidden = new Set([...Object.keys(triage.archived()), ...Object.keys(triage.unimportant())]);
   const todoOrder = todoOrderFor(req).order();
-  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(),
+  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, stacks: githubService.stackPlaces(triage.period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
@@ -125,10 +130,10 @@ function terminalsDialog(req: http.IncomingMessage, dialog: Pick<TerminalDialog,
   return terminalDialog({ ...dialog, ...checkoutFor(req, dialog.addr), live: !TWIN_SERVERS });
 }
 
-/** The cell of a plugin's row a gear or `bad` was on, or nothing when it was on none. */
-function pluginAt(req: http.IncomingMessage): { plugin: string; row: string; cell: number } | null {
+/** The span of a plugin's tab a gear or `bad` was on, or nothing when it was on none. */
+function pluginAt(req: http.IncomingMessage): { plugin: string; span: string } | null {
   const plugin = param(req, 'plugin');
-  return plugin ? { plugin, row: param(req, 'row'), cell: Number(param(req, 'cell')) } : null;
+  return plugin ? { plugin, span: param(req, 'span') } : null;
 }
 
 /** The query every URL this request renders has to carry back; see pageQuery(). */
@@ -386,7 +391,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     repoColors: githubService.repoColors,
     vscode: githubService.vscode,
     query: requestQuery(req),
-    pluginTabs: githubService.pluginTabs(),
+    pluginTabs: pluginTabsFor(req),
   });
   if (COVERAGE) assertNoInlineScripts(html);
   return html;
@@ -432,7 +437,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const given = (name: string): string | undefined => param(req, name) || undefined;
       const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') ? Number(given('event')) : undefined };
       const onPlugin = pluginAt(req);
-      // A terminal's screen, and the terminals an in-depth prompt quotes, are as private as the terminal. A plugin's row quotes what the plugin sent.
+      // A terminal's screen, and the terminals an in-depth prompt quotes, are as private as the terminal. A plugin's span quotes what the plugin sent.
       if (at.session || at.key || at.url || onPlugin) requireLocal(req);
       const item = at.key ? requireRow(req) : at.url ? githubService.rowOfUrl(at.url) : undefined;
       const doc = onPlugin ? githubService.pluginPrompt(onPlugin) : await githubService.promptFor(
@@ -532,7 +537,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const artifacts = attached.length ? githubService.artifactRows(hosts) : [];
         for (const addr of attached) patch.patchElements(artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr));
         // A plugin's tab changed: its panel again, whole. (One that appeared after this page was drawn shows on the next load.)
-        if (githubService.pluginTabsChangedSince(since)) for (const held of githubService.pluginTabs()) patch.patchElements(pluginPanel(held, now, requestQuery(req)));
+        if (githubService.pluginTabsChangedSince(since)) for (const view of pluginTabsFor(req)) patch.patchElements(pluginPanel(view, now, requestQuery(req)));
         // A checkout appeared, went away or changed branch, here or on a host: the Checkouts tab again, whole.
         if (githubService.checkoutsChangedSince(since)) {
           patchCheckouts(patch, {
@@ -661,6 +666,15 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, () => {
       githubService.finishManual(param(req, 'subject'), param(req, 'title'));
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+    });
+  } else if (pathname === '/api/plugin-period' && req.method === 'POST') {
+    // The period picker on a plugin's tab: saved for this data directory, and the tab drawn again for it.
+    handlePost(req, res, () => {
+      const plugin = param(req, 'plugin');
+      pluginPeriodsFor(req).set(plugin, param(req, 'period'));
+      const view = pluginTabsFor(req).find((each) => each.plugin === plugin);
+      if (!view) throw new Error(`No plugin ${plugin} has a tab. Reload the page.`);
+      return sendPatches(req, res, (patch) => { patch.patchElements(pluginPanel(view, Date.now(), requestQuery(req))); });
     });
   } else if (pathname === '/api/ignored-checkouts' && req.method === 'POST') {
     // The Settings field: checkouts whose path holds one of these are never walked, listed or read.

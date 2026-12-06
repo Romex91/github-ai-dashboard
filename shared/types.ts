@@ -166,6 +166,9 @@ export interface DashboardModel {
 }
 
 /** PRs stacked on each other (gh stack), as the PR tables group them. Built by stacks.ts. */
+/** Where one PR sits in its stack: `position` of `size`, the bottom PR being 1. */
+export interface StackPlace { position: number; size: number; number: number | null }
+
 export interface PrStack {
   repo: string;
   /** GitHub's stack number. Null for a stack only a checkout here has, not yet submitted. */
@@ -322,6 +325,10 @@ export interface StoredItem {
 export type ItemMap = Record<string, StoredItem>;
 
 export type PeriodValue = '7d' | '30d' | '90d' | 'all';
+
+/** What a plugin's tab can show: one day, or the last 7 or 30 (plugin-periods.ts). */
+export const PLUGIN_PERIODS = ['today', 'yesterday', '7d', '30d'] as const;
+export type PluginPeriod = typeof PLUGIN_PERIODS[number];
 
 /**
  * What can happen to a row that is worth telling a person:

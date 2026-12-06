@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
 import { checkoutActions } from './checkout-actions-view.ts';
-import { MODELS, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnWidthMap, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type TerminalActivities } from '../../shared/types.ts';
+import { MODELS, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnWidthMap, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type StackPlace, type TerminalActivities } from '../../shared/types.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -32,6 +32,15 @@ export interface RowCtx {
   vscode: boolean;
   /** Drawn outside the dashboard's tables, in a dialog or the tray: the row's columns are resized there, per view (viewResize). */
   view?: RowView;
+  /** Its PR's place in a stack, said after the title. Only where the stack's own group is not drawn around it: the tray. */
+  stack?: StackPlace;
+}
+
+/** ` (2/5 in stack #123)` after a PR's title; nothing for a PR in no stack. */
+export function stackLabel(stack: StackPlace | undefined): string {
+  if (!stack) return '';
+  const name = stack.number === null ? 'local stack' : `stack #${stack.number}`;
+  return ` <span class="stack-place" data-testid="stack-place">(${stack.position}/${stack.size} in ${escapeHtml(name)})</span>`;
 }
 
 /** Where a row is drawn without its table's headings. Each keeps its own column widths, per type of row. */
@@ -354,8 +363,8 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
   );
 }
 
-/** What a gear sat next to: a row (`key`, or the tray's `url`), a terminal (`session` in `clonePath`), a notification (`event`, its id), or a cell of a plugin's row (`plugin`, `row`, `cell`). */
-export type PromptAt = { key?: string; url?: string; clonePath?: string; session?: string; event?: number; plugin?: string; row?: string; cell?: number };
+/** What a gear sat next to: a row (`key`, or the tray's `url`), a terminal (`session` in `clonePath`), a notification (`event`, its id), or a span on a plugin's tab (`plugin`, `span`). */
+export type PromptAt = { key?: string; url?: string; clonePath?: string; session?: string; event?: number; plugin?: string; span?: string };
 
 /**
  * The gear next to an agent's output: opens the prompt that agent was given
@@ -525,11 +534,11 @@ export function inlineActionsCell(index: number, inner: string): string {
  * re-rendered whole rather than prepended to — a second `#pr-link` is what a
  * prepend onto an already-painted cell produced.
  */
-export function checkoutTitleCell(i: number, item: DashItem): string {
+export function checkoutTitleCell(i: number, item: DashItem, stack?: StackPlace): string {
   return (
     `<td class="title-col" id="title-${i}" data-testid="title">`
       + (item._checkoutPRDiscovered && item.title ? (`<div id="pr-link-${i}" data-testid="pr-link">`
-          + `<a href="${escapeHtml(item.html_url)}">#${item.number} ${escapeHtml(item.title)}</a>${item.state ? chip(item.state, STATE_TONES[item.state] ?? 'grey') : ''}`
+          + `<a href="${escapeHtml(item.html_url)}">#${item.number} ${escapeHtml(item.title)}</a>${stackLabel(stack)}${item.state ? chip(item.state, STATE_TONES[item.state] ?? 'grey') : ''}`
         + `</div>`) : '')
       + escapeHtml(item._checkoutDisplayPath ?? '')
     + `</td>`
@@ -554,7 +563,7 @@ export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, arti
   return (
     `<tr data-path="${escapeHtml(item._checkoutPath ?? '')}" data-testid="checkout-row"${attrs(rowAttrs(ctx, 'Checkout'))}>`
       + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(item.repo.split('/').pop() ?? item.repo)}</td>`
-      + checkoutTitleCell(i, item)
+      + checkoutTitleCell(i, item, ctx.stack)
       + `<td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>`
       + statusCell(item, ctx)
       + artifactsCell
@@ -718,7 +727,7 @@ export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAutho
     `<tr data-testid="pr-row"${attrs(rowAttrs(ctx, 'Pr'))}>`
       + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(pr.repo.split('/').pop() ?? pr.repo)}</td>`
       + `<td class="title-col" id="title-${i}" data-testid="title">`
-        + `<a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>`
+        + `<a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>${stackLabel(ctx.stack)}`
         + ` ${includeAuthor ? `<span class="author">@${escapeHtml(pr.author ?? '')}</span>` : ''}${clone.badges}`
       + `</td>`
       + (pr.ai ? branchCell(i, branchName(i, pr.ai.branch), false, clone.chips) : branchCell(i, 'queued...', true, clone.chips))
@@ -791,7 +800,7 @@ export function correspondenceRow(
       + `${attrs({ 'data-marked-important': isImportant ? '1' : undefined })}${attrs({ style: hidden ? 'display:none' : undefined })} data-testid="correspondence-row"${attrs(rowAttrs(ctx, 'Correspondence'))}>`
       + `<td class="repo-col" style="color:${attr(corr.repoColor(repoShort))}" data-testid="repo">${escapeHtml(repoShort)}</td>`
       + `<td class="title-col" colspan="2" data-testid="title">`
-        + `<a href="${escapeHtml(url)}">#${item.number} ${escapeHtml(item.title)}</a>`
+        + `<a href="${escapeHtml(url)}">#${item.number} ${escapeHtml(item.title)}</a>${stackLabel(ctx.stack)}`
         + (opts.includeAuthor ? ` <span class="author">@${escapeHtml(item.author ?? '')}</span>` : '')
         + `${opts.includeState ? stateBadge(item.state) : ''}${unarchivedBadge}${importantBadge}`
       + `</td>`

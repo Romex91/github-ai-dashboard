@@ -8,9 +8,9 @@
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnWidthMap, type DashEvent, type DashEventKind, type Notice, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
-import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, terminalActivitySignals } from './row-render.ts';
+import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, stackLabel, terminalActivitySignals, type RowCtx } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
@@ -42,7 +42,8 @@ export interface TrayView {
   windowShare: TrayWindowShare;
   /** The TODO groups, in the order the list shows them. */
   todoOrder: TodoGroup[];
-  /** Pieces of a clone's path that keep it from being offered for a review checkout. */
+  /** Each stacked PR's place in its stack, by html_url: said after its title in a notification's row and a TODO's. */
+  stacks: Record<string, StackPlace>;
   /** Pieces of a path that keep a checkout off the dashboard (the Settings field). */
   ignoredCheckouts: string[];
   /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
@@ -123,16 +124,22 @@ function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
  * patched by id): a later notification about the same row, and one whose item
  * has left the dashboard, names it in a line instead.
  */
+/** A row's context in the tray: with its PR's place in a stack, which no stack group around it says here. */
+function trayCtx(row: DashItem, view: TrayView): RowCtx {
+  const stack = view.stacks[row.html_url];
+  return { ...ctxFor(row, view.query, view.vscode, 'tray'), ...(stack && { stack }) };
+}
+
 function notice({ event, row, drawn }: Notice, view: TrayView): string {
   const repo = event.repo.split('/').pop() ?? event.repo;
   return (
     `<tr class="notice-why ${attr(TONE[event.kind])}" data-testid="event">`
         + `<td colspan="6">`
           + eventLine(event, view, event.read || event.judged?.important === false)
-          + (!drawn ? `<a class="event-row" data-testid="event-gone" href="${escapeHtml(row?.html_url || event.url)}" target="_blank" rel="noopener">${escapeHtml(`${repo}#${event.number}`)} ${escapeHtml(event.title)}${!row ? `<span class="event-detail"> — no longer on the dashboard</span>` : ''}</a>` : '')
+          + (!drawn ? `<a class="event-row" data-testid="event-gone" href="${escapeHtml(row?.html_url || event.url)}" target="_blank" rel="noopener">${escapeHtml(`${repo}#${event.number}`)} ${escapeHtml(event.title)}${stackLabel(view.stacks[row?.html_url || event.url])}${!row ? `<span class="event-detail"> — no longer on the dashboard</span>` : ''}</a>` : '')
         + `</td>`
       + `</tr>`
-      + (drawn && row ? itemRow(row, ctxFor(row, view.query, view.vscode, 'tray'), view.repoColors[repo] || '#8b949e') : '')
+      + (drawn && row ? itemRow(row, trayCtx(row, view), view.repoColors[repo] || '#8b949e') : '')
   );
 }
 
@@ -169,7 +176,7 @@ const GROUP_LABELS: Record<TodoGroup, string> = {
 function rowTodo(todo: Todo, view: TrayView): string {
   const repo = todo.repo.split('/').pop() ?? todo.repo;
   const color = view.repoColors[repo] || '#8b949e';
-  const ctx = ctxFor(todo.row, view.query, view.vscode, 'tray');
+  const ctx = trayCtx(todo.row, view);
   const fromTab = ['mine', 'review', 'assigned-issue', 'created-issue'].includes(todo.row.section);
   return fromTab ? itemRow(todo.row, ctx, color) : todo.row.isIssue ? issueRow(todo.row, ctx, color) : prRow(todo.row, ctx, color, true);
 }
@@ -228,7 +235,7 @@ function todoItem(todo: Todo, view: TrayView): string {
   if (todo.state === 'loading' && !todo.steps.length && todo.row.section !== 'checkout') return loadingStep() + rowTodo(todo, view);
   const step = todo.steps[0];
   const repo = todo.repo.split('/').pop() ?? todo.repo;
-  const ctx = ctxFor(todo.row, view.query, view.vscode, 'tray');
+  const ctx = trayCtx(todo.row, view);
   const stepsPrompt = todo.group === 'review' ? 'reviewSteps' : 'nextSteps';
   return (
     todo.done.map((done) => (
@@ -492,6 +499,7 @@ const TRAY_CSS = `
         #todos { list-style: none; margin: 0; padding: 0; }
         .todo-check { cursor: pointer; margin: 0 4px 0 0; vertical-align: -1px; }
         .ignored-checkouts { width: 100%; max-width: 420px; box-sizing: border-box; }
+        .stack-place { color: #a371f7; white-space: nowrap; }
         .todo-error { margin: 4px 0 0 20px; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; color: #f85149; background: #2d1517; border-radius: 4px; font-size: 11px; max-height: 160px; overflow: auto; }
         .todo-done td { color: #8b949e; }
         .todo-done input { margin: 0 4px 0 0; vertical-align: -1px; }

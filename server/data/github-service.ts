@@ -46,7 +46,7 @@ import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
   cloneAddr, MANUAL_REVIEW, parseCloneAddr, rowKey, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type SshState, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
+  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type SshState, type StackPlace, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -537,6 +537,19 @@ export class GithubService {
     return [...listed, ...this.checkoutRows(hosts)].filter((row) => (this.judgedAt.get(rowKey(row)) ?? 0) > since);
   }
 
+  /**
+   * Each stacked PR's place in its stack, by its html_url: the tray says it
+   * after the title, where no stack group is drawn around the row. The same
+   * stacks the PRs tab groups by; empty until the lists are read.
+   */
+  stackPlaces(period: PeriodValue): Record<string, StackPlace> {
+    const lists = this.lists.get(period);
+    if (!lists) return {};
+    const prs = this.sections(period).prs.filter((row) => row.section === 'mine' || row.section === 'review');
+    return Object.fromEntries(prStacks(prs, lists.stacks ?? {}, this.clones).flatMap((stack) =>
+      stack.prs.map((url, n) => [url, { position: n + 1, size: stack.prs.length, number: stack.number }] as const)));
+  }
+
   /** No CLI calls and no waiting, unless this is a period never fetched before. */
   async model(period: PeriodValue): Promise<DashboardModel> {
     this.asked.set(period, Date.now());
@@ -1022,7 +1035,10 @@ export class GithubService {
             Date.now(),
           );
           await Promise.all(paths.map((path) => this.notePresent(cloneAddr(host, path), looked.present.get(path) ?? [])));
-          for (const [repo, clones] of index) for (const clone of clones) this.noteTyped(host, repo, clone, looked.typed.get(parseCloneAddr(clone.path).path) ?? 0);
+          for (const [repo, clones] of index) for (const clone of clones) {
+            const { path } = parseCloneAddr(clone.path);
+            this.noteTyped(host, repo, clone, looked.typed.get(path) ?? 0, looked.line.get(path) ?? '');
+          }
         }
         // The same round reads what the agents there say of their own work: with or without a terminal.
         const said = await statusLines(host, paths).catch((err: Error) => {
@@ -1052,10 +1068,10 @@ export class GithubService {
    * The first look at a checkout only learns: a keystroke from before the
    * dashboard started is not news.
    */
-  private noteTyped(host: string | null, repo: string, clone: Clone, at: number): void {
+  private noteTyped(host: string | null, repo: string, clone: Clone, at: number, line: string): void {
     const was = this.typedAt.get(clone.path);
     this.typedAt.set(clone.path, at);
-    if (was !== undefined && at > was) this.plugins.active({ kind: 'typing', checkout: clone.path, host, repo, branch: clone.currentBranch, at });
+    if (was !== undefined && at > was) this.plugins.active({ kind: 'typing', checkout: clone.path, host, repo, branch: clone.currentBranch, at, ...(line ? { line } : {}) });
   }
 
   /**
@@ -1680,16 +1696,16 @@ export class GithubService {
     return this.plugins.tabsChangedAt > since;
   }
 
-  /** The prompt behind one AI-written cell of a plugin's row, around what that plugin sent with it. */
-  pluginPrompt(at: { plugin: string; row: string; cell: number }): PromptDoc {
-    const output = this.plugins.output(at.plugin, at.row, at.cell);
+  /** The prompt behind what an AI wrote for one of a plugin's spans, around what that plugin sent with it. */
+  pluginPrompt(at: { plugin: string; span: string }): PromptDoc {
+    const output = this.plugins.output(at.plugin, at.span);
     return promptDoc(pluginPromptId(at.plugin, output.prompt), { plugin: output });
   }
 
   /** A `bad` on a plugin's row: as badRule(), with the output the plugin kept with the row. */
-  async pluginBadRule(at: { plugin: string; row: string; cell: number }, found: (title: string, guesser: ModelPick) => void): Promise<{ id: AnyPromptId; title: string; guesser: ModelPick; rule: string }> {
+  async pluginBadRule(at: { plugin: string; span: string }, found: (title: string, guesser: ModelPick) => void): Promise<{ id: AnyPromptId; title: string; guesser: ModelPick; rule: string }> {
     const doc = this.pluginPrompt(at);
-    const output = this.plugins.output(at.plugin, at.row, at.cell);
+    const output = this.plugins.output(at.plugin, at.span);
     const guesser = models.pick('badRule');
     found(doc.title, guesser);
     return { id: doc.id, title: doc.title, guesser, rule: await guessRule(doc, { label: output.label, text: output.text }, guesser.model) };

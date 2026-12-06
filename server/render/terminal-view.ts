@@ -208,7 +208,8 @@ const ROW_DRAG = 'evt.preventDefault(); const y0 = evt.clientY, h0 = $_termRowH;
  */
 export function terminalRow(addr: string, { checkout, repoColors, artifacts, artifactsOrigin, query, vscode }: Pick<TerminalDialog, 'checkout' | 'repoColors' | 'artifacts' | 'artifactsOrigin' | 'query' | 'vscode'>): string {
   const id = `term-row-${rowSlot(`terminals\0${addr}`)}`;
-  if (!checkout) return `<table class="term-row" id="${id}"></table>`;
+  // No row yet: after a restart the checkouts are still being walked. The row's stream hands the real one over this, by id.
+  if (!checkout) return `<table class="term-row term-row-loading" id="${id}" data-testid="term-row-loading"><tbody><tr><td>Loading...</td></tr></tbody></table>`;
   const ctx = { ...ctxFor(checkout, query, vscode, 'terminals'), i: rowSlot(`terminals\0${rowKey(checkout)}`) };
   const color = repoColors[checkout.repo.split('/').pop() ?? checkout.repo] || '#8b949e';
   return `<table class="term-row cw-view" id="${id}" data-testid="term-row"><tbody>${checkoutWithArtifacts(checkout, ctx, color, artifacts, artifactsOrigin)}</tbody></table>`;
@@ -282,6 +283,9 @@ export const TERMINAL_CSS = `
         .term-row-grip { flex:none;height:5px;cursor:ns-resize;border-top:2px solid #fff;touch-action:none; }
         .term-row-grip:hover { border-top-color:#58a6ff; }
         .term-row { border-collapse:collapse; }
+        .term-row-loading tr, .term-row-loading td { display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:#8b949e; }
+        .term-row-box .term-row-loading { display:block; }
+        .term-row-box .term-row-loading > tbody { display:block;height:100%; }
         .term-row-box table.term-row { flex:1;min-height:0; }
         .term-row-box .term-row > tbody, .term-row-box .term-row tr { height:100%; }
         .term-row td { padding:2px 6px;vertical-align:top;overflow-x:hidden;overflow-y:auto; }
