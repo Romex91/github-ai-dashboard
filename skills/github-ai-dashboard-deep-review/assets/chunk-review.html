@@ -30,16 +30,17 @@
   superpowers skill's assets/annotated-diff.html), drawn by the same code.
   One entry per thing to point at:
     { "label": "few words\nsecond line", "note": "optional, under the dot",
-      "left":  { "ok": false, "note": "two words", "ring": 12 },
-      "right": { "ok": true,  "note": "two words" } }
+      "left":  { "arrow_color": "red", "note": "two words", "ring": 12 },
+      "right": { "arrow_color": "green", "note": "two words" } }
   The label sits in the gap between the two sides, with an arrow to each
-  side; "ok": true draws that arrow green, false red. Each side's "note"
+  side; "arrow_color" is "green", "red", or "grey" (dashed):
+  a hunk that is not this report's decision (the report script adds those). Each side's "note"
   (two to four words, drawn on its arrow) says what that side does: it is
   required. The entry's own "note" and "ring" are optional. "\n" breaks the
   label: a label wider than the gap is a red box.
 
   { "type": "code", "title": "...", "files": [{ "path": "src/a.ts", "diff": "<unified diff of this file>", "old": "<the whole old file>", "new": "<the whole new file>",
-      "annotations": [ { "label": "...", "left": { "line": 40, "ok": false, "note": "times out" }, "right": { "line": 42, "ok": true, "note": "waits 2s" } } ] }] }
+      "annotations": [ { "label": "...", "left": { "line": 40, "arrow_color": "red", "note": "times out" }, "right": { "line": 42, "arrow_color": "green", "note": "waits 2s" } } ] }] }
       "diff" is `git diff -U3 -- <path>` output from the first @@ on (the
       lines before it are ignored). "old" and "new" are the whole file before
       and after (`git show <base>:<path>`, `cat <path>`; "" where it does not
@@ -149,10 +150,10 @@
   svg.overlay text { font: 700 19px/1.2 system-ui, sans-serif; fill: #14171a; text-anchor: middle; }
   svg.overlay text.sub { font-weight: 400; font-size: 16px; fill: #5b6470; }
   svg.overlay text.note { font-size: 16px; paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; }
-  svg.overlay text.note.good { fill: #1b7f3b; } svg.overlay text.note.bad { fill: #c8102e; }
+  svg.overlay text.note.good { fill: #1b7f3b; } svg.overlay text.note.bad { fill: #c8102e; } svg.overlay text.note.muted { fill: #6b737d; }
   svg.overlay rect.box { fill: #fff; }
   svg.overlay line { stroke-width: 2.5; fill: none; }
-  svg.overlay line.good { stroke: #1b7f3b; } svg.overlay line.bad { stroke: #c8102e; }
+  svg.overlay line.good { stroke: #1b7f3b; } svg.overlay line.bad { stroke: #c8102e; } svg.overlay line.muted { stroke: #8a939d; stroke-dasharray: 6 4; }
   svg.overlay circle.dot { fill: #14171a; }
   svg.overlay circle.good { fill: none; stroke: #1b7f3b; stroke-width: 2.5; }
   svg.overlay circle.bad { fill: none; stroke: #c8102e; stroke-width: 2.5; }
@@ -170,7 +171,7 @@
   "sections": [
     { "type": "code", "title": "The change", "files": [
       { "path": "{{PATH}}", "diff": "@@ -1,1 +1,1 @@\n-{{OLD_LINE}}\n+{{NEW_LINE}}", "old": "{{OLD_LINE}}\n", "new": "{{NEW_LINE}}\n",
-        "annotations": [{ "label": "{{WHAT_CHANGED}}", "left": { "line": 1, "ok": false, "note": "{{WAS}}" }, "right": { "line": 1, "ok": true, "note": "{{IS}}" } }] }
+        "annotations": [{ "label": "{{WHAT_CHANGED}}", "left": { "line": 1, "arrow_color": "red", "note": "{{WAS}}" }, "right": { "line": 1, "arrow_color": "green", "note": "{{IS}}" } }] }
     ] }
   ]
 }
@@ -278,14 +279,14 @@
   }
   /** The annotated diff's arrowheads, in every overlay. */
   const OVERLAY_DEFS = '<defs><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1b7f3b"/></marker>'
-    + '<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c8102e"/></marker></defs>';
+    + '<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c8102e"/></marker><marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a939d"/></marker></defs>';
   /** An entry is an object with a label and both sides: what drawAnnotations reads without asking. */
   function checkEntry(what, a, fields) {
     if (!a || typeof a.label !== 'string' || !a.label.trim()) throw new Error(`${what} has no "label"`);
     limit(what, a.label.replace(/\n/g, ' '), 15);
     for (const side of ['left', 'right']) {
       if (!a[side]) throw new Error(`${what} has no "${side}": every annotation points at both sides`);
-      if (typeof a[side].ok !== 'boolean') throw new Error(`${what}: "${side}.ok" is true (green) or false (red)`);
+      if (!['green', 'red', 'grey'].includes(a[side].arrow_color)) throw new Error(`${what}: "${side}.arrow_color" is "green", "red" or "grey" (not this decision)`);
       // Every arrow says what its side does: an arrow alone only points.
       if (typeof a[side].note !== 'string' || !a[side].note.trim()) throw new Error(`${what}: "${side}.note" is missing: say in two or three words what that side does`);
       limit(`${what}'s ${side} note`, a[side].note, 4);
@@ -311,9 +312,10 @@
       const sub = add(g, 'text', { class: 'sub', x: cx, y: a.y + 24 }, a.note);
       const notes = [];
       for (const side of [a.left, a.right]) {
-        const tone = side.ok ? 'good' : 'bad';
+        const tone = { green: 'good', red: 'bad', grey: 'muted' }[side.arrow_color];
+        if (!tone) throw new Error(`"${a.label}": "arrow_color" is "green", "red" or "grey", not ${JSON.stringify(side.arrow_color)}`);
         const dx = side.x - cx, dy = side.y - a.y, k = (Math.hypot(dx, dy) - (side.ring ? side.ring + 2 : 0)) / Math.hypot(dx, dy);
-        add(g, 'line', { class: tone, x1: cx, y1: a.y, x2: cx + dx * k, y2: a.y + dy * k, 'marker-end': `url(#${side.ok ? 'ag' : 'ab'})` });
+        add(g, 'line', { class: tone, x1: cx, y1: a.y, x2: cx + dx * k, y2: a.y + dy * k, 'marker-end': `url(#${{ good: 'ag', bad: 'ab', muted: 'am' }[tone]})` });
         if (side.ring) add(g, 'circle', { class: tone, cx: side.x, cy: side.y, r: side.ring });
         if (side.note) notes.push([tone, dx * k, dy * k, side.note]);
       }
@@ -337,7 +339,7 @@
     }
     // Each side of this stage is as good as its worst arrow.
     for (const [side, selector] of [['left', '.verdict .l'], ['right', '.verdict .r']]) {
-      const color = annotations.some((a) => !a[side].ok) ? 'var(--bad)' : 'var(--good)';
+      const color = annotations.some((a) => a[side].arrow_color === 'red') ? 'var(--bad)' : 'var(--good)';
       for (const el of svg.closest('.stage').querySelectorAll(selector)) el.style.color = color;
     }
     return annotations;
@@ -476,7 +478,7 @@
         const cell = table.querySelector(`td[data-${side}="${Number(a[side].line)}"]`);
         const r = cell.getBoundingClientRect();
         cell.classList.add('aimed');
-        cell.style.setProperty('--aim', a[side].ok ? 'var(--good)' : 'var(--bad)');
+        cell.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[a[side].arrow_color]);
         entry[side] = { ...a[side], x: (side === 'left' ? r.right : r.left) - bx.left, y: r.top + r.height / 2 - bx.top };
       }
       entry.y = (entry.left.y + entry.right.y) / 2;

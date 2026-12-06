@@ -28,7 +28,7 @@ const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
     files: ['SKILL.md', 'scripts/artifact', 'scripts/check-report', 'scripts/coop', 'scripts/status', 'scripts/tmux', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html', 'assets/console-screenshot.html', 'assets/decision.html'],
     commands: ['scripts/artifact', 'scripts/check-report', 'scripts/coop', 'scripts/status'],
   },
-  { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md', 'assets/chunk-review.html'], commands: [] },
+  { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md', 'assets/chunk-review.html', 'scripts/report'], commands: ['scripts/report'] },
 ];
 /**
  * What these skills were called before: superpowers before it grew past

@@ -34,8 +34,8 @@
   1020x620 viewBox, i.e. the same coordinates as the cropped screenshots: the
   left shot spans x 0..390, the right one x 630..1020. Each entry draws a label
   in the center gap ("\n" in "label" breaks the line), a dot at "y", and an
-  arrow from the dot to each side's x,y. "ok": true draws the arrow green, false
-  red. "ring" is optional: a radius in pixels that adds a ring around x,y, and
+  arrow from the dot to each side's x,y. "arrow_color" is "green", "red", or
+  "grey" (dashed): a difference that is not what this report is about. "ring" is optional: a radius in pixels that adds a ring around x,y, and
   the arrow stops at the ring; use it only for large elements. Without "ring"
   the arrow tip lands on x,y: put x,y on the element's edge that faces the
   center. A side's "note" is drawn in its arrow color on the middle of its
@@ -132,26 +132,26 @@
               svg.overlay text { font: 700 19px/1.2 system-ui, sans-serif; fill: #14171a; text-anchor: middle; }
               svg.overlay text.sub { font-weight: 400; font-size: 16px; fill: #5b6470; }
               svg.overlay text.note { font-size: 16px; paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; }
-              svg.overlay text.note.good { fill: #1b7f3b; } svg.overlay text.note.bad { fill: #c8102e; }
+              svg.overlay text.note.good { fill: #1b7f3b; } svg.overlay text.note.bad { fill: #c8102e; } svg.overlay text.note.muted { fill: #6b737d; }
               svg.overlay rect.box { fill: #fff; }
               svg.overlay line { stroke-width: 2.5; fill: none; }
-              svg.overlay line.good { stroke: #1b7f3b; } svg.overlay line.bad { stroke: #c8102e; }
+              svg.overlay line.good { stroke: #1b7f3b; } svg.overlay line.bad { stroke: #c8102e; } svg.overlay line.muted { stroke: #8a939d; stroke-dasharray: 6 4; }
               svg.overlay circle.dot { fill: #14171a; }
               svg.overlay circle.good { fill: none; stroke: #1b7f3b; stroke-width: 2.5; }
               svg.overlay circle.bad { fill: none; stroke: #c8102e; stroke-width: 2.5; }
             </style>
             <defs>
               <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1b7f3b"/></marker>
-              <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c8102e"/></marker>
+              <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c8102e"/></marker><marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a939d"/></marker>
             </defs>
           </svg>
           <script type="application/json" class="annotations">
             [
               { "label": "{{SHARED_LABEL}}", "y": 116, "note": "correct on both sides",
-                "left": { "x": 360, "y": 116, "ring": 11, "ok": true }, "right": { "x": 660, "y": 116, "ring": 11, "ok": true } },
+                "left": { "x": 360, "y": 116, "ring": 11, "arrow_color": "green" }, "right": { "x": 660, "y": 116, "ring": 11, "arrow_color": "green" } },
               { "label": "{{DIFF_LABEL}}", "y": 507,
-                "left": { "x": 34, "y": 507, "ring": 20, "ok": false, "note": "{{WHAT_BEFORE_SHOWS_IN_TWO_WORDS}}" },
-                "right": { "x": 664, "y": 507, "ring": 20, "ok": true, "note": "{{WHAT_AFTER_SHOWS_IN_TWO_WORDS}}" } }
+                "left": { "x": 34, "y": 507, "ring": 20, "arrow_color": "red", "note": "{{WHAT_BEFORE_SHOWS_IN_TWO_WORDS}}" },
+                "right": { "x": 664, "y": 507, "ring": 20, "arrow_color": "green", "note": "{{WHAT_AFTER_SHOWS_IN_TWO_WORDS}}" } }
             ]
           </script>
         </div>
@@ -253,9 +253,10 @@
       const sub = add(g, 'text', { class: 'sub', x: cx, y: a.y + 24 }, a.note);
       const notes = [];
       for (const side of [a.left, a.right]) {
-        const tone = side.ok ? 'good' : 'bad';
+        const tone = { green: 'good', red: 'bad', grey: 'muted' }[side.arrow_color];
+        if (!tone) throw new Error(`"${a.label}": "arrow_color" is "green", "red" or "grey", not ${JSON.stringify(side.arrow_color)}`);
         const dx = side.x - cx, dy = side.y - a.y, k = (Math.hypot(dx, dy) - (side.ring ? side.ring + 2 : 0)) / Math.hypot(dx, dy);
-        add(g, 'line', { class: tone, x1: cx, y1: a.y, x2: cx + dx * k, y2: a.y + dy * k, 'marker-end': `url(#${side.ok ? 'ag' : 'ab'})` });
+        add(g, 'line', { class: tone, x1: cx, y1: a.y, x2: cx + dx * k, y2: a.y + dy * k, 'marker-end': `url(#${{ good: 'ag', bad: 'ab', muted: 'am' }[tone]})` });
         if (side.ring) add(g, 'circle', { class: tone, cx: side.x, cy: side.y, r: side.ring });
         if (side.note) notes.push([tone, dx * k, dy * k, side.note]);
       }
@@ -279,7 +280,7 @@
     }
     // Each side of this stage is as good as its worst arrow.
     for (const [side, selector] of [['left', '.verdict .l'], ['right', '.verdict .r']]) {
-      const color = annotations.some((a) => !a[side].ok) ? 'var(--bad)' : 'var(--good)';
+      const color = annotations.some((a) => a[side].arrow_color === 'red') ? 'var(--bad)' : 'var(--good)';
       for (const el of svg.closest('.stage').querySelectorAll(selector)) el.style.color = color;
     }
     return annotations;
@@ -289,7 +290,7 @@
   const drawn = [...document.querySelectorAll('.stage')].flatMap((stage) =>
     drawAnnotations(stage.querySelector('.shots svg'), JSON.parse(stage.querySelector('script.annotations').textContent)));
   for (const [side, selector] of [['left', '.outcome li.expected'], ['right', '.outcome li.actual']]) {
-    const color = drawn.some((a) => !a[side].ok) ? 'var(--bad)' : 'var(--good)';
+    const color = drawn.some((a) => a[side].arrow_color === 'red') ? 'var(--bad)' : 'var(--good)';
     for (const el of document.querySelectorAll(selector)) el.style.color = color;
   }
 

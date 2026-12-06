@@ -26,14 +26,14 @@
   { "type": "couple", "title": "...", "shots": [left, right], "annotations": [...] }
       Two screenshots, a 240px gap between them. Any number of annotations:
       { "label": "...", "note": "optional, under the label",
-        "left":  { "x": 0, "y": 0, "ok": true, "note": "two words", "ring": 0 },
-        "right": { "x": 0, "y": 0, "ok": false, "note": "two words" } }
+        "left":  { "x": 0, "y": 0, "arrow_color": "green", "note": "two words", "ring": 0 },
+        "right": { "x": 0, "y": 0, "arrow_color": "red", "note": "two words" } }
       The label sits in the gap, at the height of its two targets.
 
   { "type": "triage", ... 3 shots }   { "type": "quartet", ... 4 shots }
       At most TWO annotations: one "at": "above" the screenshots, one "at": "below".
       { "at": "above", "label": "...",
-        "targets": [{ "shot": 0, "x": 0, "y": 0, "ok": true, "note": "two words" }, ...] }
+        "targets": [{ "shot": 0, "x": 0, "y": 0, "arrow_color": "green", "note": "two words" }, ...] }
       An arrow runs from the label to each target; a shot may have no target.
 
   { "type": "steps", "title": "How to see it", "steps": ["html", ...],
@@ -274,7 +274,8 @@
     const arrow = (g, from, to, side) => {
       const dx = to.x - from.x, dy = to.y - from.y, len = Math.hypot(dx, dy) || 1;
       const k = (len - (side.ring ? side.ring + 2 : 0)) / len;
-      const t = tone(side.ok) || 'good';
+      const t = { green: 'good', red: 'bad' }[side.arrow_color];
+      if (!t) throw new Error(`"arrow_color" is "green" or "red", not ${JSON.stringify(side.arrow_color)}`);
       add(g, 'line', { class: t, x1: from.x, y1: from.y, x2: from.x + dx * k, y2: from.y + dy * k, 'marker-end': `url(#${t === 'bad' ? 'ab' : 'ag'})` });
       if (side.ring) add(g, 'circle', { class: t, cx: to.x, cy: to.y, r: side.ring });
       return { t, at: { x: from.x + dx * k * 0.6, y: from.y + dy * k * 0.6 } };

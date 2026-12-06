@@ -16,6 +16,8 @@ This skill builds on **github-ai-dashboard-superpowers**: its cooperation log, `
 - **Show, then ask.** A question about a chunk comes after its report is attached, never before.
 - **One at a time.** One report on the dashboard waiting for the user, one question per prompt-tool call. Never several questions in one call, never the next chunk's report before this chunk's answer.
 - **A report demonstrates the change.** Its screenshots, steps, output or numbers show what the change does: what the user sees, runs or measures differently. A bug fix always comes with repro steps: what to do, what went wrong before, what happens now. A before/after pair whose pictures do not differ is never shown, annotated or not. A change that changes nothing the user can see, run or measure is not made: revert it instead of reporting it.
+- **Real, not staged.** A diff in a report is git's, of the real files; a before/after pair is the real app, page or output, before and after the change. Never a diff, a file or a screen made up to look like the change. A made-up sample only when the change is to a template or a tool itself, and the report says so.
+- **Every difference gets its arrow.** In a before/after pair, each element that renders differently gets an arrow on each side, noting what changed.
 - **Measure rather than draw.** A number in a report comes from something you ran, and the report says how. A picture comes from a tool (a screenshot, a profile, `dot` for a call graph). Draw by hand only when nothing can be measured and the drawing shows what words cannot. Actual console output is way more valuable than AI generated one. Imagine you want to draw a diagram to demonstrate something, creating a throw-away instrumentation script and running the repro one time per variant and screenshoting the output would be way more valuable! You are a scientist not a bullshiter.
 
 ## 1. What is under review
@@ -41,12 +43,21 @@ In each report, sort the diffs starting from the most interesting to the least i
 
 ## 3. A report per chunk
 
-For every chunk, build `review-<slug>.html` from `<skill dir>/assets/chunk-review.html` (its comment is the format; fill only its JSON). Write the reports in a folder that stays, such as `<git dir>/ai-dashboard/review/`. Use subagents, one per chunk, in parallel; give each the chunk's files and diff and the rules above.
+For every chunk, write a spec and build the report from it: `<skill dir>/scripts/report spec.json <git dir>/ai-dashboard/review/review-<slug>.html`. A code file in the spec:
+
+```json
+{ "path": "server/scan.ts", "from": "HEAD", "to": "worktree",
+  "annotations": [{ "label": "Timeout raised",
+    "left":  { "at": "timeout = 500",  "arrow_color": "red",   "note": "too short" },
+    "right": { "at": "timeout = 2000", "arrow_color": "green", "note": "waits 2 s" } }] }
+```
+
+Run the script without arguments for every field. Never write a diff, a line number or a base64 image by hand. Write the reports in a folder that stays, such as `<git dir>/ai-dashboard/review/`. Use subagents, one per chunk, in parallel; give each the chunk's files and diff and the rules above.
 
 What goes in, only where it applies:
 
-1. **ONE decision.** The one choice in the chunk the user might want otherwise: a name, a data shape, where code lives, a default, what is NOT done, with at most three alternatives. A chunk with two choices is two chunks: split it; the template draws a red box on a second decision. A chunk with no choice still gets one: "Accept this chunk as it is". What the user already asked for is not a decision: never list it as one. Everything in the report serves that one decision: only its hunks, only its annotations. Another change in the same lines is another report.
-2. **code**: the chunk's hunks, `git diff -U3`, one entry per file, drawn side by side. Annotate only the lines of this report's decision: its label sits between the two sides, with an arrow to the old line, the new line, or both. A difference outside the decision stays plain diff, never annotated. Annotations say what the diff cannot: why, what else depends on it. Never one that repeats the code. When the decision sits inside a bigger rewrite, git shows the whole rewrite: diff the file without the decision against the file with it, so only the decision is red and green.
+1. **ONE decision.** The one choice in the chunk the user might want otherwise: a name, a data shape, where code lives, a default, what is NOT done, with at most three alternatives. A chunk with two choices is two chunks: split it; the template draws a red box on a second decision. A chunk with no choice still gets one: "Accept this chunk as it is". What the user already asked for is not a decision: never list it as one. Everything in the report serves that one decision: only its lines get red and green arrows. Another change in the same lines is another report.
+2. **code**: the chunk's hunks; each changed file is drawn as its own side-by-side diff. Annotate only the lines of this report's decision: its label sits between the two sides, with an arrow to the old line and one to the new line, each with its note. The script diffs the whole file and gives every hunk with no arrow of yours a grey one: "Not this decision". Annotations say what the diff cannot: why, what else depends on it. Never one that repeats the code.
 3. **shots**: ALWAYS when the chunk alters behaviour, even if it is only a refactor that should not. An annotated pair: before and after, same page, same viewport, same scroll; every visible difference annotated. Where a screenshot cannot show the behaviour, show it another way: the console output of both sides (superpowers' console-screenshot template), a repro in **steps**, or a measurement. A chunk that alters behaviour with none of these is not ready to show.
 4. **steps**: when the chunk fixes a bug or adds a feature: how the user sees it work, and what they see.
 5. **pr**: when the chunk is pushed and has a PR, fill `pr`; every file and line number then links to its lines on GitHub.
