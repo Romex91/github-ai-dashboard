@@ -154,7 +154,7 @@ GOOD status: Coverage audit re-running; visreg vs parent tip 9465e8f2fb next. AI
 
 1. The first step is your status, the one you wrote under "What to judge", turned into ONE action I can do now: what it says is wrong, risky or missing, as an order with the person, file or command to act on (e.g. "Ask @alice to guard the iframe load", "Run the cart spec on the lazy chunk"). If the status finds nothing wrong, the action is the review it calls for, approving included. Never a summary to read: something to do.
 2. Pick the tools that fit this change. Look at the skills and commands listed below, at the repository's own scripts and test commands, and at what the change touches. Prefer one that shows the change over one that describes it:
-   - a diff-by-diff review (the github-ai-dashboard-diff-by-diff-review skill) when there are decisions in the code worth walking through;
+   - a deep review (the github-ai-dashboard-deep-review skill) when there are decisions in the code worth walking through;
    - a test, benchmark or A/B run when the change claims to fix, speed up or not break something: name the exact command;
    - running the app and looking at the screen the change affects: say which page and what to look for.
 3. Name the risk first: the file or function where a mistake would hurt most, and what to check there.

@@ -709,15 +709,27 @@ check('the installer appends one line to each present agent\'s global instructio
   && /agentLineScript\(\),\n(\s*\/\/[^\n]*\n)?\s*`\$\{SKILLS\.map\(\(\{ name \}\) => `\[ "\$\(cat "\$HOME\/\.claude\/skills\/\$\{name\}\/VERSION"/.test(read('server/data/skill-install.ts')),
   'an installer that rewrites the user\'s own instructions file, or adds the line again on every start');
 
+// The review template draws its annotations with the annotated diff's function,
+// copied unchanged: a second implementation is how the code annotations once
+// went their own way.
+{
+  const fn = (path) => { const s = read(path); const a = s.indexOf('  function drawAnnotations('); const b = s.indexOf('    return annotations;\n  }\n', a); return a < 0 || b < 0 ? null : s.slice(a, b); };
+  const home = fn('skills/github-ai-dashboard-superpowers/assets/annotated-diff.html');
+  const copy = 'skills/github-ai-dashboard-deep-review/assets/chunk-review.html';
+  check('the review template draws annotations with the annotated diff\'s function, unchanged',
+    !!home && fn(copy) === home && (read(copy).match(/function drawAnnotations\(/g) || []).length === 1 && !/function drawCouple|\.ann-layer/.test(read(copy)),
+    'a template with annotations of its own, which look and behave unlike the annotated diff');
+}
+
 // The review skill is installed with superpowers, and superpowers sends agents to it:
 // a skill no agent is told about is a skill no agent loads.
 {
   const installer = read('server/data/skill-install.ts');
   const listed = [...installer.matchAll(/name: '([a-z-]+)', files: \[([^\]]*)\]/g)].map((m) => [m[1], [...m[2].matchAll(/'([^']+)'/g)].map((f) => f[1])]);
-  check('the diff-by-diff review skill is installed next to superpowers, and superpowers points agents at it',
-    listed.some(([name]) => name === 'github-ai-dashboard-diff-by-diff-review')
+  check('the deep review skill is installed next to superpowers, and superpowers points agents at it',
+    listed.some(([name]) => name === 'github-ai-dashboard-deep-review')
     && listed.every(([name, files]) => files.every((file) => existsSync(new URL(`../skills/${name}/${file}`, import.meta.url))))
-    && /\n# Code review\n[\s\S]*github-ai-dashboard-diff-by-diff-review/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
+    && /\n# Code review\n[\s\S]*github-ai-dashboard-deep-review/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
     && /Do you want to\s+structurally\s+review\s+the\s+code\s+using\s+prompt\s+tools\s+and\s+visuals\?/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
     && /watch\(dir, \{ recursive: true \}/.test(installer) && /new URL\('\.\.\/\.\.\/skills', import\.meta\.url\)/.test(installer),
     'a review skill that never reaches the machines, or one no agent is told to use');

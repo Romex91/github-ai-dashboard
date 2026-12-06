@@ -2,7 +2,7 @@
 // host the dashboard is connected to: github-ai-dashboard-superpowers, so the
 // agents working in its checkouts know how to attach artifacts and keep the
 // cooperation log, and so a terminal opened in VS Code lands in the checkout's
-// tmux session; and github-ai-dashboard-diff-by-diff-review, the way the user
+// tmux session; and github-ai-dashboard-deep-review, the way the user
 // reviews code with them.
 //
 // The installing is Vercel's `skills` CLI (`npx skills add`): it knows where
@@ -28,10 +28,14 @@ const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
     files: ['SKILL.md', 'scripts/artifact', 'scripts/check-report', 'scripts/coop', 'scripts/status', 'scripts/tmux', 'scripts/tmux-picker.sh', 'assets/annotated-diff.html', 'assets/console-screenshot.html', 'assets/decision.html'],
     commands: ['scripts/artifact', 'scripts/check-report', 'scripts/coop', 'scripts/status'],
   },
-  { name: 'github-ai-dashboard-diff-by-diff-review', files: ['SKILL.md', 'assets/chunk-review.html'], commands: [] },
+  { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md', 'assets/chunk-review.html'], commands: [] },
 ];
-/** What this skill was called before it grew past artifacts. An installed copy under that name is this skill, out of date. */
-const OLD_NAME = 'dashboard-artifacts';
+/**
+ * What these skills were called before: superpowers before it grew past
+ * artifacts, deep-review before it walked one report at a time. An installed
+ * copy under an old name is one of them, out of date, and is removed.
+ */
+const OLD_NAMES = ['dashboard-artifacts', 'github-ai-dashboard-diff-by-diff-review'];
 /** Ends the line that sources the picker, so a second install finds the first one's. */
 const RC_MARK = '# github-ai-dashboard: a VS Code terminal attaches to its checkout\'s tmux session';
 const PICKER = `~/.claude/skills/${SKILL_NAME}/scripts/tmux-picker.sh`;
@@ -137,7 +141,7 @@ function installScript(): string {
     agentLineScript(),
     // Every skill has this version, or every skill is installed again.
     `${SKILLS.map(({ name }) => `[ "$(cat "$HOME/.claude/skills/${name}/VERSION" 2>/dev/null)" = ${version} ]`).join(' && ')} && exit 0`,
-    `rm -rf "$HOME/.claude/skills/${OLD_NAME}"`,
+    ...OLD_NAMES.map((name) => `rm -rf "$HOME/.claude/skills/${name}"`),
     'npx=$("${SHELL:-sh}" -lc \'command -v npx\' </dev/null 2>/dev/null || true)',
     '[ -x "$npx" ] || npx=$(GHD_TMUX_PICKER_DISABLE=1 "${SHELL:-sh}" -ic \'command -v npx\' </dev/null 2>/dev/null | tail -n 1 || true)',
     '[ -x "$npx" ] || { echo "no npx on $(hostname): install node, or put npx on the PATH of a login or an interactive shell" >&2; exit 127; }',

@@ -194,11 +194,25 @@ When the next step is the user's choice between options — two designs, two fix
 
 # Code review
 
-The preferred way to discuss code details with the user is the **github-ai-dashboard-diff-by-diff-review** skill: the change split into chunks, a visual report per chunk, and one prompt-tool question per decision.
+The preferred way to discuss code details with the user is the **github-ai-dashboard-deep-review** skill: the change split into chunks, a visual report per chunk, and one prompt-tool question per decision.
 
 - **The user says they want to review something** (a diff, a branch, a PR, your work): load that skill and follow it.
 - **You are working closely with the user on code** (turns about the same lines, names, shapes): ask once, with your prompt tool, "Do you want to structurally review the code using prompt tools and visuals?"
-- **The user wants to micromanage** (you sense they want to steer the names, lines or formatting themselves): offer to switch to diff-by-diff review the same way. When and how often is your call.
+- **The user wants to micromanage** (you sense they want to steer the names, lines or formatting themselves): offer to switch to deep review the same way. When and how often is your call.
+
+## Deep-review-driven development
+
+Two ways to build a change with the user, both shown through the deep-review skill: one report and one question at a time.
+
+- **Micromanagement**: the user is here and answers fast. Race to change ONE aspect, build ONE report for it, attach it, ask ONE question. Their answer steers the next aspect. Never sit on a finished aspect while you start the next one.
+- **Long-task-refactoring**: the user is away or answers slowly. Build the whole change first, in one long run. Then split it into chunks and walk the user through them one at a time (deep review, step 4): a change they ask for is made at once, and the same report comes back until it is approved.
+
+Pick the mode from how the user engages, and switch when it changes:
+
+- **Micromanagement**: answers within a minute or two, short corrections mid-turn, many turns about the same lines or names.
+- **Long-task-refactoring**: a big request in one message, long gaps between answers, "I'll be back", the row's question left unanswered.
+
+When the signals disagree and the mode matters now, ask with the prompt tool which one they want. Do not ask often: once per stretch of work, and again only if the way they answer changes.
 
 # What the dashboard does to the checkout
 
