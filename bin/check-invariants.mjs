@@ -1237,7 +1237,9 @@ check('every terminal route answers this machine only',
 // and a height that outlives a redraw of the dialog.
 check("the terminals dialog's checkout row has a fixed, draggable height and scrolls per cell",
   /data-signals__ifmissing="\{_termRowH: 100\}" data-style:height="\$_termRowH \+ 'px'"/.test(termView)
-  && /data-testid="term-row-grip"[^`]*data-on:pointerdown/.test(termView) && /\.term-row td \{[^}]*overflow-y:auto/.test(termView) && /\.term-row td::-webkit-scrollbar-thumb/.test(termView),
+  && /data-testid="term-row-grip"[^`]*data-on:pointerdown/.test(termView) && /\.term-row td \{[^}]*overflow-y:auto/.test(termView) && /\.term-row td::-webkit-scrollbar-thumb/.test(termView)
+  // The scrollbar sat on the column divider and took its drag: the divider lives on a transparent border there.
+  && /\.term-row tr\[data-cw\] > td:not\(:last-child\) \{ border-right:7px solid transparent;/.test(termView) && /el\.style\.cursor = c\.parentElement === el/.test(read('server/render/row-render.ts')),
   'a long status or many artifacts push the terminals up, or the row cannot be resized');
 // A stacked PR in the tray says where it sits: no stack group is drawn around it there.
 {

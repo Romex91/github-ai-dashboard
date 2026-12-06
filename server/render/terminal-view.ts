@@ -293,6 +293,15 @@ export const TERMINAL_CSS = `
         .term-row td::-webkit-scrollbar { width:8px; }
         .term-row td::-webkit-scrollbar-track { background:#21262d; }
         .term-row td::-webkit-scrollbar-thumb { background:#fff;border-radius:4px; }
+        /* The column divider, kept clear of the scrollbar. Elsewhere it is the cell's ::after at its right edge, but in a cell that scrolls,
+           that is where the scrollbar sits: it covered the divider, the divider scrolled with the text, and a press meant for one did the other.
+           Here the divider is a line painted on a transparent right border. A scrollbar is drawn inside the border, so the 7px the drag
+           listens on (viewResize in row-render.ts) stay the divider's, and a border's background does not scroll.
+           A border takes no cursor of its own: viewResize's pointermove shows col-resize over it. */
+        @media (min-width: 901px) {
+          .term-row tr[data-cw] > td:not(:last-child) { border-right:7px solid transparent;background-image:linear-gradient(#484f58,#484f58);background-repeat:no-repeat;background-origin:border-box;background-size:1px 70%;background-position:right center; }
+          .term-row tr[data-cw] > td:not(:last-child)::after { display:none; }
+        }
         /* The Checkouts tab's own column widths, in a narrower table: a long repo name or path breaks rather than runs into its neighbour. */
         .term-row .repo-col, .term-row .title-col { overflow-wrap:anywhere; }
         /* The row's button that opens this very dialog: only the table needs it. */

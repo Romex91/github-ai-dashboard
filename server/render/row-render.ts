@@ -149,7 +149,10 @@ function viewResize(table: string, query: string): Record<string, string> {
   const move = `if (el.hasPointerCapture(evt.pointerId)) { const t = el.offsetWidth / 100, i = +el.dataset.c, m = +el.dataset.n, a = +el.dataset.a, b = +el.dataset.b,`
     + ` d = Math.max(24 - a, Math.min(b - 24, evt.clientX - el.dataset.x)),`
     + ` w = [...el.children].map((c, j) => (j === i ? a + d : j === m ? b - d : c.offsetWidth) / t);`
-    + ` ${rows}.forEach((r) => [...r.children].forEach((c, j) => { c.style.flex = '0 0 ' + w[j] + '%' })) }`;
+    + ` ${rows}.forEach((r) => [...r.children].forEach((c, j) => { c.style.flex = '0 0 ' + w[j] + '%' })) }`
+    // Not dragging: the col-resize cursor over the 7px a press would take. The ::after divider has its own, but
+    // a cell that scrolls (the terminals dialog's row) draws its divider on a border, which takes no cursor.
+    + ` else { const c = evt.target; el.style.cursor = c.parentElement === el && c.nextElementSibling && evt.clientX > c.getBoundingClientRect().right - 7 ? 'col-resize' : '' }`;
   const up = `if (el.hasPointerCapture(evt.pointerId)) { const t = el.offsetWidth / 100, w = {};`
     + ` [...el.children].forEach((c) => { const k = [...c.classList].find((n) => n.endsWith('-col')); if (k) w[k] = Math.round(c.offsetWidth / t * 10) / 10 });`
     + ` @post('${href('/api/column-widths', { table }, query)}', {payload: {widths: w}}) }`;
