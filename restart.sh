@@ -15,3 +15,11 @@ if pm2 describe github-ai-dashboard >/dev/null 2>&1; then
 else
   pm2 start server.js --name github-ai-dashboard
 fi
+
+# Dev auto-update, off unless GHD_DEV_SYNC names ssh hosts (set it on your own
+# machines only): the files of this checkout and its plugins go to those
+# machines, which restart too (bin/dev-sync.mjs).
+if [ -n "${GHD_DEV_SYNC:-}" ]; then
+  # shellcheck disable=SC2086 # one word per host
+  node bin/dev-sync.mjs $GHD_DEV_SYNC
+fi

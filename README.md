@@ -162,11 +162,27 @@ what changed there and fetches what changed elsewhere.
   the titles and links of what you archived.
 
 ## Update
-Dashboard will auto-notify if there are fresh commits in this repo
+The dashboard tells you when the branch it is on, or a plugin's, has new
+commits at origin. INSTALL AND RESTART in that popup pulls them and restarts;
+from a shell:
 
 ```bash
 cd ~/github-ai-dashboard && ./update.sh
 ```
+
+## Developing on two machines
+With `GHD_DEV_SYNC` set to ssh host names (space-separated), every
+`bash restart.sh` also sends this checkout's files, and those of every plugin
+that is a git checkout of its own, to those machines, and restarts them:
+
+```bash
+export GHD_DEV_SYNC=linux-fast   # in the shell profile of your own machines only
+```
+
+- Files only, the ignored ones left out; each machine keeps its own commits and staging.
+- Each checkout must be at the same place under the home folder there.
+- A machine whose files changed since it was last synced is left alone, and
+  the restart says so: nothing of its work is overwritten.
 
 
 ## Disable

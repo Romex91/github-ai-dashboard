@@ -1651,6 +1651,16 @@ check('an unreachable host is walked again by itself, and an open page sees its 
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
     period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, query: 'test_run_id=r', pluginTabs: [],
   });
+  const restartSh = readFileSync(new URL('../restart.sh', import.meta.url), 'utf8');
+  const devSync = readFileSync(new URL('./dev-sync.mjs', import.meta.url), 'utf8');
+  check('dev auto-update is off unless GHD_DEV_SYNC names hosts, and never syncs back',
+    /if \[ -n "\$\{GHD_DEV_SYNC:-\}" \]; then\n[^\n]*\n\s*node bin\/dev-sync\.mjs \$GHD_DEV_SYNC\nfi/.test(restartSh)
+      && /GHD_DEV_SYNC= bash restart\.sh/.test(devSync),
+    'a restart on any install pushing files to other machines, or two machines restarting each other forever');
+  check('dev auto-update never overwrites the other machine\'s own work, nor touches an index',
+    /peer\.record \? peer\.tree !== peer\.record : peer\.tree !== peer\.head/.test(devSync) && /GIT_INDEX_FILE=\$t git add -A/.test(devSync)
+      && !/--exclude|rsync|\.git\//.test(devSync.replace(/^\/\/.*$/gm, '')),
+    'uncommitted work on the receiving machine replaced by the sender\'s files');
   check('the update popup installs with one press, through href()',
     /data-testid="install-update"[^>]*data-on:click="@post\('\/api\/install-update\?test_run_id=r'\)"/.test(withUpdate),
     'an update popup that only says which script to run by hand');
