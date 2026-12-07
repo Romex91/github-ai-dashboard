@@ -82,13 +82,16 @@ export function runCmd(
       if (code !== 0) entry.error = said;
       cmdLogStorage.getStore()?.onLog?.(entry);
       if (code === 0) resolve(stdout.trim());
-      else reject(Object.assign(new Error(code === null ? `Command timed out after ${timeout / 1000}s: ${cmd}` : `Command failed: ${cmd}\n${said}`), { exitCode: code }));
+      // `said` apart from the message, which leads with the whole command: a
+      // terminal that cannot connect shows only why (tmux.ts, keepAttached).
+      else if (code === null) reject(Object.assign(new Error(`Command timed out after ${timeout / 1000}s: ${cmd}`), { exitCode: code, said: `No answer in ${timeout / 1000}s.` }));
+      else reject(Object.assign(new Error(`Command failed: ${cmd}\n${said}`), { exitCode: code, said }));
     });
     child.on('error', (err) => {
       clearTimeout(timer);
       const entry: CmdLogEntry = { cmd, duration: Date.now() - startTime, startTime, ok: false, pwd: cwd || process.cwd(), reason: reason || null, error: err.message };
       cmdLogStorage.getStore()?.onLog?.(entry);
-      reject(new Error(`Command failed: ${cmd}\n${err.message}`));
+      reject(Object.assign(new Error(`Command failed: ${cmd}\n${err.message}`), { said: err.message }));
     });
   });
 }

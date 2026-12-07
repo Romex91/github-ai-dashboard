@@ -27,7 +27,7 @@ import type { DashItem, ModelPick, Scan, SkillAction, UpdateInfo } from '../shar
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
-import { tabTitleOffer, terminalDialog, terminalDialogClosed, terminalFrame, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
+import { tabTitleOffer, terminalConnecting, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
 import { artifactFrame, artifactMime, artifactsCell, FRAME_DIR, frameKind, framedHtml, framePage } from './render/artifact-view.ts';
@@ -788,27 +788,26 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     requireLocal(req);
     const addr = githubService.cloneAddr(param(req, 'clonePath'));
     const ids = reqUrl(req).searchParams.getAll('id');
-    // Answered before any terminal is attached: their bytes start at once. A
-    // terminal that cannot be attached is that terminal's `fail`, which its
-    // element logs; the others go on.
+    // Answered before any terminal is attached: their bytes start at once. Each
+    // terminal is kept attached by itself (tmux.keepAttached): one whose ssh
+    // fails is tried again while the others go on, and its element shows why.
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     let left = ids.length;
-    const ended = (id: string, reason: string, failed: boolean) => {
-      res.write(terminalFrame(failed ? 'fail' : 'exit', id, reason));
-      if (--left === 0) res.end();
-    };
-    const holds = ids.map((id) => tmux.attach(
-      addr, id, Number(param(req, 'cols')), Number(param(req, 'rows')),
-      (bytes) => res.write(terminalFrame('out', id, bytes.toString('base64'))),
-      (reason, failed) => ended(id, reason, failed),
-    ).then((hold) => {
-      res.write(terminalFrame('sid', id, hold.sid));
-      return hold;
-    }, (err: Error) => { ended(id, err.message, true); return null; }));
+    const cols = Number(param(req, 'cols'));
+    const rows = Number(param(req, 'rows'));
+    const lets = ids.map((id) => tmux.keepAttached(addr, id, cols, rows, {
+      connecting: (attempt, lastReason) => res.write(terminalFrame('note', id, terminalConnecting(attempt, lastReason))),
+      sid: (sid) => res.write(terminalFrame('sid', id, sid)),
+      data: (bytes) => res.write(terminalFrame('out', id, bytes.toString('base64'))),
+      failed: (attempt, reason, waitMs) => res.write(terminalFrame('note', id, terminalRetry(attempt, reason, waitMs))),
+      end: (reason, gone) => {
+        res.write(terminalFrame(gone ? 'fail' : 'exit', id, reason));
+        if (--left === 0) res.end();
+      },
+    }));
     // The RESPONSE's close: that is the page letting go of the stream. The
-    // request's own `close` only says its (empty) body has been read. A hold
-    // still being made when it closes is let go of once it is there.
-    res.on('close', () => holds.forEach((hold) => void hold.then((made) => made?.close())));
+    // request's own `close` only says its (empty) body has been read.
+    res.on('close', () => lets.forEach((letGo) => letGo()));
   } else if (pathname === '/api/terminals/input' && req.method === 'POST') {
     requireLocal(req);
     handleRaw(req, res, async () => {

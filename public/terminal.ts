@@ -9,7 +9,9 @@
 // and draws everything around them (server/render/terminal-view.ts); this
 // element takes three URLs and its tmux session from its attributes and moves bytes:
 //   stream  — an event stream: `sid` (this hold's id), `out` (base64 bytes to
-//             draw), `exit` (the terminal ended), `fail` (it could not attach),
+//             draw), `note` (markup for the element's `.term-note`: connecting,
+//             or why it is still empty and when the server tries again),
+//             `exit` (the terminal ended), `fail` (it is not there),
 //             each `<session> <data>`. The terminals with the same `stream`
 //             SHARE one: a browser holds at most six connections to a host, and
 //             with a stream each, four terminals and the page's own streams
@@ -52,7 +54,9 @@ function loadXterm(): Promise<void> {
 /** What a stream's frames are handed to: one terminal's element. */
 interface Member {
   size(): { cols: number; rows: number };
-  on(event: 'sid' | 'out' | 'exit' | 'fail', data: string): void;
+  on(event: 'sid' | 'out' | 'note' | 'exit' | 'fail', data: string): void;
+  /** The stream to the dashboard dropped; the browser is opening it again. */
+  lost(): void;
 }
 
 /**
@@ -87,7 +91,7 @@ class Hub {
       target.searchParams.set('cols', String(cols));
       target.searchParams.set('rows', String(rows));
       const source = new EventSource(target.href);
-      for (const event of ['sid', 'out', 'exit', 'fail'] as const) {
+      for (const event of ['sid', 'out', 'note', 'exit', 'fail'] as const) {
         source.addEventListener(event, (frame) => {
           const data = (frame as MessageEvent).data as string;
           const space = data.indexOf(' ');
@@ -98,6 +102,7 @@ class Hub {
         // CONNECTING is the browser retrying by itself (a server restart). CLOSED
         // is a refusal — a non-200 answer — which it never retries.
         if (source.readyState === EventSource.CLOSED) console.error(`terminal stream refused: ${this.url}`);
+        else this.members.forEach((member) => member.lost());
       };
       this.source = source;
     });
@@ -131,6 +136,10 @@ class TmuxTerm extends HTMLElement {
     // minimumContrastRatio: text too dark for the dark background is drawn
     // lighter. A program set to a light theme — Claude Code's "light" writes
     // its questions in palette black (38;5;16) — is otherwise black on black.
+    // The server's `.term-note` (terminal-view.ts): Loading... until the screen
+    // comes, then whatever the stream says while the terminal is empty.
+    const note = this.querySelector<HTMLElement>('.term-note')!;
+    const say = (text: string): void => { note.textContent = text; note.hidden = false; };
     const term = new Terminal({ fontSize: 12, cursorBlink: true, scrollback: 5000, minimumContrastRatio: 4.5, theme: { background: '#0d1117' } });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -185,7 +194,11 @@ class TmuxTerm extends HTMLElement {
           term.reset();
           sendSize();
         } else if (event === 'out') {
+          note.hidden = true;
           term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)));
+        } else if (event === 'note') {
+          note.innerHTML = data;
+          note.hidden = false;
         } else if (event === 'exit') {
           sid = '';
           // Out of the shared stream at once. Once its last terminal ends, the
@@ -194,13 +207,16 @@ class TmuxTerm extends HTMLElement {
           // terminals on screen while the checkout kills them) that reconnect
           // failed with "No terminal $7".
           ended = true;
+          say('This terminal has ended.');
           hub.leave(session);
           this.dispatchEvent(new CustomEvent('term-exit', { bubbles: true }));
         } else {
           sid = '';
+          say(data);
           console.error(`terminal failed: ${data}`);
         }
       },
+      lost: () => say('Lost the connection to the dashboard. Reconnecting...'),
     });
 
     term.onData((data: string) => post('input', {}, data));

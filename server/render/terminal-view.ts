@@ -88,7 +88,7 @@ function card(addr: string, session: TmuxSession, query: string): string {
       + `<tmux-term id="tmux-term-${domId(session)}" data-ignore-morph`
         + ` stream="${href('/api/terminals/stream', { clonePath: addr }, query)}" session="${attr(session.id)}"`
         + ` input="${href('/api/terminals/input', {}, query)}"`
-        + ` resize="${href('/api/terminals/resize', {}, query)}"></tmux-term>`
+        + ` resize="${href('/api/terminals/resize', {}, query)}"><div class="term-note" data-testid="term-note">Loading...</div></tmux-term>`
     + `</div>`
   );
 }
@@ -248,10 +248,27 @@ export function tabTitleOffer(offer: boolean, query: string): string {
 
 /** One event of a terminal's stream, as public/terminal.ts reads it. `data` must hold no newline. */
 /**
+ * What a terminal shows over its empty screen while it connects: the `note`
+ * frame's markup, which <tmux-term> puts in its `.term-note` until the screen
+ * comes. The first attach says only Loading...; a retry keeps the last error on screen and names its number.
+ */
+export function terminalConnecting(attempt: number, lastReason: string): string {
+  return attempt
+    ? `<div class="term-note-error">${escapeHtml(lastReason)}</div><div>Connecting again... <span class="term-note-count">(retry ${attempt})</span></div>`
+    : 'Loading...';
+}
+
+/** An attach that failed or dropped, why, and when it is made again. */
+export function terminalRetry(attempt: number, reason: string, waitMs: number): string {
+  return `<div class="term-note-error">${escapeHtml(reason)}</div>`
+    + `<div>Retrying in ${Math.round(waitMs / 1000)}s <span class="term-note-count">(retry ${attempt})</span></div>`;
+}
+
+/**
  * One event on a dialog's terminal stream. Every frame names its terminal (a
  * tmux session id, which has no space in it), because one stream carries them all.
  */
-export function terminalFrame(event: 'sid' | 'out' | 'exit' | 'fail', session: string, data: string): string {
+export function terminalFrame(event: 'sid' | 'out' | 'exit' | 'fail' | 'note', session: string, data: string): string {
   return `event: ${event}\ndata: ${session} ${data.replace(/\s+/g, ' ')}\n\n`;
 }
 
@@ -314,4 +331,9 @@ export const TERMINAL_CSS = `
         .term-offer .term-path { white-space:normal; }
         .term-install-cmd { display:inline-block;margin-top:6px;padding:6px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;cursor:pointer; }
         .term-install-cmd.copied { border-color:#3fb950; }
-        tmux-term { display:block;flex:1;min-height:0;padding:4px;overflow:hidden; }`;
+        tmux-term { display:block;flex:1;min-height:0;padding:4px;overflow:hidden;position:relative; }
+        /* Over the terminal until its screen comes (terminal.ts hides it): Loading..., or why it is still empty and when it tries again. */
+        .term-note { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;text-align:center;background:#0d1117;color:#8b949e;pointer-events:none; }
+        .term-note[hidden] { display:none; }
+        .term-note-error { color:#f85149;max-width:80%;overflow-wrap:anywhere; }
+        .term-note-count { color:#d29922; }`;

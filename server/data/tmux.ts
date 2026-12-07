@@ -249,9 +249,12 @@ export async function killAll(addr: string): Promise<void> {
   for (const session of await sessions(addr)) await tmux(host, ['kill-session', '-t', session.id], `kill terminal ${session.name}`);
 }
 
+/** The terminal is not there: it exited or was killed. The one failure an attach is not made again for. */
+class SessionGone extends Error {}
+
 async function requireSession(addr: string, id: string): Promise<TmuxSession> {
   const session = (await sessions(addr)).find((entry) => entry.id === id);
-  if (!session) throw new Error(`No terminal ${id} in ${addr}. It may have exited; reload the terminals page.`);
+  if (!session) throw new SessionGone(`No terminal ${id} in ${addr}. It may have exited; reload the terminals page.`);
   return session;
 }
 
@@ -564,23 +567,68 @@ class Attached {
 /** Every live hold, by the id its page was given. The id is the only thing that lets a request type. */
 const attached = new Map<string, Attached>();
 
+/** What a kept terminal tells its page, in the order it happens. */
+export interface KeptTerminal {
+  /** An attach is being made: the first (`attempt` 0), or a retry, with why the last one failed. */
+  connecting(attempt: number, lastReason: string): void;
+  /** Attached: the id the page types and resizes with. Again after each retry. */
+  sid(sid: string): void;
+  /** What to draw: first the screen as it stands, then everything printed after. */
+  data(bytes: Buffer): void;
+  /** The attach failed or dropped, and is made again after `waitMs`. */
+  failed(attempt: number, reason: string, waitMs: number): void;
+  /** Over for good: the terminal exited (`gone` false) or is not there (`gone` true). Called once. */
+  end(reason: string, gone: boolean): void;
+}
+
+/** The wait before retry `attempt`: 1s, doubling, at most 30s. */
+const retryWait = (attempt: number): number => Math.min(30_000, 1000 * 2 ** Math.min(attempt - 1, 5));
+
 /**
- * Attach to a terminal of the checkout. `onData` gets what to draw — first the
- * screen as it stands, then everything printed after; `onEnd` is called once,
- * when the terminal exits or the client fails.
+ * Attach to a terminal of the checkout, and keep it attached. On a poor
+ * connection the ssh under an attach fails to connect, or drops later. Then the
+ * attach is made again, with growing waits, and the page is told each step,
+ * so it shows why its terminal is empty instead of an empty box. Not when the
+ * terminal itself is gone: that is the end. A retry counts from 1 again once
+ * an attach draws something. Returns the way to let go.
  */
-export async function attach(
-  addr: string,
-  id: string,
-  cols: number,
-  rows: number,
-  onData: (bytes: Buffer) => void,
-  onEnd: (reason: string, failed: boolean) => void,
-): Promise<{ sid: string; close: () => void }> {
-  const session = await requireSession(addr, id);
-  const hold = new Attached(parseCloneAddr(addr).host, session, cols, rows, onData, onEnd);
-  attached.set(hold.sid, hold);
-  return { sid: hold.sid, close: () => hold.close() };
+export function keepAttached(addr: string, id: string, cols: number, rows: number, on: KeptTerminal): () => void {
+  let closed = false;
+  let attempt = 0;
+  let lastReason = '';
+  let hold: Attached | null = null;
+  let timer: NodeJS.Timeout | undefined;
+  const again = (reason: string): void => {
+    if (closed) return;
+    attempt += 1;
+    lastReason = reason;
+    const wait = retryWait(attempt);
+    on.failed(attempt, reason, wait);
+    timer = setTimeout(connect, wait);
+  };
+  const connect = (): void => {
+    on.connecting(attempt, lastReason);
+    requireSession(addr, id).then((session) => {
+      if (closed) return;
+      hold = new Attached(parseCloneAddr(addr).host, session, cols, rows, (bytes) => { attempt = 0; on.data(bytes); }, (reason, failed) => {
+        hold = null;
+        if (failed) again(reason);
+        else { closed = true; on.end(reason, false); }
+      });
+      attached.set(hold.sid, hold);
+      on.sid(hold.sid);
+    }, (err: Error & { said?: string }) => {
+      if (closed) return;
+      // What the command said, not its message: that starts with the whole tmux script.
+      if (err instanceof SessionGone) { closed = true; on.end(err.message, true); } else again(err.said ?? err.message);
+    });
+  };
+  connect();
+  return () => {
+    closed = true;
+    clearTimeout(timer);
+    hold?.close();
+  };
 }
 
 function held(sid: string): Attached {

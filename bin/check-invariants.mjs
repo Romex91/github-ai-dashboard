@@ -1520,7 +1520,7 @@ check('a terminal that ends is announced in its checkout\'s cooperation log, und
 check('a host walk asks again when ssh could not reach the host, and only then',
   /retryUnreachable\(host, 'the walk', \(\) => walkHost\(host\)\) : \(\) => walkHost\(host\)/.test(read('server/data/github-service.ts'))
     && /exitCode === 255/.test(read('server/lib/helpers.ts'))
-    && /\{ exitCode: code \}/.test(read('server/lib/helpers.ts')),
+    && /\{ exitCode: code, said \}/.test(read('server/lib/helpers.ts')),
   'a host whose name or route is missing for a few seconds after a wake is marked unreachable until the next pass, and Reconnect fails at once');
 
 check('an unreachable host is walked again by itself, and an open page sees its state change: the ssh button and the dialog\'s list',
@@ -1572,6 +1572,21 @@ check('an unreachable host is walked again by itself, and an open page sees its 
       && /<tbody class="stack" data-testid="stack-group">[\s\S]*?<td colspan="6">[\s\S]*?<\/tbody>[\s\S]*?<tbody>/.test(rendered)
       && /Stack #7/.test(rendered) && /stack is missing locally/.test(rendered),
     'stacked PRs that a column sort scatters among the others');
+}
+
+// --- a terminal on a poor connection says so, and tries again -----------------
+{
+  const tmuxSrc = read('server/data/tmux.ts');
+  const termJs = read('public/terminal.ts');
+  const srv = read('server/server.ts');
+  const { terminalConnecting, terminalRetry } = await import('../server/render/terminal-view.ts');
+  check('a terminal whose ssh fails is attached again, and its element shows why and the retry count',
+    /export function keepAttached\(/.test(tmuxSrc) && !/export async function attach\(/.test(tmuxSrc)
+      && /err instanceof SessionGone/.test(tmuxSrc) && /tmux\.keepAttached\(/.test(srv) && !/tmux\.attach\(/.test(srv)
+      && /<div class="term-note" data-testid="term-note">Loading\.\.\.<\/div><\/tmux-term>/.test(read('server/render/terminal-view.ts'))
+      && /event === 'note'\) \{\s*note\.innerHTML = data;/.test(termJs) && /note\.hidden = true;\s*term\.write/.test(termJs)
+      && terminalConnecting(0, '') === 'Loading...' && /\(retry 3\)/.test(terminalRetry(3, '<x>', 8000)) && /&lt;x&gt;/.test(terminalRetry(3, '<x>', 8000)),
+    'an empty terminal on a poor connection: no Loading..., no error, no retry');
 }
 
 // --- a slow host cannot hold the page's connections --------------------------

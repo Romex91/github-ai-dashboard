@@ -50,7 +50,8 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, quer
         + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
         + `<div id="_err" style="display:none">There are errors in dev console!!!</div>`
         + `<div class="term-page" data-testid="term-page">`
-          + `<div id="term-modal" class="term-modal" data-testid="term-modal" data-init="${attr(fill)}"></div>`
+          // Until the terminals are listed — over ssh, which a poor connection makes slow — the page says so, instead of an empty box.
+          + `<div id="term-modal" class="term-modal" data-testid="term-modal" data-init="${attr(fill)}"><div class="term-page-loading" data-testid="term-page-loading">Loading...</div></div>`
         + `</div>`
         + promptHost()
         /* What the checkout row's buttons open, as on the dashboard. */
@@ -66,6 +67,7 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, quer
 }
 
 const PAGE_CSS = `
+        .term-page-loading { flex:1;display:flex;align-items:center;justify-content:center;color:#8b949e; }
         * { box-sizing: border-box; }
         body { margin: 0; background: #0d1117; color: #e6edf3; font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
         a { color: #58a6ff; }
