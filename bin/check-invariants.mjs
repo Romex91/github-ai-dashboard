@@ -1574,6 +1574,19 @@ check('an unreachable host is walked again by itself, and an open page sees its 
     'stacked PRs that a column sort scatters among the others');
 }
 
+// --- a checkout with no GitHub remote is listed too ---------------------------
+{
+  const scan = read('server/data/repo-scan.ts');
+  const { isLocalOnly } = await import('../server/data/repo-scan.ts');
+  check('a checkout with no GitHub remote is listed under its folder name, here and on ssh hosts, and asks GitHub nothing',
+    /const listedUnder = \(originUrl: string, dir: string\): string => extractRepoFromRemote\(originUrl\) \?\? basename\(dir\);/.test(scan)
+      && (scan.match(/listedUnder\(originUrl, dir\)/g) || []).length === 2
+      && /url=\$\(git -C "\$d" config --get remote\.origin\.url 2>\/dev\/null\)\n/.test(scan)
+      && /_checkoutNoPrLookup: isLocalOnly\(repo\) \|\|/.test(read('server/data/github-service.ts'))
+      && isLocalOnly('3dprinting') && !isLocalOnly('org/repo'),
+    'a git folder with no remote (~/3dprinting) missing from the Checkouts tab, or a gh call for a repo that does not exist');
+}
+
 // --- a terminal on a poor connection says so, and tries again -----------------
 {
   const tmuxSrc = read('server/data/tmux.ts');

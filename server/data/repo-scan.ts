@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { runCmd, runIn, shOn, shq, ssh } from '../lib/helpers.ts';
 import { cloneAddr, parseCloneAddr, type Clone, type CloneIndex, type DivergeStatus, type Scan, type ScannedClone } from '../../shared/types.ts';
@@ -11,6 +11,16 @@ export const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
 function extractRepoFromRemote(remote: string): string | null {
   return remote.match(/[:\/]([^/]+\/[^/]+?)(?:\.git)?$/)?.[1] ?? null;
 }
+
+/**
+ * What a checkout is listed under: its origin's `org/repo`, or — with no origin
+ * a repo can be read from — the folder's own name. That one has no `/`, so it
+ * never meets a GitHub repo's key, and no PR row ever finds it as a clone.
+ */
+const listedUnder = (originUrl: string, dir: string): string => extractRepoFromRemote(originUrl) ?? basename(dir);
+
+/** A checkout listed under its folder's name: there is nothing on GitHub to ask about it. */
+export const isLocalOnly = (repo: string): boolean => !repo.includes('/');
 
 /** A file under .git, read straight off the disk rather than through a spawned `git`. */
 function readGitFile(gitDir: string, name: string): string | null {
@@ -140,7 +150,7 @@ export function ignoreCheckouts(pieces: readonly string[]): void {
 // twin-servers/stage-checkouts.mjs so both repo scanners skip the same dirs.
 export const SKIP_HOME_DIRS = new Set(['Downloads', 'Documents', 'Desktop', 'Library', 'Music', 'Movies', 'Pictures', 'Public', 'Applications', 'node_modules', '.Trash']);
 
-// Keyed by the "org/repo" remote lowercased, so lookups must lowercase too.
+// Keyed by the "org/repo" remote lowercased (a folder's name for a checkout with no GitHub remote), so lookups must lowercase too.
 function addClone(index: CloneIndex, remoteRepo: string, clone: Clone): void {
   if (ignored(clone.path)) return;
   const key = remoteRepo.toLowerCase();
@@ -150,12 +160,11 @@ function addClone(index: CloneIndex, remoteRepo: string, clone: Clone): void {
 /** How many changed files are looked at for the time of the last edit: a checkout with thousands of them is not read file by file. */
 const EDITED_FILES = 50;
 
-/** One checkout as it is right now: which repo it is a clone of, its branch and what is changed in it. null when it has no GitHub origin. */
-async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clone } | null> {
+/** One checkout as it is right now: which repo it is a clone of (listedUnder), its branch and what is changed in it. */
+async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clone }> {
   const gitDir = join(dir, '.git');
-  const originUrl = readOriginUrl(gitDir);
-  const remoteRepo = originUrl && extractRepoFromRemote(originUrl);
-  if (!originUrl || !remoteRepo) return null;
+  const originUrl = readOriginUrl(gitDir) ?? '';
+  const remoteRepo = listedUnder(originUrl, dir);
   const currentBranch = readCurrentBranch(gitDir);
   // `--no-optional-locks`: a plain `git status` may write .git/index, which the home watch (home-watch.ts) answers by reading the checkout again — for ever.
   const status = await runCmd('git', ['--no-optional-locks', 'status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
@@ -206,12 +215,12 @@ const nestedIn = (index: CloneIndex, path: string): boolean =>
  * Read the checkouts at these directories of this machine again, and only
  * them: what the home watch saw change (one appeared, went away or switched
  * branch), or the clones of one repo the checkout dialog is about to show.
- * A directory with no `.git` left, or no GitHub origin, leaves the index.
+ * A directory with no `.git` left leaves the index.
  */
 export async function rereadClones(index: CloneIndex, dirs: string[]): Promise<void> {
   const wanted = [...new Set(dirs)].filter((dir) => !ignored(dir) && !nestedIn(index, dir));
   const found = await Promise.all(wanted.filter((dir) => existsSync(join(dir, '.git'))).map(readClone));
-  replaceClones(index, wanted, found.filter((repo) => repo !== null));
+  replaceClones(index, wanted, found);
 }
 
 export async function buildCloneIndex(): Promise<CloneIndex> {
@@ -224,7 +233,7 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
 
   // Awaited in walk order, so the index lists a repo's clones in that order.
   const found = await Promise.all(dirs.map(readClone));
-  for (const repo of found) if (repo) addClone(index, repo.remoteRepo, repo.clone);
+  for (const repo of found) addClone(index, repo.remoteRepo, repo.clone);
 
   console.log(`Clone index: ${dirs.length} repos scanned, ${index.size} unique remotes`);
   return index;
@@ -255,10 +264,10 @@ export interface HostWalk {
 export const hostFindGits = (): string =>
   `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} ${ignoredPieces.map((piece) => `-o -path '*${piece}*'`).join(' ')} \\) -prune \\) 2>/dev/null`;
 
-/** Reads checkout directories, one per line, and prints one record for each that has an origin. */
+/** Reads checkout directories, one per line, and prints one record for each: with no origin, an empty url. */
 const HOST_RECORDS = `while IFS= read -r d; do
       [ -e "$d/.git" ] || continue
-      url=$(git -C "$d" config --get remote.origin.url 2>/dev/null) || continue
+      url=$(git -C "$d" config --get remote.origin.url 2>/dev/null)
       branch=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null)
       head=; tracking=
       if [ -n "$branch" ]; then
@@ -287,8 +296,7 @@ function parseHostRecords(host: string, out: string): { home: string; index: Clo
   const index: CloneIndex = new Map();
   for (const record of records) {
     const [dir = '', originUrl = '', branch = '', head = '', tracking = '', edited = '', status = ''] = record.split('\x1f');
-    const remoteRepo = extractRepoFromRemote(originUrl);
-    if (!remoteRepo) continue;
+    const remoteRepo = listedUnder(originUrl, dir);
     const changedFiles = status.split('\n').filter(Boolean);
     addClone(index, remoteRepo, {
       path: cloneAddr(host, dir),

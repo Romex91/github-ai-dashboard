@@ -16,7 +16,7 @@
 import { spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
 import { gh, daysSince, retryUnreachable, runCmd, runIn } from '../lib/helpers.ts';
-import { clonePaths, ignoreCheckouts, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, type HostWalk } from './repo-scan.ts';
+import { clonePaths, ignoreCheckouts, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, isLocalOnly, type HostWalk } from './repo-scan.ts';
 import { watchHome } from './home-watch.ts';
 import { TodoProgress } from './todo-progress.ts';
 import { watchHost, type HostWatch } from './host-watch.ts';
@@ -1223,7 +1223,8 @@ export class GithubService {
           _checkoutBranch: clone.currentBranch,
           _checkoutDirty: clone.dirty,
           _checkoutChangedFiles: clone.changedFiles.length,
-          _checkoutNoPrLookup: !clone.currentBranch || DEFAULT_BRANCHES.includes(clone.currentBranch),
+          // No PR to look for: a default branch, a detached HEAD, or no GitHub repo at all.
+          _checkoutNoPrLookup: isLocalOnly(repo) || !clone.currentBranch || DEFAULT_BRANCHES.includes(clone.currentBranch),
           _checkoutDivergeStatus: !clone.trackingHead ? 'no-remote' : clone.localHead === clone.trackingHead ? 'synced' : null,
           _lastEditAt: editAt(clone),
           _pluginChips: this.plugins.chips(clone.path),

@@ -34,7 +34,7 @@ export interface ActiveEvent {
   checkout: string;
   /** The machine: null is this one. */
   host: string | null;
-  /** The checkout's GitHub repo, `owner/name`. */
+  /** The checkout's GitHub repo, `owner/name`; for a checkout with no GitHub remote, its folder's name (no `/`). */
   repo: string;
   /** Its current branch; null when it is on none. */
   branch: string | null;

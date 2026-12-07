@@ -199,7 +199,7 @@ export function parseCloneAddr(addr: string): { host: string | null; path: strin
 export interface Clone {
   /** A clone address — see cloneAddr(). */
   path: string;
-  /** The origin remote as the clone spells it, so a new clone on the same machine can reuse an address known to work there. */
+  /** The origin remote as the clone spells it, so a new clone on the same machine can reuse an address known to work there. '' when it has none. */
   originUrl: string;
   currentBranch: string | null;
   dirty: boolean;
