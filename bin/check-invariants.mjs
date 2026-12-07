@@ -820,7 +820,7 @@ check('the checkout dialogs draw from memory first, and an action re-reads only 
   && /quick \? \(onPRBranch \? \{ localHead: clone\.localHead, trackingHead: clone\.trackingHead \} : none\)/.test(read('server/data/repo-scan.ts'))
   // The one walk of everything left on a click is the picker's, where the home directory cannot be watched.
   && (svc.match(/this\.rescanClones\(\)/g) || []).length === 1 && /else await this\.rescanClones\(\);/.test(svc)
-  && /if \(githubService\.checkoutsChangedSince\(since\)\)/.test(srv),
+  && /if \(githubService\.checkoutsChangedSince\(since\) \|\| hiddenMoved\)/.test(srv),
   'a dialog that waits for git status, ssh round trips or a fetch before it shows anything, or a branch switch that walks every machine again');
 
 // --- skills that differ between machines -------------------------------------
@@ -1045,7 +1045,9 @@ check('an open tray page is patched as its lists change, and reloads when the se
 // A patch resets every attribute it carries, and a tab's class and a pane's
 // display are the page's own state.
 check('the tray stream patches the lists and the counts, never a tab or a pane',
-  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}`;/.test(trayHtml),
+  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{hiddenCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}\$\{hiddenCheckoutsSetting\(view\)\}`;/.test(trayHtml)
+    // The hidden list's fold sits OUTSIDE the patched list: the list is patched, the fold's open state is the page's.
+    && /<div data-show="\$_hiddenOpen" style="display:none">\$\{hiddenCheckoutsSetting\(view\)\}<\/div>/.test(trayHtml),
   'the open pane snaps back to the default every two seconds');
 
 // A TODO is a checkout with a step on top. Its row is THE checkout row — one
@@ -1582,6 +1584,14 @@ check('an unreachable host is walked again by itself, and an open page sees its 
       && /Stack #7/.test(rendered) && /stack is missing locally/.test(rendered),
     'stacked PRs that a column sort scatters among the others');
 }
+
+// --- a checkout hidden from the list, and brought back from Settings ----------
+check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidden from the tray\'s Settings',
+  /data-testid="checkout-hide"/.test(read('server/render/row-render.ts')) && /\(ctx\.view \? '' :/.test(read('server/render/row-render.ts'))
+    && /data-testid="checkout-unhide"/.test(read('server/render/tray-html.ts'))
+    && (srv.match(/checkoutsFor\(req, hosts\)\.shown/g) || []).length === 3 && /checkouts: checkoutsFor\(req, hostsOf\(req\)\)\.shown/.test(srv)
+    && !/checkouts: githubService\.checkoutRows\(/.test(srv),
+  'a hidden checkout still listed somewhere, or one with no way back');
 
 // --- the TV page: four parts, looked at only, and its link in Settings ---------
 {

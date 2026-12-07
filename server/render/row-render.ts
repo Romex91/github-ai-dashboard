@@ -539,13 +539,17 @@ export function inlineActionsCell(index: number, inner: string): string {
  * re-rendered whole rather than prepended to — a second `#pr-link` is what a
  * prepend onto an already-painted cell produced.
  */
-export function checkoutTitleCell(i: number, item: DashItem, stack?: StackPlace): string {
+export function checkoutTitleCell(ctx: RowCtx, item: DashItem): string {
+  const i = ctx.i;
   return (
     `<td class="title-col" id="title-${i}" data-testid="title">`
       + (item._checkoutPRDiscovered && item.title ? (`<div id="pr-link-${i}" data-testid="pr-link">`
-          + `<a href="${escapeHtml(item.html_url)}">#${item.number} ${escapeHtml(item.title)}</a>${stackLabel(stack)}${item.state ? chip(item.state, STATE_TONES[item.state] ?? 'grey') : ''}`
+          + `<a href="${escapeHtml(item.html_url)}">#${item.number} ${escapeHtml(item.title)}</a>${stackLabel(ctx.stack)}${item.state ? chip(item.state, STATE_TONES[item.state] ?? 'grey') : ''}`
         + `</div>`) : '')
       + escapeHtml(item._checkoutDisplayPath ?? '')
+      // On the Checkouts tab only (no view): the list it takes the row off. Settings › Show hidden checkouts brings it back.
+      + (ctx.view ? '' : ` <span class="inline-action checkout-hide" data-testid="checkout-hide" title="Hide this checkout from the list. Settings in the tray › Show hidden checkouts brings it back."`
+        + ` data-on:click="@post('${href('/api/checkout-hide', { clonePath: item._checkoutPath ?? '' }, ctx.query)}')">hide</span>`)
     + `</td>`
   );
 }
@@ -568,7 +572,7 @@ export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, arti
   return (
     `<tr data-path="${escapeHtml(item._checkoutPath ?? '')}" data-testid="checkout-row"${attrs(rowAttrs(ctx, 'Checkout'))}>`
       + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(item.repo.split('/').pop() ?? item.repo)}</td>`
-      + checkoutTitleCell(i, item, ctx.stack)
+      + checkoutTitleCell(ctx, item)
       + `<td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>`
       + statusCell(item, ctx)
       + artifactsCell

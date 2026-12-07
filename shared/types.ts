@@ -167,6 +167,14 @@ export interface DashboardModel {
 
 /** PRs stacked on each other (gh stack), as the PR tables group them. Built by stacks.ts. */
 /** Where one PR sits in its stack: `position` of `size`, the bottom PR being 1. */
+/** A checkout hidden from the Checkouts tab, as the tray's Settings lists it. */
+export interface HiddenCheckout {
+  /** Its clone address: what `unhide` names. */
+  addr: string;
+  /** The repo and the path, or the address of one no longer found. */
+  label: string;
+}
+
 export interface StackPlace { position: number; size: number; number: number | null }
 
 export interface PrStack {

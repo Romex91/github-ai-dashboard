@@ -8,7 +8,7 @@
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
 import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, stackLabel, terminalActivitySignals, type RowCtx } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
@@ -46,6 +46,8 @@ export interface TrayView {
   stacks: Record<string, StackPlace>;
   /** Pieces of a path that keep a checkout off the dashboard (the Settings field). */
   ignoredCheckouts: string[];
+  /** The checkouts hidden from the Checkouts tab, each with its `unhide` in Settings. */
+  hiddenCheckouts: HiddenCheckout[];
   /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
   activity: TerminalActivities;
   /** Rendered against this clock, so "5m ago" is the caller's now. */
@@ -363,6 +365,20 @@ function shareInput(side: 'width' | 'height', percent: number, query: string): s
   );
 }
 
+const hiddenCount = (view: TrayView): string => `<span id="hidden-count">(${view.hiddenCheckouts.length})</span>`;
+
+/** The hidden checkouts in Settings, each with its `unhide`: under its own id, as a hide on the dashboard changes it. */
+function hiddenCheckoutsSetting(view: TrayView): string {
+  return (
+    `<ul id="hidden-checkouts" class="hidden-checkouts" data-testid="hidden-checkouts">`
+      + (view.hiddenCheckouts.length
+        ? view.hiddenCheckouts.map(({ addr, label }) => `<li>${escapeHtml(label)} `
+          + `<span class="inline-action" data-testid="checkout-unhide" data-on:click="@post('${href('/api/checkout-unhide', { clonePath: addr }, view.query)}')">unhide</span></li>`).join('')
+        : `<li class="empty-inline">None. A checkout's <b>hide</b>, next to its path on the Checkouts tab, puts it here.</li>`)
+    + `</ul>`
+  );
+}
+
 const todoCount = (view: TrayView): string =>
   `<span id="todo-count">(${view.todos?.length ?? '…'})</span>`;
 const feedCount = (view: TrayView): string => `<span id="feed-count">(${view.fresh.length})</span>`;
@@ -375,7 +391,7 @@ const unimportantCount = (view: TrayView): string => `<span id="unimportant-coun
  * data-class / data-show state the page owns, which a patch would reset.
  */
 export function trayLive(view: TrayView): string {
-  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}`;
+  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${hiddenCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}${hiddenCheckoutsSetting(view)}`;
 }
 
 const PANES = ['feed', 'todo', 'settings'];
@@ -394,7 +410,7 @@ export function buildTrayHtml(view: TrayView): string {
         + columnWidthStyle(view.columnWidths)
       + `</head>`
       /* The open tab outlives a reload — a branch change from a TODO reloads the page — as the dashboard's tab does. */
-      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _artOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}"`
+      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _hiddenOpen: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _artOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}"`
         + ` data-effect="localStorage.setItem('trayPane', $_pane)">`
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="$_reload && location.reload()"></div>`
@@ -445,6 +461,8 @@ export function buildTrayHtml(view: TrayView): string {
             + `<input type="text" class="ignored-checkouts" data-testid="ignored-checkouts" placeholder="e.g. _control, _experiment" value="${attr(view.ignoredCheckouts.join(', '))}"`
               // href() ends in '?' or in the page query: the typed value goes after it.
               + ` data-on:change="@post('${attr(href('/api/ignored-checkouts', {}, view.query) + (view.query ? '&' : ''))}pieces=' + encodeURIComponent(el.value))"/>`
+            + `<button class="old-toggle settings-fold" data-testid="hidden-toggle" data-on:click="$_hiddenOpen = !$_hiddenOpen"><span data-text="$_hiddenOpen ? '▾' : '▸'">▸</span> Show hidden checkouts ${hiddenCount(view)}</button>`
+            + `<div data-show="$_hiddenOpen" style="display:none">${hiddenCheckoutsSetting(view)}</div>`
             + `<p class="settings-gap">Window size, in % of the screen:</p>`
             + shareInput('width', view.windowShare.width, view.query)
             + shareInput('height', view.windowShare.height, view.query)
@@ -491,6 +509,10 @@ export const TRAY_CSS = `
         .share input { width: 64px; font: inherit; color: #e6edf3; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 2px 6px; }
         .share input:invalid { border-color: #f85149; }
         .switch { display: block; padding: 2px 0; cursor: pointer; }
+        .settings-fold { margin-top: 12px; padding: 6px 0; border: none; background: none; }
+        .hidden-checkouts { margin: 4px 0 0; padding: 0; list-style: none; }
+        .hidden-checkouts li { padding: 3px 0; color: #c9d1d9; overflow-wrap: anywhere; }
+        .hidden-checkouts .empty-inline { color: #8b949e; }
         .tv-url { display: block; margin: 0 0 6px; color: #e6edf3; font-size: 14px; user-select: all; }
         .notice-why td { border-left: 3px solid #30363d; }
         .notice-why.blue td { border-left-color: #58a6ff; } .notice-why.red td { border-left-color: #f85149; }

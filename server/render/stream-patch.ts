@@ -98,7 +98,7 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
     // would only append a second badge and a second set of chips.
     patch.patchElements(daysCell(ctx.i, item));
     if (item._checkoutPRDiscovered) {
-      patch.patchElements(checkoutTitleCell(ctx.i, item));
+      patch.patchElements(checkoutTitleCell(ctx, item));
     }
     return;
   }

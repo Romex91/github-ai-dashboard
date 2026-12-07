@@ -15,6 +15,7 @@ import { EventSettings } from './data/event-settings.ts';
 import { TrayWindow } from './data/tray-window.ts';
 import { TodoOrder } from './data/todo-order.ts';
 import { IgnoredCheckouts } from './data/ignored-checkouts.ts';
+import { HiddenCheckouts } from './data/hidden-checkouts.ts';
 import { PluginPeriods } from './data/plugin-periods.ts';
 import { aiJob } from './data/models.ts';
 import { limits } from './data/limits.ts';
@@ -97,6 +98,10 @@ const trayWindowFor = (req: http.IncomingMessage) => new TrayWindow(dataDirOf(re
 /** The order of the TODO list's groups this request's data directory wants. */
 const todoOrderFor = (req: http.IncomingMessage) => new TodoOrder(dataDirOf(req));
 const ignoredCheckoutsFor = (req: http.IncomingMessage) => new IgnoredCheckouts(dataDirOf(req));
+/** The checkouts this request's data directory hid from the Checkouts tab. */
+const hiddenFor = (req: http.IncomingMessage) => new HiddenCheckouts(dataDirOf(req));
+/** The checkouts on `hosts` split into the ones to list and the hidden ones. */
+const checkoutsFor = (req: http.IncomingMessage, hosts: string[]) => hiddenFor(req).split(githubService.checkoutRows(hosts));
 const pluginPeriodsFor = (req: http.IncomingMessage) => new PluginPeriods(dataDirOf(req));
 /** The plugins' tabs, each in the period picked on it for this page's data directory. */
 const pluginTabsFor = (req: http.IncomingMessage): PluginTabView[] =>
@@ -112,7 +117,7 @@ function trayView(req: http.IncomingMessage): TrayView {
   // What I archived or the judge found unimportant is not waiting on me.
   const hidden = new Set([...Object.keys(triage.archived()), ...Object.keys(triage.unimportant())]);
   const todoOrder = todoOrderFor(req).order();
-  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, stacks: githubService.stackPlaces(triage.period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(),
+  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, stacks: githubService.stackPlaces(triage.period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
@@ -125,7 +130,7 @@ function trayView(req: http.IncomingMessage): TrayView {
 /** The TV page's four parts as this request sees them. `?zoom=` on its link sets how big it draws. */
 function tvView(req: http.IncomingMessage): TvView {
   const zoom = Number(param(req, 'zoom'));
-  return { tray: { ...trayView(req), rowView: 'tv' }, checkouts: githubService.checkoutRows(hostsOf(req)), plugins: pluginTabsFor(req), zoom: zoom > 0 ? zoom : null };
+  return { tray: { ...trayView(req), rowView: 'tv' }, checkouts: checkoutsFor(req, hostsOf(req)).shown, plugins: pluginTabsFor(req), zoom: zoom > 0 ? zoom : null };
 }
 
 /** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
@@ -400,7 +405,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
   triage.hideTrivial(model.correspondence);
   const html = buildDashboardHtml({
     model,
-    checkouts: githubService.checkoutRows(hosts),
+    checkouts: checkoutsFor(req, hosts).shown,
     sshHosts: githubService.sshHosts(hosts, configuredHosts()),
     skillHosts: githubService.skillDifferences(hosts),
     artifacts: githubService.artifactRows(hosts),
@@ -570,6 +575,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let since = Number(param(req, 'since'));
       let sentActivity = '';
       let sentWidths = '';
+      let sentHidden = JSON.stringify(hiddenFor(req).list());
       while (open) {
         const hosts = hostsOf(req);
         // Column widths dragged on another page, or come down from the settings gist.
@@ -593,10 +599,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         for (const addr of attached) patch.patchElements(artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr));
         // A plugin's tab changed: its panel again, whole. (One that appeared after this page was drawn shows on the next load.)
         if (githubService.pluginTabsChangedSince(since)) for (const view of pluginTabsFor(req)) patch.patchElements(pluginPanel(view, now, requestQuery(req)));
-        // A checkout appeared, went away or changed branch, here or on a host: the Checkouts tab again, whole.
-        if (githubService.checkoutsChangedSince(since)) {
+        // A checkout appeared, went away or changed branch, here or on a host — or was hidden or unhidden, from
+        // this page or the tray: the Checkouts tab again, whole.
+        const hiddenNow = JSON.stringify(hiddenFor(req).list());
+        const hiddenMoved = hiddenNow !== sentHidden;
+        sentHidden = hiddenNow;
+        if (githubService.checkoutsChangedSince(since) || hiddenMoved) {
           patchCheckouts(patch, {
-            checkouts: githubService.checkoutRows(hosts), artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
+            checkouts: checkoutsFor(req, hosts).shown, artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
             sshHosts: githubService.sshHosts(hosts, configuredHosts()), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
           });
         }
@@ -743,6 +753,22 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, async () => {
       await githubService.ignoreCheckoutsNow(ignoredCheckoutsFor(req).set(param(req, 'pieces')));
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+    });
+  } else if ((pathname === '/api/checkout-hide' || pathname === '/api/checkout-unhide') && req.method === 'POST') {
+    // A checkout's `hide` on the Checkouts tab, or its `unhide` in the tray's Settings. Each page's stream
+    // redraws what it shows of it: the dashboard's Checkouts tab, the tray's list; the one that asked, at once.
+    handlePost(req, res, () => {
+      const hidden = hiddenFor(req);
+      if (pathname === '/api/checkout-hide') hidden.hide(param(req, 'clonePath'));
+      else hidden.unhide(param(req, 'clonePath'));
+      return sendPatches(req, res, (patch) => {
+        if (pathname === '/api/checkout-unhide') { patch.patchElements(trayLive(trayView(req))); return; }
+        const hosts = hostsOf(req);
+        patchCheckouts(patch, {
+          checkouts: checkoutsFor(req, hosts).shown, artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
+          sshHosts: githubService.sshHosts(hosts, configuredHosts()), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
+        });
+      });
     });
   } else if (pathname === '/api/todo-refresh' && req.method === 'POST') {
     // The TODO pane's refresh: every checkout is read again. The answers arrive over the page's stream.
