@@ -292,7 +292,7 @@ const rendered = buildDashboardHtml({
     title: 'Sample <tab>', from: 0, legend: 'bars: work', eventsTitle: 'activity', spansTitle: 'work',
     spans: [{ id: 's1', start: Date.now() - 3_600_000, stop: null, title: 'a <span>', facts: [{ name: 'Ticket', value: '42', tone: 'good' }], output: { prompt: 'naming', label: 'name', text: 'an AI name', before: [], after: [] } },
       { id: 'old', start: 1000, stop: 2000, title: 'not in today' }],
-    events: [{ at: Date.now() - 1_800_000, lane: 'typing · <repo>', label: 'typed in <here>', detail: 'kept it' }],
+    events: [{ at: Date.now() - 1_800_000, lane: 'typing', tag: '<repo>', color: '#123456', label: 'typed in <here>', detail: 'kept it' }],
   };
   const withTab = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
@@ -308,7 +308,7 @@ const rendered = buildDashboardHtml({
       && /pt-pop-title">a &lt;span&gt;<\/span>[^]*?pt-pop-name">Ticket<\/span><span class="pt-tone-good">42</.test(withTab) && !withTab.includes('not in today')
       && /\/api\/plugin-period\?plugin=some-plugin/.test(withTab)
       && /Sample &lt;tab&gt;/.test(withTab) && /\/api\/prompt-editor\?plugin=some-plugin&span=s1/.test(withTab) && /\/api\/bad-output\?plugin=some-plugin&span=s1/.test(withTab)
-      && /data-testid="plugin-lane"/.test(withTab) && /pt-lane-key">[^]*?typing · &lt;repo&gt;/.test(withTab) && /pt-pop-detail">kept it/.test(withTab)
+      && /data-testid="plugin-lane"/.test(withTab) && /data-testid="plugin-tag-keys"[^]*?#123456[^]*?&lt;repo&gt;/.test(withTab) && /data-testid="plugin-event"[^>]*background:#123456/.test(withTab) && /pt-pop-detail">kept it/.test(withTab)
       && /data-signals__ifmissing="\{_ptZoom: \d+\}"/.test(withTab) && /data-testid="plugin-zoom-in"/.test(withTab) && !/plugin-table|plugin-row/.test(withTab)
       && /'plugin-someplugin'\]\.find\(t => t === localStorage\.getItem\('tab'\)\)/.test(withTab));
   // Nothing in this repository names a plugin or what one does (CLAUDE.md, Plugins).

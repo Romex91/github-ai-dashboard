@@ -119,13 +119,15 @@ export interface PluginEvent {
   at: number;
   /** When it ended, for one that lasted (a sentence typed over a minute); a moment when left out. */
   until?: number;
-  /** Its column, e.g. "typing · repo": what kind of thing, where. Its card's headline. */
+  /** Its column: what kind of thing, e.g. "typing". */
   lane: string;
+  /** What its colour stands for, e.g. the project it happened in: its card's headline, and a line of the key under the calendar. */
+  tag?: string;
   /** What happened, e.g. "User typed `make it blue`": on the box, as much as fits, and on its card. */
   label: string;
   /** A muted second line under it: what came of it. */
   detail?: string;
-  /** The lane's colour, a CSS colour; the first event of a lane decides. */
+  /** A CSS colour, the same for every event of one tag. */
   color?: string;
 }
 

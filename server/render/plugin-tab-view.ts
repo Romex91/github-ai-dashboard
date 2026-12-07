@@ -75,10 +75,13 @@ function hoursOf(days: [number, number][], events: PluginEvent[], spans: PluginS
   return [first, last];
 }
 
-/** An event's card: its lane, when, what happened, and what came of it. */
-function eventCard(event: PluginEvent, color: string): string {
+const EVENT_COLOR = '#d29922';
+
+/** An event's card: its tag (or lane), when, what happened, and what came of it. */
+function eventCard(event: PluginEvent): string {
   return `<div class="pt-pop" data-testid="plugin-pop">`
-    + `<div class="pt-pop-head"><span class="pt-pop-chip" style="background:${attr(color)}"></span><span class="pt-pop-title">${escapeHtml(event.lane)}</span>`
+    + `<div class="pt-pop-head"><span class="pt-pop-chip" style="background:${attr(event.color ?? EVENT_COLOR)}"></span>`
+      + `<span class="pt-pop-title">${escapeHtml(event.tag ?? event.lane)}</span>${event.tag ? `<span class="pt-pop-lane">${escapeHtml(event.lane)}</span>` : ''}`
       + `<span class="pt-pop-when">${clock(event.at)}${event.until && clock(event.until) !== clock(event.at) ? `–${clock(event.until)}` : ''}</span></div>`
     + `<div class="pt-pop-note">${escapeHtml(event.label)}${event.detail ? `<span class="pt-pop-detail">${escapeHtml(event.detail)}</span>` : ''}</div>`
   + `</div>`;
@@ -88,11 +91,11 @@ function eventCard(event: PluginEvent, color: string): string {
 const side = (left: boolean): string => (left ? ' pt-left' : '');
 
 /** One lane of one day: each event a box at its time, as tall as it lasted (a moment: the thinnest that still shows). */
-function laneColumn(events: PluginEvent[], top: (at: number) => number, color: string, left: boolean): string {
+function laneColumn(events: PluginEvent[], top: (at: number) => number, left: boolean): string {
   return events.map((event) => {
     const y = top(event.at);
-    return `<div class="pt-event${side(left)}" data-testid="plugin-event" style="top:${down(y)};height:max(4px, ${down(top(event.until ?? event.at) - y)});background:${attr(color)}">`
-      + `<div class="pt-event-text">${escapeHtml(event.label)}</div>${eventCard(event, color)}</div>`;
+    return `<div class="pt-event${side(left)}" data-testid="plugin-event" style="top:${down(y)};height:max(4px, ${down(top(event.until ?? event.at) - y)});background:${attr(event.color ?? EVENT_COLOR)}">`
+      + `<div class="pt-event-text">${escapeHtml(event.label)}</div>${eventCard(event)}</div>`;
   }).join('');
 }
 
@@ -125,26 +128,27 @@ function calendar(tab: PluginTab, plugin: string, period: PluginPeriod, now: num
   const days = daysOf(period, now, tab.from);
   const [first, last] = hoursOf(days, tab.events, tab.spans, now);
   const hours = last - first;
-  // The lanes of the period, in the order they first come up, each with its colour; the same lanes every day.
+  // The lanes of the period, in the order they first come up, the same lanes every day; and the key: each tag's colour.
   const inPeriod = [...tab.events].sort((a, b) => a.at - b.at).filter((event) => event.at >= days[0]![0] && event.at < days.at(-1)![1]);
-  const lanes = new Map<string, string>();
-  for (const event of inPeriod) if (!lanes.has(event.lane)) lanes.set(event.lane, event.color ?? '#d29922');
+  const lanes = [...new Set(inPeriod.map((event) => event.lane))];
+  const tags = new Map<string, string>();
+  for (const event of inPeriod) if (event.tag && !tags.has(event.tag)) tags.set(event.tag, event.color ?? EVENT_COLOR);
   const wide = days.length <= 7;
   const columns = days.map((day, at) => {
     // Hours from the top of the calendar.
     const top = (moment: number): number => Math.min(hours, Math.max(0, (moment - day[0]) / HOUR_MS - first));
     const pieces = piecesIn(tab.spans, day, now);
     const total = pieces.reduce((sum, piece) => sum + piece.to - piece.from, 0);
-    const boxes = [...lanes].map(([lane, color]) => {
+    const boxes = lanes.map((lane) => {
       const mine = inPeriod.filter((event) => event.lane === lane && event.at >= day[0] && event.at < day[1] && top(event.at) < hours);
-      return `<div class="pt-lane" data-testid="plugin-lane">${laneColumn(mine, top, color, (at + 0.25) / days.length > 0.5)}</div>`;
+      return `<div class="pt-lane" data-testid="plugin-lane">${laneColumn(mine, top, (at + 0.25) / days.length > 0.5)}</div>`;
     }).join('');
     const nowLine = now >= day[0] && now < day[1] ? `<div class="pt-now" style="top:${down(top(now))}" title="${tip(`now, ${clock(now)}`)}"></div>` : '';
     return `<div class="pt-day" data-testid="plugin-day">`
       + `<div class="pt-day-head" title="${tip(`${dayName(day[0])}: ${duration(total)} of ${tab.spansTitle}`)}">${escapeHtml(wide ? dayName(day[0]) : String(new Date(day[0]).getDate()))}${total ? `<span class="pt-total">${escapeHtml(duration(total))}</span>` : ''}</div>`
-      // Over each lane its name, as much as fits (the key under the calendar has them whole).
-      + (wide ? `<div class="pt-sub"><span class="pt-sub-lanes">${lanes.size ? [...lanes].map(([lane, color]) =>
-        `<span style="border-top:2px solid ${attr(color)}">${escapeHtml(lane)}</span>`).join('') : escapeHtml(tab.eventsTitle)}</span><span>${escapeHtml(tab.spansTitle)}</span></div>` : '')
+      // Over each lane its name, as much as fits.
+      + (wide ? `<div class="pt-sub"><span class="pt-sub-lanes">${lanes.length ? lanes.map((lane) =>
+        `<span>${escapeHtml(lane)}</span>`).join('') : escapeHtml(tab.eventsTitle)}</span><span>${escapeHtml(tab.spansTitle)}</span></div>` : '')
       + `<div class="pt-body" style="height:${down(hours)}">`
         // Where each column's middle is, across the calendar: past half, its cards open to the left.
         + `<div class="pt-col pt-lanes">${boxes}</div>`
@@ -160,8 +164,8 @@ function calendar(tab: PluginTab, plugin: string, period: PluginPeriod, now: num
       + `<div class="pt-axis"><div class="pt-day-head"></div>${wide ? '<div class="pt-sub"></div>' : ''}<div class="pt-axis-body" style="height:${down(hours)}">${axis}</div></div>`
       + `<div class="pt-days">${columns}</div>`
     + `</div>`
-    + (lanes.size ? `<div class="pt-lane-keys" data-testid="plugin-lane-keys">${[...lanes].map(([lane, color]) =>
-      `<span class="pt-lane-key"><span class="pt-pop-chip" style="background:${attr(color)}"></span>${escapeHtml(lane)}</span>`).join('')}</div>` : '');
+    + (tags.size ? `<div class="pt-lane-keys" data-testid="plugin-tag-keys">${[...tags].map(([tag, color]) =>
+      `<span class="pt-lane-key"><span class="pt-pop-chip" style="background:${attr(color)}"></span>${escapeHtml(tag)}</span>`).join('')}</div>` : '');
 }
 
 /**
@@ -221,6 +225,7 @@ const PLUGIN_TAB_CSS = `
         .pt-left > .pt-pop { left: auto; right: calc(100% + 8px); }
         .pt-event-text { position: absolute; inset: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 4px; color: #0d1117; font-size: 10px; line-height: 12px; }
         .pt-pop-note { padding-top: 2px; }
+        .pt-pop-lane { color: #8b949e; font-size: 11px; }
         .pt-event { container-type: size; }
         @container (max-height: 11px) { .pt-event-text { display: none; } }
         .pt-event:hover > .pt-pop, .pt-bar:hover > .pt-pop { display: block; }
