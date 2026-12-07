@@ -31,9 +31,17 @@ export const SYNCED_FILES = [
   'correspondence-important.json',
   'event-settings.json',
   'column-widths.json',
+  'column-layout.json',
   'models.json',
   'limits.json',
   'ignored-checkouts.json',
+  'hidden-checkouts.json',
+  'todo-order.json',
+  'plugin-periods.json',
+  'skills-ignored.json',
+  'terminal-keys.json',
+  // Which of two paired dashboards is the main host (peer-role.ts).
+  'main-host.json',
   ...PROMPT_IDS.map((id) => `prompts/${id}.json`),
 ];
 
@@ -42,8 +50,8 @@ const GIST_FILE = 'github-ai-dashboard-settings.json';
 const GIST_DESCRIPTION = 'github-ai-dashboard settings (written by the dashboard; edit there, not here)';
 const SYNC_MS = 30_000;
 
-/** One setting file in the gist: its parsed content and when it was last changed, in ms. */
-interface RemoteFile { at: number; content: unknown }
+/** One setting file, in the gist or from a paired dashboard: its parsed content and when it was last changed, in ms. */
+export interface RemoteFile { at: number; content: unknown }
 interface RemoteDoc { version: 1; files: Record<string, RemoteFile> }
 
 /** What this machine remembers between syncs: per file, the content it last agreed on with the gist. */
@@ -98,50 +106,66 @@ export class SettingsSync {
 
   private async round(): Promise<void> {
     const login = (await runCmd('gh', ['api', 'user', '--jq', '.login'], { reason: 'whose settings gist' })).trim();
-    const state = this.state();
-    if (state.login !== login) { state.login = login; state.gistId = ''; }
-    state.gistId ||= await this.findGist();
+    const known = this.state();
+    const gistId = known.login === login && known.gistId ? known.gistId : await this.findGist();
+    const remote: RemoteDoc = gistId ? await this.readGist(gistId) : { version: 1, files: {} };
+    const newer = this.merge(remote.files, 'the gist');
+    // The state is read again: merge() wrote it.
+    const state = { ...this.state(), login, gistId };
+    if (Object.keys(newer).length) {
+      state.gistId = await this.writeGist(gistId, { version: 1, files: { ...remote.files, ...newer } });
+      console.log(`settings: saved to gist ${state.gistId}`);
+    }
+    writeJson(this.stateFile, state, 1);
+  }
 
-    // What is here: each file's text, and when it last changed. A file that
-    // still hashes to what was last agreed on keeps that agreement's time —
-    // only an edit made on this machine gets this machine's clock.
-    const local = new Map<string, { text: string; at: number }>();
+  /**
+   * Every setting file here, with when it last changed. A file that still
+   * hashes to what was last agreed on keeps that agreement's time — only an
+   * edit made on this machine gets this machine's clock.
+   */
+  files(): Record<string, RemoteFile> {
+    const state = this.state();
+    const out: Record<string, RemoteFile> = {};
     for (const name of SYNCED_FILES) {
       const path = join(this.dir, name);
       if (!existsSync(path)) continue;
       const text = readFileSync(path, 'utf8');
       const agreed = state.files[name];
-      local.set(name, { text, at: agreed?.hash === hash(text) ? agreed.at : Math.round(statSync(path).mtimeMs) });
+      out[name] = { at: agreed?.hash === hash(text) ? agreed.at : Math.round(statSync(path).mtimeMs), content: JSON.parse(text) };
     }
+    return out;
+  }
 
-    const remote: RemoteDoc = state.gistId ? await this.readGist(state.gistId) : { version: 1, files: {} };
-    const next: RemoteDoc = { version: 1, files: { ...remote.files } };
-    let push = false;
+  /**
+   * THE rule, for the gist and for a paired dashboard alike: per file, the
+   * newer side wins. What `incoming` has newer is written here; what is newer
+   * here (or missing there) is returned, for the caller to send back.
+   * Synchronous, so two merges never interleave.
+   */
+  merge(incoming: Record<string, RemoteFile>, from: string): Record<string, RemoteFile> {
+    const state = this.state();
+    const here = this.files();
+    const newer: Record<string, RemoteFile> = {};
     let pulledPrompt = false;
     for (const name of SYNCED_FILES) {
-      const here = local.get(name);
-      const there = remote.files[name];
-      if (there && (!here || there.at > here.at)) {
+      const mine = here[name];
+      const there = incoming[name];
+      if (there && (!mine || there.at > mine.at)) {
         const text = JSON.stringify(there.content);
         writeText(join(this.dir, name), text);
         state.files[name] = { hash: hash(text), at: there.at };
         pulledPrompt ||= name.startsWith('prompts/');
-        console.log(`settings: ${name} updated from the gist`);
-      } else if (here) {
-        state.files[name] = { hash: hash(here.text), at: here.at };
-        if (!there || here.at > there.at) {
-          next.files[name] = { at: here.at, content: JSON.parse(here.text) };
-          push = true;
-        }
+        console.log(`settings: ${name} updated from ${from}`);
+      } else if (mine) {
+        state.files[name] = { hash: hash(readFileSync(join(this.dir, name), 'utf8')), at: mine.at };
+        if (!there || mine.at > there.at) newer[name] = mine;
       }
     }
     // The prompt store keeps what it read in memory.
     if (pulledPrompt) prompts.forget();
-    if (push) {
-      state.gistId = await this.writeGist(state.gistId, next);
-      console.log(`settings: saved to gist ${state.gistId}`);
-    }
     writeJson(this.stateFile, state, 1);
+    return newer;
   }
 
   /** Sync now, then every SYNC_MS. A round that fails is reported and the next one tries again. */

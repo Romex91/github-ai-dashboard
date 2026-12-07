@@ -28,4 +28,5 @@ if [ "$host" != fake-dev ]; then
 fi
 home=${FAKE_SSH_HOME:-/home/fake-dev}
 cd "$home" || exit 255
-HOME=$home exec sh -c "$*"
+# Its own machine name, or it would be named as the container it runs in (machine-name.ts).
+HOME=$home GHD_MACHINE_NAME=fake-dev exec sh -c "$*"

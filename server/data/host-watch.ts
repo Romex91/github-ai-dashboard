@@ -12,13 +12,16 @@
 //   repo <dir>/.git  that checkout appeared, went away, switched branch, or had
 //                    its index written (a commit, an add): its "N changed" chip
 //   artifacts  an agent attached something to a checkout, or what was attached was cleared
+//   peer <json>  the dashboard running ON the host answered /api/peer differently (peer.ts);
+//                `peer` alone: it no longer answers
 //   .        nothing; see below
 //
 // It looks rather than being told because the one thing every host has is a
 // POSIX shell: inotify tools are not installed everywhere, and a whole home
 // directory is more than inotify will watch anyway.
 //
-// The script is READ-ONLY on the host: find, stat, cat, cksum.
+// The script is READ-ONLY on the host: find, stat, cat, cksum, and a GET of the
+// host's own dashboard.
 //
 // The dot on every round is what ends the script when the connection is gone:
 // a host that lost its reader gets a broken pipe on the next one. Without it a
@@ -26,9 +29,10 @@
 //
 // A host that sleeps or leaves the network is the ordinary case, not an error:
 // the connection ends, and it is tried again every RETRY_MS until stop().
-import { spawn, type ChildProcess } from 'node:child_process';
-import { SSH_OPTIONS } from '../lib/helpers.ts';
+import type { ChildProcess } from 'node:child_process';
+import { spawnSsh } from '../lib/helpers.ts';
 import { hostFindGits } from './repo-scan.ts';
+import { PEER_PORT } from './peer.ts';
 
 /** Between two looks at the skills and at the branch and index of every known checkout. */
 const ROUND_SECONDS = 3;
@@ -44,7 +48,7 @@ const SKILL_FILES = (stat: string): string =>
 const script = (): string => `
 cd "$HOME" || exit 1
 echo ready
-skills_were=; repos_were=; arts_were=; gits=; round=0
+skills_were=; repos_were=; arts_were=; peer_was=; gits=; round=0
 while :; do
   skills=$( (cd "$HOME/.claude/skills" 2>/dev/null && { ${SKILL_FILES(`-c '%Y %s %n'`)} || ${SKILL_FILES(`-f '%m %z %N'`)}; }) | cksum )
   if [ $((round % ${FIND_EVERY})) -eq 0 ]; then gits=$(${hostFindGits()}); fi
@@ -62,6 +66,8 @@ while :; do
     repos_were=$repos
   fi
   if [ "$arts" != "$arts_were" ]; then [ -z "$arts_were" ] || echo artifacts; arts_were=$arts; fi
+  peer=$(curl -sf -m 2 http://localhost:${PEER_PORT}/api/peer 2>/dev/null | tr -d '\\n')
+  if [ "$peer" != "$peer_was" ]; then printf 'peer %s\\n' "$peer"; peer_was=$peer; fi
   echo .
   round=$((round + 1))
   sleep ${ROUND_SECONDS}
@@ -85,7 +91,7 @@ export interface HostWatch {
  * none, everything is to be looked at (a new connection). (`onRepos` is what
  * reads the artifacts then: they are read after every walk.)
  */
-export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: string[]) => void, onArtifacts: () => void): HostWatch {
+export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: string[]) => void, onArtifacts: () => void, onPeer: (json: string | null) => void): HostWatch {
   let child: ChildProcess | undefined;
   let retry: NodeJS.Timeout | undefined;
   let connected = false;
@@ -96,7 +102,7 @@ export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: st
   const connect = (): void => {
     waiting = false;
     // The script goes in on stdin to `sh`, as the clone walk's does. ServerAlive: a host that fell asleep is noticed, not waited for.
-    const ssh = spawn('ssh', [...SSH_OPTIONS, '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2', '--', host, 'sh'], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const ssh = spawnSsh(host, ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2'], 'sh');
     child = ssh;
     let pending = '';
     // The checkouts one round reported, handed on together when it ends (its dot).
@@ -109,6 +115,7 @@ export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: st
         else if (line === 'skills') onSkills();
         else if (line.startsWith('repo ')) moved.push(line.slice('repo '.length).replace(/\/\.git$/, ''));
         else if (line === 'artifacts') onArtifacts();
+        else if (line.startsWith('peer')) onPeer(line.slice('peer '.length) || null);
         else if (line === '.' && moved.length) { onRepos(moved); moved = []; }
       }
     });
@@ -116,6 +123,8 @@ export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: st
     ssh.on('error', (err) => console.error(`ssh host ${host}: could not start the watch —`, err.message));
     ssh.on('close', () => {
       if (connected) console.log(`ssh host ${host}: the watch ended; trying again every ${RETRY_MS / 1000}s`);
+      // Its dashboard is not heard from any more either.
+      if (connected) onPeer(null);
       connected = false;
       waiting = true;
       if (!stopped) retry = setTimeout(connect, RETRY_MS);

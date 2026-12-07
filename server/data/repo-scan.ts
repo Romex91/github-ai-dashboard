@@ -2,7 +2,8 @@ import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { runCmd, runIn, shOn, shq, ssh } from '../lib/helpers.ts';
-import { cloneAddr, parseCloneAddr, type Clone, type CloneIndex, type DivergeStatus, type Scan, type ScannedClone } from '../../shared/types.ts';
+import { MACHINE_NAME_SH } from './machine-name.ts';
+import { cloneAddr, parseCloneAddr, shownPath, type Clone, type CloneIndex, type DivergeStatus, type Scan, type ScannedClone } from '../../shared/types.ts';
 
 /** A checkout on one of these has no PR to summarise, and nothing to diff against. */
 export const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
@@ -112,7 +113,7 @@ function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): vo
   for (const e of entries) {
     if (!e.isDirectory() || e.name.startsWith('.') || skipDirs.has(e.name)) continue;
     const full = join(dir, e.name);
-    if (ignored(full)) continue;
+    if (ignored(full, thisMachine)) continue;
     if (existsSync(join(full, '.git'))) gitDirs.push(full);
     else findGitRepos(full, skipDirs, gitDirs);
   }
@@ -124,9 +125,27 @@ function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): vo
  * (SKILL.md, "Throwaway checkouts") tells agents to name theirs so.
  */
 const IGNORED_MARK = 'ignored-by-dashboard';
+/**
+ * One piece of a path to ignore. Written `name:piece` it is that machine's only
+ * (`mac:~/scratch`, `linux-fast:/srv/tmp`): the machine as every dashboard
+ * names it (machine-name.ts), and a leading `~` stands for any home. Without a
+ * name it is every machine's, as it always was.
+ */
+interface Piece { machine: string | null; piece: string }
+const MACHINE_PIECE = /^([A-Za-z0-9._-]+):(.+)$/;
+const pieceOf = (typed: string): Piece => {
+  const named = typed.match(MACHINE_PIECE);
+  return named ? { machine: named[1]!, piece: named[2]!.replace(/^~/, '') } : { machine: null, piece: typed };
+};
 /** The mark, and what the user typed in the tray's Settings (ignored-checkouts.ts): the same rule for both. */
-let ignoredPieces: readonly string[] = [IGNORED_MARK];
-const ignored = (path: string): boolean => ignoredPieces.some((piece) => path.includes(piece));
+let ignoredPieces: readonly Piece[] = [pieceOf(IGNORED_MARK)];
+/** Whether `path`, a path ON `machine`, is ignored there. */
+const ignored = (path: string, machine: string): boolean =>
+  ignoredPieces.some(({ machine: only, piece }) => (!only || only === machine) && path.includes(piece));
+
+/** This machine's name (machine-name.ts): which `name:` pieces are its own. Set once at start. */
+let thisMachine = '';
+export function setMachineName(name: string): void { thisMachine = name; }
 
 /**
  * A character that means something to `find -path` or to the shell's single
@@ -143,7 +162,7 @@ const UNSAFE_PIECE = /['*?[\]\\]/;
 export function ignoreCheckouts(pieces: readonly string[]): void {
   const unsafe = pieces.find((piece) => UNSAFE_PIECE.test(piece));
   if (unsafe) throw new Error(`Ignored checkouts: "${unsafe}" holds one of ' * ? [ ] \\ — leave those out.`);
-  ignoredPieces = [IGNORED_MARK, ...pieces];
+  ignoredPieces = [IGNORED_MARK, ...pieces].map(pieceOf);
 }
 
 // Top-level dirs under $HOME that never contain user git checkouts. Shared with
@@ -151,8 +170,8 @@ export function ignoreCheckouts(pieces: readonly string[]): void {
 export const SKIP_HOME_DIRS = new Set(['Downloads', 'Documents', 'Desktop', 'Library', 'Music', 'Movies', 'Pictures', 'Public', 'Applications', 'node_modules', '.Trash']);
 
 // Keyed by the "org/repo" remote lowercased (a folder's name for a checkout with no GitHub remote), so lookups must lowercase too.
-function addClone(index: CloneIndex, remoteRepo: string, clone: Clone): void {
-  if (ignored(clone.path)) return;
+function addClone(index: CloneIndex, remoteRepo: string, clone: Clone, machine: string): void {
+  if (ignored(parseCloneAddr(clone.path).path, machine)) return;
   const key = remoteRepo.toLowerCase();
   index.set(key, [...(index.get(key) || []), clone]);
 }
@@ -175,6 +194,7 @@ async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clon
   const saved = changedFiles.slice(0, EDITED_FILES).map((line) => statSync(join(dir, line.slice(3).split(' -> ').pop()!), { throwIfNoEntry: false })?.mtimeMs ?? 0);
   const clone: Clone = {
     path: dir,
+    shown: shownPath(thisMachine, homedir(), dir),
     originUrl,
     currentBranch,
     dirty: !!status,
@@ -195,7 +215,7 @@ export const clonePaths = (index: CloneIndex, repo: string): string[] => (index.
  * now, or it may be gone), and the ones `found` has are listed again. One
  * synchronous step, so a reader never sees a checkout half moved.
  */
-function replaceClones(index: CloneIndex, paths: string[], found: { remoteRepo: string; clone: Clone }[]): void {
+function replaceClones(index: CloneIndex, paths: string[], found: { remoteRepo: string; clone: Clone }[], machine: string): void {
   const leaving = new Set(paths);
   for (const [key, clones] of index) {
     const kept = clones.filter((clone) => !leaving.has(clone.path));
@@ -204,7 +224,7 @@ function replaceClones(index: CloneIndex, paths: string[], found: { remoteRepo: 
       else index.delete(key);
     }
   }
-  for (const repo of found) addClone(index, repo.remoteRepo, repo.clone);
+  for (const repo of found) addClone(index, repo.remoteRepo, repo.clone, machine);
 }
 
 /** A checkout nested inside one `index` already lists: the walk does not report those, so neither does a re-read. */
@@ -218,9 +238,9 @@ const nestedIn = (index: CloneIndex, path: string): boolean =>
  * A directory with no `.git` left leaves the index.
  */
 export async function rereadClones(index: CloneIndex, dirs: string[]): Promise<void> {
-  const wanted = [...new Set(dirs)].filter((dir) => !ignored(dir) && !nestedIn(index, dir));
+  const wanted = [...new Set(dirs)].filter((dir) => !ignored(dir, thisMachine) && !nestedIn(index, dir));
   const found = await Promise.all(wanted.filter((dir) => existsSync(join(dir, '.git'))).map(readClone));
-  replaceClones(index, wanted, found);
+  replaceClones(index, wanted, found, thisMachine);
 }
 
 export async function buildCloneIndex(): Promise<CloneIndex> {
@@ -233,7 +253,7 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
 
   // Awaited in walk order, so the index lists a repo's clones in that order.
   const found = await Promise.all(dirs.map(readClone));
-  for (const repo of found) addClone(index, repo.remoteRepo, repo.clone);
+  for (const repo of found) addClone(index, repo.remoteRepo, repo.clone, thisMachine);
 
   console.log(`Clone index: ${dirs.length} repos scanned, ${index.size} unique remotes`);
   return index;
@@ -242,6 +262,8 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
 /** One ssh host's walk: its home directory and the clones under it. */
 export interface HostWalk {
   host: string;
+  /** The host's name, as every dashboard names it (machine-name.ts); '' before its first walk. */
+  name: string;
   home: string;
   index: CloneIndex;
 }
@@ -261,8 +283,14 @@ export interface HostWalk {
  * ignored pieces stand now. Exported for host-watch.ts, which runs it on the
  * host to notice a checkout appear or go.
  */
-export const hostFindGits = (): string =>
-  `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} ${ignoredPieces.map((piece) => `-o -path '*${piece}*'`).join(' ')} \\) -prune \\) 2>/dev/null`;
+export const hostFindGits = (): string => {
+  const prune = (pieces: readonly Piece[]) => pieces.map(({ piece }) => `-o -path '*${piece}*'`).join(' ');
+  const machines = [...new Set(ignoredPieces.flatMap(({ machine }) => (machine ? [machine] : [])))];
+  // The pieces of every machine, plus the ones naming THIS host: which that is, the host says itself.
+  const find = (extra: string) => `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} ${prune(ignoredPieces.filter(({ machine }) => !machine))} ${extra} \\) -prune \\) 2>/dev/null`;
+  if (!machines.length) return find('');
+  return `case "$(${MACHINE_NAME_SH})" in ${machines.map((name) => `'${name}') ${find(prune(ignoredPieces.filter(({ machine }) => machine === name)))} ;;`).join(' ')} *) ${find('')} ;; esac`;
+};
 
 /** Reads checkout directories, one per line, and prints one record for each: with no origin, an empty url. */
 const HOST_RECORDS = `while IFS= read -r d; do
@@ -279,9 +307,12 @@ const HOST_RECORDS = `while IFS= read -r d; do
       printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$branch" "$head" "$tracking" "$edited" "$status"
     done`;
 
+// First the home directory and the machine's name, then a record per checkout.
+const HOST_HEAD = `printf '%s\\037%s' "$HOME" "$(${MACHINE_NAME_SH})"`;
+
 const hostWalkScript = (): string => `
 cd "$HOME" || exit 1
-printf '%s' "$HOME"
+${HOST_HEAD}
 ${hostFindGits()} \\
   | LC_ALL=C sort \\
   | awk '{ d = $0; sub(/\\/\\.git$/, "", d); n = split(d, part, "/"); p = ""; nested = 0
@@ -290,9 +321,10 @@ ${hostFindGits()} \\
   | ${HOST_RECORDS}
 `;
 
-/** What a host's script printed, as its home directory and its clones by repo. */
-function parseHostRecords(host: string, out: string): { home: string; index: CloneIndex; count: number } {
-  const [home = '', ...records] = out.split('\x1e');
+/** What a host's script printed, as its home directory, its name and its clones by repo. */
+function parseHostRecords(host: string, out: string): { home: string; name: string; index: CloneIndex; count: number } {
+  const [head = '', ...records] = out.split('\x1e');
+  const [home = '', name = ''] = head.split('\x1f').map((part) => part.trim());
   const index: CloneIndex = new Map();
   for (const record of records) {
     const [dir = '', originUrl = '', branch = '', head = '', tracking = '', edited = '', status = ''] = record.split('\x1f');
@@ -300,6 +332,7 @@ function parseHostRecords(host: string, out: string): { home: string; index: Clo
     const changedFiles = status.split('\n').filter(Boolean);
     addClone(index, remoteRepo, {
       path: cloneAddr(host, dir),
+      shown: shownPath(name, home, dir),
       originUrl,
       currentBranch: branch || null,
       dirty: changedFiles.length > 0,
@@ -307,9 +340,9 @@ function parseHostRecords(host: string, out: string): { home: string; index: Clo
       localHead: head || null,
       trackingHead: tracking || null,
       lastEditAt: Number(edited) * 1000 || null,
-    });
+    }, name);
   }
-  return { home: home.trim(), index, count: records.length };
+  return { home, name, index, count: records.length };
 }
 
 /**
@@ -319,9 +352,9 @@ function parseHostRecords(host: string, out: string): { home: string; index: Clo
  */
 export async function walkHost(host: string): Promise<HostWalk> {
   const out = await ssh(host, 'sh', { stdin: hostWalkScript(), reason: `clone walk: ${host}`, timeout: 120000, display: `ssh ${host} <clone walk>` });
-  const { home, index, count } = parseHostRecords(host, out);
-  console.log(`Clone index of ${host}: ${count} repos scanned, ${index.size} unique remotes`);
-  return { host, home, index };
+  const { home, name, index, count } = parseHostRecords(host, out);
+  console.log(`Clone index of ${host} (${name}): ${count} repos scanned, ${index.size} unique remotes`);
+  return { host, name, home, index };
 }
 
 /**
@@ -329,14 +362,14 @@ export async function walkHost(host: string): Promise<HostWalk> {
  * directories and nowhere else. `dirs` are paths ON the host. Still read-only.
  */
 export async function rereadHostClones(walk: HostWalk, dirs: string[]): Promise<void> {
-  const addrs = [...new Set(dirs)].filter((dir) => !ignored(dir)).map((dir) => cloneAddr(walk.host, dir)).filter((addr) => !nestedIn(walk.index, addr));
+  const addrs = [...new Set(dirs)].filter((dir) => !ignored(dir, walk.name)).map((dir) => cloneAddr(walk.host, dir)).filter((addr) => !nestedIn(walk.index, addr));
   if (!addrs.length) return;
   // The directories ride a here-document: a path is data, and never a word of the script.
   const paths = addrs.map((addr) => parseCloneAddr(addr).path);
-  const script = `cd "$HOME" || exit 1\nprintf '%s' "$HOME"\n${HOST_RECORDS} <<'GHD_CLONES'\n${paths.join('\n')}\nGHD_CLONES\n`;
+  const script = `cd "$HOME" || exit 1\n${HOST_HEAD}\n${HOST_RECORDS} <<'GHD_CLONES'\n${paths.join('\n')}\nGHD_CLONES\n`;
   const out = await ssh(walk.host, 'sh', { stdin: script, reason: `${paths.length} clone(s): ${walk.host}`, timeout: 60000, display: `ssh ${walk.host} <${paths.length} clone(s)>` });
   const found = [...parseHostRecords(walk.host, out).index].flatMap(([remoteRepo, clones]) => clones.map((clone) => ({ remoteRepo, clone })));
-  replaceClones(walk.index, addrs, found);
+  replaceClones(walk.index, addrs, found, walk.name);
 }
 
 /** `dir/repo`, or `dir/repo_2`, `dir/repo_3`, ... — the first one `taken` does not claim. */
@@ -369,7 +402,7 @@ export async function scanForClones(
     if (read) {
       const remoteHead = headSha || read.trackingHead;
       const divergeStatus = read.vsRemote ?? read.vsTracking ?? (read.localHead && remoteHead && read.localHead !== remoteHead ? 'behind' : null);
-      return { path: clone.path, currentBranch: clone.currentBranch, onPRBranch, dirty: clone.dirty, changedFiles: clone.changedFiles, divergeStatus, localHead: read.localHead, remoteHead };
+      return { path: clone.path, shown: clone.shown, currentBranch: clone.currentBranch, onPRBranch, dirty: clone.dirty, changedFiles: clone.changedFiles, divergeStatus, localHead: read.localHead, remoteHead };
     }
     // `quick`: what the index already holds, and no command at all — the heads
     // of the branch the clone is on, and no divergence. For a dialog to open on
@@ -390,6 +423,7 @@ export async function scanForClones(
 
     return {
       path: clone.path,
+      shown: clone.shown,
       currentBranch: clone.currentBranch,
       onPRBranch,
       dirty: clone.dirty,

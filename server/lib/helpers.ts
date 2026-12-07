@@ -1,6 +1,7 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { parseCloneAddr } from '../../shared/types.ts';
+import { heard } from './ssh-reach.ts';
 
 /** One finished external command, as the syscall log records it. */
 export interface CmdLogEntry {
@@ -129,7 +130,32 @@ export const SSH_OPTIONS = [
  */
 export function ssh(host: string, script: string, options: RunCmdOptions = {}): Promise<string> {
   // `--` so a host can never be read as an option, whatever reached this far.
-  return runCmd('ssh', [...SSH_OPTIONS, '--', host, script], { display: `ssh ${host} ${script}`, ...options });
+  return runCmd('ssh', [...SSH_OPTIONS, '--', host, script], { display: `ssh ${host} ${script}`, ...options }).then(
+    (out) => { heard(host, null); return out; },
+    (err: unknown) => {
+      const { exitCode, said } = err as { exitCode?: unknown; said?: string };
+      // A timeout (no exit code) says nothing about the host; any other exit code is the command failing ON it.
+      if (typeof exitCode === 'number') heard(host, exitCode === 255 ? (said || 'ssh could not reach it') : null);
+      throw err;
+    },
+  );
+}
+
+/**
+ * A long-lived ssh to `host` — a terminal, a host's watch, a link — that
+ * reports to the one record of reaching hosts (ssh-reach.ts) as ssh() does:
+ * reached at its first output, not reached when ssh exits 255, with the last
+ * of what it wrote on stderr. `extra` are ssh options of its own; `command`
+ * runs on the host (none: `-N`, a link only). Its stderr is the caller's to
+ * read too, on `stderr` here.
+ */
+export function spawnSsh(host: string, extra: string[], command: string | null, options: SpawnOptions = {}): ChildProcess & { stderrText: () => string } {
+  const child = spawn('ssh', [...SSH_OPTIONS, ...extra, '--', host, ...(command === null ? [] : [command])], { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr!.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
+  child.stdout!.once('data', () => heard(host, null));
+  child.on('close', (code) => { if (code === 255) heard(host, stderr.trim() || 'ssh could not reach it'); });
+  return Object.assign(child, { stderrText: () => stderr });
 }
 
 /**

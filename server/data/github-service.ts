@@ -16,7 +16,9 @@
 import { spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
 import { gh, daysSince, retryUnreachable, runCmd, runIn } from '../lib/helpers.ts';
-import { clonePaths, ignoreCheckouts, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, isLocalOnly, type HostWalk } from './repo-scan.ts';
+import { forgetReach, onReach, reachOf } from '../lib/ssh-reach.ts';
+import { thisMachineName } from './machine-name.ts';
+import { clonePaths, ignoreCheckouts, setMachineName, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, isLocalOnly, type HostWalk } from './repo-scan.ts';
 import { watchHome } from './home-watch.ts';
 import { TodoProgress } from './todo-progress.ts';
 import { watchHost, type HostWatch } from './host-watch.ts';
@@ -46,7 +48,7 @@ import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.t
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
-  cloneAddr, MANUAL_REVIEW, parseCloneAddr, rowKey, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  checkoutId, cloneAddr, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type SshState, type StackPlace, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
@@ -274,7 +276,7 @@ interface Remote extends HostWalk {
 }
 
 /** A host with nothing found on it: before its first walk, or after one that failed with `error`. */
-const emptyRemote = (host: string, error: string | null = null): Remote => ({ host, home: '', index: new Map(), error });
+const emptyRemote = (host: string, error: string | null = null): Remote => ({ host, name: '', home: '', index: new Map(), error });
 
 /** The in-depth judge's words replace the haiku judge's on a verdict; everything else on it stays. */
 function applyDeep(ai: AiVerdict, deep: DeepVerdict): void {
@@ -378,6 +380,12 @@ export class GithubService {
   live = 0;
   /** VS Code is installed here: the rows get an open-in-VS Code button. */
   vscode = false;
+  /** The dashboard on a watched host answered differently (host-watch.ts `peer`): the controller hands it to peer.ts. */
+  onPeer: (host: string, json: string | null) => void = () => undefined;
+  /** A host was walked: what this machine reaches may have changed (peer.ts tells the other dashboard). */
+  onWalked: () => void = () => undefined;
+  /** This machine's name, as every dashboard names it (machine-name.ts). Known once init() is done. */
+  machine = '';
   private ghVersion = 'unknown';
   private claudeVersion = 'unknown';
   private scanQueue: Promise<unknown> = Promise.resolve();
@@ -389,6 +397,9 @@ export class GithubService {
 
   /** What the host has. Awaited before the port opens; the versions arrive when they arrive. */
   async init(): Promise<void> {
+    this.machine = await thisMachineName();
+    setMachineName(this.machine);
+    this.listenToReach();
     this.vscode = await hasVsCode();
     console.log(`VS Code ${this.vscode ? 'found' : 'not found'}`);
     // Not awaited: a broken gh must render as an error on the page, not refuse the port.
@@ -654,7 +665,16 @@ export class GithubService {
   private walkRemote(host: string, { retry = false } = {}): Promise<void> {
     const walk = retry ? () => retryUnreachable(host, 'the walk', () => walkHost(host)) : () => walkHost(host);
     return coalesce(this.loading, `ssh:${host}`, () => { this.walking.add(host); this.noteCheckouts(); return walk().then(
-      (found) => { this.walked.add(host); if (this.remotes.has(host)) this.remotes.set(host, { ...found, error: null }); },
+      (found) => {
+        this.walked.add(host);
+        if (!this.remotes.has(host)) return;
+        // A checkout is named by its machine (checkoutId): two machines of one name would be one. Refused, and said.
+        const twin = found.name === this.machine ? 'this machine' : [...this.remotes.values()].find((other) => other.host !== host && other.name === found.name)?.host;
+        this.remotes.set(host, twin
+          ? emptyRemote(host, `${host} is named "${found.name}", the same as ${twin}. Rename one (System Settings › General › Sharing on a Mac, hostnamectl elsewhere).`)
+          : { ...found, error: null });
+        this.onWalked();
+      },
       (err: Error) => {
         console.error(`ssh host ${host}: walk failed —`, err.message);
         if (this.remotes.has(host)) this.remotes.set(host, emptyRemote(host, err.message));
@@ -667,9 +687,23 @@ export class GithubService {
   private walking = new Set<string>();
   private walked = new Set<string>();
 
-  /** A connected host's state (SshHost.state). */
+  /**
+   * Every ssh to a host reports whether it got there (ssh-reach.ts), whichever
+   * part of the server ran it. A connected host whose walk had failed and that
+   * answered something else since — a terminal, its watch — is walked now, not
+   * at its next try; either way open pages are told (noteCheckouts).
+   */
+  private listenToReach(): void {
+    onReach((host, now) => {
+      if (!this.remotes.has(host)) return;
+      if (now.ok && this.remotes.get(host)!.error) void this.walkRemote(host).then(() => this.scanArtifacts()).catch(reportFailure);
+      this.noteCheckouts();
+    });
+  }
+
+  /** A connected host's state (SshHost.state): its walk, and the last word of any ssh to it. */
   private hostState(host: string): SshState {
-    const failing = !!this.remotes.get(host)?.error;
+    const failing = !!this.remotes.get(host)?.error || reachOf(host)?.ok === false;
     if (this.walking.has(host) && (failing || !this.walked.has(host))) return 'connecting';
     return failing ? 'unreachable' : 'ok';
   }
@@ -758,6 +792,7 @@ export class GithubService {
       // The checkouts the host said changed, or — on a new connection — all of them.
       (dirs) => void (dirs.length ? this.rereadRemote(host, dirs) : this.walkRemote(host, { retry: true })).then(() => this.scanArtifacts()).catch(reportFailure),
       () => this.rescanArtifacts(),
+      (json) => this.onPeer(host, json),
     ));
   }
 
@@ -852,19 +887,35 @@ export class GithubService {
     this.installSkill(host);
   }
 
-  /** The ssh hosts as the Checkouts tab lists them: the connected ones first, then the rest this machine knows. */
-  sshHosts(connected: string[], configured: string[]): SshHost[] {
-    return [...new Set([...connected, ...configured])].map((host) => {
+  /**
+   * The machines as the Checkouts tab lists them: this one first (it runs the
+   * dashboard), then the connected ssh hosts, then the rest this machine knows.
+   * `viewer` is the machine whose screen the page is for: this one, or a
+   * display (peer-link.ts) — marked where it is listed, and listed on its own
+   * when it is not an ssh host here.
+   */
+  sshHosts(connected: string[], configured: string[], viewer: string): SshHost[] {
+    const count = (index: CloneIndex): number => [...index.values()].reduce((n, clones) => n + clones.length, 0);
+    const hosts: SshHost[] = [...new Set([...connected, ...configured])].map((host) => {
       const remote = connected.includes(host) ? this.remotes.get(host) : undefined;
+      const reach = reachOf(host);
       return {
         host,
+        machine: remote?.name ?? '',
+        kind: 'ssh',
+        viewer: !!remote?.name && remote.name === viewer,
         connected: connected.includes(host),
-        clones: remote ? [...remote.index.values()].reduce((n, clones) => n + clones.length, 0) : 0,
-        error: remote?.error ?? null,
+        clones: remote ? count(remote.index) : 0,
+        // What ssh said last time it could not get there is newer than a walk's failure.
+        error: remote ? (reach?.ok === false ? reach.error : null) ?? remote.error : null,
         skillError: remote ? this.skills.error(host) : null,
         state: remote ? this.hostState(host) : null,
       };
     });
+    const here: SshHost = { host: this.machine, machine: this.machine, kind: 'dashboard', viewer: viewer === this.machine, connected: true, clones: count(this.clones), error: null, skillError: this.skills.error(null), state: 'ok' };
+    const screen: SshHost[] = viewer === this.machine || hosts.some((entry) => entry.viewer) ? []
+      : [{ host: viewer, machine: viewer, kind: 'screen', viewer: true, connected: true, clones: 0, error: null, skillError: null, state: 'ok' }];
+    return [here, ...screen, ...hosts];
   }
 
   /** Per connected host that has any: the skills that are not the same there and on this machine. No command runs. */
@@ -906,6 +957,7 @@ export class GithubService {
     this.hostWatches.get(host)?.stop();
     this.hostWatches.delete(host);
     this.remotes.delete(host);
+    forgetReach(host);
     this.skillSync.forget(host);
     for (const row of this.rows.values()) {
       if (row.clones) row.clones = row.clones.filter((clone) => parseCloneAddr(clone.path).host !== host);
@@ -934,10 +986,10 @@ export class GithubService {
       const paths = [...index.values()].flat().map((clone) => parseCloneAddr(clone.path).path);
       return artifactOverview(host, paths).catch((err: Error) => {
         console.error(`artifacts${host ? ` on ${host}` : ''}: could not be read —`, err.message);
-        return [] as ArtifactRow[];
+        return [];
       });
     }));
-    const now = found.flat().sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
+    const now: ArtifactRow[] = found.flat().map((row) => ({ ...row, checkout: this.checkoutId(row.addr) })).sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
     // What each checkout's cell is drawn from: which artifacts, and which of them are fresh.
     const drawn = (rows: ArtifactRow[]): Map<string, string> => {
       const by = new Map<string, string>();
@@ -1191,6 +1243,41 @@ export class GithubService {
     return row;
   }
 
+  /** The name of the machine an address's host is (null: this one). A host not walked yet goes by its alias. */
+  nameOf(host: string | null): string {
+    return host === null ? this.machine : this.remotes.get(host)?.name || host;
+  }
+
+  /** A clone address as every dashboard names it: `<machine>:<path>` (shared/types.ts checkoutId). */
+  checkoutId(addr: string): string {
+    return checkoutId(addr, (host) => this.nameOf(host));
+  }
+
+  /** The names of the machines connected over ssh whose walk succeeded: the ones this dashboard can run commands on. */
+  connectedNames(): string[] {
+    return [...this.remotes.values()].filter((remote) => remote.name && !remote.error).map((remote) => remote.name);
+  }
+
+  /** The ssh alias of the connected machine named `name`, or null. */
+  aliasOfMachine(name: string): string | null {
+    return [...this.remotes.values()].find((remote) => remote.name === name && !remote.error)?.host ?? null;
+  }
+
+  /** Where a clone address is, as every dashboard shows it: `<machine>:~/path`. */
+  shownOf(addr: string): string {
+    const { host, path } = parseCloneAddr(addr);
+    return shownPath(this.nameOf(host), host === null ? homedir() : this.remotes.get(host)?.home ?? '', path);
+  }
+
+  /** The clone address on THIS dashboard of a checkout id another one may have made: through the host of that name. */
+  addrOf(id: string): string {
+    const { name, path } = parseCheckoutId(id);
+    if (name === this.machine) return path;
+    const remote = [...this.remotes.values()].find((each) => each.name === name);
+    if (!remote) throw new Error(`No connected ssh host is the machine "${name}" (from ${id}). Connect it from the ssh button on the Checkouts tab.`);
+    return cloneAddr(remote.host, path);
+  }
+
   /** One checkout's row, as the Checkouts tab holds it. */
   checkoutOf(addr: string): DashItem | null {
     return [...this.rows.values()].find((row) => row.section === 'checkout' && row._checkoutPath === addr) ?? null;
@@ -1203,12 +1290,8 @@ export class GithubService {
   /** The clones the walks found — here, and on each of `hosts` — as dashboard rows. */
   checkoutRows(hosts: string[]): DashItem[] {
     const rows: DashItem[] = [];
-    const walks = this.walks(hosts);
-    const places = [{ host: null as string | null, home: homedir(), index: this.clones }, ...walks];
-    for (const { host, home, index } of places) for (const [repo, clones] of index) {
+    for (const index of [this.clones, ...this.walks(hosts).map((walk) => walk.index)]) for (const [repo, clones] of index) {
       for (const clone of clones) {
-        const path = parseCloneAddr(clone.path).path;
-        const homePath = path.startsWith(home) ? '~' + path.slice(home.length) : path;
         const fresh: DashItem = {
           repo,
           title: '',
@@ -1219,7 +1302,8 @@ export class GithubService {
           days: 0,
           isIssue: false,
           _checkoutPath: clone.path,
-          _checkoutDisplayPath: host ? `${host}:${homePath}` : homePath,
+          // Every checkout under its machine's name, this one's too: two dashboards draw the same row the same way.
+          _checkoutDisplayPath: clone.shown,
           _checkoutBranch: clone.currentBranch,
           _checkoutDirty: clone.dirty,
           _checkoutChangedFiles: clone.changedFiles.length,
@@ -1483,11 +1567,17 @@ export class GithubService {
    * its checkout; any other draws its own row, whose status says what is up.
    * Checkouts the lists do not hold — a branch without a PR, a PR outside the
    * period — come with my own PRs, after them.
+   *
+   * A checkout in `hiddenCheckouts` (its checkoutId, hidden-checkouts.ts) is
+   * not there for the list: never drawn, never offered as a place to check a
+   * PR out to. A PR whose branch only a hidden checkout holds is a PR checked
+   * out nowhere.
    */
-  todos(period: PeriodValue, hidden: ReadonlySet<string>, order: readonly TodoGroup[]): Todo[] | null {
+  todos(period: PeriodValue, hidden: ReadonlySet<string>, order: readonly TodoGroup[], hiddenCheckouts: ReadonlySet<string>): Todo[] | null {
     // The lists are not read yet (just after a start): what waits on me is not known, which is not "nothing".
     if (!this.lists.has(period)) return null;
-    const checkouts = new Map(this.checkoutRows(this.allHosts).map((row) => [row._checkoutPath, row]));
+    const shown = (addr: string) => !hiddenCheckouts.has(this.checkoutId(addr));
+    const checkouts = new Map(this.checkoutRows(this.allHosts).filter((row) => shown(row._checkoutPath ?? '')).map((row) => [row._checkoutPath, row]));
     const lists = this.sections(period);
     const wanted = (row: DashItem) => !!row.html_url && !hidden.has(row.html_url);
     const claims: Record<TodoGroup, DashItem[]> = {
@@ -1508,7 +1598,7 @@ export class GithubService {
         seen.add(row.html_url);
         const deep = this.deeps.get(row.html_url);
         const checkout = deep && checkouts.get(deep.clone);
-        todos.push(checkout ? this.deepTodo(group, row.html_url, deep, checkout) : this.rowTodo(group, row, tabRows.get(row.html_url) ?? row));
+        todos.push(checkout ? this.deepTodo(group, row.html_url, deep, checkout) : this.rowTodo(group, row, tabRows.get(row.html_url) ?? row, shown));
       }
       // Within a group, what has a checkout comes first: its next steps are ready to take. The rest keeps its order (most recent first).
       all.push(...todos.filter((todo) => todo.state !== 'none'), ...todos.filter((todo) => todo.state === 'none'));
@@ -1523,12 +1613,13 @@ export class GithubService {
    * a free clone, a step done by hand, or `loading` while what it is is not
    * known — the row not judged yet, or its checkout's in-depth answer not read back.
    */
-  private rowTodo(group: TodoGroup, row: DashItem, drawn: DashItem): Todo {
+  private rowTodo(group: TodoGroup, row: DashItem, drawn: DashItem, shown: (addr: string) => boolean): Todo {
     const base = { group, subject: row.html_url, url: row.html_url, repo: row.repo, title: row.title, steps: [], row: drawn };
     const done = this.progress.done(row.html_url);
     const clone = row.ai && this.cloneFor(row, row.ai);
+    const there = !!clone && shown(clone.path);
     if (!row.ai && !row.aiFailed) return { ...base, state: 'loading', done: [] };
-    if (DEEP_JUDGE && !row.isIssue && clone) {
+    if (DEEP_JUDGE && !row.isIssue && there) {
       // A verdict read back after a restart asked the in-depth judge nothing yet: asked now (an answer already given comes from its cache).
       this.deepen(row, row.ai!);
       return { ...base, state: 'loading', done: [] };
@@ -1536,7 +1627,7 @@ export class GithubService {
     // No AI could read it: the review is mine to do by hand, and the error says why.
     if (!row.ai) return { ...base, state: 'none', manual: MANUAL_REVIEW, failure: row.aiError ?? '(no message)', done: done.filter((step) => step.title === MANUAL_REVIEW) };
     // A PR checked out nowhere: to a free clone, where the in-depth judge then names the steps.
-    const checkoutTo = group !== 'reply' && row.ai.branch ? this.freeClone(row.repo) : null;
+    const checkoutTo = group !== 'reply' && row.ai.branch ? this.freeClone(row.repo, shown) : null;
     if (checkoutTo) return { ...base, state: 'none', checkoutTo, done: [] };
     const last = row.ai.commentStamps.at(-1)?.by;
     const manual = group === 'reply' ? `Reply to ${last ? `@${last}` : 'the thread'}` : group === 'review' ? MANUAL_REVIEW : 'Follow up on GitHub';
@@ -1557,13 +1648,14 @@ export class GithubService {
    * working in — nothing uncommitted, no terminal open — on the machine with
    * the fewest checkouts that have a terminal open. Among those, one on main or
    * master, then the one left longest. This machine wins a tie. A clone whose
-   * path holds a piece of `ignore` (a Settings field) is never offered.
+   * path holds a piece of `ignore` (a Settings field) is never offered, and
+   * neither is one `shown` says is hidden.
    */
-  private freeClone(repo: string): { addr: string; host: string; path: string } | null {
+  private freeClone(repo: string, shown: (addr: string) => boolean): { addr: string; host: string; path: string } | null {
     const places = [{ host: null as string | null, index: this.clones }, ...this.walks(this.allHosts)];
     const busy = (host: string | null) => [...this.withTerminals].filter((addr) => parseCloneAddr(addr).host === host).length;
     const free = places.flatMap(({ host, index }, at) => (index.get(repo.toLowerCase()) ?? [])
-      .filter((clone) => !clone.dirty && !this.withTerminals.has(clone.path))
+      .filter((clone) => !clone.dirty && !this.withTerminals.has(clone.path) && shown(clone.path))
       .map((clone) => ({ clone, host, at, busy: busy(host), main: ['main', 'master'].includes(clone.currentBranch ?? '') })));
     free.sort((a, b) => a.busy - b.busy || a.at - b.at || Number(b.main) - Number(a.main) || (a.clone.lastEditAt ?? 0) - (b.clone.lastEditAt ?? 0));
     const best = free[0];
@@ -1864,7 +1956,7 @@ export class GithubService {
       row.clones = [this.clones, ...this.walks(this.allHosts).map((walk) => walk.index)]
         .flatMap((index) => index.get(row.repo.toLowerCase()) ?? [])
         .filter((clone) => clone.currentBranch === branch)
-        .map((clone) => ({ path: clone.path, dirty: clone.dirty, changedFiles: clone.changedFiles, divergeStatus: null }));
+        .map((clone) => ({ path: clone.path, shown: clone.shown, dirty: clone.dirty, changedFiles: clone.changedFiles, divergeStatus: null }));
       this.fromIndex.add(row);
     }
   }
@@ -1877,7 +1969,7 @@ export class GithubService {
     const { host } = parseCloneAddr(clonePath);
     await cloneRepo(item.repo, clonePath, branch, host ? this.remotes.get(host)!.index.get(item.repo.toLowerCase())?.[0]?.originUrl : undefined);
     await this.rereadCheckout(clonePath);
-    this.setClones(item, [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, dirty: false, changedFiles: [], divergeStatus: null }]);
+    this.setClones(item, [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, shown: this.shownOf(clonePath), dirty: false, changedFiles: [], divergeStatus: null }]);
   }
 
   /** The address of a clone a command may be run in for a page — a terminal, its artifacts: one of an ssh host this server is connected to, or a local one. */
@@ -1899,9 +1991,14 @@ export class GithubService {
   }
 
   openVsCode(clonePath: string): void {
-    if (!this.vscode) throw new Error('VS Code is not installed on this machine.');
     if (!clonePath) throw new Error('No clone path provided.');
     this.requireConnected(clonePath);
+    this.openVsCodeAt(clonePath);
+  }
+
+  /** VS Code on this machine, at `addr` as this machine reaches it: what a display does with its main's button (server.ts). */
+  openVsCodeAt(clonePath: string): void {
+    if (!this.vscode) throw new Error('VS Code is not installed on this machine.');
     spawn('code', vscodeArgs(clonePath), { stdio: 'ignore', detached: true, env: vscodeEnv(process.env) }).unref();
   }
 
@@ -2024,7 +2121,7 @@ export class GithubService {
     // still checked out wherever it was before this sync.
     const scan = await this.scan(item, hosts);
     const seen = scan.clones.find((c) => c.path === clonePath);
-    const synced: RowClone = { path: clonePath, dirty: seen?.dirty ?? false, changedFiles: seen?.changedFiles ?? [], divergeStatus: null };
+    const synced: RowClone = { path: clonePath, shown: this.shownOf(clonePath), dirty: seen?.dirty ?? false, changedFiles: seen?.changedFiles ?? [], divergeStatus: null };
     this.setClones(item, [...scan.clones.filter((c) => usable(c) && c.path !== clonePath), synced]);
     return { diverged: false };
   }

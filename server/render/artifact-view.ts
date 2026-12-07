@@ -9,7 +9,7 @@
 //   next to it;
 // - another port is another origin, so nothing it runs is part of this page.
 import { escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, type Artifact, type ArtifactRow, type DashItem } from '../../shared/types.ts';
+import { parseCheckoutId, type Artifact, type ArtifactRow, type DashItem } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, href, promptGear, rowSlot, toHomePath, type RowCtx } from './row-render.ts';
 
 const MIME: Record<string, string> = {
@@ -26,12 +26,13 @@ export function artifactMime(file: string): string {
 
 /**
  * Where the artifacts server has a file of an artifact: the checkout (its
- * clone address, base64url — it holds slashes), the artifact, then the path
+ * checkout id, `machine:path`, base64url — it holds slashes; the same on every
+ * dashboard, so a local and a remote artifact are linked alike), the artifact, then the path
  * inside the artifact's directory, as a path, so the page's relative links
  * resolve next to it.
  */
-export function artifactUrl(origin: string, addr: string, id: string, path: string): string {
-  return `${origin}/${Buffer.from(addr).toString('base64url')}/${encodeURIComponent(id)}/${path.split('/').map(encodeURIComponent).join('/')}`;
+export function artifactUrl(origin: string, checkout: string, id: string, path: string): string {
+  return `${origin}/${Buffer.from(checkout).toString('base64url')}/${encodeURIComponent(id)}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 /** `v3` on the newest of several versions, `v1 of 3` on a superseded one, nothing on an only one. */
@@ -59,13 +60,15 @@ function copyPath(artifact: Artifact): string {
 }
 
 /**
- * Where an artifact was attached from, from `~/` (with its host, on an ssh
- * host). A piped one was never a file anywhere else, so it is the kept copy.
+ * Where an artifact was attached from: its machine's name, then the path from
+ * `~/` — the same on every dashboard. A piped one was never a file anywhere
+ * else, so it is the kept copy.
  */
-function sourcePath(addr: string, artifact: Artifact): string {
-  if (artifact.source.startsWith('/')) return toHomePath(addr.slice(0, addr.length - parseCloneAddr(addr).path.length) + artifact.source);
+function sourcePath(checkout: string, artifact: Artifact): string {
+  const { name, path } = parseCheckoutId(checkout);
   const piped = artifact.source === artifact.file && artifact.open.startsWith('file/');
-  return toHomePath(piped ? addr.slice(0, addr.length - parseCloneAddr(addr).path.length) + artifact.path : `${addr}/${artifact.source}`);
+  const full = artifact.source.startsWith('/') ? artifact.source : piped ? artifact.path : `${path}/${artifact.source}`;
+  return `${name}:${toHomePath(full)}`;
 }
 
 /**
@@ -73,14 +76,14 @@ function sourcePath(addr: string, artifact: Artifact): string {
  * `~/`, its title and the state of the code it describes on hover. `gear`
  * closes the last fresh one: the rules the agents attached by.
  */
-function line(origin: string, query: string, { addr, artifact }: ArtifactRow, gear: string | false = false): string {
-  const state = `${sourcePath(addr, artifact)}\n${artifact.title}\n${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`
+function line(origin: string, query: string, { checkout, artifact }: ArtifactRow, gear: string | false = false): string {
+  const state = `${sourcePath(checkout, artifact)}\n${artifact.title}\n${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`
     + (artifact.changedFiles ? ` + ${artifact.changedFiles} uncommitted` : '');
   return (
     `<div class="art-row" data-testid="artifact">`
       // A plain click opens the frame; with a modifier the browser does what it does with a link.
-      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, addr, artifact.id, artifact.open)}" target="_blank" rel="noopener" title="${escapeHtml(state)}"`
-        + ` data-on:click="${attr(`evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey || (evt.preventDefault(), @get('${href('/api/artifact-frame', { addr, id: artifact.id }, query)}'))`)}">`
+      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, checkout, artifact.id, artifact.open)}" target="_blank" rel="noopener" title="${escapeHtml(state)}"`
+        + ` data-on:click="${attr(`evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey || (evt.preventDefault(), @get('${href('/api/artifact-frame', { checkout, id: artifact.id }, query)}'))`)}">`
         + `${escapeHtml(artifact.source.split('/').pop()!)}</a>`
       + ` ${versionChip(artifact)}`
       + ` ${copyPath(artifact)}`
@@ -142,8 +145,8 @@ export function artifactFrameHost(): string {
  * text) on a small page of the artifacts server that shows it — either way a
  * page with the activity script in it (framedHtml), on the artifacts origin.
  */
-function frameSrc(origin: string, addr: string, artifact: Artifact): string {
-  return artifactUrl(origin, addr, artifact.id, /\.html?$/i.test(artifact.open) ? artifact.open : `${FRAME_DIR}/${artifact.open}`);
+function frameSrc(origin: string, checkout: string, artifact: Artifact): string {
+  return artifactUrl(origin, checkout, artifact.id, /\.html?$/i.test(artifact.open) ? artifact.open : `${FRAME_DIR}/${artifact.open}`);
 }
 
 /**
@@ -154,16 +157,16 @@ function frameSrc(origin: string, addr: string, artifact: Artifact): string {
  * drew it.
  */
 export function artifactFrame(row: ArtifactRow, origin: string, query: string): string {
-  const { addr, artifact } = row;
-  const report = `evt.origin === ${JSON.stringify(origin)} && evt.data && evt.data.ghdActivity === true && @post('${href('/api/artifact-activity', { addr, id: artifact.id }, query)}')`;
+  const { checkout, artifact } = row;
+  const report = `evt.origin === ${JSON.stringify(origin)} && evt.data && evt.data.ghdActivity === true && @post('${href('/api/artifact-activity', { checkout, id: artifact.id }, query)}')`;
   return (
     `<div id="art-modal" class="art-modal" data-testid="art-modal" data-on:message__window="${attr(report)}">`
       + `<div class="art-frame-head">`
         + `<span class="art-frame-title" data-testid="art-frame-title">${escapeHtml(artifact.title)}</span> ${versionChip(artifact)}`
-        + `<a class="inline-action" data-testid="art-frame-tab" href="${artifactUrl(origin, addr, artifact.id, artifact.open)}" target="_blank" rel="noopener">open in new tab</a>`
+        + `<a class="inline-action" data-testid="art-frame-tab" href="${artifactUrl(origin, checkout, artifact.id, artifact.open)}" target="_blank" rel="noopener">open in new tab</a>`
         + closeCross('art-frame-close', CLOSE_FRAME)
       + `</div>`
-      + `<iframe class="art-frame" data-testid="art-frame" src="${attr(frameSrc(origin, addr, artifact))}"></iframe>`
+      + `<iframe class="art-frame" data-testid="art-frame" src="${attr(frameSrc(origin, checkout, artifact))}"></iframe>`
     + `</div>`
   );
 }

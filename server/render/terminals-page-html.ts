@@ -16,6 +16,7 @@ import { TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { artifactFrameHost, ARTIFACT_CSS } from './artifact-view.ts';
+import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
 
 export interface TerminalsPage {
   /** The checkout, as the row's link names it. */
@@ -54,6 +55,7 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, quer
           + `<div id="term-modal" class="term-modal" data-testid="term-modal" data-init="${attr(fill)}"><div class="term-page-loading" data-testid="term-page-loading">Loading...</div></div>`
         + `</div>`
         + promptHost()
+        + columnsMenuHost() + columnsMenuReopen(query)
         /* What the checkout row's buttons open, as on the dashboard. */
         + dialogHost()
         + checkoutDialogHost()
@@ -73,5 +75,5 @@ const PAGE_CSS = `
         a { color: #58a6ff; }
         #_err { position: fixed; top: 0; left: 0; right: 0; z-index: 1000; padding: 6px 12px; background: #da3633; color: #fff; font-weight: 600; }
         .ci-col, .status-col, .branch-col { font-size: 11px; }
-        .status-col, .branch-col { position: relative; }${ROW_CSS}${PROMPT_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
+        .status-col, .branch-col { position: relative; }${ROW_CSS}${PROMPT_CSS}${COLUMNS_MENU_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
     `;

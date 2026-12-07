@@ -143,6 +143,18 @@ class TmuxTerm extends HTMLElement {
     const term = new Terminal({ fontSize: 12, cursorBlink: true, scrollback: 5000, minimumContrastRatio: 4.5, theme: { background: '#0d1117' } });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
+    // The browser's back and forward keys, when the server's `history-keys` says
+    // they are the browser's (tray Settings): xterm leaves them alone and the
+    // browser goes back or forward. No browser API names its own shortcuts, so
+    // these are the usual ones: Alt+arrow elsewhere, Cmd+arrow or Cmd+[ ] on a Mac.
+    if (this.hasAttribute('history-keys')) {
+      term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
+        const only = (held: boolean): boolean => held && [event.altKey, event.metaKey, event.ctrlKey, event.shiftKey].filter(Boolean).length === 1;
+        const history = (only(event.altKey) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))
+          || (only(event.metaKey) && ['ArrowLeft', 'ArrowRight', '[', ']'].includes(event.key));
+        return !history;
+      });
+    }
     term.open(this);
     fit.fit();
     // The up-and-down wheel belongs to the terminal while the pointer is on it.
@@ -212,7 +224,11 @@ class TmuxTerm extends HTMLElement {
           this.dispatchEvent(new CustomEvent('term-exit', { bubbles: true }));
         } else {
           sid = '';
-          say(data);
+          // Why it failed, as an error: a click copies it (error-banner.ts).
+          const error = Object.assign(document.createElement('div'), { className: 'term-note-error', title: 'Click to copy', textContent: data });
+          error.dataset.ghdError = '';
+          note.replaceChildren(error);
+          note.hidden = false;
           console.error(`terminal failed: ${data}`);
         }
       },

@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
 import { checkoutActions } from './checkout-actions-view.ts';
-import { MODELS, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnWidthMap, type DashItem, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type StackPlace, type TerminalActivities } from '../../shared/types.ts';
+import { MODELS, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnLayout, type ColumnLayouts, type ColumnWidthMap, type DashItem, type RowKind, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type StackPlace, type TerminalActivities } from '../../shared/types.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -34,6 +34,8 @@ export interface RowCtx {
   view?: RowView;
   /** Its PR's place in a stack, said after the title. Only where the stack's own group is not drawn around it: the tray. */
   stack?: StackPlace;
+  /** How each kind of row lays out its columns (column-layout.ts): a cell is drawn, and patched, by its kind's. */
+  layouts: ColumnLayouts;
 }
 
 /** ` (2/5 in stack #123)` after a PR's title; nothing for a PR in no stack. */
@@ -45,8 +47,93 @@ export function stackLabel(stack: StackPlace | undefined): string {
 
 /** Where a row is drawn without its table's headings. Each keeps its own column widths, per type of row. */
 export type RowView = 'tray' | 'terminals' | 'tv';
-/** The kind of row: the columns it has. */
-type RowKind = 'Checkout' | 'Pr' | 'Issue' | 'Correspondence';
+
+/** The kind of row an item is drawn as: which columns it has, and whose layout it follows. */
+export function rowKindOf(item: DashItem): RowKind {
+  if (item.section === 'checkout') return 'Checkout';
+  if (item.section === 'mine' || item.section === 'review') return 'Pr';
+  if (item.section === 'assigned-issue' || item.section === 'created-issue') return 'Issue';
+  return 'Correspondence';
+}
+
+/**
+ * The columns a kind of row draws, in order: each group of connected
+ * neighbours is one column. A pair is followed through a hidden column, so
+ * hiding the middle of three connected columns keeps the other two together.
+ */
+export function columnGroups(layout: ColumnLayout): string[][] {
+  const chains: string[][] = [];
+  layout.order.forEach((column, at) => {
+    const prev = layout.order[at - 1];
+    if (prev && layout.joined.some(([a, b]) => a === prev && b === column)) chains.at(-1)!.push(column);
+    else chains.push([column]);
+  });
+  return chains.map((chain) => chain.filter((column) => !layout.hidden.includes(column))).filter((chain) => chain.length > 0);
+}
+
+/** A cell as one line of a column drawn with its neighbours: the same element, ids and all, as a block. */
+function asPart(cell: string): string {
+  if (!cell.startsWith('<td') || !cell.endsWith('</td>')) throw new Error(`Not a cell: ${cell.slice(0, 60)}`);
+  return `<div${cell.slice(3, -5).replace(/ colspan="\d+"/, '')}</div>`;
+}
+
+/**
+ * A right-click on a table's headings: the menu of its kind's columns
+ * (column-menu-view.ts). Not on a row: there the browser's own menu stays, for
+ * a link to open in a new tab or a text to copy.
+ * The kind is kept for the page's session, so the menu opens again after the
+ * reload a change of layout brings (columnsMenuReopen).
+ */
+function columnsMenuOpen(kind: RowKind, query: string): string {
+  return `evt.preventDefault(); sessionStorage.ghdColumns = '${kind}'; @get('${href('/api/columns-menu', { kind }, query)}')`;
+}
+
+/** A cell of a column not shown: there, so a patch still finds it, but not drawn. */
+const hide = (cell: string): string => cell && `<td hidden${cell.slice(3)}`;
+
+/**
+ * A cell as its kind's layout draws it: as it is, hidden, or as a part of a
+ * connected column. Every patch of a cell goes through here too
+ * (stream-patch.ts), so a patch sends the element the page has.
+ */
+export function fitCell(ctx: Pick<RowCtx, 'layouts'>, kind: RowKind, column: string, cell: string): string {
+  if (!cell) return '';
+  const layout = ctx.layouts[kind];
+  if (layout.hidden.includes(column)) return hide(cell);
+  return columnGroups(layout).some((group) => group.length > 1 && group.includes(column)) ? asPart(cell) : cell;
+}
+
+/**
+ * A row's cells in its kind's layout. A connected column is one `<td>` that
+ * holds its cells one under the other; it carries its first column's class, so
+ * that column's width, heading and narrow-page place are the group's. A cell
+ * this row does not draw (a checkout's artifacts in the tray) is left out.
+ */
+function arrangeRow(kind: RowKind, ctx: RowCtx, cells: Record<string, string>): string {
+  const layout = ctx.layouts[kind];
+  const drawn = columnGroups(layout).map((group) => {
+    if (group.length === 1) return cells[group[0]!] ?? '';
+    const parts = group.map((column) => fitCell(ctx, kind, column, cells[column] ?? '')).join('');
+    return parts && `<td class="${attr(group[0]!)} cell-group">${parts}</td>`;
+  }).join('');
+  return drawn + layout.hidden.map((column) => fitCell(ctx, kind, column, cells[column] ?? '')).join('');
+}
+
+/** What a column says in its heading, and whether a click on it sorts the table. */
+export type Heading = { label: string; sorts: boolean };
+
+/**
+ * A table's heading row, in the layout of the kind of row it holds: a
+ * connected column's heading names each of its columns, one under the other,
+ * and sorts by the first; a column not shown has a hidden heading.
+ */
+export function headingRow(table: SortKey, kind: RowKind, layouts: ColumnLayouts, headings: Record<string, Heading>, query: string): string {
+  const layout = layouts[kind];
+  const th = (column: string, label: string, sorts: boolean) => sorts ? sortHeading(table, column, label, query) : plainHeading(table, column, label, query);
+  const groups = columnGroups(layout).map((group) => th(group[0]!,
+    group.map((column) => headings[column]?.label ?? '').filter(Boolean).join('<br>'), headings[group[0]!]?.sorts ?? false));
+  return `<tr data-on:contextmenu="${attr(columnsMenuOpen(kind, query))}">${groups.join('')}${layout.hidden.map((column) => `<th class="${attr(column)}" hidden></th>`).join('')}</tr>`;
+}
 
 /**
  * A row's slot, derived from its key: the same number on every page and in
@@ -57,9 +144,9 @@ export function rowSlot(key: string): number {
   return parseInt(createHash('md5').update(key).digest('hex').slice(0, 8), 16);
 }
 
-export function ctxFor(item: DashItem, query: string, vscode: boolean, view?: RowView): RowCtx {
+export function ctxFor(item: DashItem, query: string, vscode: boolean, layouts: ColumnLayouts, view?: RowView): RowCtx {
   const key = rowKey(item);
-  return { i: rowSlot(key), key, query, vscode, ...(view && { view }) };
+  return { i: rowSlot(key), key, query, vscode, layouts, ...(view && { view }) };
 }
 
 /**
@@ -356,7 +443,7 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
     `<td class="status-col${attr(cls)}" id="status-${i}" data-testid="status">`
       // What the plugins say of a checkout (plugins.ts), each with its tooltip.
       + (item._pluginChips ?? []).map((plugin) => `<span data-testid="plugin-chip" title="${attr(plugin.title)}">${chip(escapeHtml(plugin.text), 'blue')}</span> `).join('')
-      + `<span class="${attr(textCls)}" data-testid="status-text">${escapeHtml(text)}</span>${promptGear({ key }, query)}`
+      + `<span class="${attr(textCls)}" data-testid="status-text"${attrs({ 'data-ghd-error': isFailed, title: isFailed ? 'Click to copy' : undefined })}>${escapeHtml(text)}</span>${promptGear({ key }, query)}`
       + (isCorrespondence ? citations(i, ai?.correspondence) : '')
       + `<br/>`
       + `<span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span> `
@@ -440,7 +527,7 @@ export function cloneDecorations(ctx: RowCtx, clones: RowClone[]): { badges: str
   if (clones.length <= 1) {
     const [clone] = clones;
     return {
-      badges: cloneSlot('badges', i, clone ? `<br/>${cloneBadge(clone.path, toHomePath(clone.path))}` : ''),
+      badges: cloneSlot('badges', i, clone ? `<br/>${cloneBadge(clone.path, clone.shown)}` : ''),
       chips: cloneSlot('chips', i, clone ? cloneChips(clone) : ''),
       actions: clone ? inlineActions(ctx, clone.path) : '',
     };
@@ -449,7 +536,7 @@ export function cloneDecorations(ctx: RowCtx, clones: RowClone[]): { badges: str
   // is the offset parent otherwise, and every line's toast would share a spot.
   const lines = clones.map((clone) => (
     `<span class="clone-row" data-testid="clone-row" style="position:relative;display:block;margin-top:3px">`
-      + cloneBadge(clone.path, toHomePath(clone.path))
+      + cloneBadge(clone.path, clone.shown)
       + cloneChips(clone)
       + ` ${inlineActions(ctx, clone.path)}`
     + `</span>`
@@ -571,13 +658,15 @@ export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, arti
   });
   return (
     `<tr data-path="${escapeHtml(item._checkoutPath ?? '')}" data-testid="checkout-row"${attrs(rowAttrs(ctx, 'Checkout'))}>`
-      + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(item.repo.split('/').pop() ?? item.repo)}</td>`
-      + checkoutTitleCell(ctx, item)
-      + `<td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>`
-      + statusCell(item, ctx)
-      + artifactsCell
-      + ciCell(i, item.ai?.failing ?? [])
-      + daysCell(i, item)
+      + arrangeRow('Checkout', ctx, {
+        'repo-col': `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(item.repo.split('/').pop() ?? item.repo)}</td>`,
+        'title-col': checkoutTitleCell(ctx, item),
+        'branch-col': `<td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>`,
+        'status-col': statusCell(item, ctx),
+        'artifacts-col': artifactsCell,
+        'ci-col': ciCell(i, item.ai?.failing ?? []),
+        'days-col': daysCell(i, item),
+      })
     + `</tr>`
   );
 }
@@ -646,6 +735,9 @@ export const ROW_CSS = `
             tr[data-cw] > td:not(:last-child)::after { content: ''; position: absolute; top: 15%; bottom: 15%; right: 0; width: 6px; border-right: 1px solid #484f58; cursor: col-resize; touch-action: none; }
         }
         th.sortable:hover { color: #e6edf3; }
+        /* A connected column (arrangeRow): its cells one under the other, in one cell of the row. A column not shown keeps its cells, hidden. */
+        td.cell-group > div + div { margin-top: 4px; }
+        td[hidden], th[hidden] { display: none !important; }
         .sort-mark { color: #58a6ff; }
         .inline-action:hover { color: #56d364; border-color: #56d364; background: #223d22; }
         .term-activity { margin-left: 5px; vertical-align: middle; }
@@ -734,15 +826,17 @@ export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAutho
   const clone = cloneDecorations(ctx, pr.clones ?? []);
   return (
     `<tr data-testid="pr-row"${attrs(rowAttrs(ctx, 'Pr'))}>`
-      + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(pr.repo.split('/').pop() ?? pr.repo)}</td>`
-      + `<td class="title-col" id="title-${i}" data-testid="title">`
-        + `<a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>${stackLabel(ctx.stack)}`
-        + ` ${includeAuthor ? `<span class="author">@${escapeHtml(pr.author ?? '')}</span>` : ''}${clone.badges}`
-      + `</td>`
-      + (pr.ai ? branchCell(i, branchName(i, pr.ai.branch), false, clone.chips) : branchCell(i, 'queued...', true, clone.chips))
-      + statusCell(pr, ctx)
-      + (pr.ai ? ciCell(i, pr.ai.failing) : ciCell(i, null, true))
-      + daysCell(null, pr)
+      + arrangeRow('Pr', ctx, {
+        'repo-col': `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(pr.repo.split('/').pop() ?? pr.repo)}</td>`,
+        'title-col': `<td class="title-col" id="title-${i}" data-testid="title">`
+          + `<a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>${stackLabel(ctx.stack)}`
+          + ` ${includeAuthor ? `<span class="author">@${escapeHtml(pr.author ?? '')}</span>` : ''}${clone.badges}`
+        + `</td>`,
+        'branch-col': pr.ai ? branchCell(i, branchName(i, pr.ai.branch), false, clone.chips) : branchCell(i, 'queued...', true, clone.chips),
+        'status-col': statusCell(pr, ctx),
+        'ci-col': pr.ai ? ciCell(i, pr.ai.failing) : ciCell(i, null, true),
+        'days-col': daysCell(null, pr),
+      })
     + `</tr>`
   );
 }
@@ -750,13 +844,13 @@ export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAutho
 export function issueRow(issue: DashItem, ctx: RowCtx, repoColor: string): string {
   return (
     `<tr data-testid="issue-row"${attrs(rowAttrs(ctx, 'Issue'))}>`
-      + `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(issue.repo.split('/').pop() ?? issue.repo)}</td>`
-      + `<td class="title-col" colspan="2" data-testid="title">`
-        + `<a href="${escapeHtml(issue.html_url)}">#${issue.number} ${escapeHtml(issue.title)}</a>`
-      + `</td>`
-      + statusCell(issue, ctx)
-      + `<td class="ci-col" data-testid="ci"></td>`
-      + daysCell(null, issue)
+      + arrangeRow('Issue', ctx, {
+        'repo-col': `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(issue.repo.split('/').pop() ?? issue.repo)}</td>`,
+        'title-col': `<td class="title-col" data-testid="title"><a href="${escapeHtml(issue.html_url)}">#${issue.number} ${escapeHtml(issue.title)}</a></td>`,
+        'status-col': statusCell(issue, ctx),
+        'ci-col': `<td class="ci-col" data-testid="ci"></td>`,
+        'days-col': daysCell(null, issue),
+      })
     + `</tr>`
   );
 }
@@ -807,15 +901,17 @@ export function correspondenceRow(
   return (
     `<tr id="row-${ctx.i}" data-url="${escapeHtml(url)}"${attrs({ 'data-archived': isArchived ? '1' : undefined })}${attrs({ 'data-unimportant': isUnimportant ? '1' : undefined })}`
       + `${attrs({ 'data-marked-important': isImportant ? '1' : undefined })}${attrs({ style: hidden ? 'display:none' : undefined })} data-testid="correspondence-row"${attrs(rowAttrs(ctx, 'Correspondence'))}>`
-      + `<td class="repo-col" style="color:${attr(corr.repoColor(repoShort))}" data-testid="repo">${escapeHtml(repoShort)}</td>`
-      + `<td class="title-col" colspan="2" data-testid="title">`
-        + `<a href="${escapeHtml(url)}">#${item.number} ${escapeHtml(item.title)}</a>${stackLabel(ctx.stack)}`
-        + (opts.includeAuthor ? ` <span class="author">@${escapeHtml(item.author ?? '')}</span>` : '')
-        + `${opts.includeState ? stateBadge(item.state) : ''}${unarchivedBadge}${importantBadge}`
-      + `</td>`
-      + statusCell(item, ctx)
-      + `<td class="ci-col" data-testid="ci"></td>`
-      + daysCell(null, item)
+      + arrangeRow('Correspondence', ctx, {
+        'repo-col': `<td class="repo-col" style="color:${attr(corr.repoColor(repoShort))}" data-testid="repo">${escapeHtml(repoShort)}</td>`,
+        'title-col': `<td class="title-col" data-testid="title">`
+          + `<a href="${escapeHtml(url)}">#${item.number} ${escapeHtml(item.title)}</a>${stackLabel(ctx.stack)}`
+          + (opts.includeAuthor ? ` <span class="author">@${escapeHtml(item.author ?? '')}</span>` : '')
+          + `${opts.includeState ? stateBadge(item.state) : ''}${unarchivedBadge}${importantBadge}`
+        + `</td>`,
+        'status-col': statusCell(item, ctx),
+        'ci-col': `<td class="ci-col" data-testid="ci"></td>`,
+        'days-col': daysCell(null, item),
+      })
     + `</tr>`
   );
 }
@@ -924,7 +1020,7 @@ export function sortEffect(table: SortKey): string {
   // server's order, and the column sort the user picked has to be put back.
   const expression = `$_sortAt; const [c, d] = ${sortChoice(table)}.split(':'); const b = el.tBodies[el.tBodies.length - 1];`
     + ` if (c || b.dataset.sorted) { b.dataset.sorted = 1; [...b.rows].forEach((r, n) => r.dataset.o ??= n);`
-    + ` const k = (r, t = c && r.querySelector('td.' + c)) => c ? (t?.dataset.sort ?? t?.textContent ?? '').trim() : r.dataset.o;`
+    + ` const k = (r, t = c && r.querySelector('.' + c + ':not(.cell-group)')) => c ? (t?.dataset.sort ?? t?.textContent ?? '').trim() : r.dataset.o;`
     + ` [...b.rows].sort((x, y) => k(x).localeCompare(k(y), undefined, {numeric: true}) * (d || 1)).forEach((r) => b.append(r)) }`;
   return ` data-effect="${attr(expression)}"`;
 }
@@ -945,25 +1041,23 @@ export function sectionHeading(tab: string, key: string, label: string): string 
  * archiving one has to move both, and they can only stay consistent if one
  * fragment carries them.
  */
-export function correspondenceSection(key: string, label: string, rowsHtml: string, query: string): string {
+export function correspondenceSection(key: string, label: string, rowsHtml: string, query: string, layouts: ColumnLayouts): string {
   return (
     `<div id="corr-${attr(key)}">`
       + sectionHeading('correspondence', key, label)
       + `<table class="cw-correspondence"${sortEffect('correspondence')}>`
-        + `<thead>`
-          + `<tr>`
-            + sortHeading('correspondence', 'repo-col', 'Repo', query)
-            + sortHeading('correspondence', 'title-col', 'Title', query, ' colspan="2"')
-            + sortHeading('correspondence', 'status-col', 'AI-Status', query)
-            + plainHeading('correspondence', 'ci-col', '', query)
-            + sortHeading('correspondence', 'days-col', 'Days', query)
-          + `</tr>`
-        + `</thead>`
+        + `<thead>${headingRow('correspondence', 'Correspondence', layouts, CORRESPONDENCE_HEADINGS, query)}</thead>`
         + `<tbody>${rowsHtml}</tbody>`
       + `</table>`
     + `</div>`
   );
 }
+
+/** A Correspondence table's headings; its rows have no CI, and the column stays for the others' sake. */
+const CORRESPONDENCE_HEADINGS: Record<string, Heading> = {
+  'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: 'Title', sorts: true }, 'status-col': { label: 'AI-Status', sorts: true },
+  'ci-col': { label: '', sorts: false }, 'days-col': { label: 'Days', sorts: true },
+};
 
 /** The "N archived — manage" / "N unimportant — manage" line. */
 export function infoLine(prefix: 'archive' | 'unimportant', count: number, endpoint: string, query = ''): string {

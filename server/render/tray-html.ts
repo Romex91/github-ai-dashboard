@@ -7,8 +7,9 @@
 // A page like any other: the same two scripts as the dashboard, every
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
+import { peerBox, peerSetting, type PeerView } from './peer-view.ts';
 import { escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnLayouts, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
 import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, stackLabel, terminalActivitySignals, type RowCtx } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
@@ -16,6 +17,7 @@ import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { artifactFrameHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
+import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
 
 export interface TrayView {
   /** What waits on me, in the order to show it; null until the lists are read. */
@@ -24,8 +26,15 @@ export interface TrayView {
   vscode: boolean;
   /** The column widths dragged in the tray's rows and its terminals page's (viewResize). */
   columnWidths: ColumnWidthMap;
+  /** How each kind of row lays out its columns. */
+  columnLayouts: ColumnLayouts;
   /** repo short name → the colour the dashboard gives it. */
   repoColors: Record<string, string>;
+  /** This machine's name, as every dashboard names it, and the dashboard's version. */
+  machine: string;
+  version: string;
+  /** The other dashboard, if one is seen: the dialog, and the Settings section that picks the main host. */
+  peer: PeerView;
   /** Every artifact attached to a checkout: a TODO shows its checkout's. */
   artifacts: ArtifactRow[];
   /** The artifacts server, where their links lead. */
@@ -46,6 +55,8 @@ export interface TrayView {
   stacks: Record<string, StackPlace>;
   /** Pieces of a path that keep a checkout off the dashboard (the Settings field). */
   ignoredCheckouts: string[];
+  /** The browser's back and forward keys leave a terminal (terminal-keys.ts). */
+  historyKeys: boolean;
   /** The checkouts hidden from the Checkouts tab, each with its `unhide` in Settings. */
   hiddenCheckouts: HiddenCheckout[];
   /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
@@ -116,7 +127,7 @@ function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
         + `<span class="event-kind" data-testid="event-why">${escapeHtml(headline(event))}</span>`
       + `</a>`
       + tools
-      + (judged?.failed ? `<span class="event-detail event-failed" data-testid="event-ai-failed">AI could not read it — see dev console</span>` : '')
+      + (judged?.failed ? `<span class="event-detail event-failed" data-testid="event-ai-failed" data-ghd-error title="Click to copy">AI could not read it — see dev console</span>` : '')
       + `<span class="event-age">${ago(view.now - event.at)}</span>`
       + (!read ? (`<span class="inline-action event-read" data-testid="mark-read" title="Mark as read: move this line to the old notifications"`
         + ` data-on:click="@post('${href('/api/events-read', { id: event.id }, view.query)}')">✓</span>`) : '')
@@ -135,7 +146,7 @@ function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
 /** A row's context in the tray: with its PR's place in a stack, which no stack group around it says here. */
 function trayCtx(row: DashItem, view: TrayView): RowCtx {
   const stack = view.stacks[row.html_url];
-  return { ...ctxFor(row, view.query, view.vscode, view.rowView), ...(stack && { stack }) };
+  return { ...ctxFor(row, view.query, view.vscode, view.columnLayouts, view.rowView), ...(stack && { stack }) };
 }
 
 function notice({ event, row, drawn }: Notice, view: TrayView): string {
@@ -231,7 +242,7 @@ function manualStep(todo: Todo, view: TrayView): string {
         + `<input type="checkbox" class="todo-check" id="todo-manual-${attr(stepId(todo.subject, title))}" data-testid="todo-manual-check" title="Done: I did it myself"`
         + ` data-on:change="@post('${href('/api/todo-manual-done', { subject: todo.subject, title }, view.query)}')"/> `
         + (todo.url ? `<a class="todo-head" href="${escapeHtml(todo.url)}" target="_blank" rel="noopener">${escapeHtml(title)}</a>` : `<span class="todo-head">${escapeHtml(title)}</span>`)
-        + (todo.failure === undefined ? '' : `<pre class="todo-error" data-testid="todo-error">The AI could not read this pull request:\n${escapeHtml(todo.failure)}</pre>`)
+        + (todo.failure === undefined ? '' : `<pre class="todo-error" data-testid="todo-error" data-ghd-error title="Click to copy">The AI could not read this pull request:\n${escapeHtml(todo.failure)}</pre>`)
       + `</td>`
     + `</tr>`
   );
@@ -266,7 +277,7 @@ function todoItem(todo: Todo, view: TrayView): string {
             // A review request's steps come from the review prompt (the in-depth judge picks it for the same PRs).
             + promptGear(todo.url ? { id: stepsPrompt, url: todo.url } : { id: stepsPrompt, key: ctx.key }, view.query)
             + (todo.state === 'running' ? `<span class="todo-state" data-testid="todo-running">checking this again…</span>` : '')
-            + (todo.state === 'failed' ? `<span class="todo-state failed">in-depth judgement failed — see dev console</span>` : '')
+            + (todo.state === 'failed' ? `<span class="todo-state failed" data-ghd-error title="Click to copy">in-depth judgement failed — see dev console</span>` : '')
           + `</td>`
         + `</tr>`))
       + checkoutWithArtifacts(todo.row, ctx, view.repoColors[repo] || '#8b949e', view.artifacts, view.artifactsOrigin)
@@ -354,6 +365,19 @@ function kindSwitch(kind: DashEventKind, on: boolean, query: string): string {
   );
 }
 
+/** Off: a terminal takes Alt+← / Alt+→ (a shell's word jump). On: the browser does, and goes back or forward. */
+function historyKeysSwitch(on: boolean, query: string): string {
+  const url = (value: number) => href('/api/terminal-keys', { on: value }, query);
+  return (
+    `<p class="settings-gap">Terminals:</p>`
+    + `<label class="switch" title="Alt+← / Alt+→ (Cmd+← / Cmd+→, Cmd+[ / Cmd+] on a Mac) go to the browser, not to the shell. Applies to terminals opened after the change.">`
+      + `<input type="checkbox" data-testid="history-keys"${attrs({ checked: on })}`
+        + ` data-on:change="@post(el.checked ? '${attr(url(1))}' : '${attr(url(0))}')"/>`
+      + ` Back / forward keys leave the terminal`
+    + `</label>`
+  );
+}
+
 /** One side of the window's size. The tray app resizes its window as soon as this POST is answered. */
 function shareInput(side: 'width' | 'height', percent: number, query: string): string {
   const url = href('/api/tray-window', { side }, query);
@@ -372,8 +396,8 @@ function hiddenCheckoutsSetting(view: TrayView): string {
   return (
     `<ul id="hidden-checkouts" class="hidden-checkouts" data-testid="hidden-checkouts">`
       + (view.hiddenCheckouts.length
-        ? view.hiddenCheckouts.map(({ addr, label }) => `<li>${escapeHtml(label)} `
-          + `<span class="inline-action" data-testid="checkout-unhide" data-on:click="@post('${href('/api/checkout-unhide', { clonePath: addr }, view.query)}')">unhide</span></li>`).join('')
+        ? view.hiddenCheckouts.map(({ id, label }) => `<li>${escapeHtml(label)} `
+          + `<span class="inline-action" data-testid="checkout-unhide" data-on:click="@post('${href('/api/checkout-unhide', { id }, view.query)}')">unhide</span></li>`).join('')
         : `<li class="empty-inline">None. A checkout's <b>hide</b>, next to its path on the Checkouts tab, puts it here.</li>`)
     + `</ul>`
   );
@@ -391,7 +415,7 @@ const unimportantCount = (view: TrayView): string => `<span id="unimportant-coun
  * data-class / data-show state the page owns, which a patch would reset.
  */
 export function trayLive(view: TrayView): string {
-  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${hiddenCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}${hiddenCheckoutsSetting(view)}`;
+  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${hiddenCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}${hiddenCheckoutsSetting(view)}${peerBox(view.peer)}${peerSetting(view.peer)}`;
 }
 
 const PANES = ['feed', 'todo', 'settings'];
@@ -453,11 +477,14 @@ export function buildTrayHtml(view: TrayView): string {
             + trayTodos(view)
           + `</div>`
           + `<div id="settings" data-testid="settings" data-show="$_pane === 'settings'" style="display:none">`
-            + `<p>Show and notify about:</p>`
+            + `<p class="settings-machine" data-testid="settings-machine">This machine: <b>${escapeHtml(view.machine)}</b> · dashboard ${escapeHtml(view.version)}</p>`
+            + peerSetting(view.peer)
+            + `<p class="settings-gap">Show and notify about:</p>`
             + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')
+            + historyKeysSwitch(view.historyKeys, view.query)
             + `<p class="settings-gap">TODO order, the first group on top:</p>`
             + todoOrderSetting(view.todoOrder, view.query)
-            + `<p class="settings-gap">Ignore checkouts whose path contains (comma-separated) — never listed or read, here or on the ssh hosts:</p>`
+            + `<p class="settings-gap">Ignore checkouts whose path contains (comma-separated) — never listed or read, here or on the ssh hosts. Start a piece with a machine name to ignore it there only (<code>${escapeHtml(view.machine)}:~/scratch</code>):</p>`
             + `<input type="text" class="ignored-checkouts" data-testid="ignored-checkouts" placeholder="e.g. _control, _experiment" value="${attr(view.ignoredCheckouts.join(', '))}"`
               // href() ends in '?' or in the page query: the typed value goes after it.
               + ` data-on:change="@post('${attr(href('/api/ignored-checkouts', {}, view.query) + (view.query ? '&' : ''))}pieces=' + encodeURIComponent(el.value))"/>`
@@ -475,11 +502,13 @@ export function buildTrayHtml(view: TrayView): string {
           + `</div>`
         + `</main>`
         + promptHost()
+        + columnsMenuHost() + columnsMenuReopen(view.query)
         + terminalHost()
         + artifactFrameHost()
         /* What a row's checkout button opens, as on the dashboard. */
         + dialogHost()
         + checkoutDialogHost()
+        + peerBox(view.peer)
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
         /* Defines the tmux-term element the terminals dialog is made of, as on the dashboard. */
         + `<script defer src="/public/terminal.ts"></script>`
@@ -568,7 +597,7 @@ export const TRAY_CSS = `
         .old-toggle { display: block; width: 100%; font: inherit; text-align: left; color: #8b949e; background: #161b22; border: none; border-top: 1px solid #30363d; border-bottom: 1px solid #30363d; padding: 6px 12px; cursor: pointer; }
         .old-toggle:hover { color: #e6edf3; }
         #feed-old, #feed-unimportant { opacity: .75; }
-        .ci-col, .status-col, .branch-col { font-size: 11px; }${ROW_CSS}${PROMPT_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
+        .ci-col, .status-col, .branch-col { font-size: 11px; }${ROW_CSS}${PROMPT_CSS}${COLUMNS_MENU_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
         /* One terminal fills this narrow window; the next is a swipe to the side. */
         .term-card { min-width: 100%; }
     `;

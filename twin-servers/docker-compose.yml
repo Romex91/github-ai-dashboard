@@ -5,6 +5,8 @@ services:
       - "${CONTROL_PORT}:3000"
     environment:
       PERF_EXPERIMENT: "false"
+      # One fixed machine name on both sides, not the random container hostname (machine-name.ts).
+      GHD_MACHINE_NAME: "twin"
     volumes:
       - control_volume:/home/${USER}/app
       # Local git checkouts staged by twin-servers/stage-checkouts.mjs, mounted
@@ -22,6 +24,8 @@ services:
       - "${EXPERIMENT_PORT}:3000"
     environment:
       PERF_EXPERIMENT: "true"
+      # One fixed machine name on both sides, not the random container hostname (machine-name.ts).
+      GHD_MACHINE_NAME: "twin"
     volumes:
       - experiment_volume:/home/${USER}/app
       - ${HOME}/.cache/github-ai-dashboard-twin-checkouts:/home/${USER}/checkouts:ro

@@ -3,7 +3,7 @@
 // own; each follows the branch it is on, never another one. A plugin that is
 // not a checkout of its own (its folder is not the top of a git repository) is
 // left alone.
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UpdateInfo } from '../../shared/types.ts';
 import { runCmd } from '../lib/helpers.ts';
@@ -11,6 +11,13 @@ import { pluginFolders } from './plugins.ts';
 
 const APP_DIR = join(import.meta.dirname, '..', '..');
 const R = 'check for app updates';
+
+/**
+ * This dashboard's version, as it was when the server started: package.json's,
+ * which every commit raises (.githooks/pre-commit). Two dashboards pair only
+ * on the same one.
+ */
+export const VERSION: string = JSON.parse(readFileSync(join(APP_DIR, 'package.json'), 'utf8')).version;
 
 /** A checkout that updates: the dashboard, or a plugin under its folder name. */
 interface Part { name: string | null; dir: string }

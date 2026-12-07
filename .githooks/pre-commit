@@ -1,0 +1,3 @@
+#!/bin/sh
+# Every commit gets a version of its own (bin/bump-version.mjs). Installed by restart.sh.
+exec node "$(git rev-parse --show-toplevel)/bin/bump-version.mjs"

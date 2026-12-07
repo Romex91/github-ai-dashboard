@@ -169,8 +169,8 @@ export interface DashboardModel {
 /** Where one PR sits in its stack: `position` of `size`, the bottom PR being 1. */
 /** A checkout hidden from the Checkouts tab, as the tray's Settings lists it. */
 export interface HiddenCheckout {
-  /** Its clone address: what `unhide` names. */
-  addr: string;
+  /** Its checkout id (`machine:path`): what `unhide` names. */
+  id: string;
   /** The repo and the path, or the address of one no longer found. */
   label: string;
 }
@@ -204,9 +204,35 @@ export function parseCloneAddr(addr: string): { host: string | null; path: strin
   return remote ? { host: remote[1]!, path: remote[2]! } : { host: null, path: addr };
 }
 
+/**
+ * A checkout as EVERY dashboard names it: `<machine name>:<absolute path>`
+ * (machine-name.ts). A clone address is relative to the server that made it —
+ * a bare path is its own machine, an alias is its own ssh config — so it is
+ * what runs commands; this is what is shown, stored in Settings, and put in a
+ * link another dashboard may open. `nameOf` gives the name of an address's
+ * host, null being the server's own machine.
+ */
+export function checkoutId(addr: string, nameOf: (host: string | null) => string): string {
+  const { host, path } = parseCloneAddr(addr);
+  return `${nameOf(host)}:${path}`;
+}
+
+/** A path on a machine as it is shown: the machine's name, then the path from `~/` when it is under `home`. */
+export function shownPath(name: string, home: string, path: string): string {
+  return `${name}:${home && (path === home || path.startsWith(home + '/')) ? '~' + path.slice(home.length) : path}`;
+}
+
+export function parseCheckoutId(id: string): { name: string; path: string } {
+  const at = id.indexOf(':');
+  if (at < 1) throw new Error(`Not a checkout id (machine:path): ${JSON.stringify(id)}`);
+  return { name: id.slice(0, at), path: id.slice(at + 1) };
+}
+
 export interface Clone {
   /** A clone address — see cloneAddr(). */
   path: string;
+  /** Where it is, as every dashboard shows it: `<machine>:~/path` (shownPath). */
+  shown: string;
   /** The origin remote as the clone spells it, so a new clone on the same machine can reuse an address known to work there. '' when it has none. */
   originUrl: string;
   currentBranch: string | null;
@@ -238,7 +264,19 @@ export interface FailingCheck {
 
 /** One ssh host as the Checkouts tab lists it: something to connect to, or a connected machine and what its walk found. */
 export interface SshHost {
+  /** The ssh alias; for the two machines that are not ssh hosts (`kind` below), the machine's own name. */
   host: string;
+  /** The name the machine gives itself (machine-name.ts), once known: what tells two aliases of one machine apart. */
+  machine: string;
+  /**
+   * `dashboard`: the machine this dashboard runs on, the one doing the work.
+   * `screen`: the machine whose screen shows this page, a display of this
+   * dashboard (peer-link.ts) that is not one of its ssh hosts.
+   * `ssh`: a host of ~/.ssh/config, connected or not.
+   */
+  kind: 'dashboard' | 'screen' | 'ssh';
+  /** The page is being looked at on this machine. */
+  viewer: boolean;
   connected: boolean;
   /** Clones the last walk found there; 0 until one has run. */
   clones: number;
@@ -272,6 +310,7 @@ export interface UpdateInfo {
  */
 export interface ScannedClone {
   path: string;
+  shown: string;
   currentBranch: string | null;
   dirty: boolean;
   changedFiles: string[];
@@ -282,7 +321,7 @@ export interface ScannedClone {
 }
 
 /** What a row shows about one clone its PR is checked out in. */
-export type RowClone = Pick<ScannedClone, 'path' | 'dirty' | 'changedFiles' | 'divergeStatus'>;
+export type RowClone = Pick<ScannedClone, 'path' | 'shown' | 'dirty' | 'changedFiles' | 'divergeStatus'>;
 
 /** What the scan found for one row. */
 export interface Scan {
@@ -297,6 +336,37 @@ export interface Scan {
 
 /** Column widths the user dragged, in percent of their table: by table (its sort key), then column (its class). */
 export type ColumnWidthMap = Record<string, Record<string, number>>;
+
+/** The kinds of row: each has its own columns, wherever a row of it is drawn. */
+export const ROW_KINDS = ['Checkout', 'Pr', 'Issue', 'Correspondence'] as const;
+export type RowKind = typeof ROW_KINDS[number];
+
+/** The columns each kind of row has, by their class, in the order they start in. */
+export const ROW_COLUMNS: Record<RowKind, readonly string[]> = {
+  Checkout: ['repo-col', 'title-col', 'branch-col', 'status-col', 'artifacts-col', 'ci-col', 'days-col'],
+  Pr: ['repo-col', 'title-col', 'branch-col', 'status-col', 'ci-col', 'days-col'],
+  Issue: ['repo-col', 'title-col', 'status-col', 'ci-col', 'days-col'],
+  Correspondence: ['repo-col', 'title-col', 'status-col', 'ci-col', 'days-col'],
+};
+
+/**
+ * How one kind of row lays out its columns, as the user set it from a row's
+ * right-click menu: their order, the ones not shown, and the neighbours drawn
+ * as one column, each pair `[a, b]` with b right after a in `order`.
+ */
+export interface ColumnLayout {
+  order: string[];
+  hidden: string[];
+  joined: [string, string][];
+}
+export type ColumnLayouts = Record<RowKind, ColumnLayout>;
+/** Every column shown, in its first order, none connected: the layout nobody has changed. */
+export const DEFAULT_COLUMN_LAYOUTS: ColumnLayouts = {
+  Checkout: { order: [...ROW_COLUMNS.Checkout], hidden: [], joined: [] },
+  Pr: { order: [...ROW_COLUMNS.Pr], hidden: [], joined: [] },
+  Issue: { order: [...ROW_COLUMNS.Issue], hidden: [], joined: [] },
+  Correspondence: { order: [...ROW_COLUMNS.Correspondence], hidden: [], joined: [] },
+};
 
 /** The correspondence triage of one data directory, as the renderer reads it. */
 export interface TriageState {
@@ -614,8 +684,10 @@ export interface Artifact {
  * is older.
  */
 export interface ArtifactRow {
-  /** The checkout, as a clone address. */
+  /** The checkout, as a clone address: what this dashboard reads it through. */
   addr: string;
+  /** The checkout, as every dashboard names it (checkoutId): what a link and a callback carry, so one made here opens on another. */
+  checkout: string;
   artifact: Artifact;
   fresh: boolean;
 }
@@ -729,3 +801,22 @@ export interface SkillDecision {
   signature: string;
   action: SkillAction;
 }
+
+/**
+ * Two dashboards that see each other, as peer-role.ts decides: whether they
+ * pair, and which is the main host (it runs every command; the other shows
+ * its dashboard).
+ */
+export type Pairing =
+  /** Different versions: each stays on its own, and says which to update. */
+  | { kind: 'versions'; other: string; mine: string; theirs: string }
+  /** Nobody chose yet: ask. `choices` can reach the other over ssh, the recommended one first. */
+  | { kind: 'ask'; other: string; choices: string[] }
+  /** The user said "Not now" for this pair. */
+  | { kind: 'declined'; other: string }
+  /** The chosen main host is a third machine: these two each pair with it, not with each other. */
+  | { kind: 'elsewhere'; other: string; main: string }
+  /** The chosen main cannot run commands on the other (it has not connected it). */
+  | { kind: 'unreachable'; other: string; main: string }
+  /** One main, one display. */
+  | { kind: 'paired'; other: string; main: string; display: string };

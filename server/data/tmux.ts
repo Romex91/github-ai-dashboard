@@ -15,7 +15,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { runCmd, runIn, shOn, shq, ssh, SSH_OPTIONS } from '../lib/helpers.ts';
+import { runCmd, runIn, shOn, shq, spawnSsh, ssh } from '../lib/helpers.ts';
 import { askClaude } from './claude.ts';
 import { models } from './models.ts';
 import { prompts } from './prompts.ts';
@@ -453,7 +453,7 @@ class Attached {
     this.pane = session.pane;
     const command = [...tmuxCommand(host), '-C', 'attach-session', '-t', session.id];
     this.child = host
-      ? spawn('ssh', [...SSH_OPTIONS, '--', host, command.map(shq).join(' ')], { stdio: 'pipe' })
+      ? spawnSsh(host, [], command.map(shq).join(' '))
       : spawn(command[0]!, command.slice(1), { stdio: 'pipe' });
     this.child.stdout!.on('data', (chunk: Buffer) => this.read(chunk));
     this.child.stderr!.on('data', (chunk: Buffer) => { this.stderr += chunk; });

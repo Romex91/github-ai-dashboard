@@ -5,7 +5,7 @@
 // `[data-action="cancel"]`. They are kept byte-identical to the old markup so
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
-import { attr, chip, cloneChips, closeCross, href, jsString, toHomePath } from './row-render.ts';
+import { attr, chip, cloneChips, closeCross, href, jsString } from './row-render.ts';
 import { parseCloneAddr, type ScannedClone } from '../../shared/types.ts';
 
 function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, n: number): string {
@@ -36,7 +36,7 @@ function cloneRow(clone: ScannedClone, branch: string, key: string, query: strin
 
   return (
     `<li class="dlg-clone-row" style="flex-wrap:wrap" data-testid="dlg-clone-row">`
-        + `<span class="dlg-clone-path" title="${escapeHtml(clone.path)}">${escapeHtml(toHomePath(clone.path))}</span>`
+        + `<span class="dlg-clone-path" title="${escapeHtml(clone.path)}">${escapeHtml(clone.shown)}</span>`
         + `<span class="dlg-clone-branch">(${escapeHtml(clone.currentBranch ?? '')})</span>`
         + (clone.onPRBranch ? chip('on branch', 'blue') : '')
         + chips

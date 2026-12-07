@@ -278,12 +278,13 @@ check('every command is spawned under server/data or server/lib',
 // calls the REAL guard on a REAL render, so it cannot drift from the thing it
 // stands in for.
 const { buildDashboardHtml } = await import('../server/render/dashboard-html.ts');
+const { DEFAULT_COLUMN_LAYOUTS } = await import('../shared/types.ts');
 const { assertNoInlineScripts } = await import('../server/lib/coverage.ts');
 const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1', author: 'a', days: 1, updated_at: 'u', state: 'open', section: 'mine' };
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [], stacks: [{ repo: 'me/x', number: 7, base: 'main', prs: ['https://x/1'], conflicts: ['stack is missing locally'] }] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, query: '', pluginTabs: [],
+  period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
 });
 
 // A plugin's tab: there only while a plugin holds one, drawn from its data, with a gear and `bad` on what an AI wrote.
@@ -297,7 +298,7 @@ const rendered = buildDashboardHtml({
   const withTab = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, query: '', live: false, build: 'b',
+    period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
     pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }],
   });
   check('no plugin, no plugin tab: the page carries no trace of one',
@@ -660,16 +661,19 @@ check('a gear names the line it is on, and the dialog is filled with that line\'
 // Once it is checked out, its TODO steps come from the review prompt, and that
 // prompt is part of the cache key only for those PRs.
 check('a PR offers a free clone to check out to, every TODO has a checkbox, and review steps come from the review prompt',
-  /const checkoutTo = group !== 'reply' && row\.ai\.branch \? this\.freeClone\(row\.repo\) : null;/.test(svc)
+  /const checkoutTo = group !== 'reply' && row\.ai\.branch \? this\.freeClone\(row\.repo, shown\) : null;/.test(svc)
   // Every TODO has its box: a step, a checkout offer, a step done by hand, or loading... while its step is not known.
   && /function loadingStep\(\)/.test(read('server/render/tray-html.ts')) && /!step \? \(todo\.state === 'loading' \? loadingStep\(\) : manualStep\(todo, view\)\)/.test(read('server/render/tray-html.ts'))
-  && /\.filter\(\(clone\) => !clone\.dirty && !this\.withTerminals\.has\(clone\.path\)\)/.test(svc)
+  && /\.filter\(\(clone\) => !clone\.dirty && !this\.withTerminals\.has\(clone\.path\) && shown\(clone\.path\)\)/.test(svc)
+  // A hidden checkout is not in the TODO: not drawn, not offered.
+  && /\.filter\(\(row\) => shown\(row\._checkoutPath \?\? ''\)\)/.test(svc) && /const there = !!clone && shown\(clone\.path\);/.test(svc)
+  && /githubService\.todos\(triage\.period\(\), hidden, todoOrder, new Set\(hiddenFor\(req\)\.list\(\)\)\)/.test(srv)
   && /steps: prompts\.fill\(review \? 'reviewSteps' : 'nextSteps'/.test(deep)
   && /\.\.\.\(review \? \['review', prompts\.text\('reviewSteps'\)\] : \[\]\)/.test(deep)
   && /pathname === '\/api\/todo-checkout'/.test(srv) && /githubService\.cloneAddr\(param\(req, 'to'\)\)/.test(srv)
   // One the AI could not read is a manual review, with the error whole on the page, not only in the console.
   && /item\.aiError = err instanceof Error \? err\.message : String\(err\)/.test(svc) && /failure: row\.aiError \?\? '\(no message\)'/.test(svc)
-  && /<pre class="todo-error" data-testid="todo-error">[^`]*\$\{escapeHtml\(todo\.failure\)\}/.test(read('server/render/tray-html.ts')),
+  && /<pre class="todo-error" data-testid="todo-error"[^>]*>[^`]*\$\{escapeHtml\(todo\.failure\)\}/.test(read('server/render/tray-html.ts')),
   'a review checked out over someone\'s work, review steps answered from a cache made by another prompt, or a review request that says only "see dev console"');
 // What is wording and what is one row's data is told apart by colour, and the
 // marks that carry that never reach the page or a real prompt.
@@ -787,8 +791,10 @@ check('the "N changed" chip follows a commit, by the index only, and the dashboa
 {
   const scan = read('server/data/repo-scan.ts');
   check('an ignored checkout is never walked, here or on a host, from the first walk on',
-    /const ignored = \(path: string\): boolean => ignoredPieces\.some\(\(piece\) => path\.includes\(piece\)\);/.test(scan)
-    && /if \(ignored\(full\)\) continue;/.test(scan) && /ignoredPieces\.map\(\(piece\) => `-o -path '\*\$\{piece\}\*'`\)/.test(scan)
+    /const ignored = \(path: string, machine: string\): boolean =>\n\s*ignoredPieces\.some\(\(\{ machine: only, piece \}\) => \(!only \|\| only === machine\) && path\.includes\(piece\)\);/.test(scan)
+    && /if \(ignored\(full, thisMachine\)\) continue;/.test(scan) && /pieces\.map\(\(\{ piece \}\) => `-o -path '\*\$\{piece\}\*'`\)/.test(scan)
+    // A `name:` piece is that machine's only: a host's find script picks its own by the name it prints.
+    && /case "\$\(\$\{MACHINE_NAME_SH\}\)" in/.test(scan) && /if \(ignored\(parseCloneAddr\(clone\.path\)\.path, machine\)\) return;/.test(scan)
     && /gits=\$\(\$\{hostFindGits\(\)\}\)/.test(read('server/data/host-watch.ts')) && /ssh\.stdin!\.end\(script\(\)\);/.test(read('server/data/host-watch.ts'))
     && /\{ stdin: hostWalkScript\(\),/.test(scan)
     && /async start\(period: PeriodValue, hosts: string\[\], ignored: readonly string\[\]\): Promise<void> \{\n[^\n]*\n    ignoreCheckouts\(ignored\);/.test(svc)
@@ -1045,7 +1051,7 @@ check('an open tray page is patched as its lists change, and reloads when the se
 // A patch resets every attribute it carries, and a tab's class and a pane's
 // display are the page's own state.
 check('the tray stream patches the lists and the counts, never a tab or a pane',
-  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{hiddenCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}\$\{hiddenCheckoutsSetting\(view\)\}`;/.test(trayHtml)
+  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{hiddenCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}\$\{hiddenCheckoutsSetting\(view\)\}\$\{peerBox\(view\.peer\)\}\$\{peerSetting\(view\.peer\)\}`;/.test(trayHtml)
     // The hidden list's fold sits OUTSIDE the patched list: the list is patched, the fold's open state is the page's.
     && /<div data-show="\$_hiddenOpen" style="display:none">\$\{hiddenCheckoutsSetting\(view\)\}<\/div>/.test(trayHtml),
   'the open pane snaps back to the default every two seconds');
@@ -1055,7 +1061,7 @@ check('the tray stream patches the lists and the counts, never a tab or a pane',
 // tab does not, and a verdict patched by id lands in both.
 check('the tray\'s TODO, the Checkouts tab and the terminals dialog draw a checkout with the same function',
   (rowRender.match(/export function checkoutRow\(/g) || []).length === 1 && !/function checkoutRow/.test(dashboard)
-  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = trayCtx\(todo\.row, view\);/.test(trayHtml) && /\{ \.\.\.ctxFor\(row, view\.query, view\.vscode, view\.rowView\), \.\.\.\(stack && \{ stack \}\) \}/.test(trayHtml) && /\+ checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
+  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = trayCtx\(todo\.row, view\);/.test(trayHtml) && /\{ \.\.\.ctxFor\(row, view\.query, view\.vscode, view\.columnLayouts, view\.rowView\), \.\.\.\(stack && \{ stack \}\) \}/.test(trayHtml) && /\+ checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
   && /return checkoutRow\(item, ctx, repoColor, artifactsCell\(/.test(read('server/render/artifact-view.ts'))
   && /\$\{ROW_CSS\}/.test(dashboard) && /\$\{ROW_CSS\}/.test(trayHtml),
   'two renderers of one row, drifting apart');
@@ -1066,7 +1072,7 @@ check('rows outside the dashboard\'s tables resize per view and per kind of row'
   /\.\.\.\(ctx\.view && viewResize\(`\$\{ctx\.view\}\$\{kind\}`, ctx\.query\)\)/.test(rowRender)
   && ['Checkout', 'Pr', 'Issue', 'Correspondence'].every((kind) => rowRender.includes(`rowAttrs(ctx, '${kind}')`))
   && /tr\[data-cw=\$\{table\}\] > td\.\$\{column\}/.test(rowRender) && /\+ columnWidthStyle\(view\.columnWidths\)/.test(trayHtml)
-  && /<table id="todos" class="cw-view"/.test(trayHtml) && /ctxFor\(checkout, query, vscode, 'terminals'\)/.test(read('server/render/terminal-view.ts'))
+  && /<table id="todos" class="cw-view"/.test(trayHtml) && /ctxFor\(checkout, query, vscode, columnLayouts, 'terminals'\)/.test(read('server/render/terminal-view.ts'))
   && /class="term-row cw-view"/.test(read('server/render/terminal-view.ts')),
   'a row in a dialog with no way to resize it, or one whose drag resizes the dashboard\'s own table');
 
@@ -1094,7 +1100,7 @@ const repoScan = read('server/data/repo-scan.ts');
 const walkScript = repoScan.match(/const HOST_RECORDS = `[\s\S]*?done`;/)?.[0] ?? '';
 check('the walk of an ssh host is read-only',
   /--no-optional-locks status/.test(walkScript) && !/git -C "\$d" (?!config --get|symbolic-ref|rev-parse|log -1 --format=%ct|--no-optional-locks status)/.test(walkScript)
-  && /\| \$\{HOST_RECORDS\}\n`;/.test(repoScan) && !/\bgit\b/.test(repoScan.match(/export const hostFindGits = \(\): string =>\n[^\n]*/)?.[0].replace(/-name \.git/, '') ?? 'git'),
+  && /\| \$\{HOST_RECORDS\}\n`;/.test(repoScan) && !/\bgit\b/.test(repoScan.match(/export const hostFindGits = \(\): string => \{\n[\s\S]*?\n\};/)?.[0].replace(/-name \.git/, '') ?? 'git'),
   'a plain `git status` refreshes the index of a machine that was only asked to be looked at');
 // Sorting moves rows the server drew; the choice lives in one declared signal
 // per table and in localStorage. Days is the smaller of GitHub's and the checkout's.
@@ -1265,7 +1271,7 @@ check('a terminal that exits leaves the shared stream at once',
 // leak, and an A/B page never goes quiet.
 check('the terminals dialog draws its checkout as the Checkouts tab does, streams it, ends that stream with the dialog, and has none under TWIN_SERVERS',
   /checkoutWithArtifacts\(checkout, ctx, color, artifacts, artifactsOrigin\)/.test(termView)
-  && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode\)/.test(read('server/render/dashboard-html.ts')) && /checkoutWithArtifacts\(todo\.row, ctx/.test(read('server/render/tray-html.ts'))
+  && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\)/.test(read('server/render/dashboard-html.ts')) && /checkoutWithArtifacts\(todo\.row, ctx/.test(read('server/render/tray-html.ts'))
   && !/checkoutRow\(/.test([read('server/render/dashboard-html.ts'), read('server/render/tray-html.ts'), termView].join('\n'))
   && /\(live \? `<div hidden id="term-row-live" data-init="@get\('\$\{href\('\/api\/terminals\/row', \{ clonePath: addr \}, query\)\}', \{requestCancellation: 'cleanup'/.test(termView)
   && /\.\.\.checkoutFor\(req, dialog\.addr\), live: !TWIN_SERVERS/.test(srv) && !/patchElements\(terminalDialog\(/.test(srv),
@@ -1335,7 +1341,7 @@ const artifactScript = read('skills/github-ai-dashboard-superpowers/scripts/arti
 const artServer = srv.slice(srv.indexOf('http.createServer((req, res) => {\n  handleRaw('));
 check('artifacts are served from a port of their own, to this machine only, and only read',
   /\}\)\.listen\(ARTIFACTS_PORT\);/.test(artServer) && /requireThisMachine\(req, 'Artifacts'\);/.test(artServer)
-  && /if \(req\.method !== 'GET'\) throw/.test(artServer) && /githubService\.cloneAddr\(Buffer\.from\(checkout, 'base64url'\)\.toString\(\)\)/.test(artServer)
+  && /if \(req\.method !== 'GET'\) throw/.test(artServer) && /githubService\.cloneAddr\(githubService\.addrOf\(Buffer\.from\(checkout, 'base64url'\)\.toString\(\)\)\)/.test(artServer)
   && /'X-Content-Type-Options': 'nosniff'/.test(artServer) && !/'\/api\/artifacts/.test(srv),
   'an artifact served by the dashboard\'s own port is a script with the dashboard\'s origin; served to the network, it is uncommitted code for anyone');
 check('no page of another origin can press the dashboard\'s buttons',
@@ -1372,10 +1378,10 @@ check('the dashboard reads artifacts where the skill writes them',
 // again — derived by the reader, so removing one renumbers nothing by hand —
 // and "fresh" is measured from the newest artifact, never from the clock.
 check('artifacts are a column of links in the Checkouts table, read with one command per machine, with older work behind one button',
-  /\(artifactsColumn \? plainHeading\(sort, 'artifacts-col', `Artifacts /.test(dashboard) && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode\), color\(item\.repo\), artifacts, artifactsOrigin, true\)/.test(dashboard)
-  && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [^\n]*`http:\/\/\$\{[^`]*\}:\$\{ARTIFACTS_PORT\}`/.test(srv)
+  /'artifacts-col': \{ label: `Artifacts /.test(dashboard) && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\), color\(item\.repo\), artifacts, artifactsOrigin, true\)/.test(dashboard)
+  && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [\s\S]{0,200}?`http:\/\/\$\{[^`]*\}:\$\{req\.headers\['x-ghd-artifacts-port'\] \?\? ARTIFACTS_PORT\}`/.test(srv)
   && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
-  && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, addr, artifact\.id, artifact\.open\)\}" target="_blank" rel="noopener"/.test(artView)
+  && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, checkout, artifact\.id, artifact\.open\)\}" target="_blank" rel="noopener"/.test(artView)
   && /<summary data-testid="artifacts-older-toggle">older artifacts \(\$\{older\.length\}\)<\/summary>/.test(artView)
   && !/artifacts-action|navTab\('artifacts'|_artOlder/.test(dashboard + rowRender + artView),
   'the column lost its links or its "older artifacts" button, or the removed tab or row button is back');
@@ -1406,7 +1412,7 @@ check('an attached artifact reaches an open page: the watches report it, and the
   /else if \(line === 'artifacts'\) onArtifacts\(\);/.test(hostWatch) && /echo artifacts; arts_were=\$arts;/.test(hostWatchScript)
   && /else if \(isArtifactChange\(file\.split\(sep\)\)\) artifacts\(\);/.test(homeWatch)
   && /if \(was\.get\(addr\) !== is\.get\(addr\)\) this\.artifactsAt\.set\(addr, Date\.now\(\)\);/.test(svc)
-  && /for \(const addr of attached\) patch\.patchElements\(artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === addr\), artifactsOriginOf\(req\), requestQuery\(req\), addr\)\);/.test(srv)
+  && /for \(const addr of attached\) patch\.patchElements\(fitCell\(\{ layouts: columnLayoutFor\(req\)\.all\(\) \}, 'Checkout', 'artifacts-col', artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === addr\), artifactsOriginOf\(req\), requestQuery\(req\), addr\)\)\);/.test(srv)
   && /data-init="@get\('\$\{href\('\/api\/live', \{ build \}, query\)\}&since=' \+ \$_statusAt, \{retryMaxCount: Infinity\}\)"/.test(rowRender) && /since = now;\n        await new Promise/.test(srv)
   && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
   && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\)\n/.test(read('server/render/tray-html.ts')),
@@ -1430,7 +1436,7 @@ check('the artifacts prompt is the user\'s part of the installed skill, edited f
   && /function installScript\(\): string \{\s*const files = skillFiles\(\);/.test(skillInstall)
   && /if \(id === 'artifacts'\) return artifactsSection\(SLOT\);/.test(read('server/data/prompt-docs.ts'))
   && /if \(id === 'artifacts'\) \{\s*this\.skills\.changed\(\);\s*this\.installSkill\(null, \.\.\.this\.allHosts\);/.test(svc)
-  && /plainHeading\(sort, 'artifacts-col', `Artifacts \$\{promptGear\(\{ id: 'artifacts' \}, query\)\}`, query\)/.test(dashboard),
+  && /'artifacts-col': \{ label: `Artifacts \$\{promptGear\(\{ id: 'artifacts' \}, query\)\}`, sorts: false \}/.test(dashboard),
   'a saved prompt that never reaches the installed skill changes nothing an agent reads');
 check('the in-depth judge reads the artifacts, and they are not part of its cache key',
   /await artifactsForJudge\(clone\.path\)/.test(deep) && /artifacts: artifacts \|\| '\(none\)',/.test(deep) && /\n\$\{artifacts\}\n/.test(deep) && !/artifact/i.test(deepKeyBody.replace(/\/\*[\s\S]*?\*\//g, '')),
@@ -1489,12 +1495,35 @@ check('the VS Code picker tracks terminals by PID under a lock, and stays out of
 // every time a row is judged.
 const { SYNCED_FILES } = await import('../server/data/settings-sync.ts');
 const settingsSync = read('server/data/settings-sync.ts');
-const notSettings = SYNCED_FILES.filter((name) => /cache|unimportant|auto-unarchived|events\.json|test-runs|ssh-hosts|repo-colors|settings-sync/.test(name));
+const notSettings = SYNCED_FILES.filter((name) => /cache|unimportant|auto-unarchived|events\.json|test-runs|ssh-hosts|repo-colors|settings-sync|verdicts|github-lists|todo-progress|tray-window|dev\.json|vscode/.test(name));
 check('only settings are synced to the gist: no cache, no AI verdicts, nothing machine-specific',
   SYNCED_FILES.length >= 4 && notSettings.length === 0 && !/readdirSync/.test(settingsSync),
   `not a setting, but on the upload list: ${notSettings.join(', ')}`);
+// One rule for the gist and for a paired dashboard: per file, the newer side
+// wins, and what is newer here is handed back to be sent.
+{
+  const { SettingsSync } = await import('../server/data/settings-sync.ts');
+  const { mkdtempSync, writeFileSync, readFileSync: readText, rmSync, utimesSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'ghd-merge-'));
+  writeFileSync(join(dir, 'period.json'), '{"period":"7d"}');
+  writeFileSync(join(dir, 'todo-order.json'), '{"order":["a"]}');
+  utimesSync(join(dir, 'period.json'), new Date(1000_000), new Date(1000_000));
+  const sync = new SettingsSync(dir);
+  const back = sync.merge({ 'period.json': { at: 2000_000, content: { period: '30d' } }, 'todo-order.json': { at: 1, content: { order: ['old'] } } }, 'a test');
+  const pulled = JSON.parse(readText(join(dir, 'period.json'), 'utf8')).period === '30d';
+  const kept = JSON.parse(readText(join(dir, 'todo-order.json'), 'utf8')).order[0] === 'a';
+  const again = Object.keys(sync.merge({ 'period.json': { at: 2000_000, content: { period: '30d' } } }, 'a test'));
+  rmSync(dir, { recursive: true });
+  check('settings merge one way for the gist and a paired dashboard: the newer file wins, the older side gets it back',
+    pulled && kept && Object.keys(back).join() === 'todo-order.json' && again.join() === 'todo-order.json'
+    && /const newer = this\.merge\(remote\.files, 'the gist'\);/.test(settingsSync)
+    && ['hidden-checkouts.json', 'todo-order.json', 'main-host.json'].every((name) => SYNCED_FILES.includes(name)),
+    'a setting changed on one machine that the other overwrites with an older copy');
+}
 check('the settings gist is secret, and an A/B container never syncs',
-  /public: false/.test(settingsSync) && /if \(!TWIN_SERVERS\) new SettingsSync\(DATA_DIR\)\.start\(\)/.test(srv),
+  /public: false/.test(settingsSync) && /const settingsSync = new SettingsSync\(DATA_DIR\);/.test(srv) && /if \(!TWIN_SERVERS && !mainLink\) settingsSync\.start\(\);/.test(srv),
   'a container syncing would write test fixtures into the real account\'s settings through the gh proxy');
 
 // --- dragged column widths -------------------------------------------------
@@ -1593,6 +1622,84 @@ check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidde
     && !/checkouts: githubService\.checkoutRows\(/.test(srv),
   'a hidden checkout still listed somewhere, or one with no way back');
 
+// --- one name for a checkout on every dashboard, and a version per commit ---------
+// Two dashboards pair only on the same version, so every commit raises it; a
+// checkout is `machine:path` wherever it is shown, stored or linked, so what
+// one dashboard drew, hid or linked means the same on the other.
+{
+  const { checkoutId, parseCheckoutId, shownPath } = await import('../shared/types.ts');
+  const nameOf = (host) => (host === null ? 'mac' : { lf: 'linux-fast' }[host]);
+  const bump = read('bin/bump-version.mjs');
+  check('every commit raises the version, and a checkout is machine:path on every dashboard',
+    /exec node "\$\(git rev-parse --show-toplevel\)\/bin\/bump-version\.mjs"/.test(read('.githooks/pre-commit'))
+    && /git config core\.hooksPath \.githooks/.test(read('restart.sh'))
+    && /execFileSync\('git', \['add', 'package\.json'\]/.test(bump) && !/'add', '(-A|\.|-u)'/.test(bump)
+    && checkoutId('/Users/r/x', nameOf) === 'mac:/Users/r/x' && checkoutId('ssh://lf/home/r/x', nameOf) === 'linux-fast:/home/r/x'
+    && parseCheckoutId('linux-fast:/home/r/a:b').path === '/home/r/a:b'
+    && shownPath('mac', '/Users/r', '/Users/r/x') === 'mac:~/x' && shownPath('mac', '/Users/r', '/Users/rx') === 'mac:/Users/rx'
+    // Hidden checkouts, artifact links and their callbacks carry the id; the address stays for running commands.
+    && /hidden\.hide\(githubService\.checkoutId\(param\(req, 'clonePath'\)\)\)/.test(srv)
+    && (srv.match(/githubService\.addrOf\(/g) || []).length >= 3 && /_checkoutDisplayPath: clone\.shown,/.test(svc)
+    && !/toHomePath\(clone\.path\)/.test(read('server/render/row-render.ts') + read('server/render/repo-picker-view.ts')),
+    'two dashboards that pair on different code, or name, hide or link one checkout two ways');
+}
+
+// --- two dashboards, one main host -----------------------------------------------
+// The rule is one pure function both sides run on the same inputs, so they agree.
+{
+  const { pairing, roleOf, pairKey } = await import('../server/data/peer-role.ts');
+  const side = (name, connects, startedAt = 1, version = '1.0.5') => ({ name, version, startedAt, connects, files: {} });
+  const none = { main: null, declined: [] };
+  const mac = side('mac', ['lf'], 5), lf = side('lf', ['mac'], 2);
+  const askBoth = pairing(mac, lf, none);
+  const askOne = pairing(side('mac', ['lf']), side('lf', []), none);
+  const tie = pairing(side('b', ['a'], 3), side('a', ['b'], 3), none);
+  const chosen = pairing(mac, lf, { main: 'mac', declined: [] });
+  const fromLf = pairing(lf, mac, { main: 'mac', declined: [] });
+  const cannot = pairing(side('mac', []), side('lf', ['mac']), { main: 'mac', declined: [] });
+  const versions = pairing(mac, side('lf', ['mac'], 2, '1.0.6'), { main: 'mac', declined: [] });
+  const declined = pairing(mac, lf, { main: null, declined: [pairKey('lf', 'mac')] });
+  const elsewhere = pairing(mac, lf, { main: 'third', declined: [] });
+  // Nothing is asked before the two swapped settings: an answer given on the other machine may not be here yet.
+  const { Peering } = await import('../server/data/peer.ts');
+  const { SettingsSync: Sync } = await import('../server/data/settings-sync.ts');
+  const { mkdtempSync: tmp, rmSync: rm } = await import('node:fs');
+  const { tmpdir: tdir } = await import('node:os');
+  const { join: pjoin } = await import('node:path');
+  const dirs = [tmp(pjoin(tdir(), 'ghd-peer-')), tmp(pjoin(tdir(), 'ghd-peer-'))];
+  const [pa, pb] = dirs.map((dir, i) => new Peering(dir, new Sync(dir), () => ({ name: ['mac', 'lf'][i], version: '1', startedAt: i, port: 7777, connects: i ? [] : ['lf'] })));
+  pa.seen('lf-alias', JSON.stringify(pb.info()));
+  const before = pa.state();
+  pb.hello({ info: pa.info(), files: {} }, () => null);
+  const asked = pb.state()?.kind;
+  rm(dirs[0], { recursive: true }); rm(dirs[1], { recursive: true });
+  const hostWatch = read('server/data/host-watch.ts');
+  check('two dashboards that see each other ask once who is main, then agree from either side; other versions never pair',
+    askBoth.kind === 'ask' && askBoth.choices.join() === 'lf,mac' && askOne.kind === 'ask' && askOne.choices.join() === 'mac' && tie.choices.join() === 'a,b'
+    && chosen.kind === 'paired' && chosen.main === 'mac' && roleOf('mac', chosen) === 'main' && roleOf('lf', fromLf) === 'display'
+    && cannot.kind === 'unreachable' && versions.kind === 'versions' && declined.kind === 'declined' && roleOf('mac', declined) === 'alone'
+    && elsewhere.kind === 'elsewhere' && before === null && asked === 'ask'
+    // Found through the watch already open to the host, by a GET only; settings change hands by SettingsSync.merge alone.
+    && /peer=\$\(curl -sf -m 2 http:\/\/localhost:\$\{PEER_PORT\}\/api\/peer /.test(hostWatch) && !/curl[^\n]*-X POST/.test(hostWatch)
+    && /this\.settings\.merge\(from\.files, from\.info\.name\)/.test(read('server/data/peer.ts'))
+    && /from\.info\.version === mine\.version \?/.test(read('server/data/peer.ts'))
+    && /'main-host\.json'/.test(read('server/data/settings-sync.ts')),
+    'two mains judging the same rows twice, a dialog that asks again on every page load, or two versions trading settings files they read differently');
+}
+
+// A display runs nothing of its own: no sweep, no gist, no gh. Every request
+// but what is about its own machine goes to the main, and a role change is a
+// restart, so no timer of the old role outlives it.
+check('a display starts no work, sends every route but its own few to the main, and changes role only by a restart',
+  /if \(mainLink\) mainLink\.start\(\);\nelse githubService\.start\(/.test(srv) && /if \(!TWIN_SERVERS && !mainLink\) settingsSync\.start\(\);/.test(srv)
+  && /if \(mainLink && !DISPLAY_LOCAL\.has\(pathname\) && !pathname\.startsWith\('\/public\/'\)\) \{\n\s*toMain\(req, res, mainLink\.dashboardPort\);/.test(srv)
+  && /if \(mainLink\) \{ toMain\(req, res, mainLink\.artifactsPort\); return; \}/.test(srv)
+  && /const DISPLAY_LOCAL = new Set\(\['\/api\/peer', '\/api\/peer\/hello', '\/api\/display-live', '\/api\/display\/become-main', '\/api\/open-vscode', '\/api\/tray-window'\]\);/.test(srv)
+  // The display's ports listen on loopback only: the network still reaches nothing but /tv.
+  && (read('server/data/peer-link.ts').match(/'-[LR]', `127\.0\.0\.1:\$\{/g) || []).length === 4
+  && /setTimeout\(\(\) => process\.exit\(0\), 300\)/.test(srv.slice(srv.indexOf('function restartAs'))),
+  'a display that still sweeps (twice the gh calls), a route the display answers with its own stale data, or a link port open to the wifi');
+
 // --- the TV page: four parts, looked at only, and its link in Settings ---------
 {
   const tv = read('server/render/tv-html.ts');
@@ -1659,7 +1766,7 @@ check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidde
   const withUpdate = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, query: 'test_run_id=r', pluginTabs: [],
+    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
   });
   const restartSh = readFileSync(new URL('../restart.sh', import.meta.url), 'utf8');
   const devSync = readFileSync(new URL('./dev-sync.mjs', import.meta.url), 'utf8');
@@ -1671,12 +1778,71 @@ check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidde
     /peer\.record \? peer\.tree !== peer\.record : peer\.tree !== peer\.head/.test(devSync) && /GIT_INDEX_FILE=\$t git add -A/.test(devSync)
       && !/--exclude|rsync|\.git\//.test(devSync.replace(/^\/\/.*$/gm, '')),
     'uncommitted work on the receiving machine replaced by the sender\'s files');
+  const terminalSrc = readFileSync(new URL('../public/terminal.ts', import.meta.url), 'utf8');
+  const { terminalDialog } = await import('../server/render/terminal-view.ts');
+  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, artifacts: [], artifactsOrigin: '', live: false, historyKeys });
+  check('the back/forward keys setting reaches every terminal, and only xterm\'s handling of those keys changes',
+    / history-keys/.test(termWith(true)) && !/history-keys/.test(termWith(false))
+      && /if \(this\.hasAttribute\('history-keys'\)\) \{\n\s*term\.attachCustomKeyEventHandler/.test(terminalSrc)
+      && /'terminal-keys\.json'/.test(readFileSync(new URL('../server/data/settings-sync.ts', import.meta.url), 'utf8')),
+    'Alt+← in a terminal taken by the shell, so the keyboard cannot go back to the dashboard');
   check('the update popup installs with one press, through href()',
     /data-testid="install-update"[^>]*data-on:click="@post\('\/api\/install-update\?test_run_id=r'\)"/.test(withUpdate),
     'an update popup that only says which script to run by hand');
 }
 
 let failed = 0;
+
+// --- a row's columns: shown, ordered and connected per kind, from its right-click menu ---------
+{
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { ColumnLayoutStore } = await import('../server/data/column-layout.ts');
+  const { prRow, ctxFor, fitCell, branchCell, headingRow } = await import('../server/render/row-render.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'ghd-columns-'));
+  const store = new ColumnLayoutStore(dir);
+  store.join('Pr', 'branch-col');
+  store.toggle('Pr', 'days-col');
+  const joined = store.all().Pr;
+  store.move('Pr', 'status-col', 'repo-col');
+  const split = store.all().Pr;
+  rmSync(dir, { recursive: true });
+  const layouts = { ...DEFAULT_COLUMN_LAYOUTS, Pr: joined };
+  const pr = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1', author: 'a', days: 1, updated_at: 'u', state: 'open', section: 'mine' };
+  const row = prRow(pr, ctxFor(pr, '', false, layouts), '#fff', false);
+  check('a row lays out its kind\'s columns: a connected pair is one cell, one under the other, a hidden one stays for patches, and a patch sends what the page has',
+    /<td class="branch-col cell-group"><div class="branch-col[^"]*" id="branch-\d+"[^>]*>[\s\S]*?<\/div><div class="status-col[^"]*" id="status-\d+"/.test(row)
+      && /<td hidden class="days-col/.test(row)
+      // The menu opens from the headings; a row keeps the browser's menu (open a link in a new tab, copy a text).
+      && !/contextmenu/.test(row) && /^<tr data-on:contextmenu="[^"]*\/api\/columns-menu\?kind=Pr/.test(headingRow('mine', 'Pr', layouts, {}, ''))
+      && fitCell({ layouts }, 'Pr', 'branch-col', branchCell(3, 'b')).startsWith('<div class="branch-col')
+      && fitCell({ layouts: DEFAULT_COLUMN_LAYOUTS }, 'Pr', 'branch-col', branchCell(3, 'b')).startsWith('<td class="branch-col'),
+    'a patch that sends a <td> into a connected column, a hidden column whose cell is gone, or a row whose right-click no longer opens the browser\'s menu');
+  check('a column moved out of its pair lets go of the pair; only neighbours connect; the layout is a synced setting',
+    joined.joined.some(([a, b]) => a === 'branch-col' && b === 'status-col') && split.joined.length === 0 && split.order[0] === 'status-col'
+      && /'column-layout\.json'/.test(read('server/data/settings-sync.ts')),
+    'two columns drawn as one that are no longer side by side, or a layout that stays on one machine');
+}
+
+// --- one record of whether each ssh host is reached, fed by every ssh -------------------------
+{
+  const { readdirSync } = await import('node:fs');
+  const files = ['server/data', 'server/lib', 'server'].flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith('.ts')).map((f) => `${dir}/${f}`));
+  const own = files.filter((file) => file !== 'server/lib/helpers.ts' && /spawn\(\s*'ssh'|runCmd\(\s*'ssh'/.test(read(file)));
+  const { sshHostList } = await import('../server/render/ssh-view.ts');
+  const list = sshHostList([
+    { host: 'mac', machine: 'mac', kind: 'dashboard', viewer: false, connected: true, clones: 3, error: null, skillError: null, state: 'ok' },
+    { host: 'box.local', machine: 'box', kind: 'ssh', viewer: true, connected: true, clones: 1, error: null, skillError: null, state: 'ok' },
+  ], '');
+  check('every ssh goes through ssh() or spawnSsh() (helpers.ts), so whether a host is reached is ONE record (ssh-reach.ts) that a terminal, a walk and a watch all feed',
+    own.length === 0 && /from '\.\.\/lib\/ssh-reach\.ts'/.test(read('server/data/github-service.ts')),
+    `an ssh of its own in ${own.join(', ')}: what it learns about the host never reaches the Checkouts tab`);
+  check('the Connected hosts list names this machine and the screen the page is shown on',
+    /data-kind="dashboard"[\s\S]*runs this dashboard/.test(list) && /box \(box\.local\)[\s\S]*your screen/.test(list),
+    'a page run on one machine and shown on another that does not say which is which');
+}
+
 for (const r of results) {
   if (!r.pass) failed++;
   console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.name}${r.pass ? '' : `\n        WHY: ${r.why}`}`);

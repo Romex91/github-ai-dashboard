@@ -17,6 +17,10 @@
 //    spinner next to it until the answer is in, whatever the button says.
 // 3. A request the server answered with an error status, or that never
 //    reached the server after all of Datastar's retries, is reported as such.
+// 4. Every error text copies itself on a click, and says "copied" where it
+//    was clicked: a line of the popup, or anything the server marked with
+//    `data-ghd-error` (a failed row's status, a terminal that cannot connect,
+//    an ssh host's error). An error is read to be pasted somewhere.
 //
 // Loaded from <head> as a CLASSIC script, so it is installed before the datastar
 // module is even fetched — the only way the script-error listener below can
@@ -64,6 +68,7 @@
         list.replaceChildren(...messages.map((message) => {
             const line = document.createElement('div');
             line.className = '_errLine';
+            line.title = 'Click to copy';
             line.textContent = message;
             return line;
         }));
@@ -94,6 +99,39 @@
             console.error('Failed to load script: ' + target.src);
         }
     }, true);
+
+    // --- 4. a click copies an error ----------------------------------------------
+    // Not when the click ends a selection of part of it: that part is what is wanted.
+    document.addEventListener('click', (event) => {
+        const error = event.target instanceof Element && event.target.closest('[data-ghd-error], #_errPopup ._errLine');
+        if (!(error instanceof HTMLElement) || getSelection()?.toString()) return;
+        const copied = error.innerText.trim();
+        // The clipboard API is only there on a secure origin: localhost, or https. A dashboard opened by
+        // another machine's address (http://linux-fast:7777) copies the old way, through a selected field.
+        // A refusal of either reaches the popup: a rejection, or execCommand answering false.
+        if (navigator.clipboard) void navigator.clipboard.writeText(copied);
+        else {
+            const field = Object.assign(document.createElement('textarea'), { value: copied });
+            field.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+            document.body.append(field);
+            field.select();
+            if (!document.execCommand('copy')) console.error('Could not copy the error: the browser refused.');
+            field.remove();
+        }
+        let tip = document.getElementById('_copied');
+        if (!tip) {
+            tip = document.createElement('div');
+            tip.id = '_copied';
+            tip.dataset.testid = 'error-copied';
+            tip.textContent = 'copied';
+            document.body.append(tip);
+        }
+        tip.style.left = `${event.clientX}px`;
+        tip.style.top = `${event.clientY}px`;
+        tip.style.display = '';
+        clearTimeout(Number(tip.dataset.timer));
+        tip.dataset.timer = String(setTimeout(() => { tip!.style.display = 'none'; }, 1200));
+    });
 
     // --- 2. and 3. requests -----------------------------------------------------
     // Datastar announces every request on the document: `started` and
@@ -136,6 +174,9 @@
         #_errPopup ._errTitle { font-weight: 700; color: #f85149; margin-bottom: 4px; }
         #_errPopup ._errLine { white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 0; border-top: 1px solid #5a1e22; }
         #_errPopup ._errLine:first-child { border-top: none; }
+        #_errPopup ._errLine, [data-ghd-error] { cursor: copy; }
+        #_copied { position: fixed; z-index: 2147483001; transform: translate(-50%, -140%); pointer-events: none; background: #1a3a1a; border: 1px solid #3fb950;
+            border-radius: 4px; padding: 2px 8px; color: #3fb950; font: 11px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; }
         #_errPopup ._errClose { position: absolute; top: 6px; right: 8px; background: none; border: none; color: #ffdcd7; font-size: 14px; cursor: pointer; }
         [data-ghd-busy]::after { content: ''; display: inline-block; width: 9px; height: 9px; margin-left: 6px; vertical-align: -1px;
             border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: _ghd-spin .7s linear infinite; }

@@ -8,7 +8,7 @@ import { escapeHtml } from '../lib/helpers.ts';
 import { closeCross, correspondenceRow, correspondenceSection, correspondenceTab, ctxFor, href, infoLine, type CorrespondenceCtx } from './row-render.ts';
 import { signals, sortAgain, type Patcher } from './stream-patch.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
-import type { DashItem, ItemMap, Section, TriageState } from '../../shared/types.ts';
+import type { ColumnLayouts, DashItem, ItemMap, Section, TriageState } from '../../shared/types.ts';
 
 type ManagedKind = 'archive' | 'unimportant';
 
@@ -71,6 +71,8 @@ export interface CorrespondenceView {
   repoColors: RepoColorMap;
   vscode: boolean;
   query: string;
+  /** How each kind of row lays out its columns. */
+  columnLayouts: ColumnLayouts;
 }
 
 /** The four sections, in page order: where its rows come from, its fold key, and its heading. */
@@ -109,8 +111,8 @@ export function correspondenceFragments(view: CorrespondenceView): { sections: s
     const shown = items.filter((item) => !ctx.archived.has(item.html_url) && !ctx.unimportant.has(item.html_url)).length;
     visible += shown;
     const withAuthor = WITH_AUTHOR.includes(section);
-    const rows = items.map((item) => correspondenceRow(item, ctxFor(item, query, view.vscode), { includeAuthor: withAuthor, includeState: withAuthor }, ctx));
-    return correspondenceSection(key, label(user, shown), rows.join('\n'), query);
+    const rows = items.map((item) => correspondenceRow(item, ctxFor(item, query, view.vscode, view.columnLayouts), { includeAuthor: withAuthor, includeState: withAuthor }, ctx));
+    return correspondenceSection(key, label(user, shown), rows.join('\n'), query, view.columnLayouts);
   });
   return {
     sections,

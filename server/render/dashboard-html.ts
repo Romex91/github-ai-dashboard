@@ -1,5 +1,6 @@
 import { escapeHtml, todayStr } from '../lib/helpers.ts';
-import type { ArtifactRow, ColumnWidthMap, DashItem, DashboardModel, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
+import { peerBox, type PeerView } from './peer-view.ts';
+import type { ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
@@ -9,6 +10,7 @@ import { artifactFrameHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifa
 import { sshBar, sshDialog, sshHostList, SSH_CSS } from './ssh-view.ts';
 import { skillBar, skillDialogHost, SKILLS_CSS } from './skills-view.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
+import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
 import { pluginNavTab, pluginPanel, pluginTabName, type PluginTabView } from './plugin-tab-view.ts';
 import { sortAgain, type Patcher } from './stream-patch.ts';
 import {
@@ -24,7 +26,7 @@ import {
   ROW_CSS,
   type RowCtx,
   SAVE_SCROLL,
-  columnWidthStyle, plainHeading, sectionHeading, sortEffect, sortHeading, SORT_KEYS, type SortKey,
+  columnGroups, columnWidthStyle, headingRow, sectionHeading, sortEffect, SORT_KEYS, type Heading, type SortKey,
   terminalActivitySignals, tabPanel as sharedTabPanel,
 } from './row-render.ts';
 
@@ -51,6 +53,8 @@ export interface PageView {
   now: number;
   /** The column widths dragged on this data directory's tables. */
   columnWidths: ColumnWidthMap;
+  /** How each kind of row lays out its columns: shown, in order, connected. */
+  columnLayouts: ColumnLayouts;
   /** Whether the page holds a stream open to be kept current — not in an A/B container. */
   live: boolean;
   /** Which start of the server drew this page — see liveStream(). */
@@ -59,6 +63,8 @@ export interface PageView {
   query: string;
   /** The tabs the plugins hold: none without plugins, and none under TWIN_SERVERS. */
   pluginTabs: PluginTabView[];
+  /** The other dashboard, if one is seen: the "choose the main host" dialog, or why the two cannot pair. */
+  peer: PeerView;
 }
 
 /** Render the whole page. */
@@ -69,7 +75,7 @@ export interface PageView {
  * under a title row: sorting by a column moves only the unstacked rows (the
  * last <tbody>, sortEffect), so a stack always reads in its own order.
  */
-function stackGroups(items: DashItem[], stacks: PrStack[], row: (item: DashItem) => string): { groups: string[]; rest: string[] } {
+function stackGroups(items: DashItem[], stacks: PrStack[], row: (item: DashItem) => string, span: number): { groups: string[]; rest: string[] } {
   const byUrl = new Map(items.map((item) => [item.html_url, item]));
   const stacked = new Set<string>();
   const groups = stacks.filter((stack) => stack.prs.some((url) => byUrl.has(url))).map((stack) => {
@@ -78,7 +84,8 @@ function stackGroups(items: DashItem[], stacks: PrStack[], row: (item: DashItem)
     const title = stack.number === null ? 'Local stack' : `Stack #${stack.number}`;
     return (
       `<tbody class="stack" data-testid="stack-group">`
-        + `<tr class="stack-title"><td colspan="6">`
+        // As many columns as the rows draw: a wider span adds empty columns to the table.
+        + `<tr class="stack-title"><td colspan="${span}">`
           + `<span class="stack-name" data-testid="stack-name">${escapeHtml(title)}</span>`
           + `<span class="stack-base"> ${escapeHtml(stack.repo)} → ${escapeHtml(stack.base)}</span>`
           + stack.conflicts.map((text) => `<span class="chip stack-conflict" data-testid="stack-conflict">${escapeHtml(text)}</span>`).join('')
@@ -90,20 +97,23 @@ function stackGroups(items: DashItem[], stacks: PrStack[], row: (item: DashItem)
   return { groups, rest: items.filter((item) => !stacked.has(item.html_url)).map(row) };
 }
 
-function dashTable(sort: SortKey, rows: string[], query: string, detailHeadings = true, artifactsColumn = false, groups: string[] = []): string {
+/** The headings of a dashboard table; a table of issues has no CI, and its column stays for the others' sake. */
+function dashHeadings(kind: RowKind, query: string): Record<string, Heading> {
+  return {
+    'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: 'Title', sorts: true }, 'branch-col': { label: 'Branch', sorts: true },
+    'status-col': { label: 'AI-Status', sorts: true }, 'artifacts-col': { label: `Artifacts ${promptGear({ id: 'artifacts' }, query)}`, sorts: false },
+    'ci-col': kind === 'Issue' ? { label: '', sorts: false } : { label: 'CI', sorts: true }, 'days-col': { label: 'Days', sorts: true },
+  };
+}
+
+/** Which kind of row each dashboard table holds: whose column layout its headings follow. */
+const TABLE_KINDS: Partial<Record<SortKey, RowKind>> = { repos: 'Checkout', myPrs: 'Pr', reviewPrs: 'Pr', assignedIssues: 'Issue', createdIssues: 'Issue' };
+
+function dashTable(sort: SortKey, rows: string[], query: string, layouts: ColumnLayouts, groups: string[] = []): string {
+  const kind = TABLE_KINDS[sort]!;
   return (
     `<table class="cw-${attr(sort)}"${sortEffect(sort)}>`
-        + `<thead>`
-          + `<tr>`
-            + sortHeading(sort, 'repo-col', 'Repo', query)
-            + sortHeading(sort, 'title-col', 'Title', query)
-            + (detailHeadings ? sortHeading(sort, 'branch-col', 'Branch', query) : plainHeading(sort, 'branch-col', '', query))
-            + sortHeading(sort, 'status-col', 'AI-Status', query)
-            + (artifactsColumn ? plainHeading(sort, 'artifacts-col', `Artifacts ${promptGear({ id: 'artifacts' }, query)}`, query) : '')
-            + (detailHeadings ? sortHeading(sort, 'ci-col', 'CI', query) : plainHeading(sort, 'ci-col', '', query))
-            + sortHeading(sort, 'days-col', 'Days', query)
-          + `</tr>`
-        + `</thead>`
+        + `<thead>${headingRow(sort, kind, layouts, dashHeadings(kind, query), query)}</thead>`
         + groups.join('')
         + `<tbody>${rows.join('')}</tbody>`
       + `</table>`
@@ -112,19 +122,19 @@ function dashTable(sort: SortKey, rows: string[], query: string, detailHeadings 
 }
 
 /** What the Checkouts tab is drawn from — on the page, and again on a live page when the checkouts change. */
-export type CheckoutsView = Pick<PageView, 'checkouts' | 'artifacts' | 'artifactsOrigin' | 'sshHosts' | 'repoColors' | 'vscode' | 'query'>;
+export type CheckoutsView = Pick<PageView, 'checkouts' | 'artifacts' | 'artifactsOrigin' | 'sshHosts' | 'repoColors' | 'vscode' | 'query' | 'columnLayouts'>;
 
 /**
  * The Checkouts tab's content as one patchable element, with the count on its
  * tab next to it: a checkout that appears or goes changes both.
  */
-export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query }: CheckoutsView): string {
+export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query, columnLayouts }: CheckoutsView): string {
   const color = (repo: string) => repoColors[repo.split('/').pop() ?? repo] || '#8b949e';
   return (
     `<div id="checkouts-panel">`
       + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>`
       + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
-      + dashTable('repos', checkouts.map((item) => checkoutWithArtifacts(item, rowCtx(item, query, vscode), color(item.repo), artifacts, artifactsOrigin, true)), query, true, true)
+      + dashTable('repos', checkouts.map((item) => checkoutWithArtifacts(item, rowCtx(item, query, vscode, columnLayouts), color(item.repo), artifacts, artifactsOrigin, true)), query, columnLayouts)
     + `</div>`
   );
 }
@@ -142,7 +152,7 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, live, build, query, pluginTabs }: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, peer }: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   const date = todayStr(model.fetchedAt);
   const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
@@ -150,7 +160,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   const reviewPRs = inSection(model.prs, 'review');
   const assignedIssues = inSection(model.issues, 'assigned-issue');
   const createdIssues = inSection(model.issues, 'created-issue');
-  const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, vscode, query });
+  const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, vscode, query, columnLayouts });
   // .split("/").pop() is `string | undefined` to the compiler, though split
   // always yields at least one element. Naming it once beats asserting 4x.
   const shortName = (repo: string): string => repo.split("/").pop() ?? repo;
@@ -224,7 +234,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   // The SAME slot the routes compute for a row (a hash of its key), so a patch
   // lands on the cell the page painted. A position here and a hash there put
   // every patch on an id that did not exist, and nothing anywhere said so.
-  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, vscode);
+  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, vscode, columnLayouts);
 
   // `display` is set by a style rather than a class because that is what the
   // stylesheet's `.update-popup { display: none }` needs overriding — the
@@ -259,14 +269,11 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
 
   const periodLabels: Record<string, string> = { '7d': '7 days', '30d': '30 days', '90d': '3 months', 'all': 'All time' };
 
-  /**
-   * A section's table. Issue rows have no branch and no CI, so their two
-   * columns stay — the tables must line up — but carry no heading.
-   */
-  const table = (sort: SortKey, rows: string[], detailHeadings = true): string => dashTable(sort, rows, query, detailHeadings);
+  /** A section's table, its headings in the layout of the kind of row it holds. */
+  const table = (sort: SortKey, rows: string[]): string => dashTable(sort, rows, query, columnLayouts);
   const prTable = (sort: SortKey, prs: DashItem[], review: boolean): string => {
-    const { groups, rest } = stackGroups(prs, model.stacks, (pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), review));
-    return dashTable(sort, rest, query, true, false, groups);
+    const { groups, rest } = stackGroups(prs, model.stacks, (pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), review), columnGroups(columnLayouts.Pr).length);
+    return dashTable(sort, rest, query, columnLayouts, groups);
   };
 
   return '<!DOCTYPE html>\n' + (
@@ -341,6 +348,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + terminalHost()
         + artifactFrameHost()
         + promptHost()
+        + columnsMenuHost() + columnsMenuReopen(query)
         + sshDialog(sshHosts, query)
         + skillDialogHost()
         + (updateHtml || '')
@@ -396,9 +404,9 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + prTable('reviewPrs', reviewPRs, true))
         + tabPanel('issues', `<h1 class="section-heading">Issues</h1>`
           + sectionHeading('issues', 'assignedIssues', `Issues Assigned to Me (${assignedIssues.length})`)
-          + table('assignedIssues', assignedIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))), false)
+          + table('assignedIssues', assignedIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))))
           + sectionHeading('issues', 'createdIssues', `Issues I Created (${createdIssues.length})`)
-          + table('createdIssues', createdIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))), false))
+          + table('createdIssues', createdIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo))))))
         + tabPanel('correspondence', `<h1 class="section-heading">`
             + `Correspondence `
             + `<select class="period-select" data-testid="period-select"`
@@ -409,13 +417,14 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.archiveInfo
           + correspondence.unimportantInfo
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
-        + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query }))
+        + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query, columnLayouts }))
         + pluginTabs.map((held) => pluginPanel(held, now, query)).join('')
         + `<p class="footer">Generated ${date}</p>`
         /* Deferred, so it runs once the document is parsed and every data-*
             attribute above is already in the DOM. Vendored rather than CDN-loaded:
             the A/B containers have no guaranteed egress, and it is the only file
             besides error-banner.ts that the browser loads at all. */
+        + peerBox(peer)
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
         /* Defines the tmux-term element the terminals dialog is made of. Small:
             it fetches xterm.js itself, the first time a terminal is shown. */
@@ -482,7 +491,7 @@ ${ROW_CSS}
         .nav-tab:hover { color: #c9d1d9; }
         .nav-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
         .tab-panel { display: none; }
-        .tab-panel.active { display: block; }${SKILLS_CSS}${PROMPT_CSS}
+        .tab-panel.active { display: block; }${SKILLS_CSS}${PROMPT_CSS}${COLUMNS_MENU_CSS}
         .action-btn-archive { color: #f85149; border-color: #f85149; position: relative; }
         .action-btn-archive.action-btn-disabled { color: #484f58; border-color: #484f58; cursor: default; pointer-events: none; }
         .action-btn-archive:hover { color: #ff7b72; border-color: #ff7b72; background: #2d1b1b; }

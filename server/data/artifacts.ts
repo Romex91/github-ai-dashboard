@@ -123,7 +123,7 @@ async function list(addr: string): Promise<Artifact[]> {
  * command per checkout would be thirty of them, each a round trip over ssh.
  * A path that is gone since the walk is skipped.
  */
-export async function overview(host: string | null, paths: string[]): Promise<ArtifactRow[]> {
+export async function overview(host: string | null, paths: string[]): Promise<Omit<ArtifactRow, 'checkout'>[]> {
   if (!paths.length) return [];
   const out = await sh(cloneAddr(host, '/'), `for p in "$@"; do
   cd "$p" 2>/dev/null || continue

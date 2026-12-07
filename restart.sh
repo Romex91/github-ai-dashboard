@@ -3,6 +3,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# Every commit raises the version (.githooks/pre-commit): two dashboards pair only on the same one.
+if [ -d .git ] && [ "$(git config core.hooksPath || true)" != ".githooks" ]; then
+  git config core.hooksPath .githooks
+fi
+
 # The service was called "github-status" before the project was renamed. Left
 # running under that name it holds the port, and the new one cannot start.
 pm2 delete github-status >/dev/null 2>&1 || true

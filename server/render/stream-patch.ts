@@ -7,7 +7,7 @@ import type { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node
 import type { CmdLogEntry } from '../lib/helpers.ts';
 import type { DashItem } from '../../shared/types.ts';
 import {
-  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, cloneDecorations, scanTrigger, checkoutTitleCell, hasDetailCells,
+  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, cloneDecorations, scanTrigger, checkoutTitleCell, hasDetailCells, fitCell, rowKindOf,
   type RowCtx,
 } from './row-render.ts';
 
@@ -78,6 +78,9 @@ export function patchSyscall(patch: Patcher, entry: CmdLogEntry, home: string): 
  * send them one — so a failed issue row keeps its blank cells rather than
  * gaining a scan.
  */
+/** A cell as the row's kind lays it out (fitCell): a patch must send the element the page has. */
+const cell = (item: DashItem, ctx: RowCtx, column: string, html: string): string => fitCell(ctx, rowKindOf(item), column, html);
+
 function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   if (item.isIssue) return;
   const ai = item.ai;
@@ -89,16 +92,16 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   if (hasDetailCells(item)) {
     // A PR row keeps the chips of its clones: the verdict redraws the cell they sit in.
     const slot = item.section === 'checkout' ? undefined : cloneDecorations(ctx, item.clones ?? []).chips;
-    patch.patchElements(branchCell(ctx.i, branch ? branchName(ctx.i, branch) + chips : chips, false, slot));
-    patch.patchElements(ciCell(ctx.i, ai?.failing ?? []));
+    patch.patchElements(cell(item, ctx, 'branch-col', branchCell(ctx.i, branch ? branchName(ctx.i, branch) + chips : chips, false, slot)));
+    patch.patchElements(cell(item, ctx, 'ci-col', ciCell(ctx.i, ai?.failing ?? [])));
   }
   if (item.section === 'checkout') {
     // A checkout row IS its clone: it was painted with its path, chips and
     // buttons, and the old dashboard never decorates one again — the scan
     // would only append a second badge and a second set of chips.
-    patch.patchElements(daysCell(ctx.i, item));
+    patch.patchElements(cell(item, ctx, 'days-col', daysCell(ctx.i, item)));
     if (item._checkoutPRDiscovered) {
-      patch.patchElements(checkoutTitleCell(ctx, item));
+      patch.patchElements(cell(item, ctx, 'title-col', checkoutTitleCell(ctx, item)));
     }
     return;
   }
@@ -110,7 +113,7 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
 /** Everything a judged row changes on the page. */
 export function patchVerdict(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   patchDetails(patch, item, ctx);
-  patch.patchElements(statusCell(item, ctx));
+  patch.patchElements(cell(item, ctx, 'status-col', statusCell(item, ctx)));
 }
 
 /**
@@ -119,7 +122,7 @@ export function patchVerdict(patch: Patcher, item: DashItem, ctx: RowCtx): void 
  * patchDetails would start the row's clone scan a second time.
  */
 export function patchStatus(patch: Patcher, item: DashItem, ctx: RowCtx): void {
-  patch.patchElements(statusCell(item, ctx));
+  patch.patchElements(cell(item, ctx, 'status-col', statusCell(item, ctx)));
 }
 
 /**
@@ -130,6 +133,6 @@ export function patchStatus(patch: Patcher, item: DashItem, ctx: RowCtx): void {
  */
 export function patchFailure(patch: Patcher, item: DashItem, ctx: RowCtx, err: Error, versions: string): void {
   patchDetails(patch, item, ctx);
-  patch.patchElements(statusCell(item, ctx, true));
+  patch.patchElements(cell(item, ctx, 'status-col', statusCell(item, ctx, true)));
   patchError(patch, `${err.stack || err.message}\n\n${versions}`);
 }

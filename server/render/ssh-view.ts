@@ -1,6 +1,9 @@
-// The ssh hosts of the Checkouts tab: one button saying how many machines the
-// page is connected to and how they are doing, and the dialog that lists them,
-// connects, disconnects and reconnects them.
+// The connected hosts of the Checkouts tab: one button saying how many machines
+// the page is connected to and how they are doing, and the dialog that lists
+// them — this machine, which runs the dashboard; the one whose screen shows the
+// page, when that is another (a display, peer-link.ts); and the ssh hosts, which
+// it connects, disconnects and reconnects. Every machine says its own name, so
+// a page shown on one machine and run on another is never a riddle.
 //
 // The dialog ships WITH the page, complete: the host list is known when the page
 // is rendered, so opening it is `$_sshOpen = true` and no request. Connecting or
@@ -31,26 +34,37 @@ function reconnectButton(entry: SshHost, query: string): string {
 const SPINNER = '<span class="scan-spinner"></span>';
 const STATE_WORDS: Record<SshState, string> = { ok: 'connected', connecting: 'connecting…', unreachable: 'unreachable, trying again by itself' };
 
-/** All of the connected hosts at once: the worst of their states. */
-function overall(connected: SshHost[]): SshState | null {
+/** The ssh hosts connected, all at once: the worst of their states; null with none. */
+function overall(hosts: SshHost[]): SshState | null {
+  const connected = hosts.filter((entry) => entry.kind === 'ssh' && entry.connected);
   if (!connected.length) return null;
   if (connected.some((entry) => entry.state === 'connecting')) return 'connecting';
   return connected.some((entry) => entry.state === 'unreachable') ? 'unreachable' : 'ok';
 }
 
-/** Next to the Checkouts heading: one button, the number of connected hosts in the colour of how they are; it opens the dialog. */
+/** What a machine is to this page, in words: the tooltip's and the dialog's. */
+function roles(entry: SshHost): string[] {
+  return [
+    entry.kind === 'dashboard' && 'runs this dashboard',
+    entry.kind === 'screen' && 'shows this dashboard',
+    entry.viewer && 'your screen',
+  ].filter((role): role is string => !!role);
+}
+
+/** A machine's name, and the ssh alias it is reached by when that is another word. */
+const nameOf = (entry: SshHost): string => (entry.machine && entry.machine !== entry.host ? `${entry.machine} (${entry.host})` : entry.host);
+
+/** Next to the Checkouts heading: one button, the number of connected machines (this one too) in the colour of how the ssh ones are; it opens the dialog. */
 export function sshBar(hosts: SshHost[]): string {
   const connected = hosts.filter((entry) => entry.connected);
-  const state = overall(connected);
-  const title = connected.length
-    ? connected.map((entry) => `${entry.host}: ${STATE_WORDS[entry.state ?? 'ok']}${entry.state === 'ok' ? `, ${cloneCount(entry)}` : ''}`).join('\n')
-    : 'No ssh host connected';
+  const state = overall(hosts);
+  const title = connected.map((entry) => `${nameOf(entry)}: ${[...roles(entry), entry.kind === 'ssh' && STATE_WORDS[entry.state ?? 'ok'], entry.kind !== 'screen' && entry.state === 'ok' && cloneCount(entry)].filter(Boolean).join(', ')}`).join('\n');
   return (
     `<span id="ssh-bar" data-testid="ssh-bar">`
       + `<button class="${attr(['period-select', 'ssh-open', state && `ssh-${state}`].filter(Boolean).join(' '))}" data-testid="ssh-open" data-state="${attr(state ?? 'none')}"`
         + ` title="${attr(title)}" data-on:click="$_sshOpen = true">`
         + (state === 'connecting' ? `${SPINNER} ` : '')
-        + `ssh · ${connected.length}`
+        + `Connected hosts · ${connected.length}`
       + `</button>`
     + `</span>`
   );
@@ -63,21 +77,35 @@ function stateCell(entry: SshHost, query: string): string {
   return chip(cloneCount(entry), 'blue');
 }
 
+/** This machine and the screen's: what they are to the page, and no button — neither is connected or left from here. */
+function machineRow(entry: SshHost): string {
+  return (
+    `<li class="ssh-row ssh-row-machine" data-testid="ssh-row" data-kind="${attr(entry.kind)}">`
+      + `<span class="ssh-name">${escapeHtml(entry.machine)}</span>`
+      + roles(entry).map((role) => chip(role, role === 'your screen' ? 'purple' : 'green')).join('')
+      + (entry.kind === 'dashboard' ? chip(cloneCount(entry), 'blue') : '')
+      + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error" data-ghd-error title="Click to copy">The artifacts skill is not installed here: ${escapeHtml(entry.skillError)}</div>` : '')
+    + `</li>`
+  );
+}
+
 function hostRow(entry: SshHost, query: string, n: number): string {
+  if (entry.kind !== 'ssh') return machineRow(entry);
   // One busy flag for the whole dialog: a connect walks the host's home
   // directory, which takes seconds, and a second click was a second walk.
   const action = entry.connected ? 'disconnect' : 'connect';
   const label = entry.connected ? 'Disconnect' : 'Connect';
   return (
-    `<li class="ssh-row" data-testid="ssh-row">`
-      + `<span class="ssh-name">${escapeHtml(entry.host)}</span>`
+    `<li class="ssh-row" data-testid="ssh-row" data-kind="ssh">`
+      + `<span class="ssh-name">${escapeHtml(nameOf(entry))}</span>`
+      + (entry.viewer ? chip('your screen', 'purple') : '')
       + (entry.connected ? stateCell(entry, query) : '')
       + `<button class="${attr(['dlg-btn', !entry.connected && 'dlg-btn-primary'].filter(Boolean).join(' '))}" data-testid="ssh-${attr(action)}"`
         + ` data-indicator="_sshBusy${n}" data-attr:disabled="$_sshBusy"`
         + ` data-text="$_sshBusy${n} ? '${attr(entry.connected ? 'Disconnecting…' : 'Connecting…')}' : '${attr(label)}'"`
         + ` data-on:click="$_sshBusy = true; @post('${href(`/api/ssh/${action}`, { host: entry.host }, query)}').finally(() => { $_sshBusy = false })">${label}</button>`
-      + (entry.error ? `<div class="ssh-error">${escapeHtml(entry.error)}</div>` : '')
-      + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error">The artifacts skill is not installed there: ${escapeHtml(entry.skillError)}</div>` : '')
+      + (entry.error ? `<div class="ssh-error" data-ghd-error title="Click to copy">${escapeHtml(entry.error)}</div>` : '')
+      + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error" data-ghd-error title="Click to copy">The artifacts skill is not installed there: ${escapeHtml(entry.skillError)}</div>` : '')
     + `</li>`
   );
 }
@@ -86,7 +114,8 @@ function hostRow(entry: SshHost, query: string, n: number): string {
 export function sshHostList(hosts: SshHost[], query: string): string {
   return (
     `<div id="ssh-host-list">`
-      + (hosts.length ? `<ul class="dlg-clone-list">${hosts.map((entry, n) => hostRow(entry, query, n)).join('')}</ul>` : `<div class="dlg-empty">No hosts in ~/.ssh/config.</div>`)
+      + `<ul class="dlg-clone-list">${hosts.map((entry, n) => hostRow(entry, query, n)).join('')}</ul>`
+      + (hosts.some((entry) => entry.kind === 'ssh') ? '' : `<div class="dlg-empty">No hosts in ~/.ssh/config.</div>`)
     + `</div>`
   );
 }
@@ -104,8 +133,8 @@ export function sshDialog(hosts: SshHost[], query: string): string {
       + `<div class="dlg-overlay" data-testid="ssh-overlay" data-on:click="$_sshOpen = false"></div>`
       + `<div class="ssh-modal" data-testid="ssh-modal">`
         + closeCross('ssh-close', '$_sshOpen = false', { corner: true })
-        + `<div class="dlg-title">SSH hosts</div>`
-        + `<div class="dlg-subtitle">Clones on a connected host are listed with the local ones: on the Checkouts tab, on a PR's row and in its checkout dialog.</div>`
+        + `<div class="dlg-title">Connected hosts</div>`
+        + `<div class="dlg-subtitle">The machine that runs this dashboard, the one you look at it on, and its ssh hosts. Clones on a connected host are listed with the local ones: on the Checkouts tab, on a PR's row and in its checkout dialog.</div>`
         + sshHostList(hosts, query)
         + `<div class="dlg-clone-input-row">`
           + `<input class="dlg-clone-input" data-testid="ssh-host-input" placeholder="user@host, or an alias from ~/.ssh/config"`
@@ -122,6 +151,7 @@ export const SSH_CSS = `
         .ssh-modal { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;z-index:300;max-width:700px;width:90%;max-height:80vh;overflow-y:auto;font-size:12px;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
         .ssh-row { display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;border-radius:4px;margin-bottom:4px;background:#0d1117; }
         .ssh-name { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+        .ssh-row-machine .ssh-name { font-weight:600; }
         .ssh-reconnect { font-size:11px;padding:1px 8px; }
         .ssh-state { font-size:11px;color:#d29922; }
         .ssh-open.ssh-ok { color:#3fb950;border-color:#238636; }

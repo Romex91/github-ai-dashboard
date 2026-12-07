@@ -39,7 +39,7 @@ export function tvLive({ tray, checkouts, plugins }: TvView): string {
   return (
     `<main id="tv-grid" data-testid="tv-grid">`
       + pane('checkouts', 'Checkouts', checkouts.length,
-        `<table class="feed cw-view tv-checkouts"><tbody>${recent.map((item) => checkoutWithArtifacts(item, ctxFor(item, tray.query, false, 'tv'), color(item.repo), tray.artifacts, tray.artifactsOrigin)).join('')}</tbody></table>`)
+        `<table class="feed cw-view tv-checkouts"><tbody>${recent.map((item) => checkoutWithArtifacts(item, ctxFor(item, tray.query, false, tray.columnLayouts, 'tv'), color(item.repo), tray.artifacts, tray.artifactsOrigin)).join('')}</tbody></table>`)
       + pane('feed', 'Notifications', tray.fresh.length, tvFeed(tray))
       + pane('todo', 'TODO', tray.todos?.length ?? null, trayTodos(tray))
       // Each plugin tab gets an equal share of its part's height (--pt-count).

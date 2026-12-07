@@ -12,6 +12,7 @@ import { Triage } from './data/triage.ts';
 import { SshHosts, configuredHosts } from './data/ssh-hosts.ts';
 import { SettingsSync } from './data/settings-sync.ts';
 import { EventSettings } from './data/event-settings.ts';
+import { TerminalKeys } from './data/terminal-keys.ts';
 import { TrayWindow } from './data/tray-window.ts';
 import { TodoOrder } from './data/todo-order.ts';
 import { IgnoredCheckouts } from './data/ignored-checkouts.ts';
@@ -20,15 +21,21 @@ import { PluginPeriods } from './data/plugin-periods.ts';
 import { aiJob } from './data/models.ts';
 import { limits } from './data/limits.ts';
 import { ColumnWidths } from './data/column-widths.ts';
+import { ColumnLayoutStore } from './data/column-layout.ts';
+import { columnsMenu } from './render/column-menu-view.ts';
 import { prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
 import { buildDashboardHtml, patchCheckouts } from './render/dashboard-html.ts';
 import { pluginPanel, type PluginTabView } from './render/plugin-tab-view.ts';
 import { buildTvHtml, tvLive, type TvView } from './render/tv-html.ts';
 import { lanAddresses, lanName } from './data/lan-address.ts';
-import type { DashItem, ModelPick, Scan, SkillAction, UpdateInfo } from '../shared/types.ts';
+import { VERSION } from './data/self-update.ts';
+import { Peering, type Hello } from './data/peer.ts';
+import { MainLink, PeerLinkStore, holdReverse, type PeerLink } from './data/peer-link.ts';
+import { mainDown, mainDownPage, peerBox, type PeerView } from './render/peer-view.ts';
+import { cloneAddr, parseCheckoutId, type DashItem, type ModelPick, type RowKind, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
-import { columnWidthStyle, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
+import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
 import { tabTitleOffer, terminalConnecting, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
@@ -93,6 +100,7 @@ const sshFor = (req: http.IncomingMessage) => new SshHosts(dataDirOf(req));
 const hostsOf = (req: http.IncomingMessage) => sshFor(req).connected();
 /** Which kinds of event this request's data directory wants — per directory, like the period. */
 const eventSettingsFor = (req: http.IncomingMessage) => new EventSettings(dataDirOf(req));
+const terminalKeysFor = (req: http.IncomingMessage) => new TerminalKeys(dataDirOf(req));
 /** How big this request's data directory wants the tray window. */
 const trayWindowFor = (req: http.IncomingMessage) => new TrayWindow(dataDirOf(req));
 /** The order of the TODO list's groups this request's data directory wants. */
@@ -101,15 +109,19 @@ const ignoredCheckoutsFor = (req: http.IncomingMessage) => new IgnoredCheckouts(
 /** The checkouts this request's data directory hid from the Checkouts tab. */
 const hiddenFor = (req: http.IncomingMessage) => new HiddenCheckouts(dataDirOf(req));
 /** The checkouts on `hosts` split into the ones to list and the hidden ones. */
-const checkoutsFor = (req: http.IncomingMessage, hosts: string[]) => hiddenFor(req).split(githubService.checkoutRows(hosts));
+const checkoutsFor = (req: http.IncomingMessage, hosts: string[]) => hiddenFor(req).split(githubService.checkoutRows(hosts), (addr) => githubService.checkoutId(addr));
 const pluginPeriodsFor = (req: http.IncomingMessage) => new PluginPeriods(dataDirOf(req));
 /** The plugins' tabs, each in the period picked on it for this page's data directory. */
 const pluginTabsFor = (req: http.IncomingMessage): PluginTabView[] =>
   githubService.pluginTabs().map(({ plugin, tab }) => ({ plugin, tab, period: pluginPeriodsFor(req).of(plugin) }));
 /** How wide this request's data directory wants each table's columns. */
 const columnWidthsFor = (req: http.IncomingMessage) => new ColumnWidths(dataDirOf(req));
+/** How this request's data directory lays out each kind of row's columns. */
+const columnLayoutFor = (req: http.IncomingMessage) => new ColumnLayoutStore(dataDirOf(req));
 /** The artifacts server as this request's browser reaches it: the same machine it reached this page on, one port up. */
-const artifactsOriginOf = (req: http.IncomingMessage) => `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${ARTIFACTS_PORT}`;
+const artifactsOriginOf = (req: http.IncomingMessage) =>
+  // Through a display, its own artifacts port: the browser is at the display, which hands them on (toMain).
+  `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${req.headers['x-ghd-artifacts-port'] ?? ARTIFACTS_PORT}`;
 /** The tray window: the TODO panel, and every event still held of the kinds switched on. */
 function trayView(req: http.IncomingMessage): TrayView {
   const kinds = eventSettingsFor(req).kinds();
@@ -117,13 +129,14 @@ function trayView(req: http.IncomingMessage): TrayView {
   // What I archived or the judge found unimportant is not waiting on me.
   const hidden = new Set([...Object.keys(triage.archived()), ...Object.keys(triage.unimportant())]);
   const todoOrder = todoOrderFor(req).order();
-  return { todos: githubService.todos(triage.period(), hidden, todoOrder), todoOrder, stacks: githubService.stackPlaces(triage.period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(),
+  return { todos: githubService.todos(triage.period(), hidden, todoOrder, new Set(hiddenFor(req).list())), todoOrder, stacks: githubService.stackPlaces(triage.period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), machine: viewerOf(req), version: VERSION, hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), columnLayouts: columnLayoutFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(), historyKeys: terminalKeysFor(req).historyKeys(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
     tvByName: `http://${LAN_NAME}:${PORT}/tv`,
     tvUrls: lanAddresses().map((address) => `http://${address}:${PORT}/tv`),
     rowView: 'tray',
+    peer: peerView(req),
   };
 }
 
@@ -134,16 +147,17 @@ function tvView(req: http.IncomingMessage): TvView {
 }
 
 /** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
-function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'repoColors' | 'artifacts' | 'artifactsOrigin' | 'query' | 'vscode'> {
+function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'artifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts'> {
   return {
-    checkout: githubService.checkoutOf(addr), repoColors: githubService.repoColors,
+    checkout: githubService.checkoutOf(addr), shown: githubService.shownOf(addr), repoColors: githubService.repoColors,
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
+    columnLayouts: columnLayoutFor(req).all(),
   };
 }
 
 /** A checkout's terminals page (or its branch-change question), with its checkout's row and that row's stream. */
 function terminalsDialog(req: http.IncomingMessage, dialog: Pick<TerminalDialog, 'addr' | 'list' | 'tabTitle' | 'confirm'>): string {
-  return terminalDialog({ ...dialog, ...checkoutFor(req, dialog.addr), live: !TWIN_SERVERS });
+  return terminalDialog({ ...dialog, ...checkoutFor(req, dialog.addr), live: !TWIN_SERVERS, historyKeys: terminalKeysFor(req).historyKeys() });
 }
 
 /** The span of a plugin's tab a gear or `bad` was on, or nothing when it was on none. */
@@ -158,6 +172,79 @@ const requestQuery = (req: http.IncomingMessage) => pageQuery(testRunId(req));
 process.on('unhandledRejection', (reason) => console.error('Unhandled rejection:', reason));
 
 await githubService.init();
+const settingsSync = new SettingsSync(DATA_DIR);
+const STARTED_AT = Date.now();
+/**
+ * The other dashboard, when an ssh host runs one: whether the two pair, and
+ * which is the main host (peer.ts, peer-role.ts). Under TWIN_SERVERS no host
+ * is watched, so none is ever seen.
+ */
+const peering = new Peering(DATA_DIR, settingsSync, () => ({
+  name: githubService.machine, version: VERSION, startedAt: STARTED_AT, port: Number(PORT),
+  // A display runs no walk: what it can reach is its main, when it holds the link itself.
+  connects: DISPLAY ? (DISPLAY.alias ? [DISPLAY.main] : []) : githubService.connectedNames(),
+}));
+githubService.onPeer = (host, json) => peering.seen(host, json);
+githubService.onWalked = () => peering.poke();
+/**
+ * The machine whose screen a request is drawn for: this one, or the display
+ * whose proxy passed it on (toMain sets the header). "This machine" on a page
+ * means that one.
+ */
+const viewerOf = (req: http.IncomingMessage): string => (req.headers['x-ghd-viewer'] as string | undefined) ?? githubService.machine;
+/** The pairing as the viewer's machine sees it: the same rule, from its side. */
+const peerView = (req: http.IncomingMessage): PeerView => {
+  const me = viewerOf(req);
+  const state = peering.state();
+  // The other of a display is this machine, the main.
+  return { me, version: VERSION, state: state && me !== githubService.machine ? { ...state, other: githubService.machine } : state, query: requestQuery(req) };
+};
+
+/**
+ * This machine as a display (peer-link.ts), decided at start: it was paired as
+ * one, and the synced choice still names that main. Then it runs no work at
+ * all, and every request but DISPLAY_LOCAL goes to the main through the link.
+ * A role change is a restart (pm2 starts the server again), as an update is.
+ */
+const peerLinks = new PeerLinkStore(DATA_DIR);
+const DISPLAY: PeerLink | null = (() => {
+  const link = TWIN_SERVERS ? null : peerLinks.read();
+  if (link && peering.setting().main === link.main && link.main !== githubService.machine) return link;
+  if (link) peerLinks.clear();
+  return null;
+})();
+const mainLink = DISPLAY ? new MainLink(DISPLAY, Number(PORT), (json) => peering.seen(DISPLAY.alias!, json)) : null;
+let restarting = false;
+function restartAs(why: string): void {
+  if (restarting) return;
+  restarting = true;
+  console.log(`restarting: ${why}`);
+  setTimeout(() => process.exit(0), 300).unref();
+}
+/** The main's link onto a display that cannot reach it (holdReverse), while there is one. */
+let reverse: { alias: string; stop: () => void } | null = null;
+const stopReverse = () => { reverse?.stop(); reverse = null; };
+/** After anything that may change the pairing: become a display, stop being one, or hold the display's link. */
+peering.onChange = () => {
+  if (TWIN_SERVERS) return;
+  const state = peering.state();
+  if (DISPLAY) {
+    // Only the choice moving, or a version apart, ends it: a main that just restarted says it reaches
+    // nobody until its first walk, which is not a reason to start doing the work here.
+    if (peering.setting().main !== DISPLAY.main || state?.kind === 'versions') { peerLinks.clear(); restartAs(`no longer ${DISPLAY.main}'s display`); }
+    return;
+  }
+  if (state?.kind !== 'paired') { stopReverse(); return; }
+  const other = peering.other(state.other)!;
+  if (state.display === githubService.machine) {
+    peerLinks.write({ main: state.main, alias: peering.aliasOf(state.main), port: other.port });
+    restartAs(`${state.main} is the main host: this machine becomes its display`);
+    return;
+  }
+  const alias = peering.aliasOf(state.display);
+  if (other.connects.includes(githubService.machine) || !alias) { stopReverse(); return; }
+  if (reverse?.alias !== alias) { stopReverse(); reverse = { alias, stop: holdReverse(alias, other.port, Number(PORT)) }; }
+};
 /** This machine's name on the local network, once: the TV page's link in Settings. */
 const LAN_NAME = await lanName();
 
@@ -175,7 +262,7 @@ function requireRow(req: http.IncomingMessage): DashItem {
   return row;
 }
 
-const rowCtx = (req: http.IncomingMessage, item: DashItem): RowCtx => ctxFor(item, requestQuery(req), githubService.vscode);
+const rowCtx = (req: http.IncomingMessage, item: DashItem): RowCtx => ctxFor(item, requestQuery(req), githubService.vscode, columnLayoutFor(req).all());
 
 /** Everything the correspondence rows are rendered from; `state` overrides the directory's when a route knows better. */
 async function correspondenceView(req: http.IncomingMessage, triage: Triage, state = triage.state()): Promise<CorrespondenceView> {
@@ -187,6 +274,7 @@ async function correspondenceView(req: http.IncomingMessage, triage: Triage, sta
     repoColors: githubService.repoColors,
     vscode: githubService.vscode,
     query: requestQuery(req),
+    columnLayouts: columnLayoutFor(req).all(),
   };
 }
 
@@ -306,6 +394,67 @@ function fromThisMachine(req: http.IncomingMessage): boolean {
 }
 
 /**
+ * What a display answers itself rather than its main: what is about THIS
+ * machine — the pairing, the waiting page, VS Code here, the tray window's
+ * size here. (`/public/` too: the same files on both, by the same version.)
+ */
+const DISPLAY_LOCAL = new Set(['/api/peer', '/api/peer/hello', '/api/display-live', '/api/display/become-main', '/api/open-vscode', '/api/tray-window']);
+
+/**
+ * Hand a display's request to its main, through the link (peer-link.ts), and
+ * its answer back as it comes: method, headers and body untouched, so a
+ * stream, a terminal and the main's own checks (requireOwnPage, the Host the
+ * artifacts origin is made from) all work as they do there.
+ */
+function toMain(req: http.IncomingMessage, res: http.ServerResponse, port: number): void {
+  if (!mainLink!.status().up) { mainIsDown(req, res); return; }
+  let closed = false;
+  const headers = { ...req.headers, 'x-ghd-viewer': githubService.machine, 'x-ghd-artifacts-port': String(ARTIFACTS_PORT) };
+  const upstream = http.request({ host: '127.0.0.1', port, method: req.method, path: req.url, headers }, (answer) => {
+    res.writeHead(answer.statusCode ?? 502, answer.headers);
+    answer.pipe(res);
+    // Cut mid-answer (a stream, when the main goes away): the page reconnects, and lands on the waiting page.
+    answer.on('aborted', () => { if (!closed) { mainLink!.failed(); res.destroy(); } });
+  });
+  upstream.on('error', () => {
+    if (closed) return;
+    mainLink!.failed();
+    if (res.headersSent) res.destroy();
+    else mainIsDown(req, res);
+  });
+  res.on('close', () => { closed = true; upstream.destroy(); });
+  req.pipe(upstream);
+}
+
+/** The main does not answer: a page gets the waiting page, a page's request a reload (which reaches it), anything else a 502. */
+function mainIsDown(req: http.IncomingMessage, res: http.ServerResponse): void {
+  const link = mainLink!.status();
+  if (req.headers.accept?.includes('text/html')) {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(mainDownPage({ main: DISPLAY!.main, ...link, query: requestQuery(req), title: 'GitHub AI Dashboard' }));
+  } else if (req.headers['datastar-request']) {
+    void sendPatches(req, res, (patch) => signals(patch, { _reload: true }));
+  } else {
+    res.writeHead(502, { 'Content-Type': 'text/plain' });
+    res.end(`Main host ${DISPLAY!.main} unreachable.`);
+  }
+}
+
+/**
+ * A clone address of the MAIN, as this display reaches the same checkout: the
+ * main names it (`machine:path`); this machine's own is a path here, the
+ * main's is through the alias the display holds the link by.
+ */
+async function displayAddr(mainAddr: string): Promise<string> {
+  const answer = await fetch(`http://127.0.0.1:${mainLink!.dashboardPort}/api/peer/checkout-id?clonePath=${encodeURIComponent(mainAddr)}`);
+  if (!answer.ok) throw new Error(`${DISPLAY!.main} could not say which checkout that is: ${await answer.text()}`);
+  const { name, path } = parseCheckoutId(await answer.text());
+  if (name === githubService.machine) return path;
+  if (name === DISPLAY!.main && DISPLAY!.alias) return cloneAddr(DISPLAY!.alias, path);
+  throw new Error(`This machine cannot open ${name}'s checkouts in VS Code: it has no ssh connection to ${name}.`);
+}
+
+/**
  * What the server answers a device on the local network: the TV page, its
  * stream, and the two scripts it runs. GET only. Everything else — every
  * other page, every button — is this machine's alone.
@@ -406,13 +555,14 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
   const html = buildDashboardHtml({
     model,
     checkouts: checkoutsFor(req, hosts).shown,
-    sshHosts: githubService.sshHosts(hosts, configuredHosts()),
+    sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)),
     skillHosts: githubService.skillDifferences(hosts),
     artifacts: githubService.artifactRows(hosts),
     artifactsOrigin: artifactsOriginOf(req),
     activity: githubService.terminalActivity(hosts),
     now: Date.now(),
     columnWidths: columnWidthsFor(req).all(),
+    columnLayouts: columnLayoutFor(req).all(),
     live: !TWIN_SERVERS,
     build: BUILD,
     triage: triage.state(),
@@ -422,6 +572,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     vscode: githubService.vscode,
     query: requestQuery(req),
     pluginTabs: pluginTabsFor(req),
+    peer: peerView(req),
   });
   if (COVERAGE) assertNoInlineScripts(html);
   return html;
@@ -441,6 +592,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   }
   // Every button on the page is a POST, and none of them asks who is pressing.
   if (req.method === 'POST') requireOwnPage(req);
+  // A display answers only what is about this machine; the rest is the main's.
+  if (mainLink && !DISPLAY_LOCAL.has(pathname) && !pathname.startsWith('/public/')) {
+    toMain(req, res, mainLink.dashboardPort);
+    return;
+  }
 
   if (pathname === '/' && req.method === 'GET') {
     handleGet(req, res, () => renderDashboard(req));
@@ -575,12 +731,26 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let since = Number(param(req, 'since'));
       let sentActivity = '';
       let sentWidths = '';
+      const layoutsAtStart = JSON.stringify(columnLayoutFor(req).all());
       let sentHidden = JSON.stringify(hiddenFor(req).list());
+      let sentPeer = peerBox(peerView(req));
       while (open) {
+        // The other dashboard appeared, asks who is the main host, or its version moved.
+        const peer = peerBox(peerView(req));
+        if (peer !== sentPeer) patch.patchElements(peer);
+        sentPeer = peer;
         const hosts = hostsOf(req);
         // Column widths dragged on another page, or come down from the settings gist.
         const widths = columnWidthStyle(columnWidthsFor(req).all());
         if (sentWidths && widths !== sentWidths) patch.patchElements(widths);
+        // Columns laid out anew, from this page's right-click menu or another's, or from the settings gist: every
+        // table and every row's cells change, so the page loads again rather than be patched row by row.
+        // Held open until the page goes: a stream that ends first reads as a lost connection there.
+        if (JSON.stringify(columnLayoutFor(req).all()) !== layoutsAtStart) {
+          signals(patch, { _reload: true });
+          await new Promise((resolve) => { req.on('close', resolve); });
+          return;
+        }
         sentWidths = widths;
         const now = Date.now();
         const activity = JSON.stringify(terminalActivitySignals(githubService.terminalActivity(hosts)));
@@ -596,7 +766,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (triage.hideTrivial(judged)) patchCorrespondence(patch, await correspondenceView(req, triage));
         const attached = githubService.artifactsChangedSince(since, hosts);
         const artifacts = attached.length ? githubService.artifactRows(hosts) : [];
-        for (const addr of attached) patch.patchElements(artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr));
+        for (const addr of attached) patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr)));
         // A plugin's tab changed: its panel again, whole. (One that appeared after this page was drawn shows on the next load.)
         if (githubService.pluginTabsChangedSince(since)) for (const view of pluginTabsFor(req)) patch.patchElements(pluginPanel(view, now, requestQuery(req)));
         // A checkout appeared, went away or changed branch, here or on a host — or was hidden or unhidden, from
@@ -607,12 +777,64 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (githubService.checkoutsChangedSince(since) || hiddenMoved) {
           patchCheckouts(patch, {
             checkouts: checkoutsFor(req, hosts).shown, artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
-            sshHosts: githubService.sshHosts(hosts, configuredHosts()), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
+            sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
+            columnLayouts: columnLayoutFor(req).all(),
           });
         }
         since = now;
         await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
       }
+    });
+  } else if (pathname === '/api/display-live' && req.method === 'GET') {
+    // A display's waiting page: the retry count as it moves, and a reload once the main answers.
+    sendPatches(req, res, async (patch) => {
+      // No longer a display (it became main, and restarted): the page is this machine's own now.
+      if (!mainLink) { signals(patch, { _reload: true }); return; }
+      let open = true;
+      req.on('close', () => { open = false; });
+      let sent = '';
+      while (open) {
+        const link = mainLink.status();
+        if (link.up) { signals(patch, { _reload: true }); return; }
+        const html = mainDown({ main: DISPLAY!.main, ...link, query: requestQuery(req) });
+        if (html !== sent) patch.patchElements(html);
+        sent = html;
+        await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
+      }
+    });
+  } else if (pathname === '/api/display/become-main' && req.method === 'POST') {
+    // A display whose main is gone does the work itself: now, or (forever) as the chosen main host.
+    handlePost(req, res, () => {
+      if (!DISPLAY) throw new Error('This machine is the main host already.');
+      if (param(req, 'forever') === 'true') peering.choose(githubService.machine);
+      peerLinks.clear();
+      restartAs('the user made this machine do the work itself');
+      return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/peer/checkout-id' && req.method === 'GET') {
+    // A display asking which checkout one of this machine's clone addresses is (its VS Code button).
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end(githubService.checkoutId(param(req, 'clonePath')));
+  } else if (pathname === '/api/peer' && req.method === 'GET') {
+    // The dashboard on another machine asking about this one: its host watch, run here over ssh, so from this machine.
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(peering.info()));
+  } else if (pathname === '/api/peer/hello' && req.method === 'POST') {
+    // The other dashboard, over its ssh link to this machine: who it is and its settings; the newer of ours go back.
+    handleRaw(req, res, async () => {
+      const from = JSON.parse((await bodyOf(req)).toString('utf8')) as Hello;
+      const answer = peering.hello(from, (name) => githubService.aliasOfMachine(name));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(answer));
+    });
+  } else if ((pathname === '/api/main-host' || pathname === '/api/main-host/decline' || pathname === '/api/main-host/ask-again') && req.method === 'POST') {
+    // The "choose the main host" dialog, or Settings: written to main-host.json, which the other dashboard gets at once.
+    handlePost(req, res, () => {
+      if (pathname === '/api/main-host') peering.choose(param(req, 'main'));
+      else if (pathname === '/api/main-host/decline') peering.decline(param(req, 'other'));
+      else peering.askAgain();
+      // The tray's Settings follow on its own stream; every page has the box.
+      return sendPatches(req, res, (patch) => { patch.patchElements(peerBox(peerView(req))); });
     });
   } else if (pathname === '/api/notifications' && req.method === 'GET') {
     // The tray app's poll (tray/main.mjs): what happened after the id it last
@@ -676,6 +898,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         signals(patch, { _prompt: { [id]: saved.text }, _promptViewing: { [id]: saved.n } });
       });
     });
+  } else if (pathname === '/api/terminal-keys' && req.method === 'POST') {
+    // The tray's Settings switch. Terminals opened from now on take it; an open one keeps what it was drawn with.
+    handlePost(req, res, () => {
+      terminalKeysFor(req).set(param(req, 'on') === '1');
+      return sendPatches(req, res);
+    });
   } else if (pathname === '/api/event-settings' && req.method === 'POST') {
     handlePost(req, res, () => {
       eventSettingsFor(req).set(param(req, 'kind'), param(req, 'on') === '1');
@@ -713,6 +941,25 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const widths = columnWidthsFor(req);
       widths.set(param(req, 'table'), body.widths);
       return sendPatches(req, res, (patch) => { patch.patchElements(columnWidthStyle(widths.all())); });
+    });
+  } else if (pathname === '/api/columns-menu' && req.method === 'GET') {
+    // A right-click on a table's headings: its kind's columns. Or the menu opening again on a page that loaded after a change made from it.
+    const kind = param(req, 'kind') || String(req.headers['x-columns-kind'] ?? '');
+    const layouts = columnLayoutFor(req).all();
+    if (!(kind in layouts)) throw new Error(`Not a kind of row: ${kind}`);
+    sendPatches(req, res, (patch) => { patch.patchElements(columnsMenu(kind as RowKind, layouts[kind as RowKind], requestQuery(req))); });
+  } else if (pathname === '/api/columns' && req.method === 'POST') {
+    // The menu's checkbox (`toggle`), a drop (`move`, the dragged column in a header) or a link (`join`). Every page
+    // with rows lays them out again: this one and the dashboards load anew (their streams), the tray redraws its lists.
+    handlePost(req, res, () => {
+      const store = columnLayoutFor(req);
+      const kind = param(req, 'kind');
+      const op = param(req, 'op');
+      if (op === 'toggle') store.toggle(kind, param(req, 'col'));
+      else if (op === 'join') store.join(kind, param(req, 'col'));
+      else if (op === 'move') store.move(kind, String(req.headers['x-column'] ?? ''), param(req, 'before'));
+      else throw new Error(`Not a change of columns: ${op}`);
+      return sendPatches(req, res, (patch) => { signals(patch, { _reload: true }); });
     });
   } else if (pathname === '/api/todo-order' && req.method === 'POST') {
     // An arrow in the Settings tab: one TODO group up or down. The arrows and the list are redrawn.
@@ -759,14 +1006,16 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // redraws what it shows of it: the dashboard's Checkouts tab, the tray's list; the one that asked, at once.
     handlePost(req, res, () => {
       const hidden = hiddenFor(req);
-      if (pathname === '/api/checkout-hide') hidden.hide(param(req, 'clonePath'));
-      else hidden.unhide(param(req, 'clonePath'));
+      // The row names its clone address; the list keeps the checkout id, which every dashboard reads the same.
+      if (pathname === '/api/checkout-hide') hidden.hide(githubService.checkoutId(param(req, 'clonePath')));
+      else hidden.unhide(param(req, 'id'));
       return sendPatches(req, res, (patch) => {
         if (pathname === '/api/checkout-unhide') { patch.patchElements(trayLive(trayView(req))); return; }
         const hosts = hostsOf(req);
         patchCheckouts(patch, {
           checkouts: checkoutsFor(req, hosts).shown, artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
-          sshHosts: githubService.sshHosts(hosts, configuredHosts()), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
+          sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
+            columnLayouts: columnLayoutFor(req).all(),
         });
       });
     });
@@ -806,7 +1055,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   } else if (pathname === '/api/artifact-frame' && req.method === 'GET') {
     // A click on an artifact: it opens in the frame, and opening it is time on the checkout's work.
     sendPatches(req, res, (patch) => {
-      const addr = githubService.cloneAddr(param(req, 'addr'));
+      const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
       const row = githubService.artifactOf(addr, param(req, 'id'));
       githubService.noteActive(addr, 'artifact', row.artifact.id);
       patch.patchElements(artifactFrame(row, artifactsOriginOf(req), requestQuery(req)));
@@ -815,7 +1064,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   } else if (pathname === '/api/artifact-activity' && req.method === 'POST') {
     // The artifact in the frame says the user is using it (its activity script, at most every 30 s).
     handlePost(req, res, () => {
-      githubService.noteActive(githubService.cloneAddr(param(req, 'addr')), 'artifact', param(req, 'id'));
+      githubService.noteActive(githubService.cloneAddr(githubService.addrOf(param(req, 'checkout'))), 'artifact', param(req, 'id'));
       return sendPatches(req, res);
     });
   } else if (pathname === '/api/terminals/row' && req.method === 'GET') {
@@ -1035,8 +1284,9 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       return reloadPage(req, res);
     });
   } else if (pathname === '/api/open-vscode' && req.method === 'POST') {
-    handlePost(req, res, () => {
-      githubService.openVsCode(param(req, 'clonePath'));
+    handlePost(req, res, async () => {
+      if (DISPLAY) githubService.openVsCodeAt(await displayAddr(param(req, 'clonePath')));
+      else githubService.openVsCode(param(req, 'clonePath'));
       return sendPatches(req, res);
     });
   } else if (pathname === '/api/skill-host' && req.method === 'GET') {
@@ -1192,8 +1442,11 @@ http.createServer((req, res) => {
   handleRaw(req, res, async () => {
     requireThisMachine(req, 'Artifacts');
     if (req.method !== 'GET') throw new Error('The artifacts server only reads.');
+    // A display's artifacts are its main's: the same link, one port up.
+    if (mainLink) { toMain(req, res, mainLink.artifactsPort); return; }
     const [checkout = '', id = '', ...path] = reqUrl(req).pathname.split('/').slice(1).map(decodeURIComponent);
-    const addr = githubService.cloneAddr(Buffer.from(checkout, 'base64url').toString());
+    // A checkout id (machine:path), which any dashboard makes the same: resolved to how THIS one reaches it.
+    const addr = githubService.cloneAddr(githubService.addrOf(Buffer.from(checkout, 'base64url').toString()));
     const headers = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
     // The page that shows a non-HTML file in the dashboard's frame: the file is next to it, on this origin.
     if (path[0] === FRAME_DIR) {
@@ -1219,9 +1472,11 @@ http.createServer((req, res) => {
 // where the user will actually read it. The rejection is deliberately NOT
 // caught here so it reaches the unhandledRejection handler, which logs the
 // whole reason where a local `.catch` logged only `err.message`.
-githubService.start(new Triage(DATA_DIR).period(), new SshHosts(DATA_DIR).connected(), new IgnoredCheckouts(DATA_DIR).pieces());
+// A display does no work of its own: its main does it all (peer-link.ts).
+if (mainLink) mainLink.start();
+else githubService.start(new Triage(DATA_DIR).period(), new SshHosts(DATA_DIR).connected(), new IgnoredCheckouts(DATA_DIR).pieces());
 
 // Settings follow the gh account to its other machines — see settings-sync.ts.
 // Never in an A/B container: its data/ is a test fixture, and its `gh` is a
 // caching proxy to the host's real account.
-if (!TWIN_SERVERS) new SettingsSync(DATA_DIR).start();
+if (!TWIN_SERVERS && !mainLink) settingsSync.start();

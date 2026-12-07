@@ -18,20 +18,46 @@ const POLL_MS = 15_000;
 /** A window opened after this long shows a page older than the server's last refresh could be. */
 const STALE_MS = 5 * 60 * 1000;
 const MAC = process.platform === 'darwin';
-// Linux gets an ordinary window opened from the menu: its tray reports neither
-// clicks nor where the icon is, so there is nothing to anchor a popover to.
-const POPOVER = process.platform !== 'linux';
+// Linux's tray (StatusNotifierItem, GNOME's AppIndicator extension) reports a
+// left click but not where the icon is: the window opens at the pointer, which
+// is on the icon at that moment.
+const LINUX = process.platform === 'linux';
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
 // Windows shows no notification from an app without one of these.
 if (process.platform === 'win32') app.setAppUserModelId(process.execPath);
 
+/** Digits 3 pixels wide and 5 high, a row per string, for the count inside the ring. */
+const GLYPHS = {
+  0: ['###', '#.#', '#.#', '#.#', '###'], 1: ['.#.', '##.', '.#.', '.#.', '###'], 2: ['###', '..#', '###', '#..', '###'],
+  3: ['###', '..#', '.##', '..#', '###'], 4: ['#.#', '#.#', '###', '..#', '..#'], 5: ['###', '#..', '###', '..#', '###'],
+  6: ['###', '#..', '###', '#.#', '###'], 7: ['###', '..#', '.#.', '.#.', '.#.'], 8: ['###', '#.#', '###', '#.#', '###'],
+  9: ['###', '#.#', '###', '..#', '###'], '+': ['...', '.#.', '###', '.#.', '...'],
+};
+
+/** Whether the pixel at (x, y) of a `px`-wide icon is part of `text`, centred: one character large, two smaller. */
+function inText(text, x, y, px) {
+  const scale = text.length === 1 ? 3 : 2;
+  const width = (text.length * 4 - 1) * scale;
+  const left = Math.floor((px - width) / 2);
+  const top = Math.floor((px - 5 * scale) / 2);
+  const col = Math.floor((x - left) / scale);
+  const row = Math.floor((y - top) / scale);
+  if (x < left || y < top || row > 4 || col >= text.length * 4 || col % 4 === 3) return false;
+  return GLYPHS[text[Math.floor(col / 4)]][row][col % 4] === '#';
+}
+
 /**
- * The icon, drawn here because the repo ignores *.png: a ring, with a dot in it
- * while there is something unseen. A template image on macOS, so the menu bar
- * colours it; green elsewhere, which reads on a dark panel and a light one.
+ * The icon, drawn here because the repo ignores *.png: a ring; while
+ * notifications came that the window was hidden for, a disc with their number
+ * cut out of it (9+ past nine), which reads at menu-bar size where digits in
+ * the ring's hole touched the ring. A
+ * template image on macOS, so the menu bar colours it — there the number is
+ * the title next to it instead, which only macOS draws; green elsewhere, which
+ * reads on a dark panel and a light one.
  */
 function icon(unseen) {
+  const text = MAC || !unseen ? '' : unseen > 9 ? '9+' : String(unseen);
   const px = 32;
   const sub = 4;
   const [r, g, b] = MAC ? [0, 0, 0] : [0x3f, 0xb9, 0x50];
@@ -42,9 +68,10 @@ function icon(unseen) {
       for (let sy = 0; sy < sub; sy++) {
         for (let sx = 0; sx < sub; sx++) {
           const d = Math.hypot(x + (sx + 0.5) / sub - px / 2, y + (sy + 0.5) / sub - px / 2);
-          if ((d >= 9.5 && d <= 13.5) || (unseen && d <= 5.5)) hits++;
+          if (text ? d <= 13.5 : (d >= 9.5 && d <= 13.5) || (MAC && unseen && d <= 5.5)) hits++;
         }
       }
+      if (text && inText(text, x, y, px)) hits = 0;
       // BGRA with the alpha already multiplied in, which is what the bitmap is read as.
       const cover = hits / (sub * sub);
       bitmap.set([b * cover, g * cover, r * cover, 255 * cover].map(Math.round), (y * px + x) * 4);
@@ -69,17 +96,18 @@ app.whenReady().then(() => {
   let loadedAt = 0;
   let loadFailed = false;
   let hiddenAt = 0;
-  let unseen = false;
+  /** Notifications that came while the window was hidden: the number on the icon. */
+  let unseen = 0;
 
   const win = new BrowserWindow({
     // Sized by fit() before it is first shown. The share is of the PAGE, which is what the A/B viewport measures.
     useContentSize: true,
     show: false,
-    frame: !POPOVER,
+    frame: false,
     resizable: false,
     fullscreenable: false,
-    skipTaskbar: POPOVER,
-    alwaysOnTop: POPOVER,
+    skipTaskbar: true,
+    alwaysOnTop: true,
     autoHideMenuBar: true,
     title: 'GitHub AI Dashboard',
     backgroundColor: '#0d1117',
@@ -110,14 +138,22 @@ app.whenReady().then(() => {
     event.preventDefault();
     win.hide();
   });
-  if (POPOVER) win.on('blur', () => { hiddenAt = Date.now(); win.hide(); });
+  win.on('blur', () => { hiddenAt = Date.now(); win.hide(); });
 
-  const tray = new Tray(icon(false));
+  const tray = new Tray(icon(0));
+  /** The count on the icon, or beside it in the macOS menu bar. */
+  function showUnseen() {
+    tray.setImage(icon(unseen));
+    if (MAC) tray.setTitle(unseen ? String(unseen) : '');
+  }
   tray.setToolTip('GitHub AI Dashboard');
 
   /** Under the icon when the bar is at the top (macOS), above it when at the bottom (Windows), and always on screen. */
+  /** Where the icon is: its bounds, or on Linux, which does not say, the pointer at the last click on it. */
+  let clickedAt = null;
+  const iconBounds = () => (LINUX ? { ...(clickedAt ?? screen.getCursorScreenPoint()), width: 0, height: 0 } : tray.getBounds());
   function placeByTray() {
-    const at = tray.getBounds();
+    const at = iconBounds();
     const { workArea } = screen.getDisplayMatching(at);
     const [width, height] = win.getSize();
     const clamp = (value, min, max) => Math.round(Math.min(Math.max(value, min), max));
@@ -133,9 +169,9 @@ app.whenReady().then(() => {
     const res = await fetch(`${SERVER}/api/tray-window`);
     if (!res.ok) throw new Error(`${SERVER}/api/tray-window answered ${res.status} — is the server older than the tray app?`);
     const share = await res.json();
-    const { workArea } = screen.getDisplayMatching(POPOVER ? tray.getBounds() : win.getBounds());
+    const { workArea } = screen.getDisplayMatching(iconBounds());
     win.setContentSize(Math.round(workArea.width * share.width / 100), Math.round(workArea.height * share.height / 100));
-    if (POPOVER) placeByTray();
+    placeByTray();
   }
   /** A server that is down keeps the window at the size it had: it opens anyway, on the "cannot reach" page. */
   const fitOrReport = () => fit().catch((err) => console.error('sizing the tray window failed:', err.cause?.message ?? err.message));
@@ -145,14 +181,15 @@ app.whenReady().then(() => {
     if (method === 'POST' && statusCode === 200 && isDashboard(url)) void fitOrReport();
   });
 
-  async function show() {
+  /** At once, at the size it last had: the share of the screen is asked for after (fit), and a change resizes it in place. */
+  function show() {
     if (loadFailed || Date.now() - loadedAt > STALE_MS) load();
-    await fitOrReport();
-    if (POPOVER) placeByTray();
+    placeByTray();
     win.show();
     win.focus();
-    unseen = false;
-    tray.setImage(icon(false));
+    unseen = 0;
+    showUnseen();
+    void fitOrReport();
   }
 
   function toggle() {
@@ -172,7 +209,7 @@ app.whenReady().then(() => {
     notification.show();
     // The page in the window predates whatever this is about.
     loadedAt = 0;
-    if (!win.isVisible()) { unseen = true; tray.setImage(icon(true)); }
+    if (!win.isVisible()) { unseen += 1; showUnseen(); }
   }
 
   const menu = Menu.buildFromTemplate([
@@ -184,11 +221,16 @@ app.whenReady().then(() => {
     { type: 'separator' },
     { label: 'Quit', click: () => { quitting = true; app.quit(); } },
   ]);
-  if (POPOVER) {
+  if (LINUX) {
+    // Ubuntu 22.04's tray (appindicator extension 42) opens an app's menu on a single left click and
+    // never tells the app; its double click, which should, does not (Launchpad bug 1990882). So the
+    // left click opens this menu, "Show window" first, as Slack's and Discord's do there. A tray that
+    // sends Activate (KDE, a newer extension) comes to 'click', and opens the window at the pointer.
+    tray.setContextMenu(menu);
+    tray.on('click', () => { clickedAt = screen.getCursorScreenPoint(); toggle(); });
+  } else {
     tray.on('click', toggle);
     tray.on('right-click', () => tray.popUpContextMenu(menu));
-  } else {
-    tray.setContextMenu(menu);
   }
   app.on('second-instance', () => { void show(); });
   // The window is only ever hidden, so this fires on quit alone; the default would quit on Windows and Linux anyway.
@@ -218,5 +260,4 @@ app.whenReady().then(() => {
   setInterval(() => { poll().catch(reportPollFailure); }, POLL_MS);
 
   load();
-  if (!POPOVER) void show();
 });
