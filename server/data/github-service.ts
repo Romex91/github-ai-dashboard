@@ -43,7 +43,7 @@ import { withoutDiff } from './event-judge.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { clear as clearArtifacts, count as countArtifacts, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
-import { hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
+import { desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
@@ -87,6 +87,8 @@ const VERDICT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const ARTIFACTS_MS = 60 * 1000;
 /** A finished step stays on the TODO panel, crossed out, for this long — and at most this many per TODO. */
 const DONE_SHOWN_MS = 12 * 60 * 60 * 1000;
+/** How long `code` is given to hand a folder to VS Code and exit, before the button stops waiting for it. */
+const VS_CODE_WAIT_MS = 15 * 1000;
 /** Terminals at work that I have not looked at for this long: the TODO asks whether that work is stuck. Until then it is going on, and nothing of mine to do. */
 const UNSEEN_MS = 60 * 60 * 1000;
 const DONE_SHOWN = 3;
@@ -2090,16 +2092,29 @@ export class GithubService {
     else declineTabTitle();
   }
 
-  openVsCode(clonePath: string): void {
+  async openVsCode(clonePath: string): Promise<void> {
     if (!clonePath) throw new Error('No clone path provided.');
     this.requireConnected(clonePath);
-    this.openVsCodeAt(clonePath);
+    await this.openVsCodeAt(clonePath);
   }
 
   /** VS Code on this machine, at `addr` as this machine reaches it: what a display does with its main's button (server.ts). */
-  openVsCodeAt(clonePath: string): void {
+  async openVsCodeAt(clonePath: string): Promise<void> {
     if (!this.vscode) throw new Error('VS Code is not installed on this machine.');
-    spawn('code', vscodeArgs(clonePath), { stdio: 'ignore', detached: true, env: vscodeEnv(process.env) }).unref();
+    const env = { ...vscodeEnv(process.env), ...await desktopEnv(process.env) };
+    // `code` hands the folder to VS Code and exits: its failure, and what it said, is the button's. One that has
+    // not exited after VS_CODE_WAIT_MS is left to run on: the window is on its way.
+    const child = spawn('code', vscodeArgs(clonePath), { stdio: ['ignore', 'ignore', 'pipe'], detached: true, env });
+    let said = '';
+    child.stderr.on('data', (chunk: Buffer) => { said += chunk.toString(); });
+    const exit = await new Promise<number | null | 'running'>((resolve) => {
+      const timer = setTimeout(() => resolve('running'), VS_CODE_WAIT_MS);
+      child.on('error', (err) => { clearTimeout(timer); said += err.message; resolve(-1); });
+      child.on('exit', (code) => { clearTimeout(timer); resolve(code); });
+    });
+    child.unref();
+    child.stderr.destroy();
+    if (exit !== 'running' && exit !== 0) throw new Error(`VS Code did not open ${clonePath} (code exited ${exit}): ${said.trim() || '(it said nothing)'}`);
   }
 
   /**

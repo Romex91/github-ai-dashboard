@@ -1308,8 +1308,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     });
   } else if (pathname === '/api/open-vscode' && req.method === 'POST') {
     handlePost(req, res, async () => {
-      if (DISPLAY) githubService.openVsCodeAt(await displayAddr(param(req, 'clonePath')));
-      else githubService.openVsCode(param(req, 'clonePath'));
+      if (DISPLAY) await githubService.openVsCodeAt(await displayAddr(param(req, 'clonePath')));
+      else await githubService.openVsCode(param(req, 'clonePath'));
       return sendPatches(req, res);
     });
   } else if (pathname === '/api/skill-host' && req.method === 'GET') {

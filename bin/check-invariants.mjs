@@ -1921,6 +1921,17 @@ check('a failure shows the popup only: no page has the "errors in dev console" b
   ['dashboard-html.ts', 'tray-html.ts', 'tv-html.ts', 'terminals-page-html.ts'].every((file) => !/id="_err"|errors in dev console/.test(read(`server/render/${file}`)))
     && !/getElementById\('_err'\)|closest\('#_err'\)/.test(banner),
   'a red line over the page that hides the controls under it, next to a popup that already says it all');
+// pm2 starts the server with no DISPLAY on Linux, and `code` then opens nothing,
+// silently: it gets the desktop from the user's session, and its failure is the button's.
+{
+  const svcText = read('server/data/github-service.ts');
+  check('the VS Code button opens on the desktop of a server started without one, and its failure reaches the popup',
+    /const env = \{ \.\.\.vscodeEnv\(process\.env\), \.\.\.await desktopEnv\(process\.env\) \};/.test(svcText)
+    && /if \(exit !== 'running' && exit !== 0\) throw new Error/.test(svcText)
+    && /'systemctl', \['--user', 'show-environment'\]/.test(read('server/lib/vscode.ts'))
+    && /if \(DISPLAY\) await githubService\.openVsCodeAt\(/.test(read('server/server.ts')),
+    'a VS Code button that does nothing and says nothing on a machine whose dashboard pm2 started');
+}
 for (const r of results) {
   if (!r.pass) failed++;
   console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.name}${r.pass ? '' : `\n        WHY: ${r.why}`}`);

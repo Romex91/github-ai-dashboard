@@ -25,6 +25,34 @@ export function vscodeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     !AGENT_VARS.includes(name) && !/^(CLAUDE_|TMUX|TERM_PROGRAM)/.test(name)));
 }
 
+/**
+ * The variables a desktop app needs from the session it runs in: which screen
+ * its windows go to, and which desktop it is — without XDG_CURRENT_DESKTOP and
+ * the session's D-Bus, VS Code finds no keyring and asks to store its secrets
+ * with "weaker encryption". The ssh agent is the desktop's too (Remote-SSH).
+ */
+const DESKTOP_VARS = ['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_CURRENT_DESKTOP', 'XDG_SESSION_DESKTOP', 'XDG_SESSION_TYPE',
+  'DESKTOP_SESSION', 'DBUS_SESSION_BUS_ADDRESS', 'SSH_AUTH_SOCK'];
+
+/**
+ * Where a window of this machine's desktop opens, when this server's own
+ * environment does not say: on Linux a server started by pm2 (at boot, or over
+ * ssh) has no DISPLAY nor WAYLAND_DISPLAY, and `code` then opens nothing. The
+ * desktop session hands them to the user's systemd manager, so they are read
+ * from there. Neither there either: no desktop to open a window on, and saying
+ * so is the answer.
+ */
+export async function desktopEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  if (process.platform !== 'linux' || env.DISPLAY || env.WAYLAND_DISPLAY) return {};
+  const session = Object.fromEntries((await runCmd('systemctl', ['--user', 'show-environment'], { reason: 'the desktop to open VS Code on' }))
+    .split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)] as const)
+    .filter(([name]) => DESKTOP_VARS.includes(name)));
+  if (!session.DISPLAY && !session.WAYLAND_DISPLAY) {
+    throw new Error('No desktop to open VS Code on: neither this server nor the user\'s session (systemctl --user show-environment) has DISPLAY or WAYLAND_DISPLAY. Log in to this machine\'s desktop first.');
+  }
+  return session;
+}
+
 /** The `code` arguments that open the clone at `addr` — a path here, or a folder on an ssh host. */
 export function vscodeArgs(addr: string): string[] {
   const { host, path } = parseCloneAddr(addr);
