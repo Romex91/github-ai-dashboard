@@ -37,8 +37,12 @@ const JUDGE_CHARS = 6000;
  * checkout nobody touched for a month still shows its last report.
  */
 const FRESH_MS = 12 * 60 * 60 * 1000;
-/** Larger than this is not carried through a command's output at all. */
-const MAX_BYTES = 20_000_000;
+/**
+ * Larger than this is not carried through a command's output at all: about the
+ * most HTML Chrome will load. It travels as base64 in one string (a third more);
+ * a review report with a large generated file in its diff passed 20 MB.
+ */
+const MAX_BYTES = 200_000_000;
 
 const KINDS: Record<string, ArtifactKind> = {
   md: 'text', txt: 'text', log: 'text', json: 'text', diff: 'text', patch: 'text', csv: 'text', yml: 'text', yaml: 'text', xml: 'text',
