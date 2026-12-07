@@ -5,6 +5,7 @@
 #   coop log <your-name> "<what you are doing or did>"    add a line, stamped;
 #                                                         it also becomes your terminal's status bar
 #   coop read [lines]                                     the last lines (default 40)
+#   coop monitor [lines]                                  the last lines (default 20), then every new one, until stopped
 #   coop path                                             where the file is
 #
 # The log is <git dir>/ai-dashboard/cooperation.md: inside the git directory, so
@@ -17,7 +18,7 @@ set -eu
 tmux() { sh "$(dirname "$0")/tmux" "$@"; }
 
 usage() {
-  sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -48,6 +49,17 @@ case "$cmd" in
   read)
     [ -f "$log" ] || { echo "coop: nothing logged in this checkout yet"; exit 0; }
     tail -n "${1:-40}" "$log"
+    ;;
+  monitor)
+    # ONE tail from the last lines on: what is already there AND what comes
+    # after, all agents, with no gap between the two. `tail -n 0` would show
+    # only lines written after it started, and miss a "done" already there.
+    # -F follows the file when the dashboard deletes it and it is written again;
+    # tail's notes on that go to stdout too, so they are seen.
+    [ $# -le 1 ] || usage
+    mkdir -p "$git_dir/ai-dashboard"
+    touch "$log"
+    exec tail -n "${1:-20}" -F "$log" 2>&1
     ;;
   path)
     printf '%s\n' "$log"

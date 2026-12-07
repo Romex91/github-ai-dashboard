@@ -97,7 +97,7 @@ export interface Progress {
 export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone, stamp: string, review: boolean): string {
   return createHash('md5').update(JSON.stringify([
     // The number is the fixed wording's: raise it when assemble() changes what is asked, or old answers stay.
-    'deep/5', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
+    'deep/6', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
     clone.path, clone.localHead, clone.dirty,
     prompts.text('deepJudge'), prompts.text('nextSteps'),
     // A PR my review was asked for gets the review steps instead; any other keeps the key it had.
@@ -186,6 +186,13 @@ running, a question an agent is waiting on. Weigh it like the uncommitted change
 
 ${terminals}
 
+When the terminals have been printing for long and I have not looked at them,
+decide whether that work is expected or stuck. Long work that is still moving is
+expected, and is never a step: a database operation, a migration, a data
+backfill, a long build or test suite, a deploy. Suggest checking a terminal only
+when it looks stuck: the same lines over and over, retries in a loop, no
+progress for a long time, a script hung on a prompt, a lock or the network.
+
 # Artifacts attached to the checkout
 
 What the agents working in this checkout chose to report, newest first, each with
@@ -240,9 +247,11 @@ done`;
 }
 
 /** Read it off the checkout as it is NOW: its terminals and artifacts are looked at here. */
-export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, history: string, review: boolean): Promise<DeepData> {
+export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, history: string, review: boolean, activity: string): Promise<DeepData> {
   const { host, path } = parseCloneAddr(clone.path);
-  const [terminals, artifacts] = [await terminalLogs(clone.path), await artifactsForJudge(clone.path)];
+  const [logs, artifacts] = [await terminalLogs(clone.path), await artifactsForJudge(clone.path)];
+  // How long they have been at work, and since when I have not looked (github-service.ts activityOf), above what they show.
+  const terminals = logs && `${activity}\n\n${logs}`;
   const skills = review && ai.prContext ? (await skillsAt(clone.path)) || '(none)' : '';
   const where = `${host ? ` on the machine ${host}` : ''}: ${path}`;
   // The statuses its row has shown, the agents' own among them: the new one continues them and does not start over.
@@ -309,7 +318,7 @@ const PLACEHOLDERS: DeepData = {
   subject: PR_SUBJECT,
   where: ': ‹the path of the checkout, and its machine when it is an ssh host›',
   checkout: '‹its branch, its local HEAD, the PR head on GitHub, its uncommitted files›',
-  terminals: '‹the last lines of every tmux terminal open in the checkout›',
+  terminals: '‹how long the terminals have been printing and when I last looked at them, then the last lines of every tmux terminal open in the checkout›',
   artifacts: '‹the fresh artifacts attached to the checkout›',
   pr: '‹the pull request, as the haiku judge was shown it›',
   current: '‹the step the TODO panel shows for this checkout now›',
@@ -318,11 +327,11 @@ const PLACEHOLDERS: DeepData = {
 };
 
 /** Ask opus, from inside `clone`. Answers from the cache when this exact question was asked before. */
-export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean): Promise<DeepVerdict> {
+export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean, activity: string): Promise<DeepVerdict> {
   const cached = readCacheEntry(key);
   if (cached?.nextSteps) return { statusText: cached.statusText, statusClass: cached.statusClass, stepDone: cached.stepDone ?? false, nextSteps: cached.nextSteps, at: Date.parse(cached.timestamp ?? '') || 0 };
   const prompt = assemble({
-    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill(review ? 'reviewSteps' : 'nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history, review),
+    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill(review ? 'reviewSteps' : 'nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history, review, activity),
   });
   const limit = limits.of('deepJudge');
   const answer = await askWithin(prompt, async (asked) => {

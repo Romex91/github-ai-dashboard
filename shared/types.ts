@@ -532,7 +532,7 @@ export interface Todo {
   manual?: string;
   /** What is left to do, the step to take now first. Never a step that is in `done`. */
   steps: NextStep[];
-  /** The steps finished lately, the latest first: shown crossed out above the next one. */
+  /** The steps I ticked lately, the latest first: shown crossed out at the end of the TODO's group. Never one the judge found done. */
   done: DoneStep[];
   /** The row the TODO list draws under it: the checkout's own row when it is checked out (state is not `none`), the PR's or issue's row otherwise. */
   row: DashItem;

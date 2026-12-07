@@ -127,7 +127,19 @@ GOOD status: Retry skill Apply on roman-cc and tell split-tray-notifications if 
 
 # Lead with the work running in the checkout's terminals and what it waits on. Only restate CI, and approvals when terminals don't have something more recent/interesting.
 BAD status: Only the @Popmenu/performance review blocks the PR. @lesley-r approved and CI is green. Main bundle grows 0.25 KB; the bar…
-GOOD status: Coverage audit re-running; visreg vs parent tip 9465e8f2fb next. AI prepares additional artifacts for <user-or-team> review.`,
+GOOD status: Coverage audit re-running; visreg vs parent tip 9465e8f2fb next. AI prepares additional artifacts for <user-or-team> review.
+
+# Never restate commit or push state in other words ("only on this disk", "not saved yet"). When the work is blocked by some measurable long task, just state the progress.
+BAD status: Plate 1 of 8 is printing (~24 h) and cc2_status.py tracks it. The 8-plate rework and printer_tools/ are still only on this disk. 30 files uncommited
+GOOD status: Plate 1 of 8 prints until ~14:30 tomorrow (1% done). # That's it, no need to write a book.
+
+# When some task is running, focus on it, do not write a book.
+BAD status: Plate 1 is printing and should finish around this time tomorrow (~24 h). The fixed status script now reads port 8081… The rework isn't committed yet.
+GOOD status: Plate 1 of 8 prints until ~14:30 tomorrow (2% done). # that is enough, really.
+
+# Report the newest terminal activity (the command running now and what it waits on), never an older finished result or whether files are tracked/in a PR. Also, do not state whether PR is merged or open, draft or ready for review. Also, don't mention git status.
+BAD status: Merged by @leejroberts with the @Popmenu/performance review still open. Your 2 new custom-page visreg tests pass 6/6 but are untracked here.
+GOOD status: Your 2 new custom-page visreg tests pass 6/6. Review the attached artifacts`,
   },
   nextSteps: {
     title: 'Next steps for the TODO panel',

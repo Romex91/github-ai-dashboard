@@ -14,9 +14,10 @@
 // seconds whether the main's dashboard answers (`up` / `down`), and prints its
 // `/api/peer` when that changes, as the host watch does: that is how a display
 // learns a setting changed, and that its main went away, without asking on a
-// timer of its own.
+// timer of its own. Without its own ssh, the display asks the same question
+// itself, every round, through the main's link: nothing else can tell it.
 import type { ChildProcess } from 'node:child_process';
-import { connect } from 'node:net';
+import { get } from 'node:http';
 import { join } from 'node:path';
 import { rmSync } from 'node:fs';
 import { spawnSsh } from '../lib/helpers.ts';
@@ -60,6 +61,8 @@ export class MainLink {
   private readonly link: PeerLink;
   private readonly myPort: number;
   private readonly onInfo: (json: string | null) => void;
+  /** Run when the main stops answering: requests still waiting on it are cut, so their pages show the waiting page. */
+  onDown: () => void = () => undefined;
 
   constructor(link: PeerLink, myPort: number, onInfo: (json: string | null) => void) {
     this.link = link;
@@ -86,6 +89,7 @@ export class MainLink {
       console.error(`main host ${this.link.main}: unreachable — trying again`);
       this.state = { up: false, attempts: 0, downSince: Date.now() };
       this.countAt = 0;
+      this.onDown();
     }
   }
 
@@ -102,10 +106,17 @@ export class MainLink {
   private attempt(): void {
     this.state.attempts += 1;
     if (!this.link.alias) {
-      // The main holds the link: it is there when its port answers. A timer, because there is nothing to watch.
-      const socket = connect(this.dashboardPort, '127.0.0.1');
-      socket.once('connect', () => { socket.destroy(); this.up(); });
-      socket.once('error', () => this.schedule());
+      // The main holds the link (`-R`), so the port here is this machine's sshd, which takes a connection
+      // even while the main sleeps and then holds it forever. Only an answer says the main is there:
+      // asked every round while it answers, on the backoff while it does not. A timer, because there is nothing to watch.
+      const next = () => { if (this.state.up) { clearTimeout(this.retry); this.retry = setTimeout(() => this.attempt(), ROUND_SECONDS * 1000); } else this.schedule(); };
+      const ask = get({ host: '127.0.0.1', port: this.dashboardPort, path: '/api/peer', timeout: 3000 }, (answer) => {
+        answer.resume();
+        if (answer.statusCode === 200) this.up(); else this.down();
+        next();
+      });
+      ask.on('timeout', () => ask.destroy());
+      ask.on('error', () => { this.down(); next(); });
       return;
     }
     // Every round says up or down, which is also what ends the script once nobody reads it (a broken pipe).

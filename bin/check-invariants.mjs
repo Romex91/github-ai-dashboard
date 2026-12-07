@@ -606,7 +606,7 @@ const settingsView = read('server/render/prompt-view.ts');
 const promptDocs = read('server/data/prompt-docs.ts');
 check('the fixed text a prompt dialog shows is built by the function that builds the real prompt',
   /if \(of\) return assemble\(id, of\.username, of\.context, slot\);/.test(aiStatus) && /return assemble\(id, '‹your GitHub username›', data, slot\);/.test(aiStatus)
-  && /export function deepFrame[\s\S]{0,900}return assemble\(\{/.test(deep) && /const prompt = assemble\(\{[\s\S]{0,160}\.\.\.await deepData\(ai, clone, progress, history, review\),/.test(deep)
+  && /export function deepFrame[\s\S]{0,900}return assemble\(\{/.test(deep) && /const prompt = assemble\(\{[\s\S]{0,160}\.\.\.await deepData\(ai, clone, progress, history, review, activity\),/.test(deep)
   && /return namePrompt\(slot, /.test(read('server/data/tmux.ts')) && /prompt: namePrompt\(prompts\.text\('terminalName'\)/.test(read('server/data/tmux.ts'))
   && /const shown = frame\(id, data\)\.replace\(/.test(promptDocs) && /shown\.replace\([^\n]*\.split\(SLOT\)\.map\(parts\)/.test(promptDocs)
   && /<pre class="prompt-fixed"/.test(settingsView) && !/<textarea[^>]*prompt-(before|after)/.test(settingsView),
@@ -652,7 +652,7 @@ check('a prompt dialog keeps its built-in text folded until asked, on every page
 check('a gear names the line it is on, and the dialog is filled with that line\'s data',
   /promptGear\(\{ id: 'terminalName', clonePath: addr, session: session\.id \}, query\)/.test(read('server/render/terminal-view.ts'))
   && /const stepsPrompt = todo\.group === 'review' \? 'reviewSteps' : 'nextSteps';/.test(read('server/render/tray-html.ts')) && /promptGear\(todo\.url \? \{ id: stepsPrompt, url: todo\.url \} : \{ id: stepsPrompt, key: ctx\.key \}, view\.query\)/.test(read('server/render/tray-html.ts'))
-  && /\{ deep: \{ \.\.\.await deepData\(ai, clone, this\.progressOf\(subject\), this\.historyOf\(clone\.path\), review\), username: this\.username, review \} \}/.test(svc) && /\{ screen: await screenOf\(terminal\.addr, terminal\.id\) \}/.test(svc)
+  && /\{ deep: \{ \.\.\.await deepData\(ai, clone, this\.progressOf\(subject\), this\.historyOf\(clone\.path\), review, this\.activityOf\(clone\.path\)\), username: this\.username, review \} \}/.test(svc) && /\{ screen: await screenOf\(terminal\.addr, terminal\.id\) \}/.test(svc)
   && /\{ haiku: \{ username: this\.username, context: ai\.prContext \} \}/.test(svc)
   && /if \(at\.session \|\| at\.key \|\| at\.url \|\| onPlugin\) requireLocal\(req\);/.test(srv)
   && /\{ id: other\.id, \.\.\.at \}/.test(settingsView),
@@ -899,7 +899,7 @@ check('the tray page holds the terminals dialog its rows open, and shows a TODO 
   /\+ terminalHost\(\)\n/.test(read('server/render/tray-html.ts')) && /_termOpen: false/.test(read('server/render/tray-html.ts'))
   && /src="\/public\/terminal\.ts"/.test(read('server/render/tray-html.ts')) && /\$\{TERMINAL_CSS\}\$\{ARTIFACT_CSS\}/.test(read('server/render/tray-html.ts'))
   && !/tmux-action"\] \{ display: none/.test(read('server/render/tray-html.ts'))
-  && /\+ checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\)/.test(read('server/render/tray-html.ts'))
+  && /return checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);/.test(read('server/render/tray-html.ts'))
   && /\.dlg-overlay \{/.test(read('server/render/row-render.ts'))
   && /\+ dialogHost\(\)\n/.test(read('server/render/tray-html.ts')) && /_dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: ''/.test(read('server/render/tray-html.ts'))
   && !/checkout-btn"\][^\n]*display: none/.test(read('server/render/tray-html.ts')),
@@ -965,10 +965,34 @@ check('a ticked TODO step is remembered, crossed out, and makes the judge name t
   && /refreshTodos\(\): void \{\s*for \(const subject of this\.deeps\.keys\(\)\) \{\s*this\.progress\.ask\(subject\);\s*this\.redeepen\(subject\);/.test(svc)
   && /if \(verdict\.stepDone && progress\.current\) this\.progress\.markDone\(url, progress\.current\.title, true\);/.test(svc)
   && /this\.done\(subject\)\.filter\(\(step\) => !step\.auto\)/.test(todoProgress)
-  && /'deep\/5', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'stepDone', 'nextSteps'\]/.test(deepSrc)
+  && /'deep\/6', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'stepDone', 'nextSteps'\]/.test(deepSrc)
   && /pathname === '\/api\/todo-done' && req\.method === 'POST'/.test(srv) && /pathname === '\/api\/todo-refresh' && req\.method === 'POST'/.test(srv)
-  && /id="todo-check-\$\{attr\(stepId\(todo\.subject, step\.title\)\)\}"/.test(read('server/render/tray-html.ts')) && /<s>\$\{escapeHtml\(done\.title\)\}<\/s>/.test(read('server/render/tray-html.ts')),
+  && /id="todo-check-\$\{attr\(stepId\(todo\.subject, step\.title\)\)\}"/.test(read('server/render/tray-html.ts')) && /<s>\$\{escapeHtml\(step\.title\)\}<\/s>/.test(read('server/render/tray-html.ts')),
   'a finished step that comes back after a restart, a judge that re-asks itself in a loop, or a next step that appears already ticked');
+
+// The TODO is what waits on me. Terminals at work that I looked at lately are
+// work going on; at work and unseen for an hour, the judge is asked again and
+// told so, and it names a step only when that work looks stuck.
+check('the TODO leaves out checkouts whose terminals are at work and seen lately, and the judge names a check only for a stuck one',
+  /return this\.activity\.state\(addr\) !== 'active' \|\| now - this\.seenAt\(addr, now\) >= UNSEEN_MS;/.test(svc)
+  && /if \(!mine\(deep\?\.clone \?\? \(row\.ai && this\.cloneFor\(row, row\.ai\)\?\.path\)\)\) continue;/.test(svc)
+  && /this\.uncheckedTodos\(seen, hidden, new Map\(\[\.\.\.checkouts\]\.filter\(\(\[addr\]\) => mine\(addr\)\)\)\)/.test(svc)
+  && /this\.noteLongRuns\(Date\.now\(\)\);/.test(svc) && /this\.longRuns\.add\(addr\);\s*this\.followLive\(addr\);/.test(svc)
+  && /if \(kind === 'terminals'\) this\.lookedAt\.set\(checkout, Date\.now\(\)\);/.test(svc)
+  && /githubService\.terminalShown\(addr, sid\);/.test(srv) && /sids\.forEach\(\(sid\) => githubService\.terminalGone\(sid\)\)/.test(srv)
+  && /if \(param\(req, 'hidden'\) === '1'\) githubService\.terminalHidden\(param\(req, 'sid'\)\);/.test(srv)
+  && /const terminals = logs && `\$\{activity\}\\n\\n\$\{logs\}`;/.test(deepSrc)
+  && /Suggest checking a terminal only\nwhen it looks stuck/.test(deepSrc),
+  'a TODO about work an agent is doing in front of me, a long migration flagged as stuck, or a stuck script nobody is told about');
+// What I ticked goes to the end of its group, with its row when nothing is left
+// to do there (a row is drawn once per page); what the judge found done, never.
+check('ticked TODO steps come after every pending one, with their row, and a step the judge found done is not drawn',
+  /steps, done: this\.progress\.done\(subject\)\.filter\(\(step\) => !step\.auto && /.test(svc)
+  && /\+ todos\.map\(\(todo\) => todoItem\(todo, view\)\)\.join\(''\)\s*\/\/[^\n]*\n\s*\+ todos\.map\(\(todo\) => doneItem\(todo, view\)\)\.join\(''\)/.test(read('server/render/tray-html.ts'))
+  && /\+ \(pending\(todo\) \? '' : todoRow\(todo, view\)\)/.test(read('server/render/tray-html.ts'))
+  && /if \(!pending\(todo\)\) return '';/.test(read('server/render/tray-html.ts'))
+  && !/found done/.test(read('server/render/tray-html.ts')),
+  'a done step drawn between the ones still to do, a row drawn twice, or a step the judge ticked shown as if I had');
 
 // "Mergeable: MERGEABLE" only means no conflict; a judge read it as "merge
 // it". The framework says what GitHub's merge button would do, who the author
@@ -1061,7 +1085,7 @@ check('the tray stream patches the lists and the counts, never a tab or a pane',
 // tab does not, and a verdict patched by id lands in both.
 check('the tray\'s TODO, the Checkouts tab and the terminals dialog draw a checkout with the same function',
   (rowRender.match(/export function checkoutRow\(/g) || []).length === 1 && !/function checkoutRow/.test(dashboard)
-  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = trayCtx\(todo\.row, view\);/.test(trayHtml) && /\{ \.\.\.ctxFor\(row, view\.query, view\.vscode, view\.columnLayouts, view\.rowView\), \.\.\.\(stack && \{ stack \}\) \}/.test(trayHtml) && /\+ checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
+  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = trayCtx\(todo\.row, view\);/.test(trayHtml) && /\{ \.\.\.ctxFor\(row, view\.query, view\.vscode, view\.columnLayouts, view\.rowView\), \.\.\.\(stack && \{ stack \}\) \}/.test(trayHtml) && /return checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
   && /return checkoutRow\(item, ctx, repoColor, artifactsCell\(/.test(read('server/render/artifact-view.ts'))
   && /\$\{ROW_CSS\}/.test(dashboard) && /\$\{ROW_CSS\}/.test(trayHtml),
   'two renderers of one row, drifting apart');
@@ -1415,7 +1439,7 @@ check('an attached artifact reaches an open page: the watches report it, and the
   && /for \(const addr of attached\) patch\.patchElements\(fitCell\(\{ layouts: columnLayoutFor\(req\)\.all\(\) \}, 'Checkout', 'artifacts-col', artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === addr\), artifactsOriginOf\(req\), requestQuery\(req\), addr\)\)\);/.test(srv)
   && /data-init="@get\('\$\{href\('\/api\/live', \{ build \}, query\)\}&since=' \+ \$_statusAt, \{retryMaxCount: Infinity\}\)"/.test(rowRender) && /since = now;\n        await new Promise/.test(srv)
   && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
-  && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\)\n/.test(read('server/render/tray-html.ts')),
+  && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);\n/.test(read('server/render/tray-html.ts')),
   'a new artifact shows only after a reload, or the tray draws two cells with one id');
 check('fresh is the newest version of the latest work, measured from the newest artifact; a superseded version opens its own kept copy',
   /artifact\.version === artifact\.versions && Date\.parse\(newest\.created\) - Date\.parse\(artifact\.created\) <= FRESH_MS/.test(artifactsSrc)
@@ -1699,6 +1723,28 @@ check('a display starts no work, sends every route but its own few to the main, 
   && (read('server/data/peer-link.ts').match(/'-[LR]', `127\.0\.0\.1:\$\{/g) || []).length === 4
   && /setTimeout\(\(\) => process\.exit\(0\), 300\)/.test(srv.slice(srv.indexOf('function restartAs'))),
   'a display that still sweeps (twice the gh calls), a route the display answers with its own stale data, or a link port open to the wifi');
+
+// A main that holds the link onto its display (`-R`) leaves a port on the
+// display that this machine's sshd answers, even while the main sleeps: only
+// an HTTP answer says the main is there, and what waits on a main that went
+// quiet is cut, or the display's pages hang instead of showing the waiting page.
+{
+  const link = read('server/data/peer-link.ts');
+  check('a display without its own ssh asks the main for an answer every round, and cuts what waits on a main gone quiet',
+    !/from 'node:net'/.test(link) && /get\(\{ host: '127\.0\.0\.1', port: this\.dashboardPort, path: '\/api\/peer', timeout: \d+ \}/.test(link)
+      && /this\.onDown\(\);/.test(link)
+      && /mainLink\.onDown = \(\) => \{ for \(const upstream of atMain\) upstream\.destroy\(/.test(srv) && /atMain\.add\(upstream\);/.test(srv),
+    'a display that takes a sleeping main\'s sshd for the main, and hangs every page until TCP gives up');
+}
+// The other dashboard hears of a new version through the hello even when the
+// two no longer pair: a display whose main was updated must stop being one.
+{
+  const peer = read('server/data/peer.ts');
+  check('a hello goes across versions too, but settings merge only on the same version',
+    !/if \(info\.version !== mine\.version\) return;/.test(peer) && /if \(answer\.info\.version === this\.me\(\)\.version\) \{\n\s*this\.settings\.merge\(/.test(peer)
+      && /from\.info\.version === mine\.version \? this\.settings\.merge\(/.test(peer),
+    'a display whose main updated keeps waiting on it as "unreachable", and cannot update itself');
+}
 
 // --- the TV page: four parts, looked at only, and its link in Settings ---------
 {

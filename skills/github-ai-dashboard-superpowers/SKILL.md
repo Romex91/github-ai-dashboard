@@ -26,6 +26,9 @@ Naturally, the first thing to do when you were asked to change something is to i
 # say what you are about to do, or what you just did
 sh <skill dir>/scripts/coop log bug-hunt "Rebuilding the twin servers, ~10 min. Ports 3025/3035 go down."
 
+# follow the whole log: the last 20 lines already there, then every new line, until stopped
+sh <skill dir>/scripts/coop monitor
+
 # read what the others wrote (the last 40 lines; give a number for more)
 sh <skill dir>/scripts/coop read
 sh <skill dir>/scripts/coop read 200
@@ -34,7 +37,7 @@ sh <skill dir>/scripts/coop read 200
 sh <skill dir>/scripts/coop path
 ```
 
-`log` stamps the entry itself: `YYYY-MM-DD HH:MM [name] text`. That is the whole API: `log`, `read`, `path`.
+`log` stamps the entry itself: `YYYY-MM-DD HH:MM [name] text`. That is the whole API: `log`, `read`, `monitor`, `path`.
 
 **Your current is also your terminal's status line.** When you run inside a tmux terminal, `log` puts `[name] text` in the status bar at the bottom of it, where the user sees it at a glance — on the dashboard's live terminals too. So log whenever what you are doing changes, and write the entry as you would want it read there: what you are on right now, in a few words, first.
 
@@ -49,7 +52,17 @@ Read the log at the moments it can change what you do:
 - before you answer a question about the state of the checkout, the servers or what the other agents are doing;
 - when something is weird: a file changed under you, a process died, a port is taken.
 
-Do NOT monitor it: no file watcher, no polling loop, no scheduled re-read. A watcher fills the user's console with "nothing new" messages and tells you nothing a `coop read` at the right moment would not. Watch the log, or the other agents, only when the user asks you to monitor or watch them.
+Do NOT monitor it: no file watcher, no polling loop, no scheduled re-read. A watcher fills the user's console with "nothing new" messages and tells you nothing a `coop read` at the right moment would not. Watch the log only when the user asks you to watch the agents or to wait for one of them, and then only with `coop monitor` (below).
+
+### Monitoring it: `coop monitor`, nothing else
+
+When you must follow the log — the user asks you to watch the agents, or to wait until another agent is finished — run exactly this as a monitor (one event per line), and nothing else:
+
+```sh
+sh <skill dir>/scripts/coop monitor
+```
+
+It starts with the last 20 lines already in the log, then streams every line any agent writes after that, all agents, with no gap. So a line written before you started — "Done", "restarting the server" — is the first thing you see, not something you wait for in vain. Read those first lines before you conclude anything. Do not build your own watcher out of `tail -f`, `tail -n 0`, `grep` on the file, or a file monitor: they see only lines written after they start, or only the lines your filter guessed. It runs until you stop it.
 
 ### Move fast, break things
 

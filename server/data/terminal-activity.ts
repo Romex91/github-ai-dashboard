@@ -26,6 +26,8 @@ interface Seen {
   changedAt: number;
   state: TerminalActivityState;
   reportedAt: number;
+  /** When the screens went from standing still to changing: the start of the work going on now. */
+  activeSince: number;
 }
 
 export class TerminalActivity {
@@ -52,10 +54,11 @@ export class TerminalActivity {
     for (const [addr, screen] of screens) {
       const was = this.seen.get(addr);
       if (!was) {
-        this.seen.set(addr, { screen, changedAt: -Infinity, state: 'frozen', reportedAt: now });
+        this.seen.set(addr, { screen, changedAt: -Infinity, state: 'frozen', reportedAt: now, activeSince: now });
         continue;
       }
       if (screen !== was.screen) {
+        if (now - was.changedAt >= QUIET_MS) was.activeSince = now;
         was.screen = screen;
         was.changedAt = now;
       }
@@ -77,6 +80,12 @@ export class TerminalActivity {
   quietFor(addr: string, now: number): number | null {
     const changedAt = this.seen.get(addr)?.changedAt ?? -Infinity;
     return changedAt === -Infinity ? null : now - changedAt;
+  }
+
+  /** How long the terminals of the checkout at `addr` have been at work without standing still for QUIET_MS; null when they stand still now. */
+  activeFor(addr: string, now: number): number | null {
+    const seen = this.seen.get(addr);
+    return seen?.state === 'active' ? now - seen.activeSince : null;
   }
 
   /** Every checkout that has a terminal, with its state. */

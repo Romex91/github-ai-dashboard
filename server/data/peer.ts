@@ -110,14 +110,16 @@ export class Peering {
   }
 
   /**
-   * A hello to `alias` if it is behind: its settings differ, or what it last
-   * heard of this machine is not what this machine is now (it may connect
-   * nobody, and so never ask).
+   * A hello to `alias` if it is behind: what it last heard of this machine is
+   * not what this machine is now (it may connect nobody, and so never ask), or,
+   * on the same version, its settings differ. Across versions too: a display
+   * whose main was updated learns it from this, and stops waiting on a main
+   * that no longer pairs with it.
    */
   private tell(alias: string, info: PeerInfo): void {
     const mine = this.info();
-    if (info.version !== mine.version) return;
-    if (info.knows?.[mine.name] !== stamp(mine) || JSON.stringify(info.files) !== JSON.stringify(mine.files)) this.exchange(alias);
+    const sameVersion = info.version === mine.version;
+    if (info.knows?.[mine.name] !== stamp(mine) || (sameVersion && JSON.stringify(info.files) !== JSON.stringify(mine.files))) this.exchange(alias);
   }
 
   /** Something about this machine changed (a host walked): every other dashboard this one reaches is told if it is behind. */
@@ -155,8 +157,11 @@ export class Peering {
     const answer = JSON.parse(await ssh(alias, 'sh', { stdin: script, reason: `peer hello: ${alias}`, display: `ssh ${alias} <peer hello>`, timeout: 20000 })) as Hello;
     this.others.set(answer.info.name, { info: answer.info, alias });
     this.heard.set(answer.info.name, stamp(answer.info));
-    this.settings.merge(answer.files, answer.info.name);
-    this.met.add(answer.info.name);
+    // Settings only between the same version: a file's shape may differ across them.
+    if (answer.info.version === this.me().version) {
+      this.settings.merge(answer.files, answer.info.name);
+      this.met.add(answer.info.name);
+    }
     this.onChange();
   }
 

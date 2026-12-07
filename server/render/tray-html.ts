@@ -233,9 +233,8 @@ function loadingStep(): string {
 function manualStep(todo: Todo, view: TrayView): string {
   const title = todo.manual;
   if (title === undefined) return '';
-  if (todo.done.some((step) => step.title === title)) {
-    return `<tr class="todo-step todo-done" data-testid="todo-done-step"><td colspan="6"><input type="checkbox" checked disabled/> <s>${escapeHtml(title)}</s></td></tr>`;
-  }
+  // Ticked: it is crossed out at the end of the group (doneItem), not here.
+  if (todo.done.some((step) => step.title === title)) return '';
   return (
     `<tr class="todo-step" data-testid="todo-manual">`
       + `<td colspan="6">`
@@ -248,26 +247,55 @@ function manualStep(todo: Todo, view: TrayView): string {
   );
 }
 
-function todoItem(todo: Todo, view: TrayView): string {
-  if (todo.state === 'none') return manualStep(todo, view) + checkoutOffer(todo, view) + rowTodo(todo, view);
-  // Not known yet, and not a checkout's (whose row is drawn below as one): the row it will be about.
-  if (todo.state === 'loading' && !todo.steps.length && todo.row.section !== 'checkout') return loadingStep() + rowTodo(todo, view);
-  const step = todo.steps[0];
+/** The row a TODO is about: its checkout's when it is checked out, the PR's or issue's otherwise. Drawn once on the page. */
+function todoRow(todo: Todo, view: TrayView): string {
+  if (todo.state === 'none' || (todo.state === 'loading' && !todo.steps.length && todo.row.section !== 'checkout')) return rowTodo(todo, view);
   const repo = todo.repo.split('/').pop() ?? todo.repo;
   const ctx = trayCtx(todo.row, view);
-  const stepsPrompt = todo.group === 'review' ? 'reviewSteps' : 'nextSteps';
+  return checkoutWithArtifacts(todo.row, ctx, view.repoColors[repo] || '#8b949e', view.artifacts, view.artifactsOrigin);
+}
+
+/** Whether a TODO still has a box for me to tick: otherwise all of it is done, and it is drawn at the end of its group. */
+function pending(todo: Todo): boolean {
+  if (todo.state !== 'none') return true;
+  return !!todo.checkoutTo || (todo.manual !== undefined && !todo.done.some((step) => step.title === todo.manual));
+}
+
+/**
+ * The steps of a TODO I ticked, crossed out, at the end of its group — the
+ * latest first. Under them its row, when the TODO has nothing left for me;
+ * one still pending has its row drawn above, with its next step, and a row is
+ * drawn once per page: the steps then link to the PR.
+ */
+function doneItem(todo: Todo, view: TrayView): string {
+  if (!todo.done.length) return '';
+  const done = pending(todo) ? `<span class="todo-done-of">${escapeHtml(todo.title)}:</span> ` : '';
   return (
-    todo.done.map((done) => (
+    todo.done.map((step) => (
         `<tr class="todo-step todo-done" data-testid="todo-done-step">`
           + `<td colspan="6">`
             + `<input type="checkbox" checked disabled/> `
-            + `<s>${escapeHtml(done.title)}</s>`
-            + (done.auto ? ` <span class="todo-auto" title="The in-depth judge found this step carried out">found done</span>` : '')
+            + (todo.url && done ? `<a href="${escapeHtml(todo.url)}" target="_blank" rel="noopener">${done}</a>` : done)
+            + `<s>${escapeHtml(step.title)}</s>`
           + `</td>`
         + `</tr>`
       )).join('')
+      + (pending(todo) ? '' : todoRow(todo, view))
+  );
+}
+
+/** A TODO that still has a box for me: the box, then its row. What I already ticked is in doneItem. */
+function todoItem(todo: Todo, view: TrayView): string {
+  if (!pending(todo)) return '';
+  if (todo.state === 'none') return manualStep(todo, view) + checkoutOffer(todo, view) + todoRow(todo, view);
+  // Not known yet, and not a checkout's (whose row is drawn below as one): the row it will be about.
+  if (todo.state === 'loading' && !todo.steps.length && todo.row.section !== 'checkout') return loadingStep() + todoRow(todo, view);
+  const step = todo.steps[0];
+  const ctx = trayCtx(todo.row, view);
+  const stepsPrompt = todo.group === 'review' ? 'reviewSteps' : 'nextSteps';
+  return (
       // No step named yet: loading... while the judge reads, a box of my own once it has failed or named nothing.
-      + (!step ? (todo.state === 'loading' ? loadingStep() : manualStep(todo, view)) : (
+      (!step ? (todo.state === 'loading' ? loadingStep() : manualStep(todo, view)) : (
         `<tr class="todo-step" data-testid="todo">`
           + `<td colspan="6">`
             /* Ticking it finishes the step: the server answers with the list redrawn, this step crossed out above the next one. */
@@ -280,7 +308,7 @@ function todoItem(todo: Todo, view: TrayView): string {
             + (todo.state === 'failed' ? `<span class="todo-state failed" data-ghd-error title="Click to copy">in-depth judgement failed — see dev console</span>` : '')
           + `</td>`
         + `</tr>`))
-      + checkoutWithArtifacts(todo.row, ctx, view.repoColors[repo] || '#8b949e', view.artifacts, view.artifactsOrigin)
+      + todoRow(todo, view)
   );
 }
 
@@ -299,6 +327,8 @@ export function trayTodos(view: TrayView): string {
       + groups.map(([group, todos]) => (
         `<tr class="todo-group" data-testid="todo-group-${attr(group)}"><td colspan="6">${escapeHtml(GROUP_LABELS[group])} (${todos.length})</td></tr>`
           + todos.map((todo) => todoItem(todo, view)).join('')
+          // What I ticked comes after everything still to do.
+          + todos.map((todo) => doneItem(todo, view)).join('')
       )).join('')
     + `</tbody></table>`
   );
@@ -574,7 +604,7 @@ export const TRAY_CSS = `
         .todo-error { margin: 4px 0 0 20px; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; color: #f85149; background: #2d1517; border-radius: 4px; font-size: 11px; max-height: 160px; overflow: auto; }
         .todo-done td { color: #8b949e; }
         .todo-done input { margin: 0 4px 0 0; vertical-align: -1px; }
-        .todo-auto { font-size: 11px; color: #3fb950; }
+        .todo-done-of { color: #8b949e; }
         .todo-state { display: block; margin-top: 4px; color: #8b949e; font-style: italic; }
         .todo-state.failed { color: #f85149; font-style: normal; }
         #todos, table.feed { width: 100%; border-collapse: collapse; }

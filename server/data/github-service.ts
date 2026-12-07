@@ -87,6 +87,8 @@ const VERDICT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const ARTIFACTS_MS = 60 * 1000;
 /** A finished step stays on the TODO panel, crossed out, for this long — and at most this many per TODO. */
 const DONE_SHOWN_MS = 12 * 60 * 60 * 1000;
+/** Terminals at work that I have not looked at for this long: the TODO asks whether that work is stuck. Until then it is going on, and nothing of mine to do. */
+const UNSEEN_MS = 60 * 60 * 1000;
 const DONE_SHOWN = 3;
 /**
  * How long a verdict stands while nothing on its row moved — CI can move
@@ -328,6 +330,19 @@ export class GithubService {
   /** The plugins (plugins.ts), and when the user last typed in each checkout's terminals, in ms — a later keystroke is an `active` event. */
   private readonly plugins = new Plugins();
   private typedAt = new Map<string, number>();
+  /**
+   * When I last looked at each checkout's terminals, by clone address: typed in
+   * them, opened their dialog, or had one of them on a page that was not hidden.
+   * `heldSids`: the terminals on a page now, by tmux client id, with their
+   * checkout; `shownSids`: those of them on a page that is not hidden.
+   * Nothing known (since this process started): its start.
+   */
+  private lookedAt = new Map<string, number>();
+  private heldSids = new Map<string, string>();
+  private shownSids = new Set<string>();
+  private readonly startedAt = Date.now();
+  /** The checkouts whose terminals went on unseen past UNSEEN_MS, and were judged again for it: once per stretch. */
+  private longRuns = new Set<string>();
   /** By clone address: when this process first saw the checkout's newest status. A page that is open asks for the rows restated since its last look. */
   private restatedAt = new Map<string, number>();
   /** The checkouts whose status is being updated right now: one question at a time each. */
@@ -677,7 +692,9 @@ export class GithubService {
       },
       (err: Error) => {
         console.error(`ssh host ${host}: walk failed —`, err.message);
-        if (this.remotes.has(host)) this.remotes.set(host, emptyRemote(host, err.message));
+        // The machine is still the one it was: its name stays, so it is still counted as connected while ssh reaches it (connectedNames).
+        const was = this.remotes.get(host);
+        if (was) this.remotes.set(host, { ...emptyRemote(host, err.message), name: was.name });
         this.walkAgainLater(host);
       },
     ).finally(() => this.walking.delete(host)).then(() => this.noteCheckouts()); });
@@ -1073,6 +1090,7 @@ export class GithubService {
             new Map([...looked.shown].map(([path, screen]) => [cloneAddr(host, path), screen])),
             Date.now(),
           );
+          this.noteLongRuns(Date.now());
           await Promise.all(paths.map((path) => this.notePresent(cloneAddr(host, path), looked.present.get(path) ?? [])));
           for (const [repo, clones] of index) for (const clone of clones) {
             const { path } = parseCloneAddr(clone.path);
@@ -1110,6 +1128,7 @@ export class GithubService {
   private noteTyped(host: string | null, repo: string, clone: Clone, at: number, line: string): void {
     const was = this.typedAt.get(clone.path);
     this.typedAt.set(clone.path, at);
+    if (at > (this.lookedAt.get(clone.path) ?? 0)) this.lookedAt.set(clone.path, at);
     if (was !== undefined && at > was) this.plugins.active({ kind: 'typing', checkout: clone.path, host, repo, branch: clone.currentBranch, at, ...(line ? { line } : {}) });
   }
 
@@ -1126,6 +1145,7 @@ export class GithubService {
     if (!repo || !clone) return;
     const found = artifactId === undefined ? undefined : this.artifacts.find((row) => row.addr === checkout && row.artifact.id === artifactId);
     if (artifactId !== undefined && !found) throw new Error(`No artifact ${artifactId} in ${checkout}. Reload the page.`);
+    if (kind === 'terminals') this.lookedAt.set(checkout, Date.now());
     this.plugins.active({
       kind, checkout, host, repo, branch: clone.currentBranch, at: Date.now(),
       ...(found && { artifact: { id: found.artifact.id, title: found.artifact.title } }),
@@ -1164,6 +1184,71 @@ export class GithubService {
   private historyOf(addr: string): string {
     const now = Date.now();
     return (this.statuses.get(addr) ?? []).map((line) => `- ${Math.round((now - line.at) / 60000)} min ago, ${line.by}${line.ask ? ' (needs me)' : ''}: ${line.text}`).join('\n');
+  }
+
+  /** A terminal of the checkout at `addr` came onto a page, as tmux client `sid`: while that page is not hidden, I am looking at the checkout's terminals. */
+  terminalShown(addr: string, sid: string): void {
+    this.heldSids.set(sid, addr);
+    this.shownSids.add(sid);
+  }
+
+  /** The page of the terminal `sid` was shown again. */
+  terminalShownAgain(sid: string): void {
+    if (this.heldSids.has(sid)) this.shownSids.add(sid);
+  }
+
+  /** The page of the terminal `sid` was hidden: I looked at its checkout until now. */
+  terminalHidden(sid: string): void {
+    const addr = this.heldSids.get(sid);
+    if (addr !== undefined && this.shownSids.delete(sid)) this.lookedAt.set(addr, Date.now());
+  }
+
+  /** The page let go of the terminal `sid`. */
+  terminalGone(sid: string): void {
+    this.terminalHidden(sid);
+    this.heldSids.delete(sid);
+  }
+
+  /** When I last looked at the terminals of the checkout at `addr`: now, while one is on a page that is not hidden. */
+  private seenAt(addr: string, now: number): number {
+    if ([...this.shownSids].some((sid) => this.heldSids.get(sid) === addr)) return now;
+    return this.lookedAt.get(addr) ?? this.startedAt;
+  }
+
+  /**
+   * Whether a TODO about the checkout at `addr` is mine to see: its terminals
+   * stand still (or it has none) — the work there stopped, and waits on me —
+   * or they are at work and I have not looked at them for UNSEEN_MS, which may
+   * be a stuck script. Terminals at work that I looked at lately are work going on.
+   */
+  private waitsOnMe(addr: string, now: number): boolean {
+    return this.activity.state(addr) !== 'active' || now - this.seenAt(addr, now) >= UNSEEN_MS;
+  }
+
+  /** What the in-depth judge is told about how long the checkout's terminals have been at work, and since when I have not looked. */
+  private activityOf(addr: string): string {
+    const now = Date.now();
+    const minutes = (ms: number): string => `${Math.round(ms / 60000)} min`;
+    const busy = this.activity.activeFor(addr, now);
+    if (busy === null) return 'The terminals stand still now: nothing printed in the last minute.';
+    return `The terminals have been printing for ${minutes(busy)} without a minute's pause. I last looked at them ${minutes(now - this.seenAt(addr, now))} ago.`;
+  }
+
+  /**
+   * After a look at the terminals: a checkout whose terminals went on unseen
+   * past UNSEEN_MS has its subject judged again, now told how long that is —
+   * the judge says whether it looks stuck. Once per stretch: the stretch ends
+   * when the terminals stand still or I look.
+   */
+  private noteLongRuns(now: number): void {
+    for (const [addr, state] of this.activity.states()) {
+      const long = state === 'active' && this.waitsOnMe(addr, now);
+      if (!long) this.longRuns.delete(addr);
+      else if (!this.longRuns.has(addr)) {
+        this.longRuns.add(addr);
+        this.followLive(addr);
+      }
+    }
   }
 
   /** The checkouts here and on each of `hosts` that have a terminal, by what their terminals are doing — the icon next to a row's tmux button. */
@@ -1253,14 +1338,24 @@ export class GithubService {
     return checkoutId(addr, (host) => this.nameOf(host));
   }
 
-  /** The names of the machines connected over ssh whose walk succeeded: the ones this dashboard can run commands on. */
+  /**
+   * A connected machine this dashboard can run commands on: named by a walk,
+   * and not failing to reach over ssh. A walk that failed while ssh still
+   * answers (a find that timed out) does not count: a main whose display's
+   * walk failed once would drop that display's link.
+   */
+  private runsOn(remote: Remote): boolean {
+    return !!remote.name && reachOf(remote.host)?.ok !== false;
+  }
+
+  /** The names of the connected machines this dashboard can run commands on (runsOn). */
   connectedNames(): string[] {
-    return [...this.remotes.values()].filter((remote) => remote.name && !remote.error).map((remote) => remote.name);
+    return [...this.remotes.values()].filter((remote) => this.runsOn(remote)).map((remote) => remote.name);
   }
 
   /** The ssh alias of the connected machine named `name`, or null. */
   aliasOfMachine(name: string): string | null {
-    return [...this.remotes.values()].find((remote) => remote.name === name && !remote.error)?.host ?? null;
+    return [...this.remotes.values()].find((remote) => remote.name === name && this.runsOn(remote))?.host ?? null;
   }
 
   /** Where a clone address is, as every dashboard shows it: `<machine>:~/path`. */
@@ -1459,7 +1554,7 @@ export class GithubService {
     const lane = this.deepTurn++ % DEEP_LANES;
     this.deepLanes[lane] = this.deepLanes[lane]!
       // The statuses so far are read when the run starts, like the terminals.
-      .then(() => deepJudge(key, ai, clone, this.username, progress, this.historyOf(clone.path), review))
+      .then(() => deepJudge(key, ai, clone, this.username, progress, this.historyOf(clone.path), review, this.activityOf(clone.path)))
       .then(
         (verdict) => {
           // The judge saw the step I was on carried out: it is ticked for me.
@@ -1577,6 +1672,9 @@ export class GithubService {
     // The lists are not read yet (just after a start): what waits on me is not known, which is not "nothing".
     if (!this.lists.has(period)) return null;
     const shown = (addr: string) => !hiddenCheckouts.has(this.checkoutId(addr));
+    // A checkout whose terminals are at work, and that I looked at lately: nothing to suggest there yet (waitsOnMe).
+    const now = Date.now();
+    const mine = (addr: string | undefined) => addr === undefined || this.waitsOnMe(addr, now);
     const checkouts = new Map(this.checkoutRows(this.allHosts).filter((row) => shown(row._checkoutPath ?? '')).map((row) => [row._checkoutPath, row]));
     const lists = this.sections(period);
     const wanted = (row: DashItem) => !!row.html_url && !hidden.has(row.html_url);
@@ -1597,13 +1695,14 @@ export class GithubService {
         if (seen.has(row.html_url)) continue;
         seen.add(row.html_url);
         const deep = this.deeps.get(row.html_url);
+        if (!mine(deep?.clone ?? (row.ai && this.cloneFor(row, row.ai)?.path))) continue;
         const checkout = deep && checkouts.get(deep.clone);
         todos.push(checkout ? this.deepTodo(group, row.html_url, deep, checkout) : this.rowTodo(group, row, tabRows.get(row.html_url) ?? row, shown));
       }
       // Within a group, what has a checkout comes first: its next steps are ready to take. The rest keeps its order (most recent first).
       all.push(...todos.filter((todo) => todo.state !== 'none'), ...todos.filter((todo) => todo.state === 'none'));
       // Checkouts the lists do not hold come after every listed PR: a branch without one is rarely what to do next.
-      if (group === 'mine') all.push(...this.uncheckedTodos(seen, hidden, checkouts));
+      if (group === 'mine') all.push(...this.uncheckedTodos(seen, hidden, new Map([...checkouts].filter(([addr]) => mine(addr)))));
     }
     return all.slice(0, TODO_MAX);
   }
@@ -1696,7 +1795,8 @@ export class GithubService {
       group, subject, url: deep.url, repo: deep.repo, title: deep.title,
       // Nothing named yet and the judge at work: its first answer is what is missing.
       state: deep.state === 'running' && !steps.length ? 'loading' : deep.state,
-      steps, done: this.progress.done(subject).filter((step) => Date.now() - step.at < DONE_SHOWN_MS).slice(0, DONE_SHOWN), row,
+      // Only the steps I ticked: one the judge found carried out is not mine to see.
+      steps, done: this.progress.done(subject).filter((step) => !step.auto && Date.now() - step.at < DONE_SHOWN_MS).slice(0, DONE_SHOWN), row,
       // The judge failed or named nothing left: the box is mine to tick.
       ...(steps.length || deep.state === 'running' ? {} : { manual: MANUAL_NEXT }),
     };
@@ -1745,7 +1845,7 @@ export class GithubService {
       const clone = this.cloneFor(item!, ai);
       const subject = deepSubject(item!);
       const review = this.isReview(subject);
-      return promptDoc(wanted, clone ? { deep: { ...await deepData(ai, clone, this.progressOf(subject), this.historyOf(clone.path), review), username: this.username, review } } : {});
+      return promptDoc(wanted, clone ? { deep: { ...await deepData(ai, clone, this.progressOf(subject), this.historyOf(clone.path), review, this.activityOf(clone.path)), username: this.username, review } } : {});
     }
     if (!ai?.prContext) return promptDoc(wanted);
     // A row's haiku prompt is the one of ITS section, whatever id the link carried.

@@ -214,6 +214,9 @@ const DISPLAY: PeerLink | null = (() => {
   return null;
 })();
 const mainLink = DISPLAY ? new MainLink(DISPLAY, Number(PORT), (json) => peering.seen(DISPLAY.alias!, json)) : null;
+/** Requests passed to the main and not finished: cut when it stops answering, or a sleeping main holds them forever. */
+const atMain = new Set<http.ClientRequest>();
+if (mainLink) mainLink.onDown = () => { for (const upstream of atMain) upstream.destroy(new Error(`main host ${DISPLAY!.main} stopped answering`)); };
 let restarting = false;
 function restartAs(why: string): void {
   if (restarting) return;
@@ -422,6 +425,8 @@ function toMain(req: http.IncomingMessage, res: http.ServerResponse, port: numbe
     if (res.headersSent) res.destroy();
     else mainIsDown(req, res);
   });
+  atMain.add(upstream);
+  upstream.on('close', () => atMain.delete(upstream));
   res.on('close', () => { closed = true; upstream.destroy(); });
   req.pipe(upstream);
 }
@@ -1123,11 +1128,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // fails is tried again while the others go on, and its element shows why.
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     let left = ids.length;
+    // The tmux clients this page holds: while it shows them, I am looking at the checkout (GithubService.terminalShown).
+    const sids: string[] = [];
     const cols = Number(param(req, 'cols'));
     const rows = Number(param(req, 'rows'));
     const lets = ids.map((id) => tmux.keepAttached(addr, id, cols, rows, {
       connecting: (attempt, lastReason) => res.write(terminalFrame('note', id, terminalConnecting(attempt, lastReason))),
-      sid: (sid) => res.write(terminalFrame('sid', id, sid)),
+      sid: (sid) => { githubService.terminalShown(addr, sid); sids.push(sid); res.write(terminalFrame('sid', id, sid)); },
       data: (bytes) => res.write(terminalFrame('out', id, bytes.toString('base64'))),
       failed: (attempt, reason, waitMs) => res.write(terminalFrame('note', id, terminalRetry(attempt, reason, waitMs))),
       end: (reason, gone) => {
@@ -1137,7 +1144,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     }));
     // The RESPONSE's close: that is the page letting go of the stream. The
     // request's own `close` only says its (empty) body has been read.
-    res.on('close', () => lets.forEach((letGo) => letGo()));
+    res.on('close', () => { lets.forEach((letGo) => letGo()); sids.forEach((sid) => githubService.terminalGone(sid)); });
   } else if (pathname === '/api/terminals/input' && req.method === 'POST') {
     requireLocal(req);
     handleRaw(req, res, async () => {
@@ -1147,6 +1154,9 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   } else if (pathname === '/api/terminals/resize' && req.method === 'POST') {
     requireLocal(req);
     tmux.resize(param(req, 'sid'), Number(param(req, 'cols')), Number(param(req, 'rows')), param(req, 'hidden') === '1');
+    // A page hidden or shown again: whether I am looking at that checkout's terminals.
+    if (param(req, 'hidden') === '1') githubService.terminalHidden(param(req, 'sid'));
+    else githubService.terminalShownAgain(param(req, 'sid'));
     res.writeHead(204).end();
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
     // The scanning state is already on the page (see dialogHost and the
