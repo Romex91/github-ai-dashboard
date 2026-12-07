@@ -251,7 +251,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             );
           }).join('')
         + `</ul>`
-        + `<span style="color:#c9d1d9">Run in the dashboard's folder:</span>`
+        + `<button class="update-btn" data-testid="install-update" style="margin-left:0" data-on:click="@post('${href('/api/install-update', {}, query)}')">INSTALL AND RESTART</button>`
+        + `<p style="color:#484f58;margin:10px 0 0">Each one follows the branch it is on. Or run in the dashboard's folder:</p>`
         + `<code>./update.sh</code>`
       + `</div>`
   );

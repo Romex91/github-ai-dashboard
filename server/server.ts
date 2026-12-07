@@ -628,6 +628,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       trayWindowFor(req).set(param(req, 'side'), Number(param(req, 'percent')));
       return sendPatches(req, res);
     });
+  } else if (pathname === '/api/install-update' && req.method === 'POST') {
+    // The update popup's button. The server ends once it is installed; the
+    // page's stream sees the new build and reloads it.
+    handlePost(req, res, async () => {
+      await githubService.installUpdate();
+      return sendPatches(req, res);
+    });
   } else if (pathname === '/api/refresh' && req.method === 'POST') {
     // The page's refresh button. Answers when it is all done; what it learned
     // has reached the page over its stream by then, row by row.

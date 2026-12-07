@@ -24,6 +24,7 @@ import { assertHostName } from './ssh-hosts.ts';
 import { judgeItem, promptIdFor } from './ai-status.ts';
 import { askJson, claudeVersion } from './claude.ts';
 import { Plugins, pluginPromptId, type HeldTab } from './plugins.ts';
+import { checkForUpdates, installUpdates } from './self-update.ts';
 import { deepData, deepJudge, deepKey, type DeepVerdict, type Progress } from './deep-judge.ts';
 import { promptDoc } from './prompt-docs.ts';
 import { isPluginPrompt } from './prompts.ts';
@@ -244,25 +245,6 @@ function toSections(deduped: ReturnType<typeof dedupe>) {
   };
 }
 
-async function checkForUpdates(): Promise<UpdateInfo | null> {
-  // Under twin-servers the image has no .git and no upstream to compare
-  // against, so this would throw on every pass. Skip it.
-  if (process.env.TWIN_SERVERS === 'true') return null;
-  const R = 'check for app updates';
-  await runCmd('git', ['fetch', 'origin', '--quiet'], { reason: R });
-  const local = await runCmd('git', ['rev-parse', 'HEAD'], { reason: R });
-  const remote = await runCmd('git', ['rev-parse', 'origin/main'], { reason: R });
-  if (local === remote) return null;
-  const behind = parseInt(await runCmd('git', ['rev-list', '--count', `${local}..${remote}`], { reason: R }));
-  if (behind > 0) {
-    const log = await runCmd('git', ['log', '--format=%h %s%n%b%n---', `${local}..${remote}`], { reason: R });
-    const commits = log.split('\n---\n').map(line => line.trim()).filter(Boolean);
-    return { behind, local: local.slice(0, 7), remote: remote.slice(0, 7), commits };
-  }
-  const ahead = parseInt(await runCmd('git', ['rev-list', '--count', `${remote}..${local}`], { reason: R }));
-  return ahead > 0 ? { ahead, local: local.slice(0, 7), remote: remote.slice(0, 7) } : null;
-}
-
 const idle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The run in flight under `key`, or the one `start` begins now: callers that ask for the same thing share one computation. */
@@ -353,6 +335,11 @@ export class GithubService {
   username = '';
   private teams: string[] = [];
   updateInfo: UpdateInfo | null = null;
+
+  /** The update button: the dashboard and its plugins take the commits of their own branches, and the server restarts. */
+  installUpdate(): Promise<void> {
+    return installUpdates();
+  }
   repoColors: RepoColorMap = loadRepoColors();
   /** The verdicts saved by an earlier run of the server, and by this one — see SAVED_VERDICTS. */
   private savedVerdicts: Record<string, SavedVerdict> = readJson(SAVED_VERDICTS, {});

@@ -18,6 +18,12 @@ import { guarded, prompts, registerPluginPrompt } from './prompts.ts';
 const HOME = join(homedir(), '.config', 'github-ai-dashboard');
 const DIR = join(HOME, 'plugins');
 
+/** Every plugin's folder (a link to one is followed by the caller), by its name under the plugins folder. None under TWIN_SERVERS. */
+export function pluginFolders(): { name: string; dir: string }[] {
+  if (process.env.TWIN_SERVERS === 'true' || !existsSync(DIR)) return [];
+  return readdirSync(DIR).sort().map((name) => ({ name, dir: join(DIR, name) }));
+}
+
 /** What the dashboard offers every plugin; the rest is added per plugin. */
 export type SharedApi = Omit<PluginApi, 'dataDir' | 'log' | 'setChip' | 'setTab' | 'prompt'>;
 

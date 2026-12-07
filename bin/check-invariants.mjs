@@ -1587,6 +1587,27 @@ check('an unreachable host is walked again by itself, and an open page sees its 
     'thirteen ssh round trips a row for a repo cloned thirteen times on one host');
 }
 
+// --- the update button follows each checkout's own branch ---------------------
+{
+  const selfUpdate = readFileSync(new URL('../server/data/self-update.ts', import.meta.url), 'utf8');
+  const updateSh = readFileSync(new URL('../update.sh', import.meta.url), 'utf8');
+  check('updates are checked and installed from the branch each checkout is on, never a named one',
+    !/origin\/(main|master)\b/.test(selfUpdate + updateSh) && /'rev-parse', '--abbrev-ref', 'HEAD'/.test(selfUpdate)
+      && /'pull', '--ff-only', '--quiet', 'origin', branch/.test(selfUpdate) && /pull --ff-only origin "\$branch"/.test(updateSh),
+    'a dashboard on a feature branch offered, and installed, main');
+  check('the update covers every plugin that is a checkout of its own',
+    /pluginFolders\(\)/.test(selfUpdate) && /plugins"\/\*\//.test(updateSh),
+    'a plugin left on its old version by the button that says the update is installed');
+  const withUpdate = buildDashboardHtml({
+    model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
+    checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
+    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, query: 'test_run_id=r', pluginTabs: [],
+  });
+  check('the update popup installs with one press, through href()',
+    /data-testid="install-update"[^>]*data-on:click="@post\('\/api\/install-update\?test_run_id=r'\)"/.test(withUpdate),
+    'an update popup that only says which script to run by hand');
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.pass) failed++;
