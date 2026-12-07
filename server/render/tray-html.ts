@@ -56,6 +56,12 @@ export interface TrayView {
   build: string;
   /** Whether the page keeps itself current over a stream. Off where a page must go quiet to be measured. */
   live: boolean;
+  /** The TV page (`/tv`) at this machine's name on the local network (`name.local`), for a TV's browser on the same wifi. */
+  tvByName: string;
+  /** The same at each of its addresses: for a TV whose browser cannot look a `.local` name up. */
+  tvUrls: string[];
+  /** Whose rows these are: the tray's, or the TV page's, which ask the server for nothing (rowAttrs). */
+  rowView: 'tray' | 'tv';
 }
 
 const TONE: Record<DashEventKind, string> = {
@@ -127,7 +133,7 @@ function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
 /** A row's context in the tray: with its PR's place in a stack, which no stack group around it says here. */
 function trayCtx(row: DashItem, view: TrayView): RowCtx {
   const stack = view.stacks[row.html_url];
-  return { ...ctxFor(row, view.query, view.vscode, 'tray'), ...(stack && { stack }) };
+  return { ...ctxFor(row, view.query, view.vscode, view.rowView), ...(stack && { stack }) };
 }
 
 function notice({ event, row, drawn }: Notice, view: TrayView): string {
@@ -270,7 +276,7 @@ function todoItem(todo: Todo, view: TrayView): string {
  * my reply, what I was asked to review, my own PRs. A checked-out one shows the
  * step to take next and its checkout's row; any other, its own row.
  */
-function trayTodos(view: TrayView): string {
+export function trayTodos(view: TrayView): string {
   if (!view.todos) return `<p id="todos" data-testid="todos" class="empty">loading...</p>`;
   const all = view.todos;
   if (!all.length) return `<p id="todos" data-testid="todos" class="empty">Nothing waits on you: no unanswered correspondence, no review requests, no open pull requests of yours.</p>`;
@@ -308,6 +314,13 @@ function trayFeed(view: TrayView): string {
             + `</p>`)
     + `</div>`
   );
+}
+
+/** The TV page's notifications: what I have not read, then what I have, dimmed. No buttons: a TV is only looked at. */
+export function tvFeed(view: TrayView): string {
+  if (!view.fresh.length && !view.old.length) return `<p class="empty">Nothing has happened yet.</p>`;
+  return (view.fresh.length ? `<table class="feed cw-view"><tbody>${view.fresh.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">Nothing new.</p>`)
+    + (view.old.length ? `<div class="tv-old"><table class="feed cw-view"><tbody>${view.old.map((entry) => notice(entry, view)).join('')}</tbody></table></div>` : '');
 }
 
 /** What I marked as read, the latest first. Folded away by the page (`_old`), so under its own id: the fold is not patched. */
@@ -435,6 +448,12 @@ export function buildTrayHtml(view: TrayView): string {
             + `<p class="settings-gap">Window size, in % of the screen:</p>`
             + shareInput('width', view.windowShare.width, view.query)
             + shareInput('height', view.windowShare.height, view.query)
+            + `<p class="settings-gap">TV page — open it in a TV's browser on the same wifi (made for 4K: Checkouts, Notifications, TODO and the plugin tabs in four parts):</p>`
+            // The address first: a TV's browser may not look `.local` names up at all (the user's answered ERR_NAME_NOT_RESOLVED).
+            + view.tvUrls.map((url) => `<code class="tv-url" data-testid="tv-url">${escapeHtml(url)}</code>`).join('')
+            + `<p>Or by name, which outlives a new address from the router, if the TV's browser can look a .local name up:</p>`
+            + `<code class="tv-url" data-testid="tv-url-name">${escapeHtml(view.tvByName)}</code>`
+            + `<a class="inline-action" data-testid="tv-preview" href="/tv${attr(view.query ? `?${view.query}` : '')}" target="_blank" rel="noopener">preview here</a>`
           + `</div>`
         + `</main>`
         + promptHost()
@@ -451,7 +470,7 @@ export function buildTrayHtml(view: TrayView): string {
   );
 }
 
-const TRAY_CSS = `
+export const TRAY_CSS = `
         * { box-sizing: border-box; }
         body { margin: 0; background: #0d1117; color: #e6edf3; font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
         header { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #161b22; border-bottom: 1px solid #30363d; }
@@ -472,6 +491,7 @@ const TRAY_CSS = `
         .share input { width: 64px; font: inherit; color: #e6edf3; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 2px 6px; }
         .share input:invalid { border-color: #f85149; }
         .switch { display: block; padding: 2px 0; cursor: pointer; }
+        .tv-url { display: block; margin: 0 0 6px; color: #e6edf3; font-size: 14px; user-select: all; }
         .notice-why td { border-left: 3px solid #30363d; }
         .notice-why.blue td { border-left-color: #58a6ff; } .notice-why.red td { border-left-color: #f85149; }
         .notice-why.green td { border-left-color: #3fb950; } .notice-why.purple td { border-left-color: #bc8cff; }

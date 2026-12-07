@@ -124,7 +124,7 @@ function spanColumn(pieces: { span: PluginSpan; from: number; to: number }[], to
   }).join('');
 }
 
-function calendar(tab: PluginTab, plugin: string, period: PluginPeriod, now: number, query: string): string {
+function calendar(tab: PluginTab, plugin: string, period: PluginPeriod, now: number, query: string, fit = false): string {
   const days = daysOf(period, now, tab.from);
   const [first, last] = hoursOf(days, tab.events, tab.spans, now);
   const hours = last - first;
@@ -159,8 +159,11 @@ function calendar(tab: PluginTab, plugin: string, period: PluginPeriod, now: num
   }).join('');
   const axis = [...Array(hours).keys()].map((n) => `<div class="pt-hour" style="top:${down(n)}">${String(first + n).padStart(2, '0')}:00</div>`).join('');
   // --pt-px: the zoom, set by the page and kept across a redraw of the panel (the signal is only created when missing).
-  return `<div class="pt-cal" data-testid="plugin-timeline" data-signals__ifmissing="{_ptZoom: ${PX}}" data-style="{'--pt-px': $_ptZoom + 'px'}" style="--pt-px:${PX}px"`
-      + ` data-on:wheel="${attr(WHEEL_ZOOM)}">`
+  // `fit` (the TV page): no zoom; an hour is what makes every hour fit the height the page gives in --pt-fit.
+  return (fit
+    ? `<div class="pt-cal" data-testid="plugin-timeline" style="--pt-px:calc(var(--pt-fit) / ${hours})">`
+    : `<div class="pt-cal" data-testid="plugin-timeline" data-signals__ifmissing="{_ptZoom: ${PX}}" data-style="{'--pt-px': $_ptZoom + 'px'}" style="--pt-px:${PX}px"`
+      + ` data-on:wheel="${attr(WHEEL_ZOOM)}">`)
       + `<div class="pt-axis"><div class="pt-day-head"></div>${wide ? '<div class="pt-sub"></div>' : ''}<div class="pt-axis-body" style="height:${down(hours)}">${axis}</div></div>`
       + `<div class="pt-days">${columns}</div>`
     + `</div>`
@@ -240,6 +243,13 @@ const PLUGIN_TAB_CSS = `
         .pt-tone-good { color: #3fb950; } .pt-tone-bad { color: #f85149; } .pt-tone-muted { color: #6e7681; }
         .pt-now { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid #f85149; }
         .pt-legend { color: #8b949e; font-size: 12px; margin: 4px 0 12px; }`;
+
+/** The tab on the TV page: its title, its period, and the calendar fitted to the pane (the page sets --pt-fit). */
+export function pluginTvPane({ plugin, tab, period }: PluginTabView, now: number, query: string): string {
+  return `<style>${PLUGIN_TAB_CSS}</style>`
+    + `<h2 class="tv-title">${escapeHtml(tab.title)} <span class="tv-count">${PERIOD_LABELS[period]}</span></h2>`
+    + calendar(tab, plugin, period, now, query, true);
+}
 
 /** The tab's button, for the tab bar. */
 export function pluginNavTab({ plugin, tab }: PluginTabView): string {

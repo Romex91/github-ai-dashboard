@@ -44,7 +44,7 @@ export function stackLabel(stack: StackPlace | undefined): string {
 }
 
 /** Where a row is drawn without its table's headings. Each keeps its own column widths, per type of row. */
-export type RowView = 'tray' | 'terminals';
+export type RowView = 'tray' | 'terminals' | 'tv';
 /** The kind of row: the columns it has. */
 type RowKind = 'Checkout' | 'Pr' | 'Issue' | 'Correspondence';
 
@@ -122,6 +122,8 @@ export function jsString(value: string): string {
  * settleAi, which walks every visible row through the viewport.
  */
 export function rowAttrs(ctx: RowCtx, kind: RowKind): Record<string, string | number> {
+  // The TV page asks for nothing and is dragged by nobody: it shows what the server already has.
+  if (ctx.view === 'tv') return { 'data-idx': ctx.i };
   return {
     'data-idx': ctx.i, 'data-on-intersect__once': `@get('${href('/api/ai-row', { key: ctx.key }, ctx.query)}')`,
     ...(ctx.view && viewResize(`${ctx.view}${kind}`, ctx.query)),

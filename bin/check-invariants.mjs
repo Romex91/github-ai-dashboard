@@ -1053,7 +1053,7 @@ check('the tray stream patches the lists and the counts, never a tab or a pane',
 // tab does not, and a verdict patched by id lands in both.
 check('the tray\'s TODO, the Checkouts tab and the terminals dialog draw a checkout with the same function',
   (rowRender.match(/export function checkoutRow\(/g) || []).length === 1 && !/function checkoutRow/.test(dashboard)
-  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = trayCtx\(todo\.row, view\);/.test(trayHtml) && /\{ \.\.\.ctxFor\(row, view\.query, view\.vscode, 'tray'\), \.\.\.\(stack && \{ stack \}\) \}/.test(trayHtml) && /\+ checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
+  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = trayCtx\(todo\.row, view\);/.test(trayHtml) && /\{ \.\.\.ctxFor\(row, view\.query, view\.vscode, view\.rowView\), \.\.\.\(stack && \{ stack \}\) \}/.test(trayHtml) && /\+ checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
   && /return checkoutRow\(item, ctx, repoColor, artifactsCell\(/.test(read('server/render/artifact-view.ts'))
   && /\$\{ROW_CSS\}/.test(dashboard) && /\$\{ROW_CSS\}/.test(trayHtml),
   'two renderers of one row, drifting apart');
@@ -1207,7 +1207,8 @@ check('the activity icon is inside every tmux button and follows two declared si
   && /_termActive: '\$\{attr\(_termActive\)\}', _termFrozen: '\$\{attr\(_termFrozen\)\}', _statusAt: \$\{now\}/.test(dashboard)
   && /_termActive: '\$\{attr\(activity\._termActive\)\}', _termFrozen: '\$\{attr\(activity\._termFrozen\)\}'/.test(read('server/render/tray-html.ts'))
   && /_termActive: '\$\{attr\(_termActive\)\}', _termFrozen: '\$\{attr\(_termFrozen\)\}'/.test(read('server/render/terminals-page-html.ts'))
-  && /\+ liveStream\(query, live, build\)\n/.test(dashboard) && /live: !TWIN_SERVERS,\n    build: BUILD,\n    triage/.test(srv) && (srv.match(/if \(param\(req, 'build'\) !== BUILD\) \{ signals\(patch, \{ _reload: true \}\); return; \}/g) || []).length === 2 && !/data-on-interval/.test(rowRender),
+  && /_termActive: '\$\{attr\(activity\._termActive\)\}', _termFrozen: '\$\{attr\(activity\._termFrozen\)\}'/.test(read('server/render/tv-html.ts'))
+  && /\+ liveStream\(query, live, build\)\n/.test(dashboard) && /live: !TWIN_SERVERS,\n    build: BUILD,\n    triage/.test(srv) && (srv.match(/if \(param\(req, 'build'\) !== BUILD\) \{ signals\(patch, \{ _reload: true \}\); return; \}/g) || []).length === 3 && !/data-on-interval/.test(rowRender),
   'an icon reading a signal the page never declared: an error on every row, and no icon');
 const tmuxSrc = read('server/data/tmux.ts');
 const termView = read('server/render/terminal-view.ts');
@@ -1336,10 +1337,18 @@ check('artifacts are served from a port of their own, to this machine only, and 
   && /'X-Content-Type-Options': 'nosniff'/.test(artServer) && !/'\/api\/artifacts/.test(srv),
   'an artifact served by the dashboard\'s own port is a script with the dashboard\'s origin; served to the network, it is uncommitted code for anyone');
 check('no page of another origin can press the dashboard\'s buttons',
-  /const pathname = reqUrl\(req\)\.pathname;\n[^\n]*\n\s*if \(req\.method === 'POST'\) requireOwnPage\(req\);/.test(srv)
+  /const pathname = reqUrl\(req\)\.pathname;[\s\S]{0,800}?\n\s*if \(req\.method === 'POST'\) requireOwnPage\(req\);/.test(srv)
   && /if \(origin && \(origin === 'null' \|\| new URL\(origin\)\.host !== req\.headers\.host\)\) throw/.test(srv)
   && /function requireLocal\(req: http\.IncomingMessage\): void \{\s*requireThisMachine\(req, 'Terminals'\);\s*requireOwnPage\(req\);/.test(srv),
   'an artifact page may run any script; without the Origin check it can POST a checkout, or open a terminal');
+// The server listens on every interface for the TV. Origin alone let any device on the wifi press every button:
+// a page loaded from the Mac's own LAN address is "its own page" to requireOwnPage.
+check('a device on the network is served the TV page and nothing else, and the TV page asks for nothing',
+  /const pathname = reqUrl\(req\)\.pathname;\n[^\n]*\n[^\n]*\n\s*if \(!fromThisMachine\(req\) && !\(req\.method === 'GET' && NETWORK_PATHS\.has\(pathname\)\)\) \{\n\s*res\.writeHead\(403/.test(srv)
+    && /const NETWORK_PATHS = new Set\(\['\/tv', '\/api\/tv-live', '\/public\/error-banner\.ts', '\/public\/vendor\/datastar-1\.0\.3\.js'\]\);/.test(srv)
+    && /if \(ctx\.view === 'tv'\) return \{ 'data-idx': ctx\.i \};/.test(read('server/render/row-render.ts'))
+    && /tray: \{ \.\.\.trayView\(req\), rowView: 'tv' \}/.test(srv) && /body\.tv \* \{ pointer-events: none; \}/.test(read('server/render/tv-html.ts')),
+  'any device on the wifi pressing the dashboard\'s buttons, or a TV page that asks the server for verdicts');
 check('a file of an artifact is never a path that climbs out of it',
   /parts\.some\(\(part\) => !part \|\| part === '\.' \|\| part === '\.\.'\)/.test(read('server/data/artifacts.ts'))
   && /parts\[0\] === 'file' \|\| parts\[0\] === 'dir'/.test(read('server/data/artifacts.ts'))
@@ -1572,6 +1581,17 @@ check('an unreachable host is walked again by itself, and an open page sees its 
       && /<tbody class="stack" data-testid="stack-group">[\s\S]*?<td colspan="6">[\s\S]*?<\/tbody>[\s\S]*?<tbody>/.test(rendered)
       && /Stack #7/.test(rendered) && /stack is missing locally/.test(rendered),
     'stacked PRs that a column sort scatters among the others');
+}
+
+// --- the TV page: four parts, looked at only, and its link in Settings ---------
+{
+  const tv = read('server/render/tv-html.ts');
+  check('the TV page draws checkouts, notifications, TODO and plugin tabs, hides every button, and Settings shows its link',
+    (tv.match(/\+ pane\('(checkouts|feed|todo|plugins)'/g) || []).length === 4
+      && /\.tv \.prompt-tools, \.tv \.action-btn, \.tv \.inline-action/.test(tv)
+      && /pathname === '\/tv' && req\.method === 'GET'/.test(srv) && /pathname === '\/api\/tv-live'/.test(srv)
+      && /tvUrls: lanAddresses\(\)\.map/.test(srv) && /data-testid="tv-url-name"/.test(read('server/render/tray-html.ts')) && /tvByName: `http:\/\/\$\{LAN_NAME\}:/.test(srv),
+    'a TV page missing a part, showing buttons nobody can press, or no way to find its address');
 }
 
 // --- a checkout with no GitHub remote is listed too ---------------------------

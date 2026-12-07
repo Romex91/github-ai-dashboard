@@ -23,6 +23,8 @@ import { prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
 import { buildDashboardHtml, patchCheckouts } from './render/dashboard-html.ts';
 import { pluginPanel, type PluginTabView } from './render/plugin-tab-view.ts';
+import { buildTvHtml, tvLive, type TvView } from './render/tv-html.ts';
+import { lanAddresses, lanName } from './data/lan-address.ts';
 import type { DashItem, ModelPick, Scan, SkillAction, UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
@@ -114,7 +116,16 @@ function trayView(req: http.IncomingMessage): TrayView {
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
+    tvByName: `http://${LAN_NAME}:${PORT}/tv`,
+    tvUrls: lanAddresses().map((address) => `http://${address}:${PORT}/tv`),
+    rowView: 'tray',
   };
+}
+
+/** The TV page's four parts as this request sees them. `?zoom=` on its link sets how big it draws. */
+function tvView(req: http.IncomingMessage): TvView {
+  const zoom = Number(param(req, 'zoom'));
+  return { tray: { ...trayView(req), rowView: 'tv' }, checkouts: githubService.checkoutRows(hostsOf(req)), plugins: pluginTabsFor(req), zoom: zoom > 0 ? zoom : null };
 }
 
 /** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
@@ -142,6 +153,8 @@ const requestQuery = (req: http.IncomingMessage) => pageQuery(testRunId(req));
 process.on('unhandledRejection', (reason) => console.error('Unhandled rejection:', reason));
 
 await githubService.init();
+/** This machine's name on the local network, once: the TV page's link in Settings. */
+const LAN_NAME = await lanName();
 
 /**
  * The row a request names, by its key. A key the service does not hold is a
@@ -280,10 +293,22 @@ function requireLocal(req: http.IncomingMessage): void {
   requireOwnPage(req);
 }
 
-/** The request comes from the machine the dashboard runs on. */
-function requireThisMachine(req: http.IncomingMessage, what: string): void {
+/** The request comes from the machine the dashboard runs on: over loopback, or to one of its own network addresses. */
+function fromThisMachine(req: http.IncomingMessage): boolean {
+  const from = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
   // The A/B containers are reached through Docker's bridge, never loopback.
-  if (!TWIN_SERVERS && !/^(?:::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress ?? '')) {
+  return TWIN_SERVERS || /^(?:::1|127\.)/.test(from) || lanAddresses().includes(from);
+}
+
+/**
+ * What the server answers a device on the local network: the TV page, its
+ * stream, and the two scripts it runs. GET only. Everything else — every
+ * other page, every button — is this machine's alone.
+ */
+const NETWORK_PATHS = new Set(['/tv', '/api/tv-live', '/public/error-banner.ts', '/public/vendor/datastar-1.0.3.js']);
+
+function requireThisMachine(req: http.IncomingMessage, what: string): void {
+  if (!fromThisMachine(req)) {
     throw new Error(`${what} are only served to the machine the dashboard runs on.`);
   }
 }
@@ -403,6 +428,12 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
  */
 function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   const pathname = reqUrl(req).pathname;
+  // The server listens on every interface, for a TV on the wifi. That device gets the TV page and nothing else:
+  // turned away here, before any route, and not as an error — a device on the network asking is not a failure here.
+  if (!fromThisMachine(req) && !(req.method === 'GET' && NETWORK_PATHS.has(pathname))) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' }).end(`Only this machine is served here. A TV on the network opens /tv.`);
+    return;
+  }
   // Every button on the page is a POST, and none of them asks who is pressing.
   if (req.method === 'POST') requireOwnPage(req);
 
@@ -481,6 +512,30 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   } else if (pathname === '/tray' && req.method === 'GET') {
     // The tray app's window. A page like any other, so the A/B suite can capture it.
     handleGet(req, res, async () => buildTrayHtml(trayView(req)));
+  } else if (pathname === '/tv' && req.method === 'GET') {
+    // The TV page: opened by a TV's browser on the local network, so not only from this machine — the
+    // dashboard page itself is served the same way. Nothing on it presses anything.
+    handleGet(req, res, async () => buildTvHtml(tvView(req)));
+  } else if (pathname === '/api/tv-live' && req.method === 'GET') {
+    // As /api/tray-live: the four parts again whenever they read differently, and "reload" to a page from an older run.
+    sendPatches(req, res, async (patch) => {
+      if (param(req, 'build') !== BUILD) { signals(patch, { _reload: true }); return; }
+      let open = true;
+      req.on('close', () => { open = false; });
+      let sent = '';
+      let sentActivity = '';
+      while (open) {
+        const view = tvView(req);
+        // A minute's clock: "5m ago" and the calendar's now line move, and nothing redraws every two seconds for a second hand.
+        const html = tvLive({ ...view, tray: { ...view.tray, now: Math.floor(view.tray.now / 60000) * 60000 } });
+        if (html !== sent) patch.patchElements(html);
+        sent = html;
+        const activity = JSON.stringify(terminalActivitySignals(view.tray.activity));
+        if (activity !== sentActivity) patch.patchSignals(activity);
+        sentActivity = activity;
+        await new Promise((resolve) => { setTimeout(resolve, TRAY_LIVE_MS); });
+      }
+    });
   } else if (pathname === '/api/tray-live' && req.method === 'GET') {
     // Held open for as long as the tray page is: its lists, again whenever they
     // read differently. A page from before this server started is told to
