@@ -7,9 +7,9 @@ Use `bash restart.sh` to restart the server after code changes.
 ## Error Handling
 
 **Principle: KISS.** Handlers only contain happy-path code. Every error ends at
-`console.error`, which `public/error-banner.ts` has patched to also raise the
-sticky "There are errors in dev console" banner. No inline error rendering, no
-retry buttons, no per-handler error logic.
+`console.error`, which `public/error-banner.ts` has patched to also pop up the
+message itself. No inline error rendering, no retry buttons, no per-handler
+error logic.
 
 EXTREMELY IMPORTANT: no try-catch-swallow blocks!!!
 
@@ -22,16 +22,16 @@ cell text plus a `_streamError` signal carrying the detail (`patchFailure` in
 **Frontend:** there is no frontend error code. `public/error-banner.ts` is the
 whole of it, and everything routes through `console.error`:
 
-1. `console.error` is patched to also show the sticky `#_err` banner AND a
-   popup with the message itself, above every dialog, until the user closes it
-   (the banner opens it again). So anything that reaches the console reaches
-   the user, in words.
+1. `console.error` is patched to also show a popup with the message itself,
+   above every dialog, until the user closes it (the next failure opens it
+   again). So anything that reaches the console reaches the user, in words.
+   There is no page-wide "errors" banner: it covered parts of the page.
 2. `window.onerror` and `unhandledrejection` feed into it, which covers every
    uncaught throw and every rejected `@post`.
 3. A CAPTURE-phase `error` listener catches a `<script>` that fails to LOAD —
    those fire on the element, do not bubble, and never reach `window.onerror`.
    Without it, a 404 on the datastar bundle renders a page where nothing works
-   and the banner stays hidden.
+   and the popup never shows.
 
 Every click that sends a request shows that it is running: `error-banner.ts`
 hears Datastar's `datastar-fetch` events and puts a spinner after the element
@@ -217,7 +217,7 @@ Code that is not this project's lives outside it, as a plugin: a folder in
   is not work. No heartbeat, no timer that reports "still open".
 - Nothing in this repository names a plugin or what one does. A feature that
   only one user wants, or that talks to their private tools, is a plugin.
-- A plugin's throw goes to `console.error` (the banner); it never stops the
+- A plugin's throw goes to `console.error` (the popup); it never stops the
   dashboard or another plugin.
 
 ## GitHub calls

@@ -481,7 +481,6 @@ export function buildTrayHtml(view: TrayView): string {
             + `<h1>GitHub AI Dashboard</h1>`
             + `<a class="btn" data-testid="open-dashboard" href="/${attr(view.query ? `?${view.query}` : '')}" target="_blank" rel="noopener">Open dashboard</a>`
           + `</header>`
-          + `<div id="_err" style="display:none">There are errors in dev console!!!</div>`
           + `<nav>`
             + `<button class="pane-tab active" data-testid="pane-feed" data-class:active="$_pane === 'feed'" data-on:click="$_pane = 'feed'">🔔 Notifications ${feedCount(view)}</button>`
             + `<button class="pane-tab" data-testid="pane-todo" data-class:active="$_pane === 'todo'" data-on:click="$_pane = 'todo'">TODO ${todoCount(view)}</button>`
@@ -554,7 +553,6 @@ export const TRAY_CSS = `
         h1 { font-size: 14px; font-weight: 600; margin: 0; flex: 1; }
         .btn { font: inherit; color: #e6edf3; background: #21262d; border: 1px solid #30363d; border-radius: 6px; padding: 4px 10px; cursor: pointer; text-decoration: none; white-space: nowrap; }
         .btn:hover { background: #30363d; }
-        #_err { color: #f85149; padding: 6px 12px; border-bottom: 1px solid #30363d; }
         #settings { padding: 10px 12px; background: #161b22; border-bottom: 1px solid #30363d; }
         #settings p { margin: 0 0 6px; color: #8b949e; }
         #settings .settings-gap { margin-top: 12px; }

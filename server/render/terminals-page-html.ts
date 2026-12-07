@@ -49,7 +49,6 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, quer
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="($_reload || !$_termOpen) && location.reload()"></div>`
         + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
-        + `<div id="_err" style="display:none">There are errors in dev console!!!</div>`
         + `<div class="term-page" data-testid="term-page">`
           // Until the terminals are listed — over ssh, which a poor connection makes slow — the page says so, instead of an empty box.
           + `<div id="term-modal" class="term-modal" data-testid="term-modal" data-init="${attr(fill)}"><div class="term-page-loading" data-testid="term-page-loading">Loading...</div></div>`
@@ -73,7 +72,6 @@ const PAGE_CSS = `
         * { box-sizing: border-box; }
         body { margin: 0; background: #0d1117; color: #e6edf3; font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
         a { color: #58a6ff; }
-        #_err { position: fixed; top: 0; left: 0; right: 0; z-index: 1000; padding: 6px 12px; background: #da3633; color: #fff; font-weight: 600; }
         .ci-col, .status-col, .branch-col { font-size: 11px; }
         .status-col, .branch-col { position: relative; }${ROW_CSS}${PROMPT_CSS}${COLUMNS_MENU_CSS}${TERMINAL_CSS}${ARTIFACT_CSS}${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
     `;

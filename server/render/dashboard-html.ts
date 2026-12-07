@@ -364,9 +364,6 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
               + `<span id="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none">`
                 + `· <span class="scan-spinner"></span> <span style="color:#8b949e">scanning local repos…</span> `
               + `</span>`
-              + `<span id="_err" style="display:none">`
-                + `· <span style="color:#f85149;cursor:pointer" title="Show what failed (the dev console has every detail)">There are errors in dev console!!!</span>`
-              + `</span>`
             + `</span>`
           + `</h1>`
           + `<div class="nav-tabs" role="tablist" data-testid="nav-tabs">`

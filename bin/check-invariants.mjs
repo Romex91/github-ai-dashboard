@@ -1889,6 +1889,38 @@ let failed = 0;
     'a page run on one machine and shown on another that does not say which is which');
 }
 
+// The prompt dialog's markdown preview is rendered by the server, as the draft
+// is typed. Markup in a prompt is shown as text: a data-* attribute in it would
+// run on the dashboard's page.
+{
+  const { markdown } = await import('../server/render/markdown.ts');
+  const shown = markdown('# T\n\n<b data-on:click="@post(1)">x</b> [a](javascript:alert(1)) [b](https://x.y)');
+  const srvText = read('server/server.ts');
+  const route = srvText.slice(srvText.indexOf("pathname === '/api/prompt-preview'"), srvText.indexOf("pathname === '/api/prompt' && req.method === 'POST'"));
+  check('the prompt preview is rendered on the server, posted as typed, and shows markup in a prompt as text',
+    /<h1>T<\/h1>/.test(shown) && !/<b /.test(shown) && !/javascript:/.test(shown) && /<a href="https:\/\/x\.y"/.test(shown)
+    && /handlePost\(req, res, \(data\) => \{/.test(route) && /patch\.patchElements\(promptPreview\(id, text\)\)/.test(route)
+    && /data-on:input__debounce\.300ms="@post\('\$\{href\('\/api\/prompt-preview', \{ id: doc\.id \}, query\)\}', \$\{attr\(only\)\}\)"/.test(read('server/render/prompt-view.ts'))
+    && /patch\.patchElements\(promptPreview\(id, version\.text\)\);/.test(srvText),
+    'a preview that stays on the text the dialog opened with, or a prompt whose markup runs on the page');
+}
+// A display whose main holds the link has no alias for it, yet its own ssh
+// hosts may reach it (linux-fast, mac's display, has `ssh mac`): VS Code on a
+// checkout of the main, or of a third machine, finds the alias by name.
+{
+  const srvText = read('server/server.ts');
+  const named = read('server/data/machine-name.ts');
+  check('a display opens VS Code on any machine one of its own ssh hosts reaches, found by the name that host answers with',
+    /const \{ alias, failures \} = await sshAliasNamed\(name, new SshHosts\(DATA_DIR\)\.connected\(\)\);\s*if \(alias\) return cloneAddr\(alias, path\);/.test(srvText)
+    && /await shOn\(host, MACHINE_NAME_SH, /.test(named) && /if \(answer === name\) \{/.test(named),
+    'a display that cannot open its main\'s checkouts in VS Code because the main, not it, opened the link');
+}
+// The red "There are errors in dev console" line covered parts of the page; the
+// popup says what failed, in words, so it is the only thing a failure shows.
+check('a failure shows the popup only: no page has the "errors in dev console" banner',
+  ['dashboard-html.ts', 'tray-html.ts', 'tv-html.ts', 'terminals-page-html.ts'].every((file) => !/id="_err"|errors in dev console/.test(read(`server/render/${file}`)))
+    && !/getElementById\('_err'\)|closest\('#_err'\)/.test(banner),
+  'a red line over the page that hides the controls under it, next to a popup that already says it all');
 for (const r of results) {
   if (!r.pass) failed++;
   console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.name}${r.pass ? '' : `\n        WHY: ${r.why}`}`);

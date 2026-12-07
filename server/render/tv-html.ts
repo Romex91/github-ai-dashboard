@@ -68,7 +68,6 @@ export function buildTvHtml(view: TvView): string {
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="$_reload && location.reload()"></div>`
         + (tray.live ? `<div hidden data-testid="tv-live" data-init="@get('${href('/api/tv-live', { build: tray.build }, tray.query)}', {retryMaxCount: Infinity})"></div>` : '')
-        + `<div id="_err" style="display:none">There are errors in dev console!!!</div>`
         + tvLive(view)
         + `<div class="tv-size" data-testid="tv-size" data-text="innerWidth + '×' + innerHeight + ' · dpr ' + devicePixelRatio + ' · zoom ' + getComputedStyle(document.body).getPropertyValue('--tv-zoom').trim()"></div>`
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`

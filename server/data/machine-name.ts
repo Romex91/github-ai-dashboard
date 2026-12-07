@@ -3,7 +3,7 @@
 // the page, in Settings (ignored and hidden checkouts) and in an artifact's
 // link, so two dashboards draw and match the same things the same way. The
 // ssh alias stays what a host is REACHED by; the name is what it is.
-import { runCmd } from '../lib/helpers.ts';
+import { runCmd, shOn } from '../lib/helpers.ts';
 
 /**
  * The shell that prints a machine's name, run on it: a Mac's LocalHostName
@@ -14,6 +14,33 @@ import { runCmd } from '../lib/helpers.ts';
  * a second dashboard on one machine in a test.
  */
 export const MACHINE_NAME_SH = '{ [ -n "${GHD_MACHINE_NAME:-}" ] && printf \'%s\\n\' "$GHD_MACHINE_NAME" || scutil --get LocalHostName 2>/dev/null || hostname -s; }';
+
+/** The ssh alias found to reach each machine, by its name: asked once per process. */
+const aliases = new Map<string, string>();
+
+/**
+ * Which of `hosts` (this machine's ssh aliases) reaches the machine named
+ * `name`, asking each its name: the alias that IS the name first, then its
+ * `.local`, then the rest, one at a time, stopping at the first that answers
+ * with `name`. For a dashboard that walks no hosts (a display, peer-link.ts),
+ * which has no walk to have learned it from. None of them: null, and why each
+ * did not answer is the caller's to say.
+ */
+export async function sshAliasNamed(name: string, hosts: string[]): Promise<{ alias: string | null; failures: string[] }> {
+  const known = aliases.get(name);
+  if (known) return { alias: known, failures: [] };
+  const rank = (host: string): number => (host === name ? 0 : host === `${name}.local` ? 1 : 2);
+  const failures: string[] = [];
+  for (const host of [...hosts].sort((a, b) => rank(a) - rank(b))) {
+    const answer = await shOn(host, MACHINE_NAME_SH, { reason: `which machine ${host} is`, display: `ssh ${host} <machine name>` })
+      .then((out) => out.trim(), (err: Error) => { failures.push(`${host}: ${err.message}`); return ''; });
+    if (answer === name) {
+      aliases.set(name, host);
+      return { alias: host, failures: [] };
+    }
+  }
+  return { alias: null, failures };
+}
 
 /** This machine's name, the same way. */
 export async function thisMachineName(): Promise<string> {

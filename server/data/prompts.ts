@@ -113,11 +113,11 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - For a failing check, find what in this branch most likely breaks it.
 - Notice what the checkout says that GitHub does not: uncommitted changes, commits not pushed, a branch behind its remote.
 - statusText: one or two sentences on the real state and what blocks it. Prefix usernames with @.
-- good: nothing is needed from me, or it is ready to merge
+- good: nothing is needed from me
 - warning: it moves, but something needs my attention soon
 - bad: it is blocked on me, broken, or going stale
 
-# Never suggest pressoing enter or finishing half-typed text. Think about the goals, do not teach users to interact with terminasls.
+# Never suggest pressing enter or finishing half-typed text. Think about the goals, do not teach users to interact with terminals.
 BAD status: Press Enter in split-tray-notifications: your note on dashboard disconnects is unsent. It fixed skill Apply with spinners and error popups…
 GOOD status: graceful-degrader is working on error popups, look at the bug report and review the pending fix.
 

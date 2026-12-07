@@ -10,6 +10,7 @@ import { runWithCmdLog } from './lib/helpers.ts';
 import { githubService } from './data/github-service.ts';
 import { Triage } from './data/triage.ts';
 import { SshHosts, configuredHosts } from './data/ssh-hosts.ts';
+import { sshAliasNamed } from './data/machine-name.ts';
 import { SettingsSync } from './data/settings-sync.ts';
 import { EventSettings } from './data/event-settings.ts';
 import { TerminalKeys } from './data/terminal-keys.ts';
@@ -47,7 +48,7 @@ import { patchCorrespondence, patchPopup, type CorrespondenceView } from './rend
 import { repoPicker } from './render/repo-picker-view.ts';
 import { notificationsJson } from './render/notification-view.ts';
 import { buildTrayHtml, todoOrderSetting, trayLive, type TrayView } from './render/tray-html.ts';
-import { promptDialog, promptMeta } from './render/prompt-view.ts';
+import { promptDialog, promptMeta, promptPreview } from './render/prompt-view.ts';
 import { badDialog, badPending } from './render/bad-output-view.ts';
 import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
 import { skillBar, skillDialogBody, skillDecisions, skillDone } from './render/skills-view.ts';
@@ -456,7 +457,10 @@ async function displayAddr(mainAddr: string): Promise<string> {
   const { name, path } = parseCheckoutId(await answer.text());
   if (name === githubService.machine) return path;
   if (name === DISPLAY!.main && DISPLAY!.alias) return cloneAddr(DISPLAY!.alias, path);
-  throw new Error(`This machine cannot open ${name}'s checkouts in VS Code: it has no ssh connection to ${name}.`);
+  // The main holds the link, or the checkout is on a third machine: one of this machine's own ssh hosts may still be it.
+  const { alias, failures } = await sshAliasNamed(name, new SshHosts(DATA_DIR).connected());
+  if (alias) return cloneAddr(alias, path);
+  throw new Error(`This machine cannot open ${name}'s checkouts in VS Code: none of its ssh hosts is ${name}.${failures.length ? ` Not reached: ${failures.join('; ')}` : ''}`);
 }
 
 /**
@@ -855,6 +859,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const version = prompts.versions(id).find((entry) => entry.n === n);
       if (!version) throw new Error(`Prompt ${id} has no version ${n}.`);
       signals(patch, { _prompt: { [id]: version.text }, _promptViewing: { [id]: n } });
+      patch.patchElements(promptPreview(id, version.text));
     });
   } else if (pathname === '/api/ai-model' && req.method === 'POST') {
     // A model picker (a prompt's dialog, the "bad" dialog): saved at once, and what that model wrote is judged again.
@@ -867,6 +872,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, () => {
       githubService.promptChanged(limits.set(promptId(param(req, 'id')), param(req, 'limit')));
       return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/prompt-preview' && req.method === 'POST') {
+    // The draft as markdown renders it, beside the textarea: posted as it is typed. Nothing is saved.
+    handlePost(req, res, (data) => {
+      const id = promptId(param(req, 'id'));
+      const text = data._prompt?.[id];
+      if (typeof text !== 'string') throw new Error(`No text for prompt ${id} in the request.`);
+      return sendPatches(req, res, (patch) => { patch.patchElements(promptPreview(id, text)); });
     });
   } else if (pathname === '/api/prompt' && req.method === 'POST') {
     handlePost(req, res, (data) => {

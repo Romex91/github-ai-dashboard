@@ -6,10 +6,9 @@
 // does three things for every page that loads it (the dashboard, the tray, the
 // terminals page), so no button has to do them on its own:
 //
-// 1. Every frontend failure goes to console.error, which raises the sticky
-//    "There are errors in dev console" marker (#_err) AND a popup that says
-//    what failed, on top of every dialog, until the user closes it (the
-//    marker opens it again). A server
+// 1. Every frontend failure goes to console.error, which raises a popup that
+//    says what failed, on top of every dialog, until the user closes it. The
+//    next failure opens it again, with the latest messages. A server
 //    failure reaches it the same way: handlePost sends it as `_streamError`,
 //    which the page logs. See CLAUDE.md: no inline error rendering, no retry
 //    buttons.
@@ -27,7 +26,6 @@
 // catch that module failing to load.
 {
     const origError = console.error;
-    const showBanner = () => { const banner = document.getElementById('_err'); if (banner) banner.style.display = ''; };
 
     // --- 1. the popup ---------------------------------------------------------
     // Built here, not in each page's markup: one popup, the same on every page.
@@ -53,7 +51,7 @@
             close.dataset.testid = 'error-popup-close';
             close.title = 'Close';
             close.textContent = '✕';
-            // Hidden, not emptied: the red marker (#_err) brings the same messages back.
+            // Hidden, not emptied: the next failure shows it again with the latest messages.
             close.addEventListener('click', () => { popup!.style.display = 'none'; });
             const title = document.createElement('div');
             title.className = '_errTitle';
@@ -76,23 +74,20 @@
     const report = (args: unknown[]) => {
         messages.push(args.map(text).join(' ').trim() || 'Unknown error');
         messages.splice(0, Math.max(0, messages.length - KEPT));
-        showBanner(); setTimeout(showBanner, 0);
         // Before <body> exists (a failure while the page loads), at the first moment it does.
         if (document.body) showPopup(); else document.addEventListener('DOMContentLoaded', showPopup, { once: true });
     };
     console.error = (...args: unknown[]) => { origError.apply(console, args); report(args); };
     window.onerror = (msg, _src, _line, _col, err) => { origError.call(console, err || msg); report([err || msg]); };
     window.addEventListener('unhandledrejection', event => console.error(event.reason));
-    // The red "errors" marker every page has: a click shows the popup again.
-    document.addEventListener('click', (event) => { if (messages.length && event.target instanceof Element && event.target.closest('#_err')) showPopup(); });
     // A <script> that fails to load fires `error` ON THE ELEMENT: it does not
     // bubble, never reaches window.onerror, and the page then renders fine with
-    // everything that file drove dead and the banner hidden. Capture is the only
+    // everything that file drove dead and no word of why. Capture is the only
     // phase that sees it.
     //
     // SCRIPT only, deliberately: a failed webfont or stylesheet fires here too,
-    // and raising the banner over a 404'd font is the cry-wolf that stops people
-    // reading the banner that matters.
+    // and raising the popup over a 404'd font is the cry-wolf that stops people
+    // reading the popup that matters.
     window.addEventListener('error', event => {
         const target = event.target;
         if (target !== window && target instanceof HTMLScriptElement) {

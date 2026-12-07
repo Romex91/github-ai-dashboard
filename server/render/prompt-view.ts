@@ -15,6 +15,16 @@ import { escapeHtml } from '../lib/helpers.ts';
 import type { PromptDoc, PromptPart, PromptVersion } from '../../shared/types.ts';
 import { attr, closeCross, dayAndTime, href, modelPicker, type PromptAt } from './row-render.ts';
 import { BAD_CSS } from './bad-output-view.ts';
+import { markdown } from './markdown.ts';
+
+/**
+ * The draft as markdown renders it, next to the textarea. The server renders
+ * it: typing posts the draft (debounced) to /api/prompt-preview, which patches
+ * this element; loading a version from the history patches it too.
+ */
+export function promptPreview(id: string, text: string): string {
+  return `<div id="prompt-preview-${attr(id)}" class="prompt-preview" data-testid="prompt-preview">${markdown(text)}</div>`;
+}
 
 /** The dialog as a page ships it: closed and empty, filled by the first click on a gear. */
 export function promptHost(): string {
@@ -115,7 +125,11 @@ export function promptDialog(doc: PromptDoc, at: PromptAt, query: string): strin
       + `<div class="prompt-body">`
         + `<div class="prompt-draft" data-testid="prompt-draft">`
           + fixed(doc.before, 'before', paint)
-          + `<textarea spellcheck="false" data-testid="prompt-text" data-bind="_prompt.${attr(doc.id)}">${escapeHtml(doc.versions.at(-1)!.text)}</textarea>`
+          + `<div class="prompt-edit">`
+            + `<textarea spellcheck="false" data-testid="prompt-text" data-bind="_prompt.${attr(doc.id)}"`
+              + ` data-on:input__debounce.300ms="@post('${href('/api/prompt-preview', { id: doc.id }, query)}', ${attr(only)})">${escapeHtml(doc.versions.at(-1)!.text)}</textarea>`
+            + `<div class="prompt-preview-box" title="The draft, as markdown renders it">${promptPreview(doc.id, doc.versions.at(-1)!.text)}</div>`
+          + `</div>`
           + fixed(doc.after, 'after', paint)
           + (doc.format ? `<pre class="prompt-fixed prompt-format" data-testid="prompt-format" title="Fixed: enforced outside the prompt" style="display:none" data-show="$_promptFixed">${escapeHtml(doc.format)}</pre>` : '')
         + `</div>`
@@ -163,6 +177,19 @@ export const PROMPT_CSS = `
 ${DATA_COLOURS.map((colour, n) => `        .prompt-data-${n} { color:${colour}; }`).join('\n')}
         .prompt-draft textarea { width:100%;box-sizing:border-box;min-height:240px;resize:vertical;background:#0d1117;color:#e6edf3;border:1px solid #58a6ff;border-radius:6px;padding:10px;font:12px/1.5 'JetBrains Mono', ui-monospace, monospace; }
         .prompt-draft textarea:focus { outline:none;box-shadow:0 0 0 2px #1f6feb55; }
+        /* Side by side; the preview is as tall as the textarea (which the user resizes) and scrolls inside it. */
+        .prompt-edit { display:grid;grid-template-columns:1fr 1fr;gap:8px; }
+        .prompt-preview-box { position:relative;min-height:240px; }
+        .prompt-preview { position:absolute;inset:0;overflow-y:auto;padding:4px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:13px;line-height:1.5; }
+        .prompt-preview h1, .prompt-preview h2, .prompt-preview h3 { color:#e6edf3;margin:10px 0 6px;border-bottom:1px solid #21262d;padding-bottom:2px; }
+        .prompt-preview h1 { font-size:17px; } .prompt-preview h2 { font-size:15px; } .prompt-preview h3 { font-size:13px; }
+        .prompt-preview p, .prompt-preview ul, .prompt-preview ol, .prompt-preview pre, .prompt-preview blockquote { margin:6px 0; }
+        .prompt-preview ul, .prompt-preview ol { padding-left:22px; }
+        .prompt-preview code { font:12px 'JetBrains Mono', ui-monospace, monospace;background:#161b22;border-radius:4px;padding:1px 4px; }
+        .prompt-preview pre { background:#161b22;border-radius:6px;padding:8px;overflow-x:auto; }
+        .prompt-preview pre code { padding:0; }
+        .prompt-preview blockquote { border-left:3px solid #30363d;padding-left:10px;color:#8b949e; }
+        .prompt-preview a { color:#58a6ff; }
         .prompt-foot { display:flex;align-items:center;gap:10px; }
         .prompt-save { font:inherit;font-size:12px;color:#fff;background:#238636;border:1px solid #2ea043;border-radius:6px;padding:5px 14px;cursor:pointer; }
         .prompt-save:hover { background:#2ea043; }
