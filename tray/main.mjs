@@ -219,7 +219,7 @@ app.whenReady().then(() => {
     { label: 'Send a test notification', click: () => notify({ title: 'GitHub AI Dashboard', body: 'Notifications work.', url: SERVER }) },
     { label: 'Open dev console', click: () => win.webContents.openDevTools({ mode: 'detach' }) },
     { type: 'separator' },
-    { label: 'Quit', click: () => { quitting = true; app.quit(); } },
+    { label: 'Quit', click: () => app.quit() },
   ]);
   if (LINUX) {
     // Ubuntu 22.04's tray (appindicator extension 42) opens an app's menu on a single left click and
@@ -235,6 +235,8 @@ app.whenReady().then(() => {
   app.on('second-instance', () => { void show(); });
   // The window is only ever hidden, so this fires on quit alone; the default would quit on Windows and Linux anyway.
   app.on('window-all-closed', () => app.quit());
+  // Every quit — the menu, a logout, a signal — lets the window close instead of hiding it.
+  app.on('before-quit', () => { quitting = true; });
 
   // What happened while the app runs pops up, once each: the server lists the
   // unread notifications that happened after `started`, and one already shown is skipped.
