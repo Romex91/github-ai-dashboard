@@ -47,7 +47,7 @@ const sharedTs = read('ab-tests/shared.ts');
 const proxy = read('twin-servers/host-cmd-proxy.mjs');
 const sshView = read('server/render/ssh-view.ts');
 const skillsView = read('server/render/skills-view.ts');
-const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts') + read('server/render/artifact-view.ts') + skillsView + read('server/render/prompt-view.ts') + read('server/render/checkout-actions-view.ts');
+const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts') + read('server/render/artifact-view.ts') + skillsView + read('server/render/prompt-view.ts') + read('server/render/checkout-actions-view.ts') + read('server/render/host-view.ts');
 
 // --- a dead request must be LOUD on failure, SILENT on navigation ----------
 // A non-2xx on an SSE endpoint is fatal and Datastar's retry:'auto' does NOT
@@ -284,7 +284,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [], stacks: [{ repo: 'me/x', number: 7, base: 'main', prs: ['https://x/1'], conflicts: ['stack is missing locally'] }] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
+  period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
 });
 
 // A plugin's tab: there only while a plugin holds one, drawn from its data, with a gear and `bad` on what an AI wrote.
@@ -298,7 +298,7 @@ const rendered = buildDashboardHtml({
   const withTab = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
+    period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
     pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }],
   });
   check('no plugin, no plugin tab: the page carries no trace of one',
@@ -1297,6 +1297,20 @@ check('the activity icon is inside every tmux button and follows two declared si
   && /_termActive: '\$\{attr\(activity\._termActive\)\}', _termFrozen: '\$\{attr\(activity\._termFrozen\)\}'/.test(read('server/render/tv-html.ts'))
   && /\+ liveStream\(query, live, build\)\n/.test(dashboard) && /live: !TWIN_SERVERS,\n    build: BUILD,\n    triage/.test(srv) && (srv.match(/if \(param\(req, 'build'\) !== BUILD\) \{ signals\(patch, \{ _reload: true \}\); return; \}/g) || []).length === 3 && !/data-on-interval/.test(rowRender),
   'an icon reading a signal the page never declared: an error on every row, and no icon');
+// A machine's load line reads `$_hostLoad.<machine>` (host-view.ts) in the hosts
+// dialog and the checkout dialogs. Every page that draws those dialogs declares
+// the signal and carries the machines' colours, and every stream such a page
+// holds sends the signal again as it changes: a line nothing patches says the
+// load of the moment the page was drawn, for as long as it is open.
+check('every page with a checkout dialog declares the machines\' load and colours, and its stream keeps the load current',
+  ['server/render/dashboard-html.ts', 'server/render/tray-html.ts', 'server/render/terminals-page-html.ts'].every((file) => {
+    const page = read(file);
+    return /checkoutDialogHost\(\)/.test(page) && /_hostLoad: \$\{hostLoadValue\(/.test(page) && /\+ hostStyle\(/.test(page);
+  })
+  && (srv.match(/const load = JSON\.stringify\(hostLoadSignals\(/g) || []).length === 3
+  && /\$_hostLoad\.\$\{loadKey\(host\)\}/.test(read('server/render/host-view.ts'))
+  && /LOAD_SNIPPET/.test(read('server/data/host-watch.ts')) && /watchLocalLoad\(/.test(svc),
+  'a load line reading a signal its page never declared, or one that never moves');
 const tmuxSrc = read('server/data/tmux.ts');
 const termView = read('server/render/terminal-view.ts');
 // A checkout's status follows its terminals (onActivity). Two ways it went
@@ -1894,7 +1908,7 @@ check('a display starts no work, sends every route but its own few to the main, 
   const withUpdate = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, sshHosts: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
+    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
   });
   const restartSh = readFileSync(new URL('../restart.sh', import.meta.url), 'utf8');
   const devSync = readFileSync(new URL('./dev-sync.mjs', import.meta.url), 'utf8');
@@ -1967,7 +1981,7 @@ let failed = 0;
     own.length === 0 && /from '\.\.\/lib\/ssh-reach\.ts'/.test(read('server/data/github-service.ts')),
     `an ssh of its own in ${own.join(', ')}: what it learns about the host never reaches the Checkouts tab`);
   check('the Connected hosts list names this machine and the screen the page is shown on',
-    /data-kind="dashboard"[\s\S]*runs this dashboard/.test(list) && /box \(box\.local\)[\s\S]*your screen/.test(list),
+    /data-kind="dashboard"[\s\S]*runs this dashboard/.test(list) && />box<\/span> \(box\.local\)[\s\S]*your screen/.test(list),
     'a page run on one machine and shown on another that does not say which is which');
 }
 

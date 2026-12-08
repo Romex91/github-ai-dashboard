@@ -3,6 +3,7 @@
 // #co-host, which the server fills; both buttons sit in the row's status cell.
 import { escapeHtml } from '../lib/helpers.ts';
 import { attr, chip, closeCross, href, jsString } from './row-render.ts';
+import { hostLoadLine, hostName } from './host-view.ts';
 import { parseCloneAddr, type CheckoutBranches } from '../../shared/types.ts';
 
 /**
@@ -42,10 +43,14 @@ function host(key: string, body: string): string {
   );
 }
 
-/** `host:/path` for a clone on an ssh host, the bare path for a local one: in full, because this is what gets deleted. */
-function fullPath(addr: string): string {
-  const { host: on, path } = parseCloneAddr(addr);
-  return on ? `${on}:${path}` : path;
+/** `machine:/path`, the machine in its colour: the path in full, because this is what gets deleted. */
+function fullPath(addr: string, name: string): string {
+  return `${hostName(name)}:${escapeHtml(parseCloneAddr(addr).path)}`;
+}
+
+/** Under a dialog's title: how busy the checkout's machine is. */
+function machineLoad(addr: string): string {
+  return `<div class="dlg-subtitle">${hostLoadLine(parseCloneAddr(addr).host)}</div>`;
 }
 
 /**
@@ -54,7 +59,7 @@ function fullPath(addr: string): string {
  * checkout is on has none.
  */
 /** `fetching`: the list is the checkout's own refs, and origin is being fetched; the next patch replaces this one. */
-export function branchDialog({ key, addr, found, query, fetching }: { key: string; addr: string; found: CheckoutBranches; query: string; fetching: boolean }): string {
+export function branchDialog({ key, addr, name, found, query, fetching }: { key: string; addr: string; name: string; found: CheckoutBranches; query: string; fetching: boolean }): string {
   const typed = `@post('${href('/api/checkout-branch', { key }, query)}')`;
   const rows = found.branches.map((name) => {
     const shown = `!$coBranch.trim() || ${jsString(name)}.includes($coBranch.trim())`;
@@ -65,7 +70,8 @@ export function branchDialog({ key, addr, found, query, fetching }: { key: strin
       + `<span class="dlg-clone-path" title="${escapeHtml(name)}">${escapeHtml(name)}</span>${action}</li>`;
   }).join('');
   return host(key, (
-    `<div class="dlg-title">Change branch in ${escapeHtml(fullPath(addr))}</div>`
+    `<div class="dlg-title">Change branch in ${fullPath(addr, name)}</div>`
+      + machineLoad(addr)
       + `<div class="dlg-subtitle">On ${escapeHtml(found.current ?? '(detached)')}. Changing the branch ends this checkout's terminals, artifacts and agent log.</div>`
       + `<div class="dlg-clone-input-row">`
         + `<input class="dlg-clone-input" data-testid="co-branch-input" data-bind="coBranch" placeholder="filter, or type a branch name and press Enter"`
@@ -78,9 +84,10 @@ export function branchDialog({ key, addr, found, query, fetching }: { key: strin
 }
 
 /** "Are you sure?" before a checkout is deleted from disk, saying what goes with it. */
-export function deleteDialog({ key, addr, changedFiles, query }: { key: string; addr: string; changedFiles: number; query: string }): string {
+export function deleteDialog({ key, addr, name, changedFiles, query }: { key: string; addr: string; name: string; changedFiles: number; query: string }): string {
   return host(key, (
-    `<div class="dlg-title" data-testid="co-delete-question">Are you sure you want to permanently delete ${escapeHtml(fullPath(addr))}?</div>`
+    `<div class="dlg-title" data-testid="co-delete-question">Are you sure you want to permanently delete ${fullPath(addr, name)}?</div>`
+      + machineLoad(addr)
       + `<div class="dlg-subtitle">`
         + (changedFiles ? `<span style="color:#f85149">${changedFiles} uncommitted file${changedFiles !== 1 ? 's' : ''} will be lost.</span> ` : '')
         + `Unpushed commits and stashes go too. Its terminals are ended.`

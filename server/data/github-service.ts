@@ -22,6 +22,7 @@ import { clonePaths, ignoreCheckouts, setMachineName, rereadClones, rereadHostCl
 import { watchHome } from './home-watch.ts';
 import { TodoProgress } from './todo-progress.ts';
 import { watchHost, type HostWatch } from './host-watch.ts';
+import { watchLocalLoad } from './host-load.ts';
 import { assertHostName } from './ssh-hosts.ts';
 import { judgeItem, promptIdFor } from './ai-status.ts';
 import { askJson, claudeVersion } from './claude.ts';
@@ -48,7 +49,7 @@ import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
   checkoutId, cloneAddr, DASH_EVENT_KINDS, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type SshState, type StackPlace, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
+  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -328,6 +329,10 @@ export class GithubService {
   private readonly presentLooked = new Map<string | null, number>();
   /** Which checkouts' terminals are being worked in — see terminal-activity.ts and onActivity. */
   private activity = new TerminalActivity((addr) => this.onActivity(addr));
+  /** Each machine's load as it last said it (host-load.ts), by ssh alias, null for this one. A host whose watch ended has none. */
+  private loads = new Map<string | null, MachineLoad | null>();
+  /** Each machine's terminals, as the last look at them found them (watchTerminals). */
+  private terminalCounts = new Map<string | null, HostLoad['terminals']>();
   /** By clone address: the statuses written into the checkout, oldest first — see checkout-status.ts. */
   private statuses = new Map<string, StatusLine[]>();
   /** The plugins (plugins.ts), and when the user last typed in each checkout's terminals, in ms — a later keystroke is an `active` event. */
@@ -421,6 +426,8 @@ export class GithubService {
     this.machine = await thisMachineName();
     setMachineName(this.machine);
     this.listenToReach();
+    // This machine's load, for the dialogs that show a host; not in an A/B run, where it would differ between the two sides.
+    if (WATCH_HOSTS) watchLocalLoad((load) => this.loads.set(null, load));
     this.vscode = await hasVsCode();
     console.log(`VS Code ${this.vscode ? 'found' : 'not found'}`);
     // Not awaited: a broken gh must render as an error on the page, not refuse the port.
@@ -810,6 +817,7 @@ export class GithubService {
       (dirs) => void (dirs.length ? this.rereadRemote(host, dirs) : this.walkRemote(host, { retry: true })).then(() => this.scanArtifacts()).catch(reportFailure),
       () => this.rescanArtifacts(),
       (json) => this.onPeer(host, json),
+      (load) => this.loads.set(host, load),
     ));
   }
 
@@ -1095,6 +1103,7 @@ export class GithubService {
             Date.now(),
           );
           this.noteLongRuns(Date.now());
+          this.terminalCounts.set(host, this.countTerminals(host, looked.present));
           await Promise.all(paths.map((path) => this.notePresent(cloneAddr(host, path), looked.present.get(path) ?? [])));
           for (const [repo, clones] of index) for (const clone of clones) {
             const { path } = parseCloneAddr(clone.path);
@@ -1258,6 +1267,27 @@ export class GithubService {
     }
   }
 
+  /** A machine's terminals from one look: its tmux sessions, by the state of their checkout. */
+  private countTerminals(host: string | null, present: Map<string, { session: string }[]>): HostLoad['terminals'] {
+    const counts = { active: 0, frozen: 0, total: 0 };
+    for (const [path, panes] of present) {
+      const sessions = new Set(panes.map((pane) => pane.session)).size;
+      counts.total += sessions;
+      if (this.activity.state(cloneAddr(host, path)) === 'active') counts.active += sessions;
+      else counts.frozen += sessions;
+    }
+    return counts;
+  }
+
+  /** This machine's and each of `hosts`' terminals and load, for the dialogs that show a host. No command runs. */
+  hostLoads(hosts: string[]): HostLoad[] {
+    return [null, ...hosts].map((host) => ({
+      host,
+      terminals: this.terminalCounts.get(host) ?? { active: 0, frozen: 0, total: 0 },
+      load: this.loads.get(host) ?? null,
+    }));
+  }
+
   /** The checkouts here and on each of `hosts` that have a terminal, by what their terminals are doing — the icon next to a row's tmux button. */
   terminalActivity(hosts: string[]): TerminalActivities {
     const states = this.activity.states().filter(([addr]) => { const { host } = parseCloneAddr(addr); return host === null || hosts.includes(host); });
@@ -1365,6 +1395,11 @@ export class GithubService {
     await hideArtifactFile(addr, id);
     this.artifacts = this.artifacts.filter((each) => !(each.addr === addr && each.artifact.id === id));
     this.artifactsAt.set(addr, Date.now());
+  }
+
+  /** The machines of these clone addresses, each once, in their order: ssh alias (null: this machine) and name. */
+  machinesOf(addrs: string[]): { host: string | null; name: string }[] {
+    return [...new Set(addrs.map((addr) => parseCloneAddr(addr).host))].map((host) => ({ host, name: this.nameOf(host) }));
   }
 
   /** The name of the machine an address's host is (null: this one). A host not walked yet goes by its alias. */

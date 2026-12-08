@@ -17,6 +17,7 @@ import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { artifactFrameHost, ARTIFACT_CSS } from './artifact-view.ts';
 import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
+import { hostLoadValue, hostStyle, type PageHosts } from './host-view.ts';
 
 export interface TerminalsPage {
   /** The checkout, as the row's link names it. */
@@ -25,10 +26,12 @@ export interface TerminalsPage {
   columnWidths: ColumnWidthMap;
   /** Which checkouts have a terminal at work: the row's tmux icon. */
   activity: TerminalActivities;
+  /** The machines, for their colours and the load line of the checkout dialogs. */
+  pageHosts: PageHosts;
   query: string;
 }
 
-export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, query }: TerminalsPage): string {
+export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, pageHosts, query }: TerminalsPage): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // `start`: a checkout with no terminal gets its first one, as the row's button always did.
   const fill = `@get('${href('/api/terminals', { clonePath, start: 1 }, query)}')`;
@@ -40,12 +43,13 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, quer
         + `<meta name="viewport" content="width=device-width, initial-scale=1"/>`
         + `<title>tmux terminals</title>`
         + `<style>${PAGE_CSS}</style>`
+        + hostStyle(pageHosts)
         + columnWidthStyle(columnWidths)
       + `</head>`
       // The signals the checkout row's buttons and dialogs use, as on the dashboard. `_termOpen` stays true while
       // the page shows terminals; the branch-change question sets it false when it is answered or dismissed, and
       // the page then draws itself again.
-      + `<body data-signals="{_termOpen: true, _artOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}'}">`
+      + `<body data-signals="{_termOpen: true, _artOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}}">`
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="($_reload || !$_termOpen) && location.reload()"></div>`
         + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`

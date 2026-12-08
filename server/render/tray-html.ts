@@ -18,8 +18,11 @@ import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { artifactFrameHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
+import { hostLoadValue, hostStyle, type PageHosts } from './host-view.ts';
 
 export interface TrayView {
+  /** The machines, for their colours and the load line of the checkout dialogs. */
+  pageHosts: PageHosts;
   /** What waits on me, in the order to show it; null until the lists are read. */
   todos: Todo[] | null;
   /** VS Code is installed: a TODO's checkout gets a button to open it there. */
@@ -461,10 +464,11 @@ export function buildTrayHtml(view: TrayView): string {
         + `<meta name="viewport" content="width=device-width, initial-scale=1"/>`
         + `<title>GitHub AI Dashboard</title>`
         + `<style>${TRAY_CSS}</style>`
+        + hostStyle(view.pageHosts)
         + columnWidthStyle(view.columnWidths)
       + `</head>`
       /* The open tab outlives a reload — a branch change from a TODO reloads the page — as the dashboard's tab does. */
-      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _hiddenOpen: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _artOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}"`
+      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _hiddenOpen: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _artOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}', _hostLoad: ${hostLoadValue(view.pageHosts)}}"`
         + ` data-effect="localStorage.setItem('trayPane', $_pane)">`
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="$_reload && location.reload()"></div>`

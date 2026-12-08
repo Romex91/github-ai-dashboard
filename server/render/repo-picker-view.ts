@@ -6,7 +6,14 @@
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
 import { attr, chip, cloneChips, closeCross, href, jsString } from './row-render.ts';
-import { parseCloneAddr, type ScannedClone } from '../../shared/types.ts';
+import { hostClass, hostLoadLine, hostName } from './host-view.ts';
+import { parseCheckoutId, parseCloneAddr, type ScannedClone } from '../../shared/types.ts';
+
+/** A clone's `machine:path`, the machine in its colour. */
+function shownPath(shown: string): string {
+  const { name, path } = parseCheckoutId(shown);
+  return `<span class="${hostClass(name)}">${escapeHtml(name)}</span>:${escapeHtml(path)}`;
+}
 
 function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, n: number): string {
   // The dialog spells the dirty chip out; the row version is terser.
@@ -36,7 +43,7 @@ function cloneRow(clone: ScannedClone, branch: string, key: string, query: strin
 
   return (
     `<li class="dlg-clone-row" style="flex-wrap:wrap" data-testid="dlg-clone-row">`
-        + `<span class="dlg-clone-path" title="${escapeHtml(clone.path)}">${escapeHtml(clone.shown)}</span>`
+        + `<span class="dlg-clone-path" title="${escapeHtml(clone.path)}">${shownPath(clone.shown)}</span>`
         + `<span class="dlg-clone-branch">(${escapeHtml(clone.currentBranch ?? '')})</span>`
         + (clone.onPRBranch ? chip('on branch', 'blue') : '')
         + chips
@@ -58,6 +65,8 @@ interface PickerData {
   clones: ScannedClone[];
   /** Where a new clone could go — see Scan.cloneTargets. */
   cloneTargets: string[];
+  /** The machines the dialog groups by, in the order of cloneTargets: ssh alias (null: this machine) and the name it goes by. */
+  machines: { host: string | null; name: string }[];
   /** The page's callback query — see pageQuery() in row-render.ts. */
   query: string;
   /** Drawn from memory, and each clone is being looked at now (Scan.quick): the next patch replaces this one. */
@@ -74,12 +83,25 @@ export function repoPicker(data: PickerData): string {
   const type = data.isIssue ? 'Issue' : 'PR';
   const branch = data.branch ?? '';
   const onHost = (addr: string) => parseCloneAddr(addr).host;
-  // "Local" only while it is true: with a clone on an ssh host in the list it is not.
-  const anyRemote = data.clones.some((c) => onHost(c.path));
-  const clones = data.clones.length === 0
-    ? `<div class="dlg-empty">No ${data.cloneTargets.length > 1 ? '' : 'local '}clone of ${escapeHtml(data.repo)} found.</div>`
-    : `<div class="dlg-section">${anyRemote ? 'Clones' : 'Local clones'} of ${escapeHtml(data.repo)}</div>`
-        + `<ul class="dlg-clone-list">${data.clones.map((c, n) => cloneRow(c, branch, data.key, data.query, n)).join('')}</ul>`;
+  // With more than one machine, a new clone is started from the machine it goes on.
+  const several = data.cloneTargets.length > 1;
+  // Grouped by machine: its name and load, then its clones. `n` stays the clone's place in the whole list: the sync buttons' busy flags are numbered by it.
+  const group = ({ host, name }: { host: string | null; name: string }): string => {
+    const mine = data.clones.map((clone, n) => ({ clone, n })).filter(({ clone }) => onHost(clone.path) === host);
+    const target = data.cloneTargets.find((addr) => onHost(addr) === host);
+    const here = branch && several && target
+      ? ` <button class="dlg-btn" data-testid="dlg-clone-here" data-on:click="${attr(`$clonePath = ${jsString(target)}; $_newClone = true`)}">New clone here…</button>`
+      : '';
+    return (
+      `<div class="dlg-host" data-testid="dlg-host">`
+        + `<div class="dlg-host-head">${hostName(name)} ${hostLoadLine(host)}${here}</div>`
+        + (mine.length
+          ? `<ul class="dlg-clone-list">${mine.map(({ clone, n }) => cloneRow(clone, branch, data.key, data.query, n)).join('')}</ul>`
+          : `<div class="dlg-empty">No clone of ${escapeHtml(data.repo)} here.</div>`)
+      + `</div>`
+    );
+  };
+  const clones = `<div class="dlg-section">Clones of ${escapeHtml(data.repo)}</div>` + data.machines.map(group).join('');
 
   // Revealing the clone input is local UI state, so it is a signal and a
   // data-show — not a round-trip, and not an imperative style.display write.
@@ -89,22 +111,12 @@ export function repoPicker(data: PickerData): string {
   // to be typed over. Deferred to a microtask because data-show and this effect
   // answer the same signal, and an element still display:none cannot take focus.
   //
-  // With ssh hosts connected there is a choice of machine, and choosing one is
-  // only a write to the same `clonePath` the input is bound to: the path in the
-  // input says where the clone goes, and stays editable.
-  const targets = data.cloneTargets.length > 1 && (
-    `<div class="dlg-clone-targets" data-testid="dlg-clone-targets" style="margin-top:8px">`
-      + `Clone on: ${data.cloneTargets.map((addr) => {
-        const host = onHost(addr);
-        const chosen = host ? `$clonePath.startsWith(${jsString(`ssh://${host}/`)})` : `!$clonePath.startsWith('ssh://')`;
-        return `<button class="dlg-btn" data-testid="dlg-clone-target" data-class:dlg-btn-primary="${attr(chosen)}" data-on:click="$clonePath = ${attr(jsString(addr))}">${escapeHtml(host ?? 'this machine')}</button>`;
-      }).join(' ')}`
-    + `</div>`
-  );
+  // With ssh hosts connected, the machine is chosen by its group's "New clone
+  // here…", which only writes the same `clonePath` the input is bound to: the
+  // path in the input says where the clone goes, and stays editable.
   const clone = `@post('${href('/api/repo-clone', { key: data.key }, data.query)}')`;
   const newCloneArea = branch && (
     `<div id="dlg-new-clone-area" data-show="$_newClone">`
-      + (targets || '')
       + `<div class="dlg-clone-input-row">`
         + `<input class="dlg-clone-input" id="dlg-clone-path" data-testid="dlg-clone-path"`
           + ` data-indicator="_cloning" data-bind="clonePath" value="${escapeHtml(data.cloneTargets[0] ?? '')}"`
@@ -118,7 +130,7 @@ export function repoPicker(data: PickerData): string {
     + `</div>`
   );
 
-  const newCloneBtn = branch && (
+  const newCloneBtn = branch && !several && (
     `<button class="dlg-btn" id="dlg-new-clone-btn" data-testid="dlg-new-clone"`
       + ` data-show="!$_newClone" data-on:click="$_newClone = true">New clone…</button>`
   );
@@ -185,6 +197,9 @@ export const DIALOG_CSS = `
         .dlg-title { font-size:14px;font-weight:600;color:#c9d1d9;margin:0 0 4px 0; }
         .dlg-subtitle { font-size:11px;color:#8b949e;margin:0 0 12px 0; }
         .dlg-section { font-size:11px;color:#58a6ff;margin:12px 0 6px 0;font-weight:600; }
+        .dlg-host { margin-bottom:10px; }
+        .dlg-host-head { display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:6px 0 4px 0; }
+        .dlg-host-head .host-name { font-weight:600;font-size:12px;min-width:130px; }
         .dlg-clone-list { list-style:none;padding:0;margin:0; }
         .dlg-clone-row { display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:4px;margin-bottom:4px;background:#0d1117; }
         .dlg-clone-row:hover { background:#1c2128; }

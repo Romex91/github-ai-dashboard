@@ -1,6 +1,6 @@
 import { escapeHtml, todayStr } from '../lib/helpers.ts';
 import { peerBox, type PeerView } from './peer-view.ts';
-import type { ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
+import type { ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
@@ -13,6 +13,7 @@ import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
 import { pluginNavTab, pluginPanel, pluginTabName, type PluginTabView } from './plugin-tab-view.ts';
 import { sortAgain, type Patcher } from './stream-patch.ts';
+import { hostLoadValue, hostStyle } from './host-view.ts';
 import {
   attr,
   attrs,
@@ -41,6 +42,8 @@ export interface PageView {
   vscode: boolean;
   /** The ssh hosts this page can connect to, and what the connected ones hold. */
   sshHosts: SshHost[];
+  /** This machine's and each connected host's terminals and load: the hosts dialog and the checkout dialogs. */
+  hostLoads: HostLoad[];
   /** The skills that differ between this machine and the connected hosts. */
   skillHosts: HostSkills[];
   /** Every artifact attached to a checkout, newest first. */
@@ -153,8 +156,10 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, peer }: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, peer }: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
+  // The machines the page names: their colours, and the load line of the hosts dialog and the checkout dialogs.
+  const pageHosts = { hosts: sshHosts, loads: hostLoads };
   const date = todayStr(model.fetchedAt);
   const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
   const myPRs = inSection(model.prs, 'mine');
@@ -295,8 +300,9 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<title>GitHub AI Dashboard - ${date}</title>`
         + `<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>`
         + `<style>${PAGE_CSS}</style>`
+        + hostStyle(pageHosts)
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _artOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _artOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
         + ` data-effect="localStorage.setItem('tab', $_tab); localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.

@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
 import { checkoutActions } from './checkout-actions-view.ts';
 import { MODELS, parseCheckoutId, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnLayout, type ColumnLayouts, type ColumnWidthMap, type DashItem, type RowKind, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type StackPlace, type TerminalActivities } from '../../shared/types.ts';
+import { hostClass } from './host-view.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -663,7 +664,7 @@ function checkoutPathCell(ctx: RowCtx, item: DashItem): string {
   const { name, path } = parseCheckoutId(item._checkoutDisplayPath ?? '');
   return (
     `<td class="path-col" data-testid="path">`
-      + `<span class="path-host" data-testid="path-host">${escapeHtml(name)}</span>:${escapeHtml(path)}`
+      + `<span class="path-host ${hostClass(name)}" data-testid="path-host">${escapeHtml(name)}</span>:${escapeHtml(path)}`
       // On the Checkouts tab only (no view): the list it takes the row off. Settings › Show hidden checkouts brings it back.
       + (ctx.view ? '' : hideAction(item._checkoutPath ?? '', ctx.query))
     + `</td>`
@@ -717,7 +718,7 @@ export const ROW_CSS = `
         .correspondence-citations a:hover { color: #c9d1d9; }
         .archive-tooltip { display: none; position: absolute; left: 0; bottom: 100%; background: #161b22; border: 1px solid #f85149; border-radius: 4px; padding: 4px 8px; color: #f85149; font-weight: 700; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
         .action-btn-archive:hover .archive-tooltip { display: block; }
-        /* The machine in a checkout's path, so rows on different machines tell apart at a glance. */
+        /* The machine in a checkout's path, in its own colour (host-view.ts); this one only for a machine the page has none for. */
         .path-host { color: #d2a8ff; }
         .status-good { color: #3fb950; }
         .status-warning { color: #d29922; }

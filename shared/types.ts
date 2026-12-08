@@ -313,6 +313,35 @@ export interface SshHost {
 
 export type SshState = 'ok' | 'connecting' | 'unreachable';
 
+/**
+ * How busy a machine is, as its own tools say (host-load.ts): CPU in percent
+ * (null until two looks were compared), the rest in kB. Free memory is what
+ * can be had without swapping: Linux's MemAvailable, macOS's free, inactive,
+ * speculative and purgeable pages. The disk is the one the home folder is on.
+ */
+export interface MachineLoad {
+  cpu: number | null;
+  memFree: number;
+  memTotal: number;
+  swapFree: number;
+  swapTotal: number;
+  diskFree: number;
+  diskTotal: number;
+}
+
+/**
+ * A machine's terminals and load, for the dialogs that show a host. The
+ * terminals are tmux sessions of its checkouts; a checkout's terminals share
+ * one state (terminal-activity.ts), so `active` counts those of checkouts at
+ * work, `frozen` those standing still. `load` is null until the machine said.
+ */
+export interface HostLoad {
+  /** The ssh alias, null for this machine. */
+  host: string | null;
+  terminals: { active: number; frozen: number; total: number };
+  load: MachineLoad | null;
+}
+
 /** What the version check found, or null when there is nothing to report. */
 export interface UpdateInfo {
   behind?: number;

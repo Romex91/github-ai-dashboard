@@ -13,6 +13,7 @@
 // Checkouts tab (patchCheckouts): the button and the dialog's list again.
 import { escapeHtml } from '../lib/helpers.ts';
 import { attr, chip, closeCross, href } from './row-render.ts';
+import { hostLoadLine, hostName, shownName } from './host-view.ts';
 import type { SshHost, SshState } from '../../shared/types.ts';
 
 const cloneCount = (entry: SshHost): string => `${entry.clones} clone${entry.clones === 1 ? '' : 's'}`;
@@ -54,6 +55,13 @@ function roles(entry: SshHost): string[] {
 /** A machine's name, and the ssh alias it is reached by when that is another word. */
 const nameOf = (entry: SshHost): string => (entry.machine && entry.machine !== entry.host ? `${entry.machine} (${entry.host})` : entry.host);
 
+/** The same, the name in the machine's colour. */
+const coloredName = (entry: SshHost): string =>
+  hostName(shownName(entry)) + (entry.machine && entry.machine !== entry.host ? ` (${escapeHtml(entry.host)})` : '');
+
+/** Under a machine's row: its terminals and how busy it is, as the page's stream says it. */
+const loadRow = (host: string | null): string => `<div class="ssh-load">${hostLoadLine(host)}</div>`;
+
 /** Next to the Checkouts heading: one button, the number of connected machines (this one too) in the colour of how the ssh ones are; it opens the dialog. */
 export function sshBar(hosts: SshHost[]): string {
   const connected = hosts.filter((entry) => entry.connected);
@@ -81,9 +89,9 @@ function stateCell(entry: SshHost, query: string): string {
 function machineRow(entry: SshHost): string {
   return (
     `<li class="ssh-row ssh-row-machine" data-testid="ssh-row" data-kind="${attr(entry.kind)}">`
-      + `<span class="ssh-name">${escapeHtml(entry.machine)}</span>`
+      + `<span class="ssh-name">${hostName(entry.machine)}</span>`
       + roles(entry).map((role) => chip(role, role === 'your screen' ? 'purple' : 'green')).join('')
-      + (entry.kind === 'dashboard' ? chip(cloneCount(entry), 'blue') : '')
+      + (entry.kind === 'dashboard' ? chip(cloneCount(entry), 'blue') + loadRow(null) : '')
       + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error" data-ghd-error title="Click to copy">The artifacts skill is not installed here: ${escapeHtml(entry.skillError)}</div>` : '')
     + `</li>`
   );
@@ -97,13 +105,14 @@ function hostRow(entry: SshHost, query: string, n: number): string {
   const label = entry.connected ? 'Disconnect' : 'Connect';
   return (
     `<li class="ssh-row" data-testid="ssh-row" data-kind="ssh">`
-      + `<span class="ssh-name">${escapeHtml(nameOf(entry))}</span>`
+      + `<span class="ssh-name">${coloredName(entry)}</span>`
       + (entry.viewer ? chip('your screen', 'purple') : '')
       + (entry.connected ? stateCell(entry, query) : '')
       + `<button class="${attr(['dlg-btn', !entry.connected && 'dlg-btn-primary'].filter(Boolean).join(' '))}" data-testid="ssh-${attr(action)}"`
         + ` data-indicator="_sshBusy${n}" data-attr:disabled="$_sshBusy"`
         + ` data-text="$_sshBusy${n} ? '${attr(entry.connected ? 'Disconnecting…' : 'Connecting…')}' : '${attr(label)}'"`
         + ` data-on:click="$_sshBusy = true; @post('${href(`/api/ssh/${action}`, { host: entry.host }, query)}').finally(() => { $_sshBusy = false })">${label}</button>`
+      + (entry.connected ? loadRow(entry.host) : '')
       + (entry.error ? `<div class="ssh-error" data-ghd-error title="Click to copy">${escapeHtml(entry.error)}</div>` : '')
       + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error" data-ghd-error title="Click to copy">The artifacts skill is not installed there: ${escapeHtml(entry.skillError)}</div>` : '')
     + `</li>`
@@ -158,4 +167,5 @@ export const SSH_CSS = `
         .ssh-open.ssh-connecting { color:#d29922;border-color:#9e6a03; }
         .ssh-open.ssh-connecting .scan-spinner { border-color:#d29922;border-right-color:transparent; }
         .ssh-open.ssh-unreachable { color:#f85149;border-color:#da3633; }
+        .ssh-load { width:100%; }
         .ssh-error { width:100%;font-size:10px;color:#f85149;white-space:pre-wrap; }`;

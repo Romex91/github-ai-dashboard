@@ -37,6 +37,7 @@ import { mainDown, mainDownPage, peerBox, type PeerView } from './render/peer-vi
 import { cloneAddr, parseCheckoutId, type DashItem, type ModelPick, type RowKind, type HunkPick, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
+import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
 import { tabTitleOffer, terminalConnecting, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
@@ -132,6 +133,7 @@ function trayView(req: http.IncomingMessage): TrayView {
   const todoOrder = todoOrderFor(req).order();
   return { todos: githubService.todos(triage.period(), hidden, todoOrder, new Set(hiddenFor(req).list())), todoOrder, stacks: githubService.stackPlaces(triage.period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), machine: viewerOf(req), version: VERSION, hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), columnLayouts: columnLayoutFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(), historyKeys: terminalKeysFor(req).historyKeys(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
+    pageHosts: pageHostsFor(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
     build: BUILD, live: !TWIN_SERVERS,
     tvByName: `http://${LAN_NAME}:${PORT}/tv`,
@@ -282,6 +284,12 @@ async function correspondenceView(req: http.IncomingMessage, triage: Triage, sta
   };
 }
 
+/** The machines a page names: every one it knows, for their colours, and the connected ones' terminals and load now. */
+function pageHostsFor(req: http.IncomingMessage): PageHosts {
+  const hosts = hostsOf(req);
+  return { hosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)), loads: githubService.hostLoads(hosts) };
+}
+
 /** The checkout dialog for a row, drawn from `scan`. It does NOT open the dialog: a scan answering after Cancel must not bring it back. */
 /** `first`: the dialog's first draw for this click, which also fills the new-clone path — a later one must not overwrite what the user typed there. */
 function patchPicker(patch: Patcher, item: DashItem, ctx: RowCtx, scan: Scan, first = true): void {
@@ -295,6 +303,7 @@ function patchPicker(patch: Patcher, item: DashItem, ctx: RowCtx, scan: Scan, fi
     aiStatus: item.ai?.statusText || '',
     clones: scan.clones,
     cloneTargets: scan.cloneTargets,
+    machines: githubService.machinesOf([...scan.cloneTargets, ...scan.clones.map((clone) => clone.path)]),
     query: ctx.query,
     checking: scan.quick,
   }));
@@ -565,6 +574,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     model,
     checkouts: checkoutsFor(req, hosts).shown,
     sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)),
+    hostLoads: githubService.hostLoads(hosts),
     skillHosts: githubService.skillDifferences(hosts),
     artifacts: githubService.artifactRows(hosts),
     artifactsOrigin: artifactsOriginOf(req),
@@ -716,6 +726,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       req.on('close', () => { open = false; });
       let sent = '';
       let sentActivity = '';
+      let sentLoad = '';
       while (open) {
         const view = trayView(req);
         const html = trayLive(view);
@@ -725,6 +736,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const activity = JSON.stringify(terminalActivitySignals(view.activity));
         if (activity !== sentActivity) patch.patchSignals(activity);
         sentActivity = activity;
+        // Each machine's terminals and load, in the checkout dialogs.
+        const load = JSON.stringify(hostLoadSignals(view.pageHosts.loads));
+        if (load !== sentLoad) patch.patchSignals(load);
+        sentLoad = load;
         await new Promise((resolve) => { setTimeout(resolve, TRAY_LIVE_MS); });
       }
     });
@@ -739,6 +754,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       req.on('close', () => { open = false; });
       let since = Number(param(req, 'since'));
       let sentActivity = '';
+      let sentLoad = '';
       let sentWidths = '';
       const layoutsAtStart = JSON.stringify(columnLayoutFor(req).all());
       let sentHidden = JSON.stringify(hiddenFor(req).list());
@@ -765,6 +781,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const activity = JSON.stringify(terminalActivitySignals(githubService.terminalActivity(hosts)));
         if (activity !== sentActivity) patch.patchSignals(activity);
         sentActivity = activity;
+        // Each machine's terminals and load: the hosts dialog and the checkout dialogs.
+        const load = JSON.stringify(hostLoadSignals(githubService.hostLoads(hosts)));
+        if (load !== sentLoad) patch.patchSignals(load);
+        sentLoad = load;
         const triage = triageFor(req);
         for (const row of githubService.restatedSince(since, triage.period(), hosts)) patchStatus(patch, row, rowCtx(req, row));
         // Verdicts that landed since — the sweep's, a refresh's — on the rows this page shows.
@@ -1054,7 +1074,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // A checkout's terminals page: what a row's tmux link opens. Empty; it asks /api/terminals.
     requireLocal(req);
     handleGet(req, res, async () => buildTerminalsPageHtml({
-      clonePath: param(req, 'clonePath'), columnWidths: columnWidthsFor(req).all(), activity: githubService.terminalActivity(hostsOf(req)), query: requestQuery(req),
+      clonePath: param(req, 'clonePath'), columnWidths: columnWidthsFor(req).all(), activity: githubService.terminalActivity(hostsOf(req)), pageHosts: pageHostsFor(req), query: requestQuery(req),
     }));
   } else if (pathname === '/api/terminals' && req.method === 'GET') {
     // The terminals page filling itself (`start`: a checkout with no terminal
@@ -1104,10 +1124,15 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       req.on('close', () => { open = false; });
       // Sent once on connect too: what changed between the dialog's drawing and this stream. A second drawing is harmless.
       let sent = '';
+      let sentLoad = '';
       while (open) {
         const row = terminalRow(addr, checkoutFor(req, addr));
         if (row !== sent) patch.patchElements(row);
         sent = row;
+        // Each machine's terminals and load, in the row's checkout dialogs.
+        const load = JSON.stringify(hostLoadSignals(githubService.hostLoads(hostsOf(req))));
+        if (load !== sentLoad) patch.patchSignals(load);
+        sentLoad = load;
         await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
       }
     });
@@ -1270,14 +1295,15 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     const item = requireRow(req);
     const ctx = rowCtx(req, item);
     const addr = githubService.cloneAddr(item._checkoutPath ?? '');
+    const { name } = githubService.machinesOf([addr])[0]!;
     sendPatches(req, res, async (patch) => {
       if (param(req, 'kind') === 'delete') {
-        patch.patchElements(deleteDialog({ key: ctx.key, addr, changedFiles: await githubService.uncommitted(item), query: ctx.query }));
+        patch.patchElements(deleteDialog({ key: ctx.key, addr, name, changedFiles: await githubService.uncommitted(item), query: ctx.query }));
         signals(patch, { coBranch: '', _coReady: true });
         return;
       }
       const draw = async (fetch: boolean) => {
-        patch.patchElements(branchDialog({ key: ctx.key, addr, found: await githubService.branches(item, fetch), query: ctx.query, fetching: !fetch }));
+        patch.patchElements(branchDialog({ key: ctx.key, addr, name, found: await githubService.branches(item, fetch), query: ctx.query, fetching: !fetch }));
       };
       if (!TWIN_SERVERS) await draw(false);
       // Once, with the first draw: a second one must not empty what the user is typing.
