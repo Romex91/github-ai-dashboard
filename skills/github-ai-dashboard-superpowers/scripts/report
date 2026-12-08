@@ -1,0 +1,964 @@
+#!/usr/bin/env node
+// report — build a report for the user one call at a time, then attach it.
+// `report help` prints how; HELP below is that text.
+
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HELP = `report — build a report for the user one call at a time, then attach it.
+A report is a change (two sides: before and after) or a decision (options to
+choose from). A change shows only the difference between its two sides: why, what
+is not verified, the choice and its alternatives go in your terminal message. You never write its JSON or HTML.
+Every argument is a named flag. Every call prints the report's outline, with
+the section ids (s1, s2…) the next calls take as --section.
+
+START
+  report new --report login-race --kind change|decision --title "…" [--summary "…"]
+         [--left-side "master" --right-side "this branch"]   the two sides' names, once for the whole report:
+         they head every pair and every code diff (default Before and After)
+         [--right-side-url https://github.com/<owner>/<repo>/pull/<n>]   the name links there (a PR, a commit);
+         a pull request's URL also links every line number of the code diffs to GitHub
+         text in \`backticks\` is copied with a click: --right-side 'PR #42 \`fix-logout\`' (a branch, a commit);
+         single quotes, or the shell runs what is in backticks. The same goes for steps, outcomes,
+         summaries and titles, not for marks and notes
+         [--left-side-color red]   the side's color, everywhere: its name, its arrows, its outcome, its bars.
+         green (right), red (wrong) or grey; default left red, right green. The same four for --right-side-…
+  report set --report login-race [--title "…"] [--summary "…"] [--recommendation "…"] [any --left-side… / --right-side… flag]
+  report option --report pick-layout --letter A --name "One long page" --summary "…" [--recommended]
+         [--color green|red|grey]   a decision's options, one call each, two to four: they are its sides
+         (default grey)
+A report has two sides (a change), or one per option (a decision). Every screenshots
+section shows exactly one screenshot per side, in the sides' order: a two-sided report
+only pairs, a decision with three options only three screenshots at a time.
+
+SCREENSHOTS
+  report pair --report login-race --title "Logout"
+         --left-image before.png --right-image after.png
+         headed by the report's sides, and nothing else: what each screenshot shows is said by its marks
+         [--crop-top 120 --crop-height 400]     show only that band of both screenshots, in pixels
+  report screenshots --report pick-layout --title "First screen" --image a.png --image b.png --image c.png
+         a decision with three or four options: one --image per option, in their order
+  report console --report fix-cli --title "…" --command "npm test"
+         --left-output-file before.txt --right-output-file after.txt
+         the same command's saved output on each side, drawn as a pair of terminal screenshots; mark it like a pair
+  report mark --report login-race --section s1 --label "Session after logout"          on a pair
+         --left-x 320 --left-y 88 --left-note "still signed in"
+         --right-x 320 --right-y 88 --right-note "signed out" [--ring-radius 12]
+  report mark --report pick-layout --section s2 --label "Save button" --position above|below
+         --target-screenshot 1 --target-x 340 --target-y 610 --target-note "always visible"
+         on three or four screenshots: the five --target-… flags once per arrow; screenshots count from 1
+         x and y are pixels of that screenshot; an arrow has its side's color;
+         a note, two to four words, says what THAT screenshot shows
+  report steps --report login-race --section s1 --step "Sign in" --step "Click Log out"
+         --outcomes "Still signed in, The sign-in page"
+         what each side shows after the last step, comma-separated, one per side in order,
+         each drawn in its side's color
+
+CODE
+  report code --report scan-timeout --file server/scan.ts
+         [--old-version HEAD] [--new-version worktree|index|<commit>]
+         [--old-file server/old-name.ts]     the file was renamed: its path in the old version
+         [--add-to-section s1] [--title "…"]
+  report note --report scan-timeout --section s1 --file server/scan.ts --label "Timeout raised"
+         --old-line-containing "timeout = 500" --old-note "too short"
+         --new-line-containing "timeout = 2000" --new-note "waits 2 s"
+         each arrow has its side's color
+         [--old-last-line-containing "…"] [--new-last-line-containing "…"]   a range of lines, boxed
+         [--old-match 2] [--new-match 2]   the text is on several identical lines: which one, counted from 1
+         top to bottom (the refusal lists them). A range ends at the first line holding its
+         last-line text from the range's start on.
+         a line is found by a piece of its text, which must be on exactly one line. A new file
+         has no old side: give only the --new-… flags (a deleted file: only --old-…).
+         A hunk no note points into is left out of the page (it is not this decision), and
+         report coverage counts it as explained nowhere until another report notes it.
+  report move --report r --old-path app/old/Dir --new-path app/new/Dir [--old-version HEAD] [--new-version worktree]
+         [--add-to-section s4] [--title "Moved files"]
+         files or a whole folder moved: each goes into a code section, diffed against its old path
+         (headed old → new). One with the same content draws folded, and opens like any hidden lines;
+         one that changed too needs a note. Coverage counts a moved file by its edits only.
+         For one file you may instead give report code --file <new> --old-file <old>.
+  report align --report r --section s1 --file f [--algorithm histogram|patience|minimal|myers]
+         [--keep-paired-line-containing "text"]…   (to start over: report remove the file, report code it again)
+         git paired the wrong lines (moved blocks, one huge hunk)? another algorithm, or keep each
+         line holding that text paired with its own (git diff --anchored)
+  report hide --report r --section s1 --file f --from-line-containing "…" --to-line-containing "…"
+  report hide --report r --section s1 --file f --all-but-rows-near-notes [--rows-around-notes 3]
+         a big file: draw only what the decision is about; the page says how many lines are hidden
+
+NUMBERS
+  report measure --report r --title "Page load" --how "shaka-perf compare, 10 runs" --unit ms
+         --row-label "Dashboard" --values "1200, 950"     once per row: one number per side, in order,
+         drawn as one bar per side in the side's color
+
+FINISH
+  report show --report r          the outline, and every rule the report still breaks
+  report attach --report r --artifact-title "Fixed: token refresh raced the logout"
+         builds it and loads it in headless Chrome first; a report that breaks a rule
+         or draws a red box is not attached, and every problem is printed
+  report remove --report r --part s3     a section (s3), a mark (s3.m1), steps (s3.steps),
+         a file (s3.f1), a note (s3.f1.n1) or a hide (s3.f1.h1)
+  report remove --report r --whole-report
+  report list                     this checkout's reports
+  report coverage [--old-version <base>] [--new-version worktree]
+         every changed line no report explains: in no report, hidden, or in a hunk no note points into.
+         The whole change must be explained.
+
+A report lives in <git dir>/ai-dashboard/reports/<report>/: its state
+(report.json), copies of its images, and the built report.html.
+Exit codes: 0 done, 1 refused (it says why and what to call), 2 cannot run here.`;
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ASSETS = join(HERE, '..', 'assets');
+const say = (text) => process.stdout.write(`${text}\n`);
+// Piped into `head`: the reader has what it wanted. Anything else on stdout is an error.
+process.stdout.on('error', (err) => { if (err.code === 'EPIPE') process.exit(0); throw err; });
+class Refused extends Error {}
+/** The report is not changed: `msg` says why and, where it can, which call fixes it. */
+const refuse = (msg) => { throw new Refused(msg); };
+const cannot = (msg) => { process.stderr.write(`report: ${msg}\n`); process.exit(2); };
+
+const git = (args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
+const gitOk = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+if (gitOk.status !== 0) cannot('not inside a git checkout');
+const TOP = gitOk.stdout.trim();
+const STORE = join(git(['rev-parse', '--absolute-git-dir']).trim(), 'ai-dashboard', 'reports');
+
+// ---- arguments: every one a named flag. Each command lists the flags it takes:
+// `one` once, `many` repeatable, `bool` alone. Anything else is refused, never ignored.
+const FLAGS = {
+  new: { one: ['report', 'kind', 'title', 'summary', 'left-side', 'right-side', 'left-side-url', 'right-side-url', 'left-side-color', 'right-side-color'] },
+  set: { one: ['report', 'title', 'summary', 'recommendation', 'left-side', 'right-side', 'left-side-url', 'right-side-url', 'left-side-color', 'right-side-color'] },
+  option: { one: ['report', 'letter', 'name', 'summary', 'color'], bool: ['recommended'] },
+  pair: { one: ['report', 'title', 'left-image', 'right-image', 'crop-top', 'crop-height'] },
+  screenshots: { one: ['report', 'title', 'crop-top', 'crop-height'], many: ['image'] },
+  console: { one: ['report', 'title', 'command', 'left-output-file', 'right-output-file'] },
+  mark: { one: ['report', 'section', 'label', 'position', 'left-x', 'left-y', 'left-note', 'right-x', 'right-y', 'right-note', 'ring-radius'], many: ['target-screenshot', 'target-x', 'target-y', 'target-note'] },
+  steps: { one: ['report', 'section', 'outcomes'], many: ['step'] },
+  code: { one: ['report', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'] },
+  note: { one: ['report', 'section', 'file', 'label', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note'] },
+  align: { one: ['report', 'section', 'file', 'algorithm'], many: ['keep-paired-line-containing'] },
+  hide: { one: ['report', 'section', 'file', 'from-line-containing', 'to-line-containing', 'rows-around-notes'], bool: ['all-but-rows-near-notes'] },
+  measure: { one: ['report', 'title', 'how', 'unit'], many: ['row-label', 'values'] },
+  move: { one: ['report', 'old-path', 'new-path', 'old-version', 'new-version', 'title', 'add-to-section'] },
+  remove: { one: ['report', 'part'], bool: ['whole-report'] },
+  show: { one: ['report'] },
+  attach: { one: ['report', 'artifact-title'] },
+  list: {},
+  coverage: { one: ['old-version', 'new-version'] },
+};
+function parse(command, argv) {
+  const spec = FLAGS[command];
+  const one = new Set(spec.one || []), many = new Set(spec.many || []), bool = new Set(spec.bool || []);
+  const known = () => [...one, ...many, ...bool].map((f) => `--${f}`).join(' ') || 'none';
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const m = /^--([a-z-]+)(?:=(.*))?$/s.exec(argv[i]);
+    if (!m) refuse(`"${argv[i]}": every argument is a named flag (report ${command} takes ${known()}; report help shows examples)`);
+    const name = m[1];
+    if (bool.has(name)) { if (m[2] !== undefined) refuse(`--${name} takes no value`); flags[name] = [true]; continue; }
+    if (!one.has(name) && !many.has(name)) refuse(`report ${command} has no --${name}; it takes ${known()}`);
+    if (one.has(name) && flags[name]) refuse(`--${name} is given twice; it takes one value`);
+    let value = m[2];
+    if (value === undefined) {
+      if (i + 1 >= argv.length) refuse(`--${name} needs a value`);
+      value = argv[++i];
+    }
+    (flags[name] ||= []).push(value);
+  }
+  return { one: (name) => flags[name]?.[0], all: (name) => flags[name] || [], has: (name) => Boolean(flags[name]) };
+}
+/**
+ * Flags repeated once per item (a row, an arrow, a screenshot): the nth of each
+ * belongs to the nth item. `need` must be there for every item; `may` either
+ * for every item or for none.
+ */
+function groups(a, need, may = []) {
+  const n = a.all(need[0]).length;
+  for (const f of need) if (a.all(f).length !== n) refuse(`--${need.join(', --')} go together, once per item: --${need[0]} is given ${n} times, --${f} ${a.all(f).length}`);
+  for (const f of may) if (a.has(f) && a.all(f).length !== n) refuse(`--${f} is given ${a.all(f).length} times: give it once per item (${n}), or not at all`);
+  return Array.from({ length: n }, (_, i) => Object.fromEntries([...need, ...may].map((f) => [f, a.all(f)[i]])));
+}
+/** A number, said in full: "--before 120", never "120:95". */
+function number(what, s) {
+  if (!/^-?\d+(\.\d+)?$/.test(String(s ?? '').trim())) refuse(`${what} is a number, not "${s ?? ''}"`);
+  return Number(s);
+}
+
+// ---- limits: the page refuses the same, this says so at the call that sets the text
+const words = (s) => String(s ?? '').replace(/<[^>]*>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+/**
+ * Text the user reads, at most `max` words. Text in backticks is something to
+ * copy with a click (a branch, a commit, a command): it is not counted, but it
+ * must be closed, and stay at most 12 words itself.
+ */
+function limit(what, s, max) {
+  const parts = s.split('`');
+  if (parts.length % 2 === 0) refuse(`${what} has an unclosed backtick: \`text to copy\` needs one before and one after`);
+  const prose = parts.filter((_, i) => i % 2 === 0).join(' ');
+  if (words(prose) > max) refuse(`${what} has ${words(prose)} words, at most ${max}. Say less: the user reads this instead of the code.`);
+  for (const copy of parts.filter((_, i) => i % 2)) if (words(copy) > 12) refuse(`${what}: \`${copy}\` has ${words(copy)} words, at most 12 to copy`);
+  return s;
+}
+/** Text drawn on an arrow or a label of a picture or a diff: no copy chip can sit there, so no backticks. */
+function drawn(what, s, max) {
+  if (s.includes('`')) refuse(`${what} is drawn on a picture, where nothing can be copied: no backticks. Put text to copy in the steps or a side's name`);
+  return limit(what, s, max);
+}
+const need = (what, s) => (s === undefined || s === '' ? refuse(`${what} is missing`) : s);
+const TITLE_MAX = { change: 8, decision: 25 };
+const KINDS = ['change', 'decision'];
+const ALLOWED = { change: ['shots', 'code', 'measure'], decision: ['shots', 'measure'] };
+const COLORS = ['green', 'red', 'grey'];
+const color = (what, c) => (COLORS.includes(c) ? c : refuse(`${what} is green, red or grey, not "${c ?? ''}"`));
+
+// ---- state
+const dirOf = (slug) => {
+  if (!/^[a-z0-9][a-z0-9-]{0,60}$/.test(slug || '')) refuse(`--report "${slug ?? ''}" is not a report name: lower-case letters, digits and dashes`);
+  return join(STORE, slug);
+};
+function load(slug) {
+  const file = join(dirOf(slug), 'report.json');
+  if (!existsSync(file)) refuse(`no report "${slug}" in this checkout (report list); start one with: report new --report ${slug} --kind … --title "…"`);
+  const r = JSON.parse(readFileSync(file, 'utf8'));
+  // Sides became a list (name, link, copied text), steps lost --expect, a review became a change, text and image
+  // sections went: a report begun before cannot be rebuilt.
+  if (!KINDS.includes(r.kind) || (r.sides && !Array.isArray(r.sides)) || (r.sides && r.sides.some((x) => !x.color)) || r.sections.some((x) => (x.steps && typeof x.steps.outcomes?.[0] !== 'string') || (x.type === 'measure' && !x.rows[0]?.values) || !ALLOWED[r.kind].includes(x.type))) {
+    refuse(`"${slug}" was begun by an older report CLI: remove it (report remove --report ${slug} --whole-report) and build it again`);
+  }
+  return r;
+}
+function save(slug, r) { writeFileSync(join(dirOf(slug), 'report.json'), JSON.stringify(r, null, 1) + '\n'); }
+function section(r, id, type) {
+  if (!id) refuse(`--section is missing: one of ${r.sections.map((x) => `${x.id} (${x.type})`).join(', ') || 'none yet'}`);
+  const s = r.sections.find((x) => x.id === id);
+  if (!s) refuse(`no section ${id}; the report has ${r.sections.map((x) => `${x.id} (${x.type})`).join(', ') || 'none'}`);
+  if (type && s.type !== type) refuse(`${id} is a ${s.type} section, not ${type}`);
+  return s;
+}
+function addSection(r, s) {
+  if (!ALLOWED[r.kind].includes(s.type)) refuse(`a ${r.kind} report has no ${s.type} sections: it takes ${ALLOWED[r.kind].join(', ')}`);
+  const n = Math.max(0, ...r.sections.map((x) => Number(x.id.slice(1)))) + 1;
+  const out = { id: `s${n}`, ...s };
+  r.sections.push(out);
+  return out;
+}
+/** A copy of the image in the report's folder: the report does not change when the file does. */
+function keepImage(slug, file) {
+  const from = resolve(file);
+  if (!existsSync(from)) refuse(`no image at ${from}`);
+  const name = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}${extname(from).toLowerCase()}`;
+  copyFileSync(from, join(dirOf(slug), name));
+  return name;
+}
+function pngSize(slug, name) {
+  const b = readFileSync(join(dirOf(slug), name));
+  if (b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+  return null;
+}
+
+/** Where the question waits: the tmux session, and the agent's coop name from its status. */
+function terminal() {
+  const r = spawnSync('sh', [join(HERE, 'tmux'), 'display', '-p', '#S\t#{@ghs_status}'], { encoding: 'utf8' });
+  if (r.status !== 0) return { terminal: '', agent: '' };
+  const [session, status = ''] = r.stdout.trim().split('\t');
+  return { terminal: session, agent: /^\[([^\]]+)\]/.exec(status)?.[1] ?? '' };
+}
+
+// ---- the outline every call prints
+function outline(slug, r) {
+  const out = [`${r.kind} report "${slug}": ${r.title}`];
+  if (r.sides) out.push(...r.sides.map((x, i) => `  ${i ? 'right' : 'left'} side: ${x.name}${x.url ? ` <${x.url}>` : ''}`));
+  if (r.kind === 'decision') {
+    for (const o of r.options) out.push(`  option ${o.key}: ${o.name}${o.recommended ? ' (recommended)' : ''}`);
+    if (!r.recommendation) out.push('  recommendation: (none yet: report set --recommendation)');
+  }
+  for (const s of r.sections) {
+    out.push(`  ${s.id}  ${s.type}  ${s.title || ''}`);
+    if (s.type === 'shots') {
+      s.shots.forEach((shot, i) => out.push(`      screenshot ${i + 1}: ${sideNames(r)[i] ?? '(no such side)'}`));
+      (s.annotations || []).forEach((a, i) => out.push(`      ${s.id}.m${i + 1}  ${a.at ? `${a.at}: ` : ''}${a.label.replace(/\n/g, ' ')}`));
+      out.push(s.steps ? `      ${s.id}.steps  ${s.steps.steps.length} reproduction steps` : '      (no reproduction steps: report steps)');
+    }
+    if (s.type === 'code') s.files.forEach((f, i) => {
+      out.push(`      ${s.id}.f${i + 1}  ${f.oldPath ? `${f.oldPath} → ` : ''}${f.path} (${f.from}..${f.to})`);
+      if (f.align?.algorithm || f.align?.anchors?.length) out.push(`        aligned: ${[f.align.algorithm, ...f.align.anchors.map((x) => `kept paired "${x}"`)].filter(Boolean).join(', ')}`);
+      f.notes.forEach((nt, j) => out.push(`      ${s.id}.f${i + 1}.n${j + 1}  ${nt.label.replace(/\n/g, ' ')}`));
+      (f.hides || []).forEach((h, j) => out.push(`      ${s.id}.f${i + 1}.h${j + 1}  hidden: ${h.context != null ? `all but ${h.context} rows around the notes` : `"${h.from}" … "${h.to}"`}`));
+    });
+  }
+  return out.join('\n');
+}
+
+// ---- code: the diff comes from git, a note finds its line by text
+function side(path, where) {
+  if (where === 'worktree') return existsSync(join(TOP, path)) ? readFileSync(join(TOP, path), 'utf8') : '';
+  if (where !== 'index' && spawnSync('git', ['rev-parse', '--verify', '--quiet', `${where}^{commit}`], { cwd: TOP }).status !== 0) refuse(`${path}: "${where}" is not a commit, nor "worktree" or "index"`);
+  const ref = where === 'index' ? `:${path}` : `${where}:${path}`;
+  // Only a file missing from that side is "": cat-file -e answers just that.
+  if (spawnSync('git', ['cat-file', '-e', ref], { cwd: TOP }).status !== 0) return '';
+  return execFileSync('git', ['show', ref], { cwd: TOP, encoding: 'utf8', maxBuffer: 1 << 28 });
+}
+/** git's diff of two texts. `align`: the diff algorithm and the anchors (`git diff --anchored`) that keep moved lines paired with their own. */
+function diffOf(oldText, newText, align = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'report-'));
+  writeFileSync(join(dir, 'a'), oldText); writeFileSync(join(dir, 'b'), newText);
+  const how = [...(align.algorithm ? [`--diff-algorithm=${align.algorithm}`] : []), ...(align.anchors || []).map((a) => `--anchored=${a}`)];
+  // --no-index exits 1 when the files differ: that is the answer, not a failure.
+  const r = spawnSync('git', ['diff', '--no-index', '--no-color', '-U3', ...how, join(dir, 'a'), join(dir, 'b')], { encoding: 'utf8', maxBuffer: 1 << 30 });
+  rmSync(dir, { recursive: true, force: true });
+  if (r.status !== 0 && r.status !== 1) cannot(`git diff failed: ${r.stderr}`);
+  const at = r.stdout.indexOf('\n@@');
+  return at < 0 ? '' : r.stdout.slice(at + 1);
+}
+function hunks(diff) {
+  return diff.split(/^(?=@@ )/m).filter(Boolean).map((text) => {
+    const m = text.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    // A side with no lines (",0": a new or a deleted file) names the line BEFORE the hunk, not its first.
+    let o = +m[1] + (m[2] === '0' ? 1 : 0), n = +m[3] + (m[4] === '0' ? 1 : 0);
+    const lines = [];
+    for (const line of text.replace(/\n$/, '').split('\n').slice(1)) {
+      if (line.startsWith('\\')) continue;
+      const t = line[0];
+      lines.push({ t, s: line.slice(1), o: t === '+' ? null : o, n: t === '-' ? null : n });
+      if (t !== '+') o++;
+      if (t !== '-') n++;
+    }
+    return { text, o0: o - lines.filter((l) => l.t !== '+').length, n0: n - lines.filter((l) => l.t !== '-').length, lines };
+  });
+}
+/**
+ * The line of that side holding `needle`. It must be on exactly one line, unless
+ * `match` picks one of several (counted from 1, top to bottom: identical lines
+ * have no other way to be told apart), or `after` asks for the first one at or
+ * after a line (the end of a range).
+ */
+function lineOf(shown, needle, which, what, { match, after } = {}) {
+  const key = which === 'old' ? 'o' : 'n';
+  const found = new Set();
+  for (const h of shown) for (const l of h.lines) if (l[key] != null && l.s.includes(needle)) found.add(l[key]);
+  const all = [...found].sort((x, y) => x - y);
+  if (after != null) {
+    const end = all.find((n) => n >= after);
+    if (end == null) refuse(`${what}: "${needle}" is on no line of the ${which} side at or after line ${after}`);
+    return end;
+  }
+  if (match != null) {
+    if (!all[match - 1]) refuse(`${what}: --${which}-match ${match}, but "${needle}" is on ${all.length} lines of the ${which} side`);
+    return all[match - 1];
+  }
+  if (all.length !== 1) {
+    const list = all.slice(0, 12).map((n, i) => `${i + 1}: line ${n}`).join(', ') + (all.length > 12 ? ', …' : '');
+    refuse(`${what}: "${needle}" is on ${all.length} lines of the ${which} side the diff shows${all.length ? ` (${list}). Pick one with --${which}-match <n>, or give text found on one line` : ''}`);
+  }
+  return all[0];
+}
+/** Whole files up to this size ride in the page, for its "show more"; a bigger one shows its hunks only. */
+const WHOLE_FILE_MAX = 512 * 1024;
+const ALGORITHMS = ['myers', 'minimal', 'patience', 'histogram'];
+
+/** The one row of the diff whose text holds `needle`, on either side. */
+function rowOf(rows, needle, what) {
+  const found = rows.filter((r) => r.s.includes(needle));
+  if (found.length !== 1) refuse(`${what}: "${needle}" is on ${found.length} lines the diff shows${found.length ? ` (${found.slice(0, 8).map((r) => (r.n != null ? `new ${r.n}` : `old ${r.o}`)).join(', ')}${found.length > 8 ? ', …' : ''})` : ''}: give a piece of text found on exactly one`);
+  return found[0];
+}
+
+/** Whether `l`, a row of the diff, is on a line a note's side points at. A note on a new or a deleted file has one side only. */
+const noteRow = (l, a) => (a.left && l.t !== '+' && l.o >= a.left.line && l.o <= (a.left.to ?? a.left.line)) || (a.right && l.t !== '-' && l.n >= a.right.line && l.n <= (a.right.to ?? a.right.line));
+
+/**
+ * The rows the hides take out. A hide is a range of rows, `from` to `to`
+ * (pieces of their text), or `context`: every row further than that many rows
+ * from a note's lines.
+ */
+function hiddenRows(rows, f, notes) {
+  const hidden = new Set();
+  f.hides.forEach((h, i) => {
+    const what = `${f.path} hide ${i + 1}`;
+    if (h.context != null) {
+      const at = rows.flatMap((r, k) => (notes.some((nt) => noteRow(r, nt)) ? [k] : []));
+      if (!at.length) refuse(`${what}: --all-but-rows-near-notes keeps the rows around the notes, and this file has none yet (report note)`);
+      rows.forEach((r, k) => { if (at.every((x) => Math.abs(x - k) > h.context)) hidden.add(r); });
+      return;
+    }
+    const from = rows.indexOf(rowOf(rows, h.from, `${what} --from-line-containing`));
+    // The stretch ends at the first row holding that text from its start on: the same text may be elsewhere too.
+    const to = rows.findIndex((r, k) => k >= from && r.s.includes(h.to));
+    if (to < 0) refuse(`${what}: "${h.to}" is on no row at or after --from-line-containing`);
+    rows.slice(from, to + 1).forEach((r) => hidden.add(r));
+  });
+  return hidden;
+}
+
+/** The hunks again, each cut where rows are hidden: every visible run is a hunk of its own, with git's header. */
+function cut(shown, hidden) {
+  const out = [];
+  for (const h of shown) {
+    let o = h.o0, n = h.n0, run = null;
+    const close = () => {
+      // Unchanged lines alone, between two hidden stretches, show nothing.
+      if (!run || run.lines.every((l) => l.t === ' ')) { run = null; return; }
+      const olds = run.lines.filter((l) => l.t !== '+').length, news = run.lines.filter((l) => l.t !== '-').length;
+      // git's convention: a side with no lines names the line before.
+      const head = `@@ -${olds ? run.o : run.o - 1},${olds} +${news ? run.n : run.n - 1},${news} @@`;
+      out.push({ text: `${head}\n${run.lines.map((l) => (l.t === ' ' ? ' ' : l.t) + l.s).join('\n')}\n`, o0: run.o, n0: run.n, lines: run.lines });
+      run = null;
+    };
+    for (const l of h.lines) {
+      if (hidden.has(l)) close();
+      else (run ||= { o, n, lines: [] }).lines.push(l);
+      if (l.t !== '+') o++;
+      if (l.t !== '-') n++;
+    }
+    close();
+  }
+  return out;
+}
+
+/** The old and the new text of a code file: a renamed file's old side is read from its old path. */
+const texts = (f) => [side(f.oldPath || f.path, f.from), side(f.path, f.to)];
+
+/** One file as the page draws it: git's diff, each note on its line, hidden rows out, the rest "Not this decision". */
+function codeFile(f) {
+  f.hides ||= [];
+  const [oldText, newText] = texts(f);
+  const all = hunks(diffOf(oldText, newText, f.align));
+  // A moved file with the same content is shown folded; any other file with no difference is a mistake.
+  if (!all.length && !f.oldPath) refuse(`${f.path}: no difference between ${f.from} and ${f.to}; remove it (report remove --part …) or pick other versions`);
+  const rows = all.flatMap((h) => h.lines);
+  const resolve = (nt) => {
+    const what = `${f.path} note "${nt.label.replace(/\n/g, ' ')}"`;
+    // One line, or a range from one line to another: `to` is left out for one line.
+    const sideOf = (which, from, to, match) => {
+      const line = lineOf(all, from, which, what, { match });
+      if (!to) return { line };
+      // The range ends at the first line holding that text from its start on: the same text may be elsewhere too.
+      const end = lineOf(all, to, which, `${what} --${which}-last-line-containing`, { after: line });
+      return end === line ? { line } : { line, to: end };
+    };
+    return { label: nt.label,
+      left: nt.old != null ? { ...sideOf('old', nt.old, nt.oldTo, nt.oldMatch), note: nt.oldNote } : null,
+      right: nt.new != null ? { ...sideOf('new', nt.new, nt.newTo, nt.newMatch), note: nt.newNote } : null };
+  };
+  const annotations = f.notes.map(resolve);
+  const hidden = hiddenRows(rows, f, annotations);
+  for (const a of annotations) {
+    if (rows.some((r) => hidden.has(r) && noteRow(r, a))) refuse(`${f.path}: a hide covers the line of note "${a.label}"; hide less, or remove the note`);
+  }
+  if (all.length && f.hides.length && !cut(all, hidden).length) refuse(`${f.path}: the hides cover the whole diff`);
+  const hiddenChanged = [...hidden].filter((l) => l.t !== ' ').length;
+  // A hunk no note points into is not this decision: it is left out of the page, and coverage counts it as
+  // explained nowhere until another report notes it.
+  const inHunk = (h, a) => h.lines.some((l) => noteRow(l, a));
+  const unrelated = all.filter((h) => !annotations.some((a) => inHunk(h, a)));
+  for (const h of unrelated) for (const l of h.lines) hidden.add(l);
+  const shown = cut(all, hidden);
+  const count = (text) => (text === '' ? 0 : text.replace(/\n$/, '').split('\n').length);
+  // Hidden means hidden: a file with anything left out comes without its whole text, or "show more" would draw it again.
+  const whole = !hidden.size && Buffer.byteLength(oldText) + Buffer.byteLength(newText) <= WHOLE_FILE_MAX * 2;
+  // What this file explains, for `report coverage`: the lines of the hunks its notes point into.
+  const explained = { old: new Set(), new: new Set() };
+  for (const h of shown) for (const l of h.lines) { if (l.o != null) explained.old.add(l.o); if (l.n != null) explained.new.add(l.n); }
+  const changedIn = (hs) => hs.flatMap((h) => h.lines).filter((l) => l.t !== ' ').length;
+  return { path: f.path, ...(f.oldPath ? { renamedFrom: f.oldPath } : {}), diff: shown.map((h) => h.text).join(''), ...(whole ? { old: oldText, new: newText } : {}),
+    lines: { old: count(oldText), new: count(newText) }, hiddenRows: hidden.size, annotations,
+    total: { hunks: all.length, changed: changedIn(all), unrelatedHunks: unrelated.length, unrelatedChanged: changedIn(unrelated) },
+    cover: { explained, hiddenChanged } };
+}
+
+// ---- the built page
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.gif': 'image/gif', '.webp': 'image/webp' };
+const inline = (slug, name) => `data:${MIME[extname(name)] || 'application/octet-stream'};base64,${readFileSync(join(dirOf(slug), name)).toString('base64')}`;
+/** The report as the page reads it: diffs from git, images inlined. */
+function built(slug, r) {
+  return {
+    ...r,
+    sections: r.sections.map((s) => {
+      if (s.type === 'code') return { ...s, files: s.files.map((f) => { const { cover: _, ...page } = codeFile(f); return page; }) };
+      if (s.type === 'shots') return { ...s, shots: s.shots.map(({ image, ...shot }) => ({ ...shot, src: inline(slug, image) })) };
+      return s;
+    }),
+  };
+}
+function build(slug, r) {
+  const data = built(slug, r);
+  const template = readFileSync(join(ASSETS, 'report.html'), 'utf8');
+  const at = template.search(/<script type="application\/json" id="report">/);
+  if (at < 0) cannot('assets/report.html has no report data block');
+  const start = template.indexOf('>', at) + 1, end = template.indexOf('</script>', start);
+  const out = join(dirOf(slug), 'report.html');
+  writeFileSync(out, template.slice(0, start) + '\n' + JSON.stringify(data).replace(/<\//g, '<\\/') + '\n' + template.slice(end));
+  return { out, data };
+}
+
+// ---- headless Chrome: red boxes and console errors
+function chrome() {
+  const known = [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].filter(Boolean);
+  for (const c of known) {
+    if (c.includes('/') ? existsSync(c) : spawnSync('sh', ['-c', `command -v "${c}"`]).status === 0) return c;
+  }
+  return cannot('no Chrome (set CHROME=<path>): the report was NOT checked');
+}
+function headless(args) {
+  // A profile of its own: a Chrome the user has open must not take the page over.
+  const profile = mkdtempSync(join(tmpdir(), 'report-chrome-'));
+  const r = spawnSync(chrome(), ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--enable-logging=stderr', '--v=0', ...args],
+    { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120_000 });
+  rmSync(profile, { recursive: true, force: true });
+  return r;
+}
+function redBoxes(file) {
+  // --virtual-time-budget: Chrome runs the page's timers, frames and image decoding before it prints the page.
+  const r = headless(['--window-size=1500,1000', '--virtual-time-budget=10000', '--dump-dom', `file://${file}`]);
+  if (!r.stdout) cannot(`Chrome printed nothing for ${file}: not checked. ${r.stderr.slice(-400)}`);
+  const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const boxes = [...r.stdout.matchAll(/<div class="broken">([^<]*)/g)].map((m) => unescape(m[1]).replace(/^This is broken: /, ''));
+  // Chrome writes: CONSOLE(<line>)] "<message>", source: <url> — the message may hold quotes of its own.
+  const errors = [...r.stderr.matchAll(/CONSOLE[^"]*"(.*)", source: /g)].map((m) => m[1].replace(/^Error: /, '')).filter((e) => !boxes.some((b) => e.includes(b)));
+  return [...boxes.map((b) => `red box: ${b}`), ...errors.map((e) => `console: ${e}`)];
+}
+
+/** What the report still lacks, each with the call that fixes it. */
+function rules(r) {
+  const out = [];
+  if (r.kind === 'decision') {
+    if (r.options.length < 2) out.push(`a decision needs at least two options: report option --report ${r.slug} --letter A --name "…" --summary "…"`);
+    if (!r.recommendation) out.push(`no recommendation: report set --report ${r.slug} --recommendation "which and why"`);
+  }
+  if (!r.sections.length) out.push('no sections: add screenshots (pair, screenshots, console), code or a measure');
+  for (const s of r.sections) {
+    const n = sideNames(r).length;
+    if (s.type === 'shots' && s.shots.length !== n) out.push(`${s.id} has ${s.shots.length} screenshots and the report ${n} sides (${sideNames(r).join(', ')}): remove it (report remove --report ${r.slug} --part ${s.id}) and add one screenshot per side`);
+    if (s.type === 'shots' && !s.steps && r.kind !== 'decision') out.push(`${s.id} has screenshots and no reproduction steps: report steps --report ${r.slug} --section ${s.id} --step "…" --outcomes "${sideNames(r).map((x) => `what ${x} shows`).join(', ')}"`);
+    if (s.type === 'shots' && s.steps && s.steps.outcomes.length !== n) out.push(`${s.id}'s steps have ${s.steps.outcomes.length} outcomes and the report ${n} sides: report steps again with one outcome per side`);
+    if (s.type === 'shots' && s.shots.length === 2 && !(s.annotations || []).length) out.push(`${s.id}: no mark on the screenshots: report mark --report ${r.slug} --section ${s.id} --label "what differs" --left-x … --left-y … --left-color red --left-note "…" --right-x … --right-y … --right-color green --right-note "…"`);
+    if (s.type === 'code') s.files.forEach((f, i) => { if (!f.notes.length && codeFile(f).total.hunks) out.push(`${s.id}.f${i + 1} ${f.path}: no note, so none of its lines is shown: report note --report ${r.slug} --section ${s.id} --file ${f.path} --label "…" --old-line-containing "…" --new-line-containing "…" …, or report remove --report ${r.slug} --part ${s.id}.f${i + 1}`); });
+  }
+  return out;
+}
+
+// ---- console screenshots
+function consoleShot(slug, label, command, outputFile, what) {
+  const output = readFileSync(resolve(need(what, outputFile)), 'utf8');
+  const fill = (s) => s.replace(/<\/script/gi, '<\\/script');
+  const html = readFileSync(join(ASSETS, 'console-screenshot.html'), 'utf8')
+    .replace(/\{\{SIDE_LABEL\}\}/g, label.replace(/[<&]/g, ''))
+    .replace('id="command">{{COMMAND}}', () => `id="command">${fill(command)}`).replace('id="output">{{OUTPUT}}', () => `id="output">${fill(output)}`);
+  const dir = mkdtempSync(join(tmpdir(), 'report-console-'));
+  writeFileSync(join(dir, 'page.html'), html);
+  // Long lines wrap at about 50 characters in the 390px window: the window is as tall as the output, no taller.
+  const rows = output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 50)), 2);
+  const height = Math.max(160, Math.min(4000, 56 + rows * 18));
+  const png = join(dir, 'shot.png');
+  const r = headless(['--window-size=390,' + height, '--hide-scrollbars', '--virtual-time-budget=3000', `--screenshot=${png}`, `file://${join(dir, 'page.html')}`]);
+  if (!existsSync(png)) cannot(`Chrome made no console screenshot: ${r.stderr.slice(-400)}`);
+  const name = keepImage(slug, png);
+  rmSync(dir, { recursive: true, force: true });
+  return name;
+}
+
+// ---- marks
+/** One arrow's end: x and y in that screenshot's pixels, its color, and the note on that side. */
+function point(what, x, y, note) {
+  return { x: number(`${what}-x`, x), y: number(`${what}-y`, y), note: drawn(`${what}-note`, need(`${what}-note`, note), 4) };
+}
+function inside(slug, s, shotIndex, p, what) {
+  const size = pngSize(slug, s.shots[shotIndex].image);
+  if (size && (p.x > size.w || p.y > size.h)) refuse(`${what} at ${p.x},${p.y} is outside screenshot ${shotIndex + 1}, which is ${size.w}x${size.h}`);
+}
+
+// ---- the commands
+const COMMANDS = {
+  new(a) {
+    const slug = a.one('report');
+    const kind = a.one('kind');
+    if (!KINDS.includes(kind)) refuse(`--kind is ${KINDS.join(', ')}`);
+    if (existsSync(join(dirOf(slug), 'report.json'))) refuse(`"${slug}" exists: change it, or report remove --report ${slug} --whole-report`);
+    if (kind === 'decision' && SIDE_FLAGS.some((f) => a.has(f))) refuse('a decision report\'s sides are its options (report option): no --left-side… or --right-side…');
+    mkdirSync(dirOf(slug), { recursive: true });
+    const r = { slug, kind, title: limit('--title', need('--title', a.one('title')), TITLE_MAX[kind]), summary: limit('--summary', a.one('summary') || '', 30), ...terminal(), pr: null, sections: [] };
+    if (kind === 'decision') { r.options = []; r.recommendation = ''; } else setSides(a, r);
+    return r;
+  },
+  set(a, r) {
+    if (SIDE_FLAGS.some((f) => a.has(f))) {
+      setSides(a, r);
+      // A terminal screenshot carries its side's name in its title bar: drawn when it was made.
+      const stale = r.sections.filter((x) => x.console).map((x) => x.id);
+      if (stale.length) say(`The terminal screenshots of ${stale.join(', ')} still show the old names: remove them and run report console again.`);
+    }
+    if (a.has('title')) r.title = limit('--title', a.one('title'), TITLE_MAX[r.kind]);
+    if (a.has('summary')) r.summary = limit('--summary', a.one('summary'), 30);
+    if (a.has('recommendation')) {
+      if (r.kind !== 'decision') refuse('only a decision report has a recommendation');
+      r.recommendation = limit('--recommendation', a.one('recommendation'), 60);
+    }
+  },
+  option(a, r) {
+    if (r.kind !== 'decision') refuse('only a decision report has options');
+    const key = a.one('letter');
+    if (!/^[A-Z]$/.test(key || '')) refuse('--letter is one capital letter: A, B, C…');
+    const o = { key, name: limit('--name', need('--name', a.one('name')), 8), summary: limit('--summary', need('--summary', a.one('summary')), 30), recommended: a.has('recommended'),
+      color: a.has('color') ? color('--color', a.one('color')) : 'grey' };
+    if (o.recommended) for (const x of r.options) x.recommended = false;
+    const at = r.options.findIndex((x) => x.key === key);
+    if (at < 0 && r.options.length === 4) refuse('a decision has at most four options: one screenshot per option has to fit in a row');
+    if (at >= 0) r.options[at] = o; else r.options.push(o);
+    if (at < 0 && r.sections.some((x) => x.type === 'shots')) say(`A new option is a new side: every screenshots section needs a screenshot for ${key} now (report show lists them).`);
+  },
+  pair(a, r, slug) {
+    twoSided(r, 'report pair');
+    const images = ['left', 'right'].map((s) => need(`--${s}-image`, a.one(`${s}-image`)));
+    return shotsSection(a, r, images.map((x) => ({ image: keepImage(slug, x) })));
+  },
+  screenshots(a, r, slug) {
+    const n = sideNames(r).length, images = a.all('image');
+    if (n === 2) refuse(`this report has two sides (${sideNames(r).join(', ')}): its screenshots are pairs, report pair --left-image … --right-image …`);
+    if (images.length !== n) refuse(`the report has ${n} sides (${sideNames(r).join(', ')}): give one --image per side, in that order; got ${images.length}`);
+    return shotsSection(a, r, images.map((x) => ({ image: keepImage(slug, x) })));
+  },
+  console(a, r, slug) {
+    twoSided(r, 'report console');
+    const command = need('--command', a.one('command'));
+    const shots = ['left', 'right'].map((s, i) => ({ image: consoleShot(slug, sideNames(r)[i], command, a.one(`${s}-output-file`), `--${s}-output-file`) }));
+    const made = shotsSection(a, r, shots);
+    made.console = true;
+    return made;
+  },
+  mark(a, r, slug) {
+    const s = section(r, a.one('section'), 'shots');
+    s.annotations ||= [];
+    const label = drawn('--label', need('--label', a.one('label')), 15);
+    if (s.shots.length === 2) {
+      if (a.has('position') || a.has('target-screenshot')) refuse(`${s.id} is a pair: its marks take --left-… and --right-…, not --position or --target-…`);
+      const left = point('--left', a.one('left-x'), a.one('left-y'), a.one('left-note'));
+      const right = point('--right', a.one('right-x'), a.one('right-y'), a.one('right-note'));
+      inside(slug, s, 0, left, '--left'); inside(slug, s, 1, right, '--right');
+      if (a.has('ring-radius')) left.ring = right.ring = number('--ring-radius', a.one('ring-radius'));
+      s.annotations.push({ label, left, right });
+      return;
+    }
+    if (['left-x', 'right-x', 'ring-radius'].some((f) => a.has(f))) refuse(`${s.id} has ${s.shots.length} screenshots: its marks take --position and --target-…, not --left-… or --right-…`);
+    const at = a.one('position');
+    if (!['above', 'below'].includes(at)) refuse(`--position is above or below: where the label sits, over or under the ${s.shots.length} screenshots`);
+    if (s.annotations.some((x) => x.at === at)) refuse(`${s.id} has a label ${at} already: remove it first (report remove --report ${slug} --part ${s.id}.m…)`);
+    const targets = groups(a, ['target-screenshot', 'target-x', 'target-y', 'target-note']).map((t, i) => {
+      const shot = number(`--target-screenshot ${i + 1}`, t['target-screenshot']) - 1;
+      if (!Number.isInteger(shot) || shot < 0 || shot >= s.shots.length) refuse(`arrow ${i + 1}: --target-screenshot is 1 to ${s.shots.length}, not ${t['target-screenshot']}`);
+      const p = point('--target', t['target-x'], t['target-y'], t['target-note']);
+      inside(slug, s, shot, p, `--target ${i + 1}`);
+      return { shot, ...p };
+    });
+    if (!targets.length) refuse('a label needs at least one arrow: --target-screenshot, --target-x, --target-y, --target-note');
+    s.annotations.push({ at, label, targets });
+  },
+  steps(a, r) {
+    const s = section(r, a.one('section'), 'shots');
+    const steps = a.all('step').map((x, i) => limit(`--step ${i + 1}`, x, 25));
+    if (!steps.length) refuse('give the steps, one --step each: what to open, what to click, what to type');
+    const names = sideNames(r);
+    const outcomes = need(`--outcomes: what each side shows after the last step, comma-separated: "${names.map((x) => `what ${x} shows`).join(', ')}"`, a.one('outcomes'))
+      .split(',').map((x) => x.trim());
+    if (outcomes.length !== names.length) refuse(`--outcomes has ${outcomes.length} and the report has ${names.length} sides (${names.join(', ')}): one outcome per side, comma-separated, in that order (an outcome holds no comma)`);
+    outcomes.forEach((x, i) => { if (!x) refuse(`--outcomes: the outcome for ${names[i]} is empty`); limit(`--outcomes, ${names[i]}`, x, 15); });
+    s.steps = { steps, outcomes };
+  },
+  code(a, r) {
+    const path = need('--file', a.one('file')).replace(/^\.\//, '');
+    const algorithm = a.one('algorithm');
+    if (algorithm && !ALGORITHMS.includes(algorithm)) refuse(`--algorithm is ${ALGORITHMS.join(', ')}`);
+    const f = { path, from: a.one('old-version') || 'HEAD', to: a.one('new-version') || 'worktree', notes: [], hides: [], align: { algorithm, anchors: [] } };
+    if (a.has('old-file')) f.oldPath = a.one('old-file').replace(/^\.\//, '');
+    if (shownIn(r, f)) refuse(`${path} (${f.from}..${f.to}) is in ${shownIn(r, f)} already: note it there`);
+    codeFile(f);
+    if (a.has('add-to-section')) { section(r, a.one('add-to-section'), 'code').files.push(f); return; }
+    return addSection(r, { type: 'code', title: a.one('title') || 'The code', files: [f] });
+  },
+  move(a, r) {
+    const from = a.one('old-version') || 'HEAD', to = a.one('new-version') || 'worktree';
+    const oldPath = need('--old-path', a.one('old-path')).replace(/^\.\//, '').replace(/\/$/, '');
+    const newPath = need('--new-path', a.one('new-path')).replace(/^\.\//, '').replace(/\/$/, '');
+    // A file, or every file of a folder: each new path with the old path it came from.
+    const paths = filesAt(newPath, to);
+    if (!paths.length) refuse(`--new-path ${newPath}: nothing there in ${to}`);
+    const files = paths.map((path) => {
+      const old = path === newPath ? oldPath : oldPath + path.slice(newPath.length);
+      if (!existsSyncAt(old, from)) refuse(`${path}: no ${old} in ${from} to have moved from`);
+      if (existsSyncAt(old, to)) refuse(`${old} is still there in ${to}: that is a copy, not a move (report code --file ${path} --old-file ${old})`);
+      return { path, oldPath: old, from, to, notes: [], hides: [], align: { anchors: [] } };
+    }).filter((f) => !shownIn(r, f) || say(`  ${f.oldPath} → ${f.path}: already in ${shownIn(r, f)}`));
+    // Each is a code file like any other: an edit is a diff that needs a note, the same content draws folded.
+    for (const f of files) {
+      const d = codeFile(f);
+      say(`  ${f.oldPath} → ${f.path}: ${d.diff ? 'changed too: give it a note (report note)' : 'same content, drawn folded'}`);
+    }
+    if (a.has('add-to-section')) { section(r, a.one('add-to-section'), 'code').files.push(...files); return; }
+    return addSection(r, { type: 'code', title: a.one('title') || 'Moved files', files });
+  },
+
+  note(a, r) {
+    const f = codeOf(a, r);
+    const sideOf = (which) => {
+      const flags = ['line-containing', 'last-line-containing', 'match', 'note'].map((x) => `${which}-${x}`);
+      if (!flags.some((x) => a.has(x))) return null;
+      const match = a.has(`${which}-match`) ? number(`--${which}-match`, a.one(`${which}-match`)) : undefined;
+      if (match !== undefined && !(Number.isInteger(match) && match >= 1)) refuse(`--${which}-match counts the matching lines from 1`);
+      return { at: need(`--${which}-line-containing`, a.one(`${which}-line-containing`)), to: a.one(`${which}-last-line-containing`), match,
+        note: drawn(`--${which}-note`, need(`--${which}-note`, a.one(`${which}-note`)), 4) };
+    };
+    const old = sideOf('old'), nw = sideOf('new');
+    if (!old && !nw) refuse('a note points at the old side (--old-line-containing, --old-note), the new side (--new-…), or both');
+    const nt = {
+      label: drawn('--label', need('--label', a.one('label')), 15),
+      ...(old ? { old: old.at, oldTo: old.to, oldMatch: old.match, oldNote: old.note } : {}),
+      ...(nw ? { new: nw.at, newTo: nw.to, newMatch: nw.match, newNote: nw.note } : {}),
+    };
+    const resolved = codeFile({ ...f, notes: [nt] }).annotations[0];
+    f.notes.push(nt);
+    const lines = (x) => (!x ? 'none' : x.to ? `lines ${x.line}–${x.to}` : `line ${x.line}`);
+    say(`${f.path}: "${nt.label}" old ${lines(resolved.left)}, new ${lines(resolved.right)}`);
+  },
+  align(a, r) {
+    const f = codeOf(a, r);
+    const algorithm = a.one('algorithm');
+    if (algorithm && !ALGORITHMS.includes(algorithm)) refuse(`--algorithm is ${ALGORITHMS.join(', ')}`);
+    const kept = a.all('keep-paired-line-containing');
+    f.align = { algorithm: algorithm || f.align?.algorithm, anchors: [...(f.align?.anchors || []), ...kept] };
+    const d = codeFile(f);
+    say(`${f.path}: ${d.total.hunks} hunks, ${d.total.changed} changed lines`);
+  },
+  hide(a, r) {
+    const f = codeOf(a, r);
+    const near = a.has('all-but-rows-near-notes');
+    if (near && (a.has('from-line-containing') || a.has('to-line-containing'))) refuse('one hide is either --all-but-rows-near-notes or --from-line-containing … --to-line-containing …');
+    if (!near && a.has('rows-around-notes')) refuse('--rows-around-notes goes with --all-but-rows-near-notes');
+    const h = near ? { context: number('--rows-around-notes', a.one('rows-around-notes') ?? '3') }
+      : { from: need('--from-line-containing (or --all-but-rows-near-notes)', a.one('from-line-containing')), to: need('--to-line-containing', a.one('to-line-containing')) };
+    if (h.context != null && h.context < 0) refuse('--rows-around-notes is a number of rows, 0 or more');
+    f.hides ||= [];
+    const d = codeFile({ ...f, hides: [...f.hides, h] });
+    f.hides.push(h);
+    say(`${f.path}: ${d.hiddenRows} rows hidden, ${d.cover.hiddenChanged} of them changed lines; ${d.diff.split(/^@@ /m).length - 1} hunks shown`);
+    if (d.cover.hiddenChanged) say('Hidden changes are explained nowhere until another report shows them with a note: report coverage lists every such line.');
+  },
+  measure(a, r) {
+    const names = sideNames(r);
+    const rows = groups(a, ['row-label', 'values']).map((x, i) => {
+      const values = x.values.split(',').map((v) => number(`--values ${i + 1}`, v.trim()));
+      if (values.length !== names.length) refuse(`--values ${i + 1} has ${values.length} numbers and the report has ${names.length} sides (${names.join(', ')}): one per side, comma-separated, in that order`);
+      return { label: need(`--row-label ${i + 1}`, x['row-label']), values };
+    });
+    if (!rows.length) refuse(`give at least one row: --row-label "…" --values "${names.map((x) => `<${x}>`).join(', ')}"`);
+    return addSection(r, { type: 'measure', title: need('--title', a.one('title')), how: limit('--how', need('--how', a.one('how')), 25), unit: a.one('unit') || '', rows });
+  },
+  remove(a, r, slug) {
+    if (a.has('whole-report')) {
+      if (a.has('part')) refuse('--part or --whole-report, not both');
+      rmSync(dirOf(slug), { recursive: true, force: true }); say(`removed report "${slug}"`); process.exit(0);
+    }
+    const id = need('--part (or --whole-report)', a.one('part'));
+    const m = /^(s\d+)(?:\.(m\d+|steps|f\d+)(?:\.([nh]\d+))?)?$/.exec(id) || refuse(`--part "${id}" is not a part: s3, s3.m1, s3.steps, s3.f1, s3.f1.n1, s3.f1.h1 (report show --report ${slug})`);
+    const s = section(r, m[1]);
+    const nth = (list, part) => { const i = Number(part.slice(1)) - 1; if (!list?.[i]) refuse(`no ${id}`); return i; };
+    if (!m[2]) r.sections.splice(r.sections.indexOf(s), 1);
+    else if (m[2] === 'steps') { if (!s.steps) refuse(`no ${id}`); delete s.steps; }
+    else if (m[2][0] === 'm') s.annotations.splice(nth(s.annotations, m[2]), 1);
+    else if (!m[3]) { s.files.splice(nth(s.files, m[2]), 1); if (!s.files.length) r.sections.splice(r.sections.indexOf(s), 1); }
+    else { const f = s.files[nth(s.files, m[2])]; const list = m[3][0] === 'n' ? f.notes : f.hides; list.splice(nth(list, m[3]), 1); }
+  },
+};
+
+/** A code section's file, named by --section and --file. */
+function codeOf(a, r) {
+  const s = section(r, a.one('section'), 'code');
+  const path = need('--file', a.one('file')).replace(/^\.\//, '');
+  return s.files.find((x) => x.path === path) || refuse(`${s.id} has no --file ${path}; it has ${s.files.map((x) => x.path).join(', ')}`);
+}
+const SIDE_FLAGS = ['left-side', 'right-side', 'left-side-url', 'right-side-url', 'left-side-color', 'right-side-color'];
+/** The sides' names, in order: a change's two, or a decision's options ("A: Tabs"). */
+function sideNames(r) {
+  return r.kind === 'decision' ? r.options.map((o) => `${o.key}: ${o.name}`) : r.sides.map((x) => x.name);
+}
+function twoSided(r, what) {
+  const names = sideNames(r);
+  if (names.length !== 2) refuse(`${what} shows two sides, and this report has ${names.length} (${names.join(', ') || 'no options yet'}): report screenshots --image … once per side`);
+}
+/**
+ * The two sides of a change, set once: every pair and every code diff is headed with them.
+ * Each is a name (its text in backticks is copied with a click), a link it may carry (a PR, a commit), and a color.
+ */
+function setSides(a, r) {
+  if (r.kind === 'decision') refuse('a decision report\'s sides are its options (report option): no --left-side… or --right-side…');
+  const was = r.sides || [{ name: 'Before', color: 'red' }, { name: 'After', color: 'green' }];
+  r.sides = ['left', 'right'].map((s, i) => {
+    const url = a.has(`${s}-side-url`) ? a.one(`${s}-side-url`) : was[i].url;
+    if (url && !/^https?:\/\/\S+$/.test(url)) refuse(`--${s}-side-url is a web address (https://…), not "${url}"`);
+    const c = a.has(`${s}-side-color`) ? color(`--${s}-side-color`, a.one(`${s}-side-color`)) : was[i].color;
+    return { name: limit(`--${s}-side`, a.one(`${s}-side`) || was[i].name, 4), ...(url ? { url } : {}), color: c };
+  });
+  if (r.sides[0].name.toLowerCase() === r.sides[1].name.toLowerCase()) refuse('--left-side and --right-side are the same name');
+  // The right side's pull request links every line number of the code diffs to GitHub.
+  const pr = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/.exec(r.sides[1].url || '');
+  r.pr = pr ? { url: pr[0], repo: pr[1], sha: git(['rev-parse', 'HEAD']).trim() } : null;
+}
+/** One screenshot per side, in the sides' order: each is headed by its side, and says what it shows through its marks. */
+function shotsSection(a, r, items) {
+  const hasCrop = a.has('crop-top') || a.has('crop-height');
+  const crop = hasCrop && { top: number('--crop-top', a.one('crop-top')), height: number('--crop-height', a.one('crop-height')) };
+  const shots = items.map((x) => ({ image: x.image, ...(crop ? { crop } : {}) }));
+  return addSection(r, { type: 'shots', title: need('--title', a.one('title')), shots, annotations: [] });
+}
+
+// ---- coverage: every changed line of the change under review, against every report of this checkout
+function allReports() {
+  return existsSync(STORE) ? readdirSync(STORE).filter((d) => existsSync(join(STORE, d, 'report.json'))).map((d) => JSON.parse(readFileSync(join(STORE, d, 'report.json'), 'utf8'))) : [];
+}
+function changedPaths(from, to) {
+  const run = (args) => git(['-C', TOP, ...args]).split('\n').filter(Boolean);
+  // "index" is no commit: plain `git diff` compares the index with the worktree, `--cached <commit>` a commit with the index.
+  const base = from === 'index' ? [] : [from];
+  if (to === 'worktree') return [...new Set([...run(['diff', '--name-only', ...base]), ...run(['ls-files', '--others', '--exclude-standard'])])];
+  if (to === 'index' || from === 'index') return run(['diff', '--cached', '--name-only', ...(from === 'index' ? [to] : base)]);
+  return run(['diff', '--name-only', from, to]);
+}
+/**
+ * Each changed line is one of: explained (in a hunk a note points into, in
+ * some report), or in no report at all (never added, hidden, or in a hunk no
+ * note points into). Ranges are printed with the call that fixes them. A file a report
+ * shows as renamed is diffed against its old path, and the old path is not
+ * counted as deleted.
+ */
+function coverage(from, to) {
+  const byPath = new Map(), renamed = new Map(), other = [];
+  for (const r of allReports()) for (const s of r.sections) if (s.type === 'code') s.files.forEach((f, i) => {
+    if (f.from !== from || f.to !== to) { other.push(`${r.slug} ${s.id}.f${i + 1} ${f.path} (${f.from}..${f.to})`); return; }
+    if (f.oldPath) renamed.set(f.path, f.oldPath);
+    const { cover } = codeFile(f);
+    const at = byPath.get(f.path) || { explained: { old: new Set(), new: new Set() } };
+    for (const sd of ['old', 'new']) for (const n of cover.explained[sd]) at.explained[sd].add(n);
+    byPath.set(f.path, at);
+  });
+  const oldPaths = new Set(renamed.values());
+  const gaps = [];
+  let changed = 0;
+  for (const path of changedPaths(from, to)) {
+    if (oldPaths.has(path) && !existsSyncAt(path, to)) continue;
+    const at = byPath.get(path);
+    // null between hunks: a range never spans lines the diff does not show.
+    const rows = hunks(diffOf(side(renamed.get(path) || path, from), side(path, to))).flatMap((h) => [...h.lines.filter((l) => l.t !== ' '), null]);
+    changed += rows.filter(Boolean).length;
+    const kind = (l) => {
+      const has = (k) => at && (l.t === '+' ? at[k].new.has(l.n) : at[k].old.has(l.o));
+      return has('explained') ? null : 'in no report';
+    };
+    let run = null;
+    const close = () => { if (run) gaps.push(run); run = null; };
+    for (const l of rows) {
+      if (!l) { close(); continue; }
+      const k = kind(l);
+      if (!k) { close(); continue; }
+      if (run && run.kind !== k) close();
+      run ||= { path, kind: k, old: [], new: [] };
+      if (l.t === '+') run.new.push(l.n); else run.old.push(l.o);
+    }
+    close();
+  }
+  return { gaps, changed, other };
+}
+/** The id of the code file (s4.f2) that shows this path for these versions already, if any. */
+function shownIn(r, f) {
+  for (const s of r.sections) if (s.type === 'code') for (const [i, x] of s.files.entries()) if (x.path === f.path && x.from === f.from && x.to === f.to) return `${s.id}.f${i + 1}`;
+  return '';
+}
+/** Whether the file is still there in that version: a renamed file's old path is gone. */
+const existsSyncAt = (path, where) => side(path, where) !== '';
+/** `path` itself if it is a file in that version, else every file under it. */
+function filesAt(path, where) {
+  const run = (args) => git(['-C', TOP, ...args]).split('\n').filter(Boolean);
+  const all = where === 'worktree' ? run(['ls-files', '--cached', '--others', '--exclude-standard', '--', path]).filter((x) => existsSync(join(TOP, x)))
+    : where === 'index' ? run(['ls-files', '--cached', '--', path]) : run(['ls-tree', '-r', '--name-only', where, '--', path]);
+  return all.includes(path) ? [path] : all.filter((x) => x.startsWith(`${path}/`));
+}
+const span = (list) => (list.length ? (list.length === 1 ? `${list[0]}` : `${list[0]}–${list.at(-1)}`) : '');
+function coverageBase(a) {
+  const pairs = new Set(allReports().flatMap((r) => r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files.map((f) => `${f.from}\t${f.to}`))));
+  if (a.has('old-version')) return [a.one('old-version'), a.one('new-version') || 'worktree'];
+  if (pairs.size !== 1) refuse(`the reports diff ${pairs.size ? `${pairs.size} different ways (${[...pairs].map((x) => x.replace('\t', '..')).join(', ')})` : 'nothing yet'}: say which change is under review with --old-version <base> [--new-version worktree|index|<commit>]`);
+  return [...pairs][0].split('\t');
+}
+function printCoverage(from, to, short) {
+  const { gaps, changed, other } = coverage(from, to);
+  const lines = gaps.reduce((n, g) => n + g.old.length + g.new.length, 0);
+  if (short) {
+    say(lines ? `coverage: ${lines} of ${changed} changed lines (${from}..${to}) are explained in no report yet; report coverage lists them` : `coverage: every changed line (${from}..${to}) is explained in a report`);
+    return lines;
+  }
+  say(`${changed} lines changed in ${from}..${to}; ${changed - lines} explained by a note in some report.`);
+  for (const g of gaps) say(`  - ${g.path}: ${[g.old.length ? `old ${span(g.old)}` : '', g.new.length ? `new ${span(g.new)}` : ''].filter(Boolean).join(', ')} (${g.old.length + g.new.length} lines) — ${g.kind}`);
+  if (gaps.length) say('Explain every one: a note in the report of the decision it belongs to (report note), or a report of its own. A new file takes a note with --new-… flags only; a renamed one is shown with report code --old-file. A change that needs no decision still gets one: "Accept as it is".');
+  if (other.length) say(`Not counted, they diff another change:\n${other.map((x) => `  - ${x}`).join('\n')}`);
+  return lines;
+}
+
+async function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  if (!command || command === 'help' || command === '--help') {
+    say(HELP);
+    process.exit(command ? 0 : 2);
+  }
+  if (!FLAGS[command]) refuse(`no command "${command}"; run report help`);
+  const a = parse(command, rest);
+  if (command === 'list') {
+    const names = existsSync(STORE) ? readdirSync(STORE).filter((d) => existsSync(join(STORE, d, 'report.json'))) : [];
+    for (const d of names) { const r = JSON.parse(readFileSync(join(STORE, d, 'report.json'), 'utf8')); say(`${d}  ${r.kind}  ${r.title}`); }
+    if (!names.length) say('no reports in this checkout');
+    return;
+  }
+  if (command === 'coverage') {
+    const [from, to] = coverageBase(a);
+    process.exit(printCoverage(from, to, false) ? 1 : 0);
+  }
+  const slug = need('--report: the report\'s name (report list shows them)', a.one('report'));
+  if (command === 'new') { const r = COMMANDS.new(a); save(slug, r); say(outline(slug, r)); return; }
+  // Before load: a report too old to load is still removed whole.
+  if (command === 'remove' && a.has('whole-report')) { COMMANDS.remove(a, null, slug); return; }
+  const r = load(slug);
+  if (command === 'show') {
+    say(outline(slug, r));
+    const found = rules(r);
+    say(found.length ? `\nstill to do:\n${found.map((p) => `  - ${p}`).join('\n')}` : '\nnothing missing; report attach checks the page too');
+    return;
+  }
+  if (command === 'attach') {
+    const title = need('--artifact-title: the headline the dashboard shows', a.one('artifact-title'));
+    const { out } = build(slug, r);
+    const found = rules(r);
+    if (!found.length) found.push(...redBoxes(out));
+    if (found.length) {
+      say(`${slug}: NOT attached. Fix each, then run report attach again:`);
+      for (const p of found) say(`  - ${p}`);
+      process.exit(1);
+    }
+    // Named after the report: every report's file is report.html, and one name in a terminal is one artifact's versions.
+    const added = spawnSync('sh', [join(HERE, 'artifact'), 'add', out, title, `${slug}.html`], { stdio: 'inherit' });
+    if (added.status !== 0) process.exit(added.status ?? 1);
+    // Only when the reports agree on the change under review; otherwise `report coverage --old-version` says it.
+    const pairs = new Set(r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files.map((f) => `${f.from}\t${f.to}`)));
+    if (pairs.size === 1) printCoverage(...[...pairs][0].split('\t'), true);
+    return;
+  }
+  const made = COMMANDS[command](a, r, slug);
+  save(slug, r);
+  say(outline(slug, r));
+  if (made?.id) say(`\nadded ${made.id}`);
+}
+
+main().catch((err) => {
+  if (!(err instanceof Refused)) throw err;
+  process.stderr.write(`report: refused, nothing changed: ${err.message}\n`);
+  process.exit(1);
+});

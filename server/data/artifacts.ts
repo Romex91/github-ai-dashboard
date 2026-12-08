@@ -174,8 +174,8 @@ export function file(addr: string, id: string, path: string): Promise<Buffer> {
 
 /**
  * What an HTML artifact says, without the page around it: no styles, no code,
- * no inlined images. The annotations of an annotated diff are JSON in a script
- * tag, and they are the point of it, so those stay.
+ * no inlined images. A report's texts and annotations are JSON in a script
+ * tag (skills/…/scripts/report), and they are the point of it, so those stay.
  */
 function htmlText(html: string): string {
   return html

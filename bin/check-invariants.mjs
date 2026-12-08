@@ -726,17 +726,45 @@ check('the installer appends one line to each present agent\'s global instructio
   && /agentLineScript\(\),\n(\s*\/\/[^\n]*\n)?\s*`\$\{SKILLS\.map\(\(\{ name \}\) => `\[ "\$\(cat "\$HOME\/\.claude\/skills\/\$\{name\}\/VERSION"/.test(read('server/data/skill-install.ts')),
   'an installer that rewrites the user\'s own instructions file, or adds the line again on every start');
 
-// The review template draws its annotations with the annotated diff's function,
-// copied unchanged: a second implementation is how the code annotations once
-// went their own way.
+// Every report is built by ONE CLI into ONE page (superpowers' scripts/report
+// and assets/report.html). Three hand-filled templates once drew the same
+// arrows three ways, and the reproduction steps floated away from the
+// screenshots they lead to.
 {
-  const fn = (path) => { const s = read(path); const a = s.indexOf('  function drawAnnotations('); const b = s.indexOf('    return annotations;\n  }\n', a); return a < 0 || b < 0 ? null : s.slice(a, b); };
-  const home = fn('skills/github-ai-dashboard-superpowers/assets/annotated-diff.html');
-  const copy = 'skills/github-ai-dashboard-deep-review/assets/chunk-review.html';
-  check('the review template draws annotations with the annotated diff\'s function, unchanged',
-    !!home && fn(copy) === home && (read(copy).match(/function drawAnnotations\(/g) || []).length === 1 && !/function drawCouple|\.ann-layer/.test(read(copy)),
-    'a template with annotations of its own, which look and behave unlike the annotated diff');
+  const page = read('skills/github-ai-dashboard-superpowers/assets/report.html');
+  const cli = read('skills/github-ai-dashboard-superpowers/scripts/report');
+  const gone = ['annotated-diff.html', 'decision.html', 'chunk-review.html', 'check-report', 'deep-review/scripts/report'];
+  const sources = ['server/data/skill-install.ts', 'server/data/prompts.ts', 'skills/github-ai-dashboard-superpowers/SKILL.md', 'skills/github-ai-dashboard-deep-review/SKILL.md'].map(read).join('\n');
+  check('one report CLI and one report page; reproduction steps drawn inside their screenshots section',
+    gone.every((name) => !sources.includes(name))
+    && (page.match(/function drawPairs\(/g) || []).length === 1 && (page.match(/function arrow\(/g) || []).length === 1
+    && /if \(s\.steps\) card\.append\(repro\(s\)\);/.test(page) && /el\('h3', '', 'Reproduction steps'\)/.test(page)
+    && /artifact'\), 'add'/.test(cli) && /if \(found\.length\) \{/.test(cli)
+    // attach checks before it adds: the rules, then the page's red boxes in headless Chrome.
+    && /const found = rules\(r\);\n    if \(!found\.length\) found\.push\(\.\.\.redBoxes\(out\)\);/.test(cli)
+    // Hidden rows never ride in the page, and every change is counted: coverage after an attach, and on demand.
+    && /const whole = !hidden\.size && /.test(cli) && /if \(command === 'coverage'\)/.test(cli) && /printCoverage\(\.\.\.\[\.\.\.pairs\]\[0\]\.split\('\\t'\), true\)/.test(cli)
+    // The sides are named once per report: no per-pair heading flag, and the page heads pairs and diffs with them.
+    && /function setSides\(a, r\)/.test(cli) && !/'left-heading'/.test(cli) && /el\('div', 'sides', `<span>\$\{sideHead\(SIDES\[0\]\)\}/.test(page)
+    // One screenshot per side, and one outcome per side: the CLI refuses another count, the page draws a red box for one.
+    && /if \(images\.length !== n\) refuse/.test(cli) && /if \(outcomes\.length !== names\.length\) refuse/.test(cli)
+    && /if \(n !== SIDES\.length\) throw/.test(page) && /\(st\.outcomes \|\| \[\]\)\.length !== SIDES\.length/.test(page) && !/'expect'|'outcome-option'|'left-option'/.test(cli)
+    // A move is declared, never faked: each moved file is a code file diffed against its old path, one with the
+    // same content folded; no section of its own. Every outcome has its color.
+    && /move\(a, r\) \{/.test(cli) && /if \(!all\.length && !f\.oldPath\) refuse/.test(cli) && !/'moves'/.test(cli) && !/function moves\(/.test(page)
+    // One color per side, everywhere: no mark, note, outcome or bar has its own; the page fills arrows from the sides.
+    && /'left-side-color'/.test(cli) && !/'outcome-colors'|'left-color'|'target-color'|'old-color'|'higher-is-better'/.test(cli)
+    && /if \(a\.left\) a\.left\.arrow_color = SIDES\[0\]\.color;/.test(page) && /class="\$\{TONE\[SIDES\[i\]\.color\]\}"/.test(page)
+    // A hunk no note points into is left out, and coverage counts it as explained nowhere.
+    && /const unrelated = all\.filter\(\(h\) => !annotations\.some/.test(cli) && !/'Not this decision'/.test(cli)
+    // Identical lines can be told apart: --old-match/--new-match, and a range's end is looked for from its start.
+    && /'old-match'/.test(cli) && /lineOf\(all, to, which, `\$\{what\} --\$\{which\}-last-line-containing`, \{ after: line \}\)/.test(cli)
+    // A pair speaks through its marks only: no caption or verdict flags on a pair or a console pair.
+    && !/'left-caption'|'left-verdict'|'right-caption'|'right-verdict'/.test(cli)
+    && /if \(!g\.rows\)/.test(page) && /\*\*Every change is explained\.\*\*/.test(read('skills/github-ai-dashboard-deep-review/SKILL.md')),
+    'a second template, an attach that skips the check, steps apart from their screenshots, hidden rows that ride in the page, or changes nobody counts');
 }
+
 
 // The review skill is installed with superpowers, and superpowers sends agents to it:
 // a skill no agent is told about is a skill no agent loads.

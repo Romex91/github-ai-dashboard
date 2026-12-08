@@ -221,36 +221,40 @@ GOOD status: Your 2 new custom-page visreg tests pass 6/6. Review the attached a
     builtIn: `Attach at least one artifact before you end a task in a git checkout. Attach more
 when there is more than one thing to look at.
 
-### Attach an annotated diff
+### Attach a before/after report
 
-**When something changed, show the change.** Not a description of it, and not a text diff: two screenshots side by side, before on the left and after on the right, with arrows from the gap between them pointing at what is different.
+**When something changed, show the change.** Not a description of it, and not a text diff: two screenshots side by side, before on the left and after on the right, with arrows from the gap between them pointing at what is different, and under them the steps that get the user there.
 
 How:
 
 1. Capture the "before" FIRST, ahead of your change — or from the base commit. Then the "after": same page or command, same viewport, same scroll.
-2. Copy \`assets/annotated-diff.html\` from this skill's directory and fill every \`{{PLACEHOLDER}}\`. Keep its markup, styles and script; do not restyle or restructure it (except for adding items to lists, and copying the stage once per pair you show).
-3. \`artifact add <path to your file>.html "<headline>"\`.
+2. Build it with this skill's \`scripts/report\` (\`--kind change\`): \`pair\` for the two screenshots, \`mark\` for each difference, \`steps\` for the reproduction steps, \`code\` and \`note\` when the diff itself matters. Never write the report's HTML or JSON by hand.
+3. \`report attach --report <name> --artifact-title "<headline>"\`. It refuses a report with a problem and says what to change: fix it and attach again.
 
 Screenshot rules:
 
 1. Always paired — an "after" without its "before" proves nothing.
 2. Same step, same viewport, same scroll position on both sides.
-3. Mobile viewport (390px wide) when the change shows there; it takes less space. A desktop-only change may use full-desktop shots. If the element is below the fold, capture with a taller viewport instead of scrolling.
-4. Inline as base64 PNG; crop with the template's img height/margin, not by editing the PNG.
-5. Not a web page — a command, a test run, a code change? Run the same command on both sides, render each output with \`assets/console-screenshot.html\` (its comment says how), screenshot that, and use the PNGs exactly where browser screenshots would go.
+3. Mobile viewport (390px wide) when the change shows there; it takes less space. A desktop-only change may use full-desktop shots. If the element is below the fold, capture with a taller viewport instead of scrolling; \`--crop-top\` and \`--crop-height\` show only the part that matters.
+4. Not a web page — a command, a test run? \`report console\` runs nothing itself: run the same command on both sides, save each output, and give it the two files.
+5. Name the two sides once per report: \`report new … --left-side "…" --right-side "…"\` (default Before and After); \`--left-side-url\` links a side to its PR or commit, text in backticks is copied with a click (\`\`--left-side 'master \`a1b2c3d\`'\`\`, single-quoted, or the shell runs it; also in steps, outcomes, summaries and titles, never in marks or notes). They head every pair and code diff, and a change has pairs only: one screenshot per side. A pair has no captions or verdicts: its marks say what differs, each note about the screenshot on ITS side.
 
-Annotation rules:
+Mark rules:
 
-1. Use the \`annotations\` JSON list. Escape \`"\` as \`\\"\` and \`\\\` as \`\\\\\` inside its strings.
-2. One entry per difference the screenshots show, as many as there are; delete the sample entries you do not use.
-3. Each entry draws an arrow from the center to \`left\` and \`right\` \`x\`,\`y\`: \`"ok": true\` draws it green, \`false\` red.
-4. A fix is red before and green after. A regression you found is green before and red after. Something correct on both sides is green on both, with one entry-level \`note\`.
-5. Put \`x\`,\`y\` on the element's edge that faces the center, so the arrow does not cross the element.
-6. Add a ring (\`"ring"\`, its radius in pixels) only for a large element — a block, a popup, a whole section. Leave it out for words, icons, buttons and spots where something is missing.
-7. \`label\` explains the difference in a few words, such as "Focus jumps to top", not just the element's name.
-8. \`left.note\` and \`right.note\` are one or two clarifying words each, such as "stays" or "jumps up".
+1. One \`mark\` per difference the screenshots show, as many as there are.
+2. Each draws an arrow from the center to a point on each side: \`--left-x\`, \`--left-y\`, \`--left-note\` and the same for \`--right-…\`, in that screenshot's own pixels. Every arrow has its side's color.
+3. Each side's color is set once, on \`report new\`: \`--left-side-color\`, \`--right-side-color\` (green right, red wrong, grey neither). A fix is red then green (the default); a regression you found is green then red.
+4. Put x and y on the element's edge that faces the center, so the arrow does not cross the element. \`--ring-radius\` only for a large element — a block, a popup, a whole section.
+5. The label explains the difference in a few words, such as "Focus jumps to top", not just the element's name.
+6. Each side's note is two to four words about THAT side, such as "stays" on the left and "jumps up" on the right.
 
-Under the stage: the two revisions, why it changed in 70 words at most, what is not done or not verified, the relevant sources. Check the page in a browser before attaching: every arrow lands on its target and no \`{{PLACEHOLDER}}\` is left.
+Reproduction steps rules:
+
+1. Every screenshots section of a fix or a feature gets its steps: \`report steps --report <name> --section <id> --step "…" --step "…" --outcomes "what the left shows, what the right shows"\`. They are drawn under those screenshots, titled "Reproduction steps".
+2. Steps any developer can follow from a fresh start: what to open, what to click, what to type.
+3. \`--outcomes\` says what each side shows after the last step, one per side, comma-separated, each drawn in its side's color.
+
+The report shows only the difference between the two sides. Say why it changed, what is not done or not verified, and the relevant sources in your message to the user, not in the report.
 
 Use plain markdown instead only when nothing changed — a plan, an investigation with no fix yet, a question for the user.
 
@@ -259,7 +263,7 @@ Use plain markdown instead only when nothing changed — a plan, an investigatio
 - **The title is the headline.** The user reads titles first: "Fixed: token refresh raced the logout" beats "Summary".
 - **Markdown or plain text for anything written** (\`.md\`, \`.txt\`, \`.log\`, \`.json\`, \`.diff\`): readable by the AI judge as well as by the user.
 - **Images** (\`.png\`, \`.jpg\`, \`.gif\`, \`.webp\`, \`.svg\`): a screenshot of the UI you changed is worth attaching.
-- **HTML** (\`.html\`) opens as a page of its own, with whatever sits next to it. This is what an annotated diff is.
+- **HTML** (\`.html\`) opens as a page of its own, with whatever sits next to it. This is what \`report attach\` attaches.
 - One artifact per thing. A final report and a screenshot are two artifacts.
 - Say what is NOT done and what you could not verify. The judge plans the next step from it.
 - \`rm\` is for a mistake — an artifact that should never have been attached. Something merely out of date is updated by adding its next version.`,

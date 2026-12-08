@@ -1,0 +1,753 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Report</title>
+<!--
+  The one report page, for both kinds: a change (two sides) and a decision (its options).
+  Built by scripts/report (this skill's CLI), which writes the JSON below:
+  never fill this file by hand. The page draws everything from that JSON and
+  draws a red box wherever the JSON breaks a rule, word limits included;
+  `report attach` refuses a report with a red box.
+
+  Top level:
+    "kind"            "change" or "decision"
+    "title"           change: the headline, at most 8 words; decision: the question, at most 25
+    "summary"         at most 30 words
+    "terminal", "agent"   where the question waits, who asks
+    "pr"              null, or { "url", "repo", "sha" }: line numbers link to GitHub
+    "options"         decision only: [{ "key": "A", "name", "summary", "recommended": true }]
+    "recommendation"  decision only, at most 60 words
+    "sections"        in reading order, each with an "id":
+
+    "sides"           change: [{ "name" (text in `backticks` is copied with a click), "url", "color": "green"|"red"|"grey" }] × 2, left then right
+                      (default Before, After): they head every pair and every code diff. A decision's sides are its options.
+  { "type": "shots", "title", "shots": [one per side], "annotations": [...], "steps": { "steps": [], "outcomes": ["text", one per side] } }
+      shot { "src", "crop": { "top", "height" } }: headed by its side, and nothing else under it.
+      Two shots: a pair, labels in the gap between them; each annotation
+        { "label", "note", "y", "left": { "x", "y", "arrow_color", "note", "ring" }, "right": { ... } }
+      Three or four: in one row, at most one label above and one below; each
+        { "at": "above"|"below", "label", "targets": [{ "shot", "x", "y", "arrow_color", "note" }] }
+      Every x, y is in that screenshot's own pixels. Every note belongs to THAT shot. Every
+      "arrow_color" is filled in from its side's color: the JSON need not carry one.
+      "steps" are drawn under the screenshots as "Reproduction steps": what to
+      do to see them, then what each side shows after the last step.
+  { "type": "code", "title", "files": [{ "path", "renamedFrom", "diff", "old", "new", "annotations": [{ "label", "left": { "line", "to", "arrow_color", "note" }, "right": { ... } }] }] }
+      "to" (optional): the last line of a range; the arrow points at the middle of a box around all of it.
+      "left" or "right" may be null: a new file has no old line to point at, a deleted file no new one.
+      "renamedFrom" (optional): the file's path on the old side.
+      A moved file with the same content has an empty "diff": it draws folded, and opens like any hidden lines.
+  { "type": "measure", "title", "how", "unit", "rows": [{ "label", "values": [one number per side] }] }
+-->
+<style>
+  :root { --good: #1b7f3b; --bad: #c8102e; --ink: #14171a; --muted: #5b6470; --line: #d0d7de; --add: #e6ffec; --add-strong: #abf2bc; --del: #ffebe9; --del-strong: #ffc1ba; }
+  body { margin: 0; padding: 20px 10px 48px; background: #fff; color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .kind { display: inline-block; padding: 5px 12px; background: var(--ink); color: #fff; font-weight: 700; border-radius: 6px; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 12px 0 6px; }
+  .summary { font-size: 17px; margin: 0 0 10px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; align-items: center; }
+  .where { padding: 6px 12px; border: 2px solid #d29922; border-radius: 8px; background: #fff8e6; font-weight: 600; }
+  a { color: #0969da; }
+  button.copy { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  button.copy:hover { background: #f5f7f9; }
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 0 0 18px; }
+  .option { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+  .option.rec { border: 2px solid var(--good); } .option b { font-size: 17px; }
+  .key { display: inline-block; min-width: 24px; padding: 0 6px; margin-right: 6px; text-align: center; color: #fff; background: var(--ink); border-radius: 5px; font: 700 13px/1.6 ui-monospace, Menlo, monospace; }
+  .rec-chip { margin-left: 6px; padding: 1px 8px; color: #fff; background: var(--good); border-radius: 10px; font-size: 12px; font-weight: 700; }
+  .recommendation { margin: 0 0 18px; padding: 12px 16px; background: #f0f7f2; border-left: 5px solid var(--good); border-radius: 0 8px 8px 0; font-size: 16px; }
+  .nav { position: sticky; top: 0; z-index: 3; display: flex; gap: 8px; align-items: center; padding: 8px 0; margin: 0 0 12px; background: #fff; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .nav button { flex: 0 0 auto; padding: 5px 12px; font: 600 13px/1.2 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 16px; cursor: pointer; }
+  .section { position: relative; margin: 0 0 28px; padding: 16px 8px; border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 56px; }
+  .section > h2 { margin: 0 0 12px; font-size: 21px; }
+  .section > button.copy { position: absolute; top: 14px; right: 12px; }
+  .broken { padding: 10px 14px; margin: 0 0 12px; color: #fff; background: var(--bad); border-radius: 8px; font-weight: 600; }
+  .good { color: var(--good); } .bad { color: var(--bad); }
+  /* code */
+  .file { position: relative; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .file > .path { display: flex; gap: 12px; padding: 7px 12px; background: #f6f8fa; border-bottom: 1px solid var(--line); font: 600 13px ui-monospace, Menlo, monospace; }
+  .file > .path a { margin-left: auto; font-weight: 400; }
+  .file > .sides { display: grid; grid-template-columns: 1fr 440px 1fr; padding: 3px 12px; background: #f6f8fa; border-bottom: 1px solid var(--line); color: var(--muted); font: 600 12px/1.4 system-ui, sans-serif; }
+  table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; }
+  table.diff td { padding: 0 8px; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
+  table.diff td.n { padding: 0 6px; text-align: right; color: #8c959f; user-select: none; }
+  table.diff td.n a { color: inherit; text-decoration: none; } table.diff td.n a:hover { color: #0969da; }
+  table.diff td.sign { padding: 0 2px; color: #8c959f; user-select: none; }
+  table.diff tr.more td { padding: 3px 10px; color: var(--muted); background: #ddf4ff; font: 12px system-ui, sans-serif; }
+  table.diff tr.more button { margin-right: 8px; padding: 1px 10px; font: 600 12px system-ui, sans-serif; color: #0969da; background: #fff; border: 1px solid #b6d7f5; border-radius: 10px; cursor: pointer; }
+  table.diff tr.more span { font-family: ui-monospace, Menlo, monospace; }
+  .add { background: var(--add); } .add mark { background: var(--add-strong); }
+  .del { background: var(--del); } .del mark { background: var(--del-strong); }
+  td.empty { background: #f6f8fa; }
+  mark { color: inherit; border-radius: 2px; }
+  table.diff td.gap { padding: 0; background: #fff; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+  table.diff td.aimed { box-shadow: inset 0 0 0 2px var(--aim); }
+  /* screenshots */
+  .shotstage { position: relative; width: fit-content; }
+  .shotstage .shotrow { display: flex; }
+  .shotstage .band { height: 92px; }
+  .shotstage .cap { text-align: center; font-weight: 700; }
+  /* a side's head: its name (a link, if it has one) and the pieces of text a click copies */
+  .sidehead { display: block; } .sidehead a { color: inherit; } .sidehead code[data-copy] { font-weight: 400; color: var(--ink); } .sidehead.muted { color: var(--muted); }
+  code[data-copy] { display: inline-block; margin: 2px 2px 0; padding: 0 6px; font-size: 12px; border: 1px solid var(--line); border-radius: 4px; background: #f6f8fa; cursor: copy; }
+  code[data-copy]:hover { background: #eaeef2; } code[data-copy].copied { background: #dafbe1; }
+  .shotstage .frame { position: relative; margin: 8px 0; overflow: hidden; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.14), 0 0 0 1px rgba(0,0,0,.08); background: #fff; }
+  .shotstage .frame img { display: block; position: absolute; left: 0; }
+  /* reproduction steps, under their screenshots */
+  .repro { margin: 18px 0 0; padding: 12px 14px; border-top: 1px solid var(--line); }
+  .repro h3 { margin: 0 0 6px; font-size: 17px; }
+  .steps { margin: 0; padding-left: 24px; } .steps li { margin: 6px 0; }
+  .outcomes { margin: 10px 0 0; padding: 0; list-style: none; } .outcomes li { margin: 4px 0; } .outcomes li.muted { color: var(--muted); }
+  /* measure, image */
+  .how { margin: 0 0 10px; color: var(--muted); }
+  /* measure: one group per row, a vertical bar per side, in the side's color */
+  .legend { display: flex; gap: 16px; margin: 0 0 8px; font-size: 13px; } .legend .sw { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; }
+  .sw.good, .columns .bar.good { background: var(--good); } .sw.bad, .columns .bar.bad { background: var(--bad); } .sw.muted, .columns .bar.muted { background: #8a939d; }
+  .columns { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-end; padding-top: 8px; }
+  .columns .group { display: flex; flex-direction: column; align-items: center; }
+  .columns .cols { display: flex; gap: 2px; align-items: flex-end; height: 176px; border-bottom: 1px solid var(--line); }
+  .columns .col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; width: 56px; }
+  .columns .bar { width: 40px; border-radius: 4px 4px 0 0; }
+  .columns .v { font: 12px ui-monospace, Menlo, monospace; margin-bottom: 4px; text-align: center; } .columns .v small { display: block; color: var(--muted); }
+  .columns .lab { margin-top: 6px; font-weight: 600; font-size: 13px; } .columns .lab span { font-weight: 400; color: var(--muted); }
+  .file .path .same { margin-left: 8px; padding: 0 6px; font-weight: 400; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; }
+  /* the overlay: labels, arrows, notes. Kept in OVERLAY_CSS too, which a copied image carries. */
+  svg.overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+</style>
+<style id="overlay-css">
+  svg.overlay text { font: 700 19px/1.2 system-ui, sans-serif; fill: #14171a; text-anchor: middle; }
+  svg.overlay text.sub { font-weight: 400; font-size: 16px; fill: #5b6470; }
+  svg.overlay text.note { font-size: 16px; paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; }
+  svg.overlay text.note.good { fill: #1b7f3b; } svg.overlay text.note.bad { fill: #c8102e; } svg.overlay text.note.muted { fill: #6b737d; }
+  svg.overlay rect.box { fill: #fff; }
+  svg.overlay line { stroke-width: 2.5; fill: none; }
+  svg.overlay line.good { stroke: #1b7f3b; } svg.overlay line.bad { stroke: #c8102e; } svg.overlay line.muted { stroke: #8a939d; stroke-dasharray: 6 4; }
+  svg.overlay circle.dot { fill: #14171a; }
+  svg.overlay circle.good { fill: none; stroke: #1b7f3b; stroke-width: 2.5; }
+  svg.overlay circle.bad { fill: none; stroke: #c8102e; stroke-width: 2.5; }
+  svg.overlay circle.muted { fill: none; stroke: #8a939d; stroke-width: 2.5; }
+  svg.overlay rect.range { fill: none; stroke-width: 2; }
+  svg.overlay rect.range.good { stroke: #1b7f3b; } svg.overlay rect.range.bad { stroke: #c8102e; } svg.overlay rect.range.muted { stroke: #8a939d; }
+</style>
+</head>
+<body>
+<script type="application/json" id="report">
+{}
+</script>
+<main>
+  <div id="head"></div>
+  <div id="choice"></div>
+  <nav class="nav" id="nav"></nav>
+  <div id="sections"></div>
+</main>
+<script>
+  const R = JSON.parse(document.getElementById('report').textContent);
+  const NS = 'http://www.w3.org/2000/svg';
+  const KINDS = { change: 'Change', decision: 'Decision' };
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
+  const TONE = { green: 'good', red: 'bad', grey: 'muted' };
+  const words = (s) => String(s ?? '').replace(/<[^>]*>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+  /** Walls of text are refused, not trimmed: a string over its limit breaks its section. */
+  const limit = (what, s, max) => { if (words(s) > max) throw new Error(`${what} has ${words(s)} words, at most ${max}`); };
+  const broken = [];
+  const fail = (box, err) => { console.error(err); broken.push(err.message); box.prepend(el('div', 'broken', `This is broken: ${esc(err.message)}`)); };
+  /** The sides, set once for the report: a change's two, or a decision's options. They head every screenshot and code diff. */
+  const SIDES = R.kind === 'decision' ? (R.options || []).map((o) => ({ name: `${o.key}: ${o.name}`, copy: [], color: o.color })) : R.sides;
+  // A side's color is the one color of everything on that side: its name, its arrows, its outcome, its bars.
+  for (const x of SIDES || []) if (!TONE[x.color]) throw new Error(`side "${x.name}": "color" is "green", "red" or "grey"`);
+  for (const s of R.sections || []) {
+    const anns = s.type === 'code' ? (s.files || []).flatMap((f) => f.annotations || []) : (s.annotations || []);
+    for (const a of anns) {
+      if (a.left) a.left.arrow_color = SIDES[0].color;
+      if (a.right) a.right.arrow_color = SIDES[1].color;
+      for (const t of a.targets || []) t.arrow_color = SIDES[t.shot]?.color;
+    }
+  }
+  // Text in backticks is something to copy (a branch, a commit, a command): drawn as a chip a click copies. The rest is text.
+  const rich = (text) => String(text ?? '').split('`').map((part, i) => (i % 2 ? `<code data-copy="${esc(part)}" title="Click to copy">${esc(part)}</code>` : esc(part))).join('');
+  // A side's name where it labels something (an outcome, a bar): its text alone; the chips to copy are in its heads.
+  const sideName = (side) => esc(side.name.split('`').filter((_, i) => i % 2 === 0).join(' ').replace(/\s+/g, ' ').trim()) || rich(side.name);
+  /** A side's head: its name, linked when it has a link, and the pieces of text a click copies. */
+  // A side's link is its name's text; what is in backticks stays a chip beside it.
+  const sideHead = (side) => `<span class="sidehead ${TONE[side.color]}">${side.name.split('`').map((part, i) => (i % 2 ? rich(`\`${part}\``) : part.trim() && side.url ? part.replace(/\S(.*\S)?/, (text) => `<a href="${esc(side.url)}" target="_blank" rel="noopener">${esc(text)}</a>`) : esc(part))).join('')}</span>`;
+
+  // ---- head: what it is, where the question waits, and the copy button
+  const head = document.getElementById('head');
+  try {
+    if (!KINDS[R.kind]) throw new Error(`"kind" is "change" or "decision", not ${JSON.stringify(R.kind)}`);
+    head.append(el('span', 'kind', KINDS[R.kind]));
+    limit('the title', R.title, R.kind === 'decision' ? 25 : 8); limit('the summary', R.summary, 30);
+    head.append(el('h1', '', esc(R.title)));
+    if (R.summary) head.append(el('p', 'summary', rich(R.summary)));
+    const meta = el('div', 'meta');
+    if (R.terminal) meta.append(el('div', 'where', `Answer in terminal <code>${esc(R.terminal)}</code>${R.agent ? ` — agent <code>${esc(R.agent)}</code>` : ''}`));
+    const copy = el('button', 'copy copy-markdown', 'Copy markdown');
+    meta.append(copy);
+    head.append(meta);
+  } catch (err) { fail(head, err); }
+
+  // ---- a decision's options (a change shows only its difference: the choice is asked in the terminal)
+  const choice = document.getElementById('choice');
+  if (R.kind === 'decision') {
+    const box = el('div', 'options');
+    try {
+      if ((R.options || []).length < 2) throw new Error('a decision needs at least two options');
+      for (const o of R.options) {
+        limit(`option ${o.key}'s summary`, o.summary, 30);
+        box.append(el('div', `option${o.recommended ? ' rec' : ''}`,
+          `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div>${rich(o.summary)}</div>`));
+      }
+      limit('the recommendation', R.recommendation, 60);
+    } catch (err) { fail(box, err); }
+    choice.append(box);
+    if (R.recommendation) choice.append(el('div', 'recommendation', `<b>Recommendation.</b> ${rich(R.recommendation)}`));
+  }
+
+  // ---- GitHub links: a PR's diff view, anchored by the sha256 of the path
+  async function anchor(path) {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path));
+    return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  async function lineUrl(path, side, n) {
+    if (!R.pr) return null;
+    if (crypto.subtle) return `${R.pr.url}/files#diff-${await anchor(path)}${side === '-' ? 'L' : 'R'}${n}`;
+    return side === '-' ? null : `https://github.com/${R.pr.repo}/blob/${R.pr.sha}/${path}#L${n}`;
+  }
+  function linkNumbers(root) {
+    if (!R.pr) return;
+    for (const n of root.querySelectorAll('[data-path][data-line]')) {
+      lineUrl(n.dataset.path, n.dataset.side, n.dataset.line).then((url) => { if (url) n.innerHTML = `<a href="${esc(url)}" target="_blank">${n.textContent}</a>`; });
+    }
+  }
+
+  // ---- the overlay: arrowheads, and one way to draw a label with its arrows
+  const OVERLAY_DEFS = '<defs><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1b7f3b"/></marker>'
+    + '<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c8102e"/></marker><marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a939d"/></marker></defs>';
+  const MARKER = { good: 'ag', bad: 'ab', muted: 'am' };
+  function overlay(host, width, height) {
+    host.querySelector(':scope > svg.overlay')?.remove();
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('class', 'overlay');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('width', width); svg.setAttribute('height', height);
+    svg.innerHTML = OVERLAY_DEFS;
+    host.append(svg);
+    return svg;
+  }
+  const add = (parent, tag, attrs, text) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text) e.textContent = text;
+    return parent.appendChild(e);
+  };
+  /** An arrow from `from` to `to` that stops at the target's ring; where along it a note goes. */
+  function arrow(g, from, to, side) {
+    const t = TONE[side.arrow_color];
+    if (!t) throw new Error(`"arrow_color" is "green", "red" or "grey", not ${JSON.stringify(side.arrow_color)}`);
+    const dx = to.x - from.x, dy = to.y - from.y, len = Math.hypot(dx, dy) || 1;
+    const k = (len - (side.ring ? side.ring + 2 : 0)) / len;
+    add(g, 'line', { class: t, x1: from.x, y1: from.y, x2: from.x + dx * k, y2: from.y + dy * k, 'marker-end': `url(#${MARKER[t]})` });
+    if (side.ring) add(g, 'circle', { class: t, cx: to.x, cy: to.y, r: side.ring });
+    return { t, ex: dx * k, ey: dy * k };
+  }
+  /** Each text gets a white box and moves to the top, so no arrow crosses it. */
+  function boxed(g, texts) {
+    for (const text of texts) {
+      if (!text.textContent) continue;
+      const b = text.getBBox();
+      add(g, 'rect', { class: 'box', x: b.x - 4, y: b.y - 1, width: b.width + 8, height: b.height + 2, rx: 3 });
+      g.appendChild(text);
+    }
+  }
+  /** Labels in the gap between two sides, each with an arrow to each side: the code's and a pair's. */
+  function drawPairs(svg, cx, entries) {
+    for (const a of entries) {
+      const g = add(svg, 'g', {});
+      const lines = a.label.split('\n');
+      const label = add(g, 'text', { x: cx, y: a.y - 14 - (lines.length - 1) * 22 });
+      lines.forEach((line, i) => add(label, 'tspan', { x: cx, dy: i ? 22 : 0 }, line));
+      const sub = add(g, 'text', { class: 'sub', x: cx, y: a.y + 24 }, a.note);
+      const notes = [];
+      for (const side of [a.left, a.right].filter(Boolean)) {
+        const { t, ex, ey } = arrow(g, { x: cx, y: a.y }, side, side);
+        if (side.note) notes.push([t, ex, ey, side.note]);
+      }
+      add(g, 'circle', { class: 'dot', cx, cy: a.y, r: 3.5 });
+      // Notes go last so neither arrow covers them, and slide toward their target until they clear the label.
+      const half = label.getBBox().width / 2, texts = [label, sub];
+      for (const [t, ex, ey, note] of notes) {
+        const text = add(g, 'text', { class: `note ${t}` }, note);
+        const k = Math.min(0.8, Math.max(0.5, (half + text.getBBox().width / 2 + 10) / Math.abs(ex || 1)));
+        text.setAttribute('x', cx + ex * k);
+        text.setAttribute('y', a.y + ey * k + 5);
+        texts.push(text);
+      }
+      boxed(g, texts);
+    }
+  }
+  /** A pair's annotation, or a code annotation: a label and both sides, each with a note. A code annotation (`oneSide`) may point at one side only. */
+  function checkEntry(what, a, fields, oneSide = false) {
+    if (!a || typeof a.label !== 'string' || !a.label.trim()) throw new Error(`${what} has no "label"`);
+    limit(what, a.label.replace(/\n/g, ' '), 15);
+    if (!a.left && !a.right) throw new Error(`${what} points at neither side`);
+    for (const side of ['left', 'right']) {
+      if (!a[side] && oneSide) continue;
+      if (!a[side]) throw new Error(`${what} has no "${side}": every annotation points at both sides`);
+      if (!TONE[a[side].arrow_color]) throw new Error(`${what}: "${side}.arrow_color" is "green", "red" or "grey" (not this decision)`);
+      if (typeof a[side].note !== 'string' || !a[side].note.trim()) throw new Error(`${what}: "${side}.note" is missing: say in two or three words what that side does`);
+      limit(`${what}'s ${side} note`, a[side].note, 4);
+      for (const f of fields) if (!Number.isFinite(Number(a[side][f]))) throw new Error(`${what}: "${side}.${f}" is not a number`);
+    }
+  }
+
+  // ---- code: the diff, parsed once, drawn side by side
+  function parse(text) {
+    const hunks = [];
+    let h = null, o = 0, n = 0;
+    for (const line of String(text).replace(/\n$/, '').split('\n')) {
+      const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
+      if (m) { o = +m[1]; n = +m[2]; h = { header: line, title: m[3].trim(), o0: o, n0: n, lines: [] }; hunks.push(h); continue; }
+      if (!h || line.startsWith('\\')) continue;
+      const t = line[0] === '+' || line[0] === '-' ? line[0] : ' ';
+      const s = t === ' ' && line[0] !== ' ' ? line : line.slice(1);
+      h.lines.push({ t, s, o: t === '+' ? null : o++, n: t === '-' ? null : n++ });
+    }
+    if (!hunks.length) throw new Error('a diff with no @@ hunk');
+    return hunks;
+  }
+  function marked(a, b) {
+    let p = 0; while (p < a.length && p < b.length && a[p] === b[p]) p++;
+    let s = 0; while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+    const cut = (x) => (p + s >= x.length ? esc(x) : `${esc(x.slice(0, p))}<mark>${esc(x.slice(p, x.length - s))}</mark>${esc(x.slice(x.length - s))}`);
+    return [cut(a), cut(b)];
+  }
+  function pairs(lines) {
+    const rows = [];
+    for (let i = 0; i < lines.length;) {
+      if (lines[i].t === ' ') { rows.push([lines[i], lines[i]]); i++; continue; }
+      const del = [], addl = [];
+      while (i < lines.length && lines[i].t === '-') del.push(lines[i++]);
+      while (i < lines.length && lines[i].t === '+') addl.push(lines[i++]);
+      for (let k = 0; k < Math.max(del.length, addl.length); k++) rows.push([del[k] || null, addl[k] || null]);
+    }
+    return rows;
+  }
+  /** The width of the gap between the two sides, where the labels go. */
+  const GAP = 440;
+  function fileBox(f) {
+    const box = el('div', 'file');
+    if (!f.diff && !f.renamedFrom) throw new Error(`${f.path}: an empty "diff": only a moved file ("renamedFrom") may have the same content`);
+    const hunks = f.diff ? parse(f.diff) : [];
+    // A moved file with the same content: no hunk, the whole file folded, opened like any hidden lines.
+    const headEl = el('div', 'path', (f.renamedFrom ? `${esc(f.renamedFrom)} → ${esc(f.path)}` : esc(f.path)) + (hunks.length ? '' : ' <span class="same">moved, same content</span>'));
+    box.append(headEl);
+    box.append(el('div', 'sides', `<span>${sideHead(SIDES[0])}</span><span></span><span>${sideHead(SIDES[1])}</span>`));
+    const shown = { left: new Set(hunks.flatMap((h) => h.lines.filter((l) => l.o != null).map((l) => l.o))), right: new Set(hunks.flatMap((h) => h.lines.filter((l) => l.n != null).map((l) => l.n))) };
+    const anns = (f.annotations || []).map((a, i) => {
+      const what = `annotation ${i + 1} on ${f.path}`;
+      checkEntry(what, a, ['line'], true);
+      for (const side of ['left', 'right'].filter((x) => a[x])) {
+        // A side is one line, or a range: "line" to "to".
+        const from = Number(a[side].line), to = a[side].to == null ? from : Number(a[side].to);
+        if (!Number.isInteger(to) || to < from) throw new Error(`${what}: "${side}.to" is a line at or after "${side}.line"`);
+        for (let n = from; n <= to; n++) if (!shown[side].has(n)) throw new Error(`${what} points at ${side} line ${n}, which this diff does not show on that side`);
+      }
+      return a;
+    });
+    if (R.pr) lineUrl(f.path, '+', hunks[0]?.lines.find((l) => l.n)?.n ?? 1).then((url) => { if (!url) return; const a = el('a', '', 'on GitHub'); a.href = url; a.target = '_blank'; headEl.append(a); });
+    const table = el('table', 'diff split');
+    const gaps = hidden(f, hunks);
+    const fill = () => { table.innerHTML = split(f, hunks, gaps); linkNumbers(table); };
+    fill();
+    table.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-gap]');
+      if (!b) return;
+      const g = gaps[b.dataset.gap];
+      if (b.dataset.all) { g.top = g.rows.length; } else { if (g.after) g.top += g.before ? 10 : 20; if (g.before) g.bottom += g.after ? 10 : 20; }
+      fill();
+      box.draw();
+    });
+    box.append(table);
+    box.draw = () => drawCode(box, table, anns);
+    return box;
+  }
+  function hidden(f, hunks) {
+    // A big file comes without its whole text: each gap says which lines it holds, and cannot open.
+    if (f.old === undefined && f.new === undefined) return gapsOnly(f, hunks);
+    const file = (side) => {
+      if (typeof f[side] !== 'string') throw new Error(`${f.path}: "${side}" is missing: the whole file ${side === 'old' ? 'before' : 'after'} the change ("" if there is none)`);
+      return f[side] === '' ? [] : f[side].replace(/\n$/, '').split('\n');
+    };
+    const old = file('old'), neu = file('new');
+    for (const h of hunks) for (const l of h.lines) {
+      if (l.o != null && old[l.o - 1] !== l.s) throw new Error(`${f.path}: "old" is not the file before: its line ${l.o} is not the diff's`);
+      if (l.n != null && neu[l.n - 1] !== l.s) throw new Error(`${f.path}: "new" is not the file after: its line ${l.n} is not the diff's`);
+    }
+    const gaps = [];
+    const addGap = (o0, o1, n0, n1, after, before, title) => {
+      if (o1 < o0 && n1 < n0) return null;
+      gaps.push({ rows: pairs(lineDiff(old, neu, o0, o1, n0, n1)), after, before, title, top: after ? 10 : 0, bottom: before ? 10 : 0 });
+      return gaps.length - 1;
+    };
+    let o = 1, n = 1;
+    hunks.forEach((h, i) => {
+      const [o0, n0] = [h.lines.find((l) => l.o != null)?.o, h.lines.find((l) => l.n != null)?.n];
+      const startO = o0 ?? h.o0 + 1, startN = n0 ?? h.n0 + 1;
+      h.gapBefore = addGap(o, startO - 1, n, startN - 1, i > 0, true, h.title);
+      o = (h.lines.findLast((l) => l.o != null)?.o ?? startO - 1) + 1;
+      n = (h.lines.findLast((l) => l.n != null)?.n ?? startN - 1) + 1;
+    });
+    hunks.end = addGap(o, old.length, n, neu.length, hunks.length > 0, false, '');
+    return gaps;
+  }
+  function gapsOnly(f, hunks) {
+    if (!f.lines) throw new Error(`${f.path}: no "old"/"new" and no "lines": the page cannot say what is hidden`);
+    const gaps = [];
+    const addGap = (o0, o1, n0, n1, title) => {
+      if (o1 < o0 && n1 < n0) return null;
+      gaps.push({ rows: null, o0, o1, n0, n1, title });
+      return gaps.length - 1;
+    };
+    let o = 1, n = 1;
+    hunks.forEach((h) => {
+      const startO = h.lines.find((l) => l.o != null)?.o ?? h.o0 + 1, startN = h.lines.find((l) => l.n != null)?.n ?? h.n0 + 1;
+      h.gapBefore = addGap(o, startO - 1, n, startN - 1, h.title);
+      o = (h.lines.findLast((l) => l.o != null)?.o ?? startO - 1) + 1;
+      n = (h.lines.findLast((l) => l.n != null)?.n ?? startN - 1) + 1;
+    });
+    hunks.end = addGap(o, f.lines.old, n, f.lines.new, '');
+    return gaps;
+  }
+  function lineDiff(old, neu, o0, o1, n0, n1) {
+    const a = old.slice(o0 - 1, Math.max(o0 - 1, o1)), b = neu.slice(n0 - 1, Math.max(n0 - 1, n1));
+    let p = 0; while (p < a.length && p < b.length && a[p] === b[p]) p++;
+    let q = 0; while (q < a.length - p && q < b.length - p && a[a.length - 1 - q] === b[b.length - 1 - q]) q++;
+    const A = a.slice(p, a.length - q), B = b.slice(p, b.length - q);
+    const L = Array.from({ length: A.length + 1 }, () => new Uint32Array(B.length + 1));
+    for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = [];
+    let oo = o0, nn = n0;
+    const same = (s) => out.push({ t: ' ', s, o: oo++, n: nn++ });
+    a.slice(0, p).forEach(same);
+    for (let i = 0, j = 0; i < A.length || j < B.length;) {
+      if (i < A.length && j < B.length && A[i] === B[j]) { same(A[i]); i++; j++; }
+      else if (j >= B.length || (i < A.length && L[i + 1][j] >= L[i][j + 1])) out.push({ t: '-', s: A[i++], o: oo++, n: null });
+      else out.push({ t: '+', s: B[j++], o: null, n: nn++ });
+    }
+    a.slice(a.length - q).forEach(same);
+    return out;
+  }
+  const num = (f, side, n) => (n == null ? '<td class="n"></td>' : `<td class="n" data-path="${esc(f.path)}" data-side="${side}" data-line="${n}">${n}</td>`);
+  function split(f, hunks, gaps) {
+    const gap = '<td class="gap"></td>';
+    const row = ([a, b]) => {
+      const same = a && b && a === b;
+      const [ma, mb] = a && b && !same ? marked(a.s, b.s) : [a && esc(a.s), b && esc(b.s)];
+      const left = a ? `${num(f, '-', a.o)}<td class="sign">${same ? '' : '-'}</td><td class="${same ? '' : 'del'}" data-left="${a.o}">${ma}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
+      const right = b ? `${num(f, '+', b.n)}<td class="sign">${same ? '' : '+'}</td><td class="${same ? '' : 'add'}" data-right="${b.n}">${mb}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
+      return `<tr>${left}${gap}${right}</tr>`;
+    };
+    const stretch = (i) => {
+      if (i == null) return '';
+      const g = gaps[i];
+      if (!g.rows) {
+        const range = (a, b) => (b < a ? 'none' : a === b ? `${a}` : `${a}–${b}`);
+        return `<tr class="more"><td colspan="7">Hidden, not this decision: old lines ${range(g.o0, g.o1)}, new lines ${range(g.n0, g.n1)}${g.title ? ` <span>${esc(g.title)}</span>` : ''}</td></tr>`;
+      }
+      const size = g.rows.length;
+      if (g.top + g.bottom >= size) return g.rows.map(row).join('');
+      const left = size - g.top - g.bottom;
+      const more = left > 20 ? `<button data-gap="${i}">Show 20 more</button>` : '';
+      return g.rows.slice(0, g.top).map(row).join('')
+        + `<tr class="more"><td colspan="7">${more}<button data-gap="${i}" data-all="1">Show all ${left} hidden lines</button>${g.title ? `<span>${esc(g.title)}</span>` : ''}</td></tr>`
+        + g.rows.slice(size - g.bottom).map(row).join('');
+    };
+    return `<colgroup><col style="width:48px"><col style="width:16px"><col><col style="width:${GAP}px"><col style="width:48px"><col style="width:16px"><col></colgroup>`
+      + hunks.map((h) => stretch(h.gapBefore) + pairs(h.lines).map(row).join('')).join('') + stretch(hunks.end);
+  }
+  /** Each side's "line" becomes the x, y of that line's edge facing the gap; labels move down until they clear the one above. */
+  function drawCode(box, table, anns) {
+    for (const cell of box.querySelectorAll('.aimed')) cell.classList.remove('aimed');
+    box.querySelector(':scope > svg.overlay')?.remove();
+    box.style.paddingBottom = '';
+    if (!anns.length) return;
+    const bx = box.getBoundingClientRect();
+    const entries = anns.map((a) => {
+      const entry = { ...a };
+      for (const side of ['left', 'right'].filter((x) => a[x])) {
+        const from = Number(a[side].line), to = a[side].to == null ? from : Number(a[side].to);
+        const first = table.querySelector(`td[data-${side}="${from}"]`).getBoundingClientRect();
+        const last = table.querySelector(`td[data-${side}="${to}"]`).getBoundingClientRect();
+        // One line is outlined in its cell; a range gets one box around all its lines, drawn with the arrows.
+        if (to === from) {
+          const cell = table.querySelector(`td[data-${side}="${from}"]`);
+          cell.classList.add('aimed');
+          cell.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[a[side].arrow_color]);
+        }
+        entry[side] = { ...a[side], x: (side === 'left' ? first.right : first.left) - bx.left, y: (first.top + last.bottom) / 2 - bx.top,
+          range: to === from ? null : { x: first.left - bx.left, y: first.top - bx.top, width: first.width, height: last.bottom - first.top } };
+      }
+      const ends = [entry.left, entry.right].filter(Boolean);
+      entry.y = ends.reduce((sum, e) => sum + e.y, 0) / ends.length;
+      return entry;
+    }).sort((p, q) => p.y - q.y);
+    let floor = table.querySelector('td.gap').getBoundingClientRect().top - bx.top + 4;
+    for (const e of entries) {
+      e.y = Math.max(e.y, floor + 34 + (e.label.split('\n').length - 1) * 22);
+      floor = e.y + (e.note ? 30 : 6) + 8;
+    }
+    const height = Math.max(bx.height, floor + 8);
+    const svg = overlay(box, bx.width, height);
+    if (height > bx.height) box.style.paddingBottom = `${height - bx.height}px`;
+    const gap = table.querySelector('td.gap').getBoundingClientRect();
+    for (const e of entries) for (const side of ['left', 'right']) {
+      const r = e[side]?.range;
+      if (r) add(svg, 'rect', { class: `range ${TONE[e[side].arrow_color]}`, x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2, rx: 2 });
+    }
+    drawPairs(svg, gap.left - bx.left + gap.width / 2, entries);
+    // A label or a note that leaves the gap covers the code: refused, like a word over its limit.
+    const [from, to] = [gap.left - bx.left + 2, gap.right - bx.left - 2];
+    for (const text of svg.querySelectorAll('g > text')) {
+      if (!text.textContent) continue;
+      const b = text.getBBox();
+      if (b.x < from || b.x + b.width > to) throw new Error(text.classList.contains('note')
+        ? `the note "${text.textContent}" runs onto the code: make it or its label shorter`
+        : `the label "${text.textContent}" is wider than the gap: break it with "\\n"`);
+    }
+  }
+
+  // ---- screenshots: a pair, a triage, a quartet; their reproduction steps under them
+  const SHOT = { 2: { gap: 240, max: 480 }, 3: { gap: 28, max: 420 }, 4: { gap: 24, max: 340 } };
+  function shots(s) {
+    const n = s.shots?.length;
+    if (!SHOT[n]) throw new Error(`a shots section takes 2, 3 or 4 screenshots, this one has ${n ?? 0}`);
+    const anns = s.annotations || [];
+    if (n === 2) {
+      anns.forEach((a, i) => checkEntry(`annotation ${i + 1}`, a, ['x', 'y']));
+    } else {
+      const at = anns.map((a) => a.at);
+      if (anns.length > 2 || at.some((x) => x !== 'above' && x !== 'below') || new Set(at).size !== at.length) throw new Error(`${n} screenshots take at most two labels: one "above" and one "below"`);
+      anns.forEach((a, i) => {
+        limit(`label ${i + 1}`, a.label.replace(/\n/g, ' '), 15);
+        (a.targets || []).forEach((t, j) => {
+          if (!(t.shot >= 0 && t.shot < n)) throw new Error(`label ${i + 1}, target ${j + 1} names shot ${t.shot}; there are ${n}`);
+          if (!TONE[t.arrow_color]) throw new Error(`label ${i + 1}, target ${j + 1}: "arrow_color" is "green", "red" or "grey"`);
+          limit(`label ${i + 1}, target ${j + 1}'s note`, t.note, 4);
+        });
+      });
+    }
+    if (n !== SIDES.length) throw new Error(`${n} screenshots, and the report has ${SIDES.length} sides: one screenshot per side`);
+    const stage = el('div', 'shotstage');
+    if (n > 2 && anns.some((a) => a.at === 'above')) stage.append(el('div', 'band'));
+    const row = el('div', 'shotrow');
+    row.style.gap = `${SHOT[n].gap}px`;
+    stage.append(row);
+    if (n > 2 && anns.some((a) => a.at === 'below')) stage.append(el('div', 'band'));
+    const frames = s.shots.map((shot, i) => {
+      const box = el('div', 'shotbox');
+      // Headed by its side, nothing under it: what it shows is said by the marks.
+      box.append(el('div', 'cap', sideHead(SIDES[i])));
+      const frame = el('div', 'frame'), img = el('img');
+      img.src = shot.src; img.alt = SIDES[i].name;
+      frame.append(img); box.append(frame);
+      row.append(box);
+      return { shot, box, frame, img, i };
+    });
+    const loaded = Promise.all(frames.map((f) => f.img.decode().catch(() => { throw new Error(`screenshot ${f.i + 1} did not load`); })));
+    stage.draw = () => loaded.then(() => layShots(stage, frames, anns, n)).catch((err) => fail(stage, err));
+    return stage;
+  }
+  function layShots(stage, frames, anns, n) {
+    const room = stage.closest('.section').clientWidth - 40;
+    const w = Math.max(160, Math.min(SHOT[n].max, Math.floor((room - SHOT[n].gap * (n - 1)) / n)));
+    for (const f of frames) {
+      const k = w / f.img.naturalWidth, crop = f.shot.crop || {};
+      f.k = k; f.top = crop.top || 0;
+      f.box.style.width = `${w}px`;
+      f.img.style.width = `${w}px`;
+      f.img.style.top = `${-f.top * k}px`;
+      f.frame.style.height = `${(crop.height ?? f.img.naturalHeight - f.top) * k}px`;
+    }
+    const size = stage.getBoundingClientRect();
+    const svg = overlay(stage, size.width, size.height);
+    const at = (f, p) => { const r = f.frame.getBoundingClientRect(); return { ...p, x: r.left - size.left + p.x * f.k, y: r.top - size.top + (p.y - f.top) * f.k }; };
+    if (n === 2) {
+      const [L, Rt] = frames;
+      const lr = L.frame.getBoundingClientRect(), rr = Rt.frame.getBoundingClientRect();
+      const entries = anns.map((a) => {
+        const left = at(L, a.left), right = at(Rt, a.right);
+        return { ...a, left, right, y: a.y != null ? at(L, { x: 0, y: a.y }).y : (left.y + right.y) / 2 };
+      }).sort((p, q) => p.y - q.y);
+      for (let i = 1; i < entries.length; i++) entries[i].y = Math.max(entries[i].y, entries[i - 1].y + 70);
+      drawPairs(svg, (lr.right + rr.left) / 2 - size.left, entries);
+      return;
+    }
+    // Three or four: one label above the row, one below, an arrow to each target.
+    const rowBox = stage.querySelector('.shotrow').getBoundingClientRect();
+    for (const a of anns) {
+      const g = add(svg, 'g', {});
+      const cx = rowBox.left - size.left + rowBox.width / 2;
+      const ly = a.at === 'above' ? 34 : size.height - 46;
+      const from = { x: cx, y: a.at === 'above' ? ly + 14 : ly - 22 };
+      const texts = [];
+      const lines = a.label.split('\n');
+      const label = add(g, 'text', { x: cx, y: ly - (lines.length - 1) * 20 + 6 });
+      lines.forEach((line, i) => add(label, 'tspan', { x: cx, dy: i ? 20 : 0 }, line));
+      texts.push(label);
+      for (const target of a.targets || []) {
+        const to = at(frames[target.shot], target);
+        const { t, ex, ey } = arrow(g, from, to, target);
+        if (target.note) texts.push(add(g, 'text', { class: `note ${t}`, x: from.x + ex * 0.6, y: from.y + ey * 0.6 + 5 }, target.note));
+      }
+      boxed(g, texts);
+    }
+  }
+  /** Under the screenshots: how to get to what they show. */
+  function repro(s) {
+    const st = s.steps;
+    (st.steps || []).forEach((step, i) => limit(`reproduction step ${i + 1}`, step, 25));
+    if (!(st.steps || []).length) throw new Error('"steps" has no step');
+    if ((st.outcomes || []).length !== SIDES.length) throw new Error(`the steps have ${(st.outcomes || []).length} outcomes, and the report has ${SIDES.length} sides: one per side`);
+    st.outcomes.forEach((o, i) => limit(`${SIDES[i].name}'s outcome`, o, 15));
+    const box = el('div', 'repro');
+    box.append(el('h3', '', 'Reproduction steps'));
+    box.append(el('ol', 'steps', st.steps.map((step) => `<li>${rich(step)}</li>`).join('')));
+    // What each side shows, in the side's color.
+    box.append(el('ul', 'outcomes', st.outcomes.map((o, i) => `<li class="${TONE[SIDES[i].color]}"><b>${sideName(SIDES[i])}:</b> ${rich(o)}</li>`).join('')));
+    return box;
+  }
+
+  // ---- measure, image, text
+  /** One group per row, one vertical bar per side in the side's color, left to right like every other comparison. */
+  function measure(s) {
+    if (!s.how) throw new Error('a measure section needs "how": a number nobody can reproduce is not a measurement');
+    limit('how it was measured', s.how, 25);
+    const rows = s.rows || [];
+    if (!rows.length || rows.some((r) => (r.values || []).length !== SIDES.length || r.values.some((v) => !Number.isFinite(v)))) {
+      throw new Error(`every row of a measure needs one number per side (${SIDES.length})`);
+    }
+    const max = Math.max(...rows.flatMap((r) => r.values)) || 1;
+    const box = el('div');
+    box.append(el('p', 'how', `Measured: ${rich(s.how)}`));
+    box.append(el('div', 'legend', SIDES.map((x) => `<span><i class="sw ${TONE[x.color]}"></i>${sideName(x)}</span>`).join('')));
+    const chart = el('div', 'columns');
+    for (const r of rows) {
+      const first = r.values[0];
+      const bars = r.values.map((v, i) => {
+        const pct = i && first ? Math.round((v - first) / first * 1000) / 10 : null;
+        const tip = `${SIDES[i].name}: ${v} ${s.unit || ''}${pct != null ? ` (${pct > 0 ? '+' : ''}${pct}%)` : ''}`;
+        return `<div class="col" title="${esc(tip)}"><div class="v">${esc(v)}${pct != null ? `<small>${pct > 0 ? '+' : ''}${pct}%</small>` : ''}</div>`
+          + `<div class="bar ${TONE[SIDES[i].color]}" style="height:${Math.max(2, v / max * 140)}px"></div></div>`;
+      }).join('');
+      chart.append(el('div', 'group', `<div class="cols">${bars}</div><div class="lab">${rich(r.label)}${s.unit ? ` <span>${esc(s.unit)}</span>` : ''}</div>`));
+    }
+    box.append(chart);
+    return box;
+  }
+
+
+
+  // ---- every section, then the nav
+  const holder = document.getElementById('sections'), nav = document.getElementById('nav');
+  const drawn = [];
+  (R.sections || []).forEach((s, i) => {
+    const card = el('section', 'section');
+    card.id = s.id || `s${i + 1}`;
+    card.append(el('h2', '', rich(s.title || s.type)));
+    try {
+      if (s.type === 'code') for (const f of s.files || []) { const box = fileBox(f); drawn.push(box); card.append(box); }
+      else if (s.type === 'shots') {
+        const stage = shots(s); drawn.push(stage); card.append(stage);
+        if (s.steps) card.append(repro(s));
+        const copy = el('button', 'copy copy-image', 'Copy image'); copy.stage = stage; card.append(copy);
+      }
+      else if (s.type === 'measure') card.append(measure(s));
+      else throw new Error(`unknown section type "${s.type}"`);
+    } catch (err) { fail(card, err); }
+    holder.append(card);
+    const b = el('button', '', esc(s.title || s.type));
+    b.onclick = () => card.scrollIntoView({ behavior: 'smooth' });
+    nav.append(b);
+  });
+  if (R.kind !== 'decision' && (R.sections || []).some((s) => s.type === 'shots') && !(R.sections || []).some((s) => s.steps)) {
+    fail(holder, new Error('screenshots and no reproduction steps: add them to the screenshots they lead to (`report steps --report <name> --section <id> --step … --outcomes …`)'));
+  }
+  const drawAll = () => { for (const box of drawn) { try { box.draw(); } catch (err) { fail(box, err); } } };
+  requestAnimationFrame(drawAll);
+  let lastWidth = innerWidth;
+  addEventListener('resize', () => { if (innerWidth !== lastWidth) { lastWidth = innerWidth; drawAll(); } });
+  document.title = `${broken.length ? 'BROKEN — ' : ''}${KINDS[R.kind] || 'Report'}: ${R.title}`;
+
+  // ---- the copy buttons: the report as markdown, a screenshot stage as one PNG (pasted separately)
+  function markdown() {
+    const out = [`## ${R.title}`];
+    if (R.summary) out.push(R.summary);
+    for (const o of R.options || []) out.push(`- **${o.key}: ${o.name}**${o.recommended ? ' (recommended)' : ''} — ${o.summary}`);
+    if (R.recommendation) out.push(`**Recommendation.** ${R.recommendation}`);
+    for (const s of R.sections || []) {
+      out.push(`### ${s.title || s.type}`);
+      if (s.type === 'shots') {
+        out.push('_(paste the copied image here)_');
+        if (s.steps) {
+          out.push('**Reproduction steps**', s.steps.steps.map((step, i) => `${i + 1}. ${step}`).join('\n'));
+          out.push(s.steps.outcomes.map((o, i) => `- **${SIDES[i].name}:** ${o}${SIDES[i].color === 'green' ? ' ✓' : SIDES[i].color === 'red' ? ' ✗' : ''}`).join('\n'));
+        }
+      } else if (s.type === 'code') out.push(s.files.map((f) => `- \`${f.path}\``).join('\n'));
+      else if (s.type === 'measure') out.push(`Measured: ${s.how}`, s.rows.map((r) => `- ${r.label}: ${r.values.map((v, i) => `${SIDES[i].name} ${v}`).join(', ')} ${s.unit || ''}`).join('\n'));
+    }
+    return out.join('\n\n') + '\n';
+  }
+  const loadImage = (src) => new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = src; });
+  async function stageToBlob(stage) {
+    await document.fonts.ready;
+    const bounds = stage.getBoundingClientRect();
+    const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left - bounds.left, y: r.top - bounds.top, width: r.width, height: r.height }; };
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(bounds.width * 2); canvas.height = Math.ceil(bounds.height * 2);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(2, 2);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, bounds.width, bounds.height);
+    for (const e of stage.querySelectorAll('.sidehead, .sidehead a, .sidehead code')) {
+      const style = getComputedStyle(e), b = box(e);
+      ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      ctx.fillStyle = style.color; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      const own = [...e.childNodes].filter((c) => c.nodeType === Node.TEXT_NODE).map((c) => c.textContent).join('').trim();
+      if (own) ctx.fillText(own, b.x + b.width / 2, b.y);
+    }
+    for (const frame of stage.querySelectorAll('.frame')) {
+      const img = frame.querySelector('img'), crop = box(frame), source = box(img);
+      ctx.save(); ctx.beginPath(); ctx.rect(crop.x, crop.y, crop.width, crop.height); ctx.clip();
+      ctx.drawImage(await loadImage(img.src), source.x, source.y, source.width, source.height);
+      ctx.restore();
+    }
+    const svg = stage.querySelector(':scope > svg.overlay').cloneNode(true);
+    // The overlay's look lives in the page's stylesheet: an image made of it alone carries a copy.
+    const style = document.createElementNS(NS, 'style'); style.textContent = document.getElementById('overlay-css').textContent; svg.prepend(style);
+    const o = box(stage.querySelector(':scope > svg.overlay'));
+    ctx.drawImage(await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg))), o.x, o.y, o.width, o.height);
+    return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  }
+  document.addEventListener('click', async (e) => {
+    const chip = e.target.closest('code[data-copy]');
+    if (chip) {
+      await navigator.clipboard.writeText(chip.dataset.copy);
+      chip.classList.add('copied'); setTimeout(() => chip.classList.remove('copied'), 1200);
+      return;
+    }
+    const btn = e.target.closest('button.copy');
+    if (!btn) return;
+    const label = btn.textContent;
+    try {
+      if (btn.stage) await navigator.clipboard.write([new ClipboardItem({ 'image/png': await stageToBlob(btn.stage) })]);
+      else await navigator.clipboard.writeText(markdown());
+      btn.textContent = 'Copied';
+    } catch (err) {
+      console.error(err);
+      btn.textContent = 'Copy failed';
+    }
+    setTimeout(() => { btn.textContent = label; }, 1200);
+  });
+</script>
+</body>
+</html>

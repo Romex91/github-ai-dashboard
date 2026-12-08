@@ -140,13 +140,35 @@ sh <skill dir>/scripts/artifact rm 20261130-101502-4242
 
 `add` prints the new artifact's id. That is the whole API: `add`, `list`, `rm`.
 
-**Check an HTML report before you attach it.** A report built from a template in `assets/` (or the review skill's) draws a red box where its JSON breaks a rule. `scripts/check-report` loads it in headless Chrome and prints every red box and console error; it exits 1 when there is one. Fix them all, run it again, then `add`:
+**A report with screenshots or code is built with `scripts/report`, never by hand.** One call per piece: `report new`, then `pair` / `screenshots` / `console` for screenshots, `mark` for each arrow, `steps` for the reproduction steps, `code` and `note` for a diff, `measure` for numbers on both sides. Every argument is a named flag. Every call prints the report's outline with the section ids the next call takes as `--section`; `report help` lists every command with an example. You never write its JSON or HTML.
 
 ```sh
-sh <skill dir>/scripts/check-report /path/to/report.html && sh <skill dir>/scripts/artifact add /path/to/report.html "Why the login spec is flaky"
+R="node <skill dir>/scripts/report"
+$R new --report login-race --kind change --title "Fixed: token refresh raced the logout" --summary "…" \
+   --left-side 'master `a1b2c3d`' \
+   --right-side 'PR #412 `fix-login-race`' --right-side-url https://github.com/<owner>/<repo>/pull/412
+$R pair --report login-race --title "Logout" --left-image before.png --right-image after.png
+$R mark --report login-race --section s1 --label "Session after logout" \
+   --left-x 320 --left-y 88 --left-note "still signed in" \
+   --right-x 320 --right-y 88 --right-note "signed out"
+$R steps --report login-race --section s1 --step "Sign in" --step "Wait for the token refresh" --step "Click Log out" \
+   --outcomes "Still signed in, The sign-in page"
+$R attach --report login-race --artifact-title "Fixed: token refresh raced the logout"
 ```
 
-It exits 2 when it could not check (no Chrome on the machine): that is not a clean report. It cannot tell whether an arrow points at the right thing; look at the page for that.
+- **A change report shows only the difference between its two sides.** Why it changed, what is not done or not verified, and the choice you ask about go in your terminal message, never in the report.
+- **Each side has one color**, set once: `--left-side-color` and `--right-side-color` on `report new` (green right, red wrong, grey neither; default left red, right green). Its name, its arrows, its outcome and its measurement bars all take it; no mark, note or outcome has a color of its own. A fix is red then green; a regression you found is green then red.
+- **Name the two sides once**, with `--left-side` and `--right-side` on `report new` (default Before and After). They head every pair and every code diff of the report. A side may link somewhere (`--left-side-url`: its pull request or commit) and carry text the user copies with a click: put it in backticks, ``--left-side 'master `a1b2c3d`'``.
+- **Text in backticks is copied with a click**, wherever the report draws text: side names, steps (``--step 'Start it: `npm start`'``), outcomes, summaries, titles. Use it for what the user will paste: a branch, a commit, a command. In a shell, quote such text in single quotes: inside double quotes the shell runs what is between backticks. Marks and notes are drawn on the picture, where nothing can be copied, so they refuse backticks.
+- **Never illustrate an idea; present the real change with real evidence.** Build it first, then show what it does: its diff, screenshots of it running, its real output, its measured numbers. No sketch, no mock, no "it would look like this". An option you have not built is not ready to be shown.
+- **Never screenshot code.** A change in code is shown as its diff, with `report code` and `report note`, in the same report as the real screenshots of what that code draws or prints. A screenshot is only of the running result: a page, a terminal's output. Never of a diff, an editor or code, and never a mock made to look like a result.
+- **One screenshot per side.** A change or a review has two sides, so its screenshots are pairs (`report pair`, `report console`) and nothing else. A decision has one side per option (two to four), and each screenshots section has one screenshot per option, in order.
+- **A pair says everything with its marks.** It has no captions and no verdicts: each `report mark` points at the difference, its label names it, and its `--left-note`/`--right-note` say what the screenshot on THAT side shows there, never what changed or what the other side shows. Every visible difference gets a mark; a pair without one is refused.
+- **Reproduction steps go with the screenshots they lead to** (`report steps --report <name> --section <id>`), drawn under them as "Reproduction steps". `--outcomes` says what each side shows after the last step, comma-separated, one per side in order; a wrong count is refused. Each is drawn in its side's color. A change with screenshots and no steps is refused. A step is what the user does in the app (open a page, click, wait, close the lid) and what they see; never "run this script", and never a command they would not type themselves. A script you wrote may make a screenshot or a console output as evidence, but the steps lead the user to the bug in the app. A bug you cannot lead the user to that way is not shown yet: reproduce it in the app first, or report it as unconfirmed and do not ask the user to approve its fix as a bug fix.
+- **`attach` is the only way it reaches the dashboard.** It builds the page and loads it in headless Chrome first: a rule the report breaks, a red box or a console error is a problem. Any problem, and nothing is attached: it prints each one with what to change. Fix them with the same calls (`report remove --report <name> --part <id>` takes a piece back), and `attach` again. `report show` lists the rules still broken.
+- It exits 2 when it cannot check (no Chrome): that is not a clean report; say so to the user.
+- **`measure` draws numbers; it measures nothing.** The page speed of a web app comes from shaka-perf compare, never from page loads you timed yourself: put its numbers in `measure`, with the shaka-perf command in `--how`. Numbers shaka-perf does not produce (`gh` calls, bundle size, command times) you may measure yourself; `--how` says how.
+- **A report with code explains every change it shows.** Each changed line belongs to a hunk one of your notes points into; the rest of a file can be hidden (`report hide`) when it is another report's. After `attach`, a report with code prints how many changed lines no report explains yet: `report coverage` lists them, and none may be left when you say the work is done.
 
 **The file is served from where it lies.** `add` keeps a copy and a link to the file's folder; the user's link opens the file in that folder. So:
 
@@ -185,7 +207,7 @@ These are the user's own rules for artifacts. Follow them.
 
 When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds.
 
-1. **Show the options first, as a decision report.** A subagent builds it from `assets/decision.html` (its comment says how) and attaches it with `artifact add <path> "Decide: <the question in a few words>"`. A subagent runs inside your terminal, so the report names the terminal the question waits in.
+1. **Show the options first, as a decision report.** A subagent builds it with `scripts/report` (`--kind decision`) and attaches it with `report attach --report <name> --artifact-title "Decide: <the question in a few words>"`. A subagent runs inside your terminal, so the report names the terminal the question waits in.
 2. **Ask with your prompt tool** (in Claude Code: AskUserQuestion), from this same terminal, never only in prose. One option per choice in the report, with the same letters and names. Put your recommended option first.
 3. **Mind the user's time.** Look at when the user last wrote to you:
    - **Within the last minute:** they are watching. Start the subagent in the background and ask at once, adding to the question "(decision report generating: Decide: …)".
@@ -194,16 +216,26 @@ When the next step is the user's choice between options — two designs, two fix
 
 ### The decision report
 
-- **No "before" and "after".** Every screenshot is one option, titled "A: <the option's name>" by the template. Give each option a name of a few words.
-- Sections, any number, any mix, shown side by side in a horizontal scroller:
-  - **annotated couple**: two options, any number of arrows;
-  - **annotated triage** (three options) and **annotated quartet** (four): at most two labels, one above the screenshots and one below, each with its arrows;
-  - **steps**: how to see each option yourself, and what you see under each;
-  - **text**: anything else, such as what was not verified.
-- One section per aspect of the decision: two triages showing different places the options differ are better than one crowded one.
-- Always one **steps** section. Say what you could not verify.
-- Screenshots follow the annotated diff's rules: same page, same viewport, same scroll for every option. Inline them as `data:` URIs.
-- Run `scripts/check-report` on the page until it says "no red box", then open it in a browser: every arrow on its target, no `{{PLACEHOLDER}}` left.
+```sh
+$R new --report pick-layout --kind decision --title "Which layout for the settings page?"
+$R option --report pick-layout --letter A --name "One long page" --summary "Every setting on one scrolling page" --recommended --color green
+$R option --report pick-layout --letter B --name "Tabs" --summary "Settings grouped in four tabs"
+$R set --report pick-layout --recommendation "A: …"
+$R option --report pick-layout --letter C --name "Wizard" --summary "One setting per step" --color red
+$R screenshots --report pick-layout --title "First screen" --image a.png --image b.png --image c.png
+$R mark --report pick-layout --section s1 --label "Save button" --position above \
+   --target-screenshot 1 --target-x 340 --target-y 610 --target-note "always visible" \
+   --target-screenshot 2 --target-x 340 --target-y 200 --target-note "hidden in a tab"
+$R steps --report pick-layout --section s1 --step "Open Settings" \
+   --outcomes "One page to scroll, Four tabs, Step 1 of 9"
+$R attach --report pick-layout --artifact-title "Decide: settings layout"
+```
+
+- **No "before" and "after".** The options are the sides: the n-th screenshot is the n-th option, titled "A: <the option's name>". Give each option a name of a few words. At most four options.
+- Two options: `pair`, any number of marks. Three or four: `screenshots`, one `--image` per option, at most two labels, one `--position above` the screenshots and one `--position below`, each with its arrows (`--target-…`).
+- One screenshots section per aspect of the decision: two `screenshots` sections showing different places the options differ are better than one crowded one.
+- Steps say how to see each option yourself; `--outcomes` says what each option shows, one per option in order. Each option has its color (`report option --color`, default grey), used for everything on its side. Say what you could not verify in your question.
+- Same page, same viewport, same scroll for every option.
 
 # Code review
 
