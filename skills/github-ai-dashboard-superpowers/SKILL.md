@@ -178,9 +178,9 @@ $R attach --report login-race --artifact-title "Fixed: token refresh raced the l
 
 ### Versions: update by adding again
 
-The file name is the artifact's identity. `add` under a name this checkout already has an artifact for makes the next **version** of it — `add` tells you which (`version 3 of report.md`).
+Artifacts belong to the **tmux terminal** you attach them from: the dashboard lists a checkout's artifacts in one group per terminal, headed by the terminal's name, and marks the group "(terminated)" once that terminal has ended. Within a terminal the file name is the artifact's identity: `add` under a name this terminal already has an artifact for makes the next **version** of it — `add` tells you which (`version 3 of report.md`). `report attach` names its artifact after the report (`<name>.html`), so two reports never collide.
 
-The dashboard opens on fresh work only: the newest version of each artifact from the current stretch of work. Superseded versions and artifacts from earlier stretches are kept, folded under "older artifacts". So:
+The dashboard opens on fresh work only: the newest version of each artifact from this terminal's current stretch of work. When the user types in your terminal, everything you attached before that keystroke counts as seen and is folded under "older artifacts"; typing in another terminal does not touch yours. The user can also hide an artifact for good. So:
 
 - When your report changes, `add` it again under the **same file name**. Do not invent `report-2.md`, and do not `rm` the old one — it becomes history by itself.
 - Use a **different file name** for a different thing. Two unrelated notes both called `note.md` would hide each other.

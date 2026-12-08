@@ -1,5 +1,6 @@
 #!/bin/sh
-# artifact — attach something you made to the git checkout you are working in.
+# artifact — attach something you made to the git checkout you are working in:
+# in a dashboard terminal, the checkout that terminal belongs to.
 # The GitHub AI Dashboard lists a checkout's artifacts next to its row.
 #
 #   artifact add <path> "<title>"            attach a file, by its path
@@ -7,19 +8,23 @@
 #   artifact list                            what is attached to this checkout
 #   artifact rm <id>                         take one back
 #
-# Adding under a file name this checkout already has an artifact for makes a
-# new VERSION of it: the dashboard shows the newest and folds the older ones.
+# Artifacts belong to the tmux terminal they were attached from: the dashboard
+# lists them under that terminal's name, and marks the group "(terminated)"
+# once the terminal is gone. Adding under a file name this terminal already
+# has an artifact for makes a new VERSION of it: the dashboard shows the newest
+# and folds the older ones.
 #
 # The dashboard shows each artifact as a link and serves the file from where it
 # lies: an HTML report finds the images, styles and scripts next to it, by their
 # relative paths. So leave the file and its folder in place.
 #
-# An artifact that arrives after the user typed in one of this checkout's
-# terminals marks every artifact attached BEFORE that keystroke as old: they
-# have been seen. Artifacts attached since then stay fresh together.
+# An artifact that arrives after the user typed in THIS terminal marks every
+# artifact this terminal attached BEFORE that keystroke as old: they have been
+# seen. Typing in another terminal of the checkout changes nothing here.
 #
 # An artifact is a directory under <git dir>/ai-dashboard/artifacts/<id>/:
-#   meta              title, file, open, source, created, commit, branch, seen, terminal — one key=value per line
+#   meta              title, file, open, source, created, commit, branch, seen, terminal, terminal_id — one key=value per line
+#   hidden            present once the user pressed "hide" on the dashboard
 #   file/<name>       a copy of the file, as it was when attached
 #   dir               a link to the folder the file is in (not for piped input)
 #   status            `git status --short` at the moment it was attached
@@ -28,7 +33,7 @@
 set -eu
 
 usage() {
-  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -47,26 +52,51 @@ tmux_list() {
   rm -f "$err"
 }
 
-# When the user last typed in a terminal of this checkout, in epoch seconds;
-# nothing when there is no tmux. A VS Code terminal is a tmux client, and its
+# When the user last typed in the terminal (tmux session) $1, in epoch
+# seconds; nothing when never. A VS Code terminal is a tmux client, and its
 # activity time moves on a keystroke, not on output. The dashboard's own
 # terminals type through tmux commands instead, and stamp the session's
 # @ghs_input as they do (server/data/tmux.ts).
 last_typed() {
-  tmux --path >/dev/null || return 0
-  top=$(git rev-parse --show-toplevel)
   {
     # Not control-mode clients: the dashboard's own terminals, whose activity moves without a keystroke.
-    tmux_list list-clients -F '#{@ghs_checkout}	#{?client_control_mode,0,#{client_activity}}'
-    tmux_list list-sessions -F '#{@ghs_checkout}	#{@ghs_input}'
-  } | awk -F '	' -v top="$top" '$1 == top && $2 + 0 > max { max = $2 + 0 } END { if (max) print max }'
+    tmux_list list-clients -F '#{session_id}	#{?client_control_mode,0,#{client_activity}}'
+    tmux_list list-sessions -F '#{session_id}	#{@ghs_input}'
+  } | awk -F '	' -v s="$1" '$1 == s && $2 + 0 > max { max = $2 + 0 } END { if (max) print max }'
 }
-
-git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || { echo "artifact: not inside a git checkout" >&2; exit 1; }
-store="$git_dir/ai-dashboard/artifacts"
 
 cmd=${1:-}
 [ $# -gt 0 ] && shift
+
+# The dashboard shows an artifact on the row of the checkout this terminal
+# belongs to (its tmux session's @ghs_checkout), so that is where it goes, even
+# when the shell stands in another checkout: an agent that builds in a twin
+# checkout the dashboard hides would otherwise attach where nobody looks.
+if [ -n "${TMUX:-}" ]; then
+  session_checkout=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{@ghs_checkout}')
+  if [ -n "$session_checkout" ] && [ -d "$session_checkout" ]; then
+    here=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+    if [ "$(cd "$here" && pwd -P)" != "$(cd "$session_checkout" && pwd -P)" ]; then
+      # Paths given on the command line stay what they were.
+      if [ "$cmd" = add ] && [ $# -ge 1 ] && [ "$1" != - ] && [ -f "$1" ]; then
+        src="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+        shift
+        set -- "$src" "$@"
+      fi
+      echo "artifact: using $session_checkout, this terminal's checkout on the dashboard (you are in $here)" >&2
+      cd "$session_checkout"
+    fi
+  fi
+fi
+
+git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || { echo "artifact: not inside a git checkout" >&2; exit 1; }
+# The terminal this runs in: its session, and an id no later session will have.
+session='' terminal_id=''
+if [ -n "${TMUX:-}" ]; then
+  session=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{session_id}')
+  terminal_id="$session@$(tmux display-message -p -t "$session" '#{session_created}')"
+fi
+store="$git_dir/ai-dashboard/artifacts"
 
 case "$cmd" in
   add)
@@ -112,14 +142,22 @@ case "$cmd" in
       printf 'created=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       printf 'commit=%s\n' "$(git rev-parse HEAD 2>/dev/null || echo none)"
       printf 'branch=%s\n' "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo none)"
-      typed=$(last_typed)
-      [ -n "$typed" ] && printf 'seen=%s\n' "$(date -u -r "$typed" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$typed" +%Y-%m-%dT%H:%M:%SZ)"
-      # The terminal this was attached from: where a question about it is waiting.
-      [ -n "${TMUX:-}" ] && printf 'terminal=%s\n' "$(tmux display-message -p '#S')"
+      if [ -n "$session" ]; then
+        typed=$(last_typed "$session")
+        [ -n "$typed" ] && printf 'seen=%s\n' "$(date -u -r "$typed" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$typed" +%Y-%m-%dT%H:%M:%SZ)"
+        # The terminal this was attached from: its name now (where a question about it is waiting),
+        # and what tells it from any other, ever: tmux reuses a session id once its server restarts.
+        printf 'terminal=%s\n' "$(tmux display-message -p -t "$session" '#S')"
+        printf 'terminal_id=%s\n' "$terminal_id"
+      fi
       :
     } > "$dir/meta.part"
     mv "$dir/meta.part" "$dir/meta"
-    version=$(grep -lx "file=$name" "$store"/*/meta | wc -l | tr -d ' ')
+    # Versions are counted within this terminal's artifacts.
+    version=$(for m in "$store"/*/meta; do
+      t=$(sed -n 's/^terminal_id=//p' "$m"); f=$(sed -n 's/^file=//p' "$m")
+      [ "$t" = "$terminal_id" ] && [ "$f" = "$name" ] && echo x
+    done | wc -l | tr -d ' ')
     if [ "$version" -gt 1 ]; then echo "attached $id: $title (version $version of $name)"; else echo "attached $id: $title"; fi
     ;;
   list)

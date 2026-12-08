@@ -1079,6 +1079,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       patch.patchElements(artifactFrame(row, artifactsOriginOf(req), requestQuery(req)));
       signals(patch, { _artOpen: true });
     });
+  } else if (pathname === '/api/artifact-hide' && req.method === 'POST') {
+    // An artifact's "hide": off the list for good. The page that asked gets its cell again at once; the others through their streams.
+    handlePost(req, res, async () => {
+      const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
+      await githubService.hideArtifact(addr, param(req, 'id'));
+      const rows = githubService.artifactRows(hostsOf(req)).filter((row) => row.addr === addr);
+      return sendPatches(req, res, (patch) => { patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(rows, artifactsOriginOf(req), requestQuery(req), addr))); });
+    });
   } else if (pathname === '/api/artifact-activity' && req.method === 'POST') {
     // The artifact in the frame says the user is using it (its activity script, at most every 30 s).
     handlePost(req, res, () => {
@@ -1474,7 +1482,7 @@ http.createServer((req, res) => {
     // The page that shows a non-HTML file in the dashboard's frame: the file is next to it, on this origin.
     if (path[0] === FRAME_DIR) {
       const file = path.slice(1).join('/');
-      const text = frameKind(file) === 'text' ? (await artifacts.file(addr, id, file)).toString('utf8') : null;
+      const text = ['text', 'markdown'].includes(frameKind(file)) ? (await artifacts.file(addr, id, file)).toString('utf8') : null;
       res.writeHead(200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' });
       res.end(framePage(file, `/${checkout}/${encodeURIComponent(id)}/${file.split('/').map(encodeURIComponent).join('/')}`, text));
       return;

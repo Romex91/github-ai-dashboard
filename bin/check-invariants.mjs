@@ -1433,7 +1433,10 @@ check('artifacts are a column of links in the Checkouts table, read with one com
   /'artifacts-col': \{ label: `Artifacts /.test(dashboard) && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\), color\(item\.repo\), artifacts, artifactsOrigin, true\)/.test(dashboard)
   && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [\s\S]{0,200}?`http:\/\/\$\{[^`]*\}:\$\{req\.headers\['x-ghd-artifacts-port'\] \?\? ARTIFACTS_PORT\}`/.test(srv)
   && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
-  && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, checkout, artifact\.id, artifact\.open\)\}" target="_blank" rel="noopener"/.test(artView)
+  && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, checkout, artifact\.id, viewPath\(artifact\)\)\}" target="_blank" rel="noopener"/.test(artView)
+  // Grouped by the terminal they came from, each group under its name, "(terminated)" once it ended; each artifact can be hidden.
+  && /groups\.set\(row\.artifact\.terminalId,/.test(artView) && /\$\{terminated \? ' <span class="art-ended">\(terminated\)<\/span>' : ''\}/.test(artView)
+  && /@post\('\$\{href\('\/api\/artifact-hide'/.test(artView)
   && /<summary data-testid="artifacts-older-toggle">older artifacts \(\$\{older\.length\}\)<\/summary>/.test(artView)
   && !/artifacts-action|navTab\('artifacts'|_artOlder/.test(dashboard + rowRender + artView),
   'the column lost its links or its "older artifacts" button, or the removed tab or row button is back');
@@ -1469,12 +1472,17 @@ check('an attached artifact reaches an open page: the watches report it, and the
   && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
   && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);\n/.test(read('server/render/tray-html.ts')),
   'a new artifact shows only after a reload, or the tray draws two cells with one id');
-check('fresh is the newest version of the latest work, measured from the newest artifact; a superseded version opens its own kept copy',
-  /artifact\.version === artifact\.versions && Date\.parse\(newest\.created\) - Date\.parse\(artifact\.created\) <= FRESH_MS/.test(artifactsSrc)
+check('fresh is per terminal: the newest version of that terminal\'s latest work, measured from its newest artifact, unseen since the user typed THERE; a superseded version opens its own kept copy',
+  /const newest = all\.find\(\(each\) => each\.terminalId === artifact\.terminalId\)!;/.test(artifactsSrc)
+  && /artifact\.version === artifact\.versions && Date\.parse\(newest\.created\) - Date\.parse\(artifact\.created\) <= FRESH_MS/.test(artifactsSrc)
+  && /const key = \(artifact: Artifact\): string => `\$\{artifact\.terminalId\}\\n\$\{artifact\.file\}`;/.test(artifactsSrc)
   && !/Date\.now\(\)/.test(artifactsSrc)
   && /if \(artifact\.version < artifact\.versions \|\| !\/\^dir\\\/\[\^\/\]\+\$\/\.test\(artifact\.open\)\) artifact\.open = `file\/\$\{artifact\.file\}`;/.test(artifactsSrc)
-  && /all\.filter\(\(artifact\) => isFresh\(artifact, all\[0\]!\)\)\.slice\(0, JUDGE_ARTIFACTS\)/.test(artifactsSrc),
-  'a month-old checkout would show nothing, or every version of a report would open the same live file');
+  && /all\.filter\(\(artifact\) => !artifact\.hidden && isFresh\(artifact, all\)\)\.slice\(0, JUDGE_ARTIFACTS\)/.test(artifactsSrc)
+  // The skill's side: seen is the last keystroke in the attaching session only, and the session's unique key is recorded.
+  && /\$1 == s && \$2 \+ 0 > max/.test(read('skills/github-ai-dashboard-superpowers/scripts/artifact'))
+  && /printf 'terminal_id=%s\\n' "\$terminal_id"/.test(read('skills/github-ai-dashboard-superpowers/scripts/artifact')),
+  'typing to one agent hides another terminal\'s fresh reports, a month-old checkout shows nothing, or every version of a report opens the same live file');
 check('the artifacts skill is installed by the skills CLI, with telemetry off, and never from an A/B container',
   /DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add /.test(skillInstall)
   && /const INSTALL_SKILL = process\.env\.TWIN_SERVERS !== 'true';/.test(svc) && /if \(INSTALL_SKILL\) for \(const host of hosts\) void this\.skills\.ensure\(host\);/.test(svc)

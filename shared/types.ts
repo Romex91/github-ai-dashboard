@@ -666,10 +666,14 @@ export interface Artifact {
    * where there was no tmux to ask.
    */
   seen: string;
-  /** The tmux session it was attached from — where a question about it waits. Empty outside tmux. */
+  /** The tmux session it was attached from, by its name then — where a question about it waits. Empty outside tmux. */
   terminal: string;
+  /** That session's id and start time (`$3@1796727089`), which no other session ever has: what its artifacts are grouped by. Empty outside tmux. */
+  terminalId: string;
+  /** The user pressed "hide" on it. */
+  hidden: boolean;
   /**
-   * Attaching a file under a name the checkout already has an artifact for is
+   * Attaching a file under a name its terminal already has an artifact for is
    * a new VERSION of that artifact: 1 for the first, counting up. `versions` is
    * how many there are, so the newest one has `version === versions`.
    */
@@ -678,10 +682,10 @@ export interface Artifact {
 }
 
 /**
- * An artifact, the checkout it is attached to, and whether it is fresh: the
- * newest version of its file, attached close to the checkout's newest artifact.
- * Everything else — superseded versions, what an earlier stretch of work left —
- * is older.
+ * An artifact, the checkout it is attached to, the terminal it came from, and
+ * whether it is fresh: the newest version of its file, attached close to its
+ * terminal's newest artifact and after the user last typed there. Everything
+ * else — superseded versions, what an earlier stretch of work left — is older.
  */
 export interface ArtifactRow {
   /** The checkout, as a clone address: what this dashboard reads it through. */
@@ -690,6 +694,10 @@ export interface ArtifactRow {
   checkout: string;
   artifact: Artifact;
   fresh: boolean;
+  /** The terminal it was attached from, as the Artifacts column heads its group: the session's name now, or as it was. */
+  group: string;
+  /** That terminal has ended. */
+  terminated: boolean;
 }
 
 /** Whether the terminals of a checkout are being worked in: their screens changed within the last minute, or stood still. */

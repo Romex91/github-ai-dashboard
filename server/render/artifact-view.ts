@@ -9,6 +9,7 @@
 //   next to it;
 // - another port is another origin, so nothing it runs is part of this page.
 import { escapeHtml } from '../lib/helpers.ts';
+import { markdown } from './markdown.ts';
 import { parseCheckoutId, type Artifact, type ArtifactRow, type DashItem } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, href, promptGear, rowSlot, toHomePath, type RowCtx } from './row-render.ts';
 
@@ -82,36 +83,52 @@ function line(origin: string, query: string, { checkout, artifact }: ArtifactRow
   return (
     `<div class="art-row" data-testid="artifact">`
       // A plain click opens the frame; with a modifier the browser does what it does with a link.
-      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, checkout, artifact.id, artifact.open)}" target="_blank" rel="noopener" title="${escapeHtml(state)}"`
+      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, checkout, artifact.id, viewPath(artifact))}" target="_blank" rel="noopener" title="${escapeHtml(state)}"`
         + ` data-on:click="${attr(`evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey || (evt.preventDefault(), @get('${href('/api/artifact-frame', { checkout, id: artifact.id }, query)}'))`)}">`
-        + `${escapeHtml(artifact.source.split('/').pop()!)}</a>`
+        // Its name as attached: what it is versioned by, and what tells two reports apart (each built from a report.html).
+        + `${escapeHtml(artifact.file)}</a>`
       + ` ${versionChip(artifact)}`
       + ` ${copyPath(artifact)}`
+      // Seen it: off the list for good.
+      + ` <span class="inline-action art-hide" data-testid="art-hide" title="Hide this artifact: it is listed no more"`
+        + ` data-on:click="${attr(`@post('${href('/api/artifact-hide', { checkout, id: artifact.id }, query)}')`)}">hide</span>`
       + (gear || '')
     + `</div>`
   );
 }
 
 /**
- * A checkout's cell in the Checkouts table: its fresh artifacts as links, then
- * one grey button that unfolds everything superseded or from an earlier stretch of
- * work. Empty for a checkout nothing is attached to. `rows` are that
- * checkout's, newest first; `origin` is the artifacts server.
+ * A checkout's cell in the Checkouts table: its artifacts grouped by the tmux
+ * terminal they were attached from, the group with the newest artifact first.
+ * Each group is headed by the terminal's name, "(terminated)" once it ended;
+ * under it its fresh artifacts as links, then one grey button that unfolds
+ * everything superseded or from an earlier stretch of that terminal's work.
+ * Empty for a checkout nothing is attached to. `rows` are that checkout's,
+ * newest first; `origin` is the artifacts server.
  *
  * With `addr` — the checkout — the cell has an id, so a page that is already
  * open can be handed it again when something is attached. The tray gives none:
  * a checkout may be on it twice, and its whole list is drawn again anyway.
  */
 export function artifactsCell(rows: ArtifactRow[], origin: string, query: string, addr?: string): string {
-  const older = rows.filter((row) => !row.fresh);
-  const fresh = rows.filter((row) => row.fresh);
+  const groups = new Map<string, ArtifactRow[]>();
+  for (const row of rows) groups.set(row.artifact.terminalId, [...(groups.get(row.artifact.terminalId) ?? []), row]);
+  // The gear closes the last fresh artifact of the cell: the rules the agents attached by.
+  const lastFresh = rows.filter((row) => row.fresh).pop();
   return (
     `<td class="artifacts-col" data-testid="artifacts"${attrs((addr === undefined ? {} : { id: `artifacts-${rowSlot(addr)}` }))}>`
-      + fresh.map((row, at) => line(origin, query, row, at === fresh.length - 1 && promptGear({ id: 'artifacts' }, query))).join('')
-      + (older.length > 0 ? (`<details class="art-older" data-testid="artifacts-older">`
-          + `<summary data-testid="artifacts-older-toggle">older artifacts (${older.length})</summary>`
-          + older.map((row) => line(origin, query, row)).join('')
-        + `</details>`) : '')
+      + [...groups.values()].map((group) => {
+        const older = group.filter((row) => !row.fresh);
+        const { group: name, terminated } = group[0]!;
+        return `<div class="art-group" data-testid="art-group">`
+            + `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ' <span class="art-ended">(terminated)</span>' : ''}</div>`
+            + group.filter((row) => row.fresh).map((row) => line(origin, query, row, row === lastFresh && promptGear({ id: 'artifacts' }, query))).join('')
+            + (older.length > 0 ? (`<details class="art-older" data-testid="artifacts-older">`
+                + `<summary data-testid="artifacts-older-toggle">older artifacts (${older.length})</summary>`
+                + older.map((row) => line(origin, query, row)).join('')
+              + `</details>`) : '')
+          + `</div>`;
+      }).join('')
     + `</td>`
   );
 }
@@ -141,6 +158,16 @@ export function artifactFrameHost(): string {
 }
 
 /**
+ * What a person reads an artifact as, in a tab of its own: an HTML artifact
+ * and anything a browser shows well as it is, by its own path; Markdown as the
+ * page that renders it (framePage), so a note reads like a document, not as
+ * its source.
+ */
+function viewPath(artifact: Artifact): string {
+  return frameKind(artifact.open) === 'markdown' ? `${FRAME_DIR}/${artifact.open}` : artifact.open;
+}
+
+/**
  * The page in the frame: an HTML artifact as it is, anything else (an image, a
  * text) on a small page of the artifacts server that shows it — either way a
  * page with the activity script in it (framedHtml), on the artifacts origin.
@@ -163,7 +190,7 @@ export function artifactFrame(row: ArtifactRow, origin: string, query: string): 
     `<div id="art-modal" class="art-modal" data-testid="art-modal" data-on:message__window="${attr(report)}">`
       + `<div class="art-frame-head">`
         + `<span class="art-frame-title" data-testid="art-frame-title">${escapeHtml(artifact.title)}</span> ${versionChip(artifact)}`
-        + `<a class="inline-action" data-testid="art-frame-tab" href="${artifactUrl(origin, checkout, artifact.id, artifact.open)}" target="_blank" rel="noopener">open in new tab</a>`
+        + `<a class="inline-action" data-testid="art-frame-tab" href="${artifactUrl(origin, checkout, artifact.id, viewPath(artifact))}" target="_blank" rel="noopener">open in new tab</a>`
         + closeCross('art-frame-close', CLOSE_FRAME)
       + `</div>`
       + `<iframe class="art-frame" data-testid="art-frame" src="${attr(frameSrc(origin, checkout, artifact))}"></iframe>`
@@ -195,20 +222,26 @@ export function framedHtml(page: Buffer): Buffer {
   return Buffer.from(end < 0 ? text + ACTIVITY_SCRIPT : text.slice(0, end) + ACTIVITY_SCRIPT + text.slice(end));
 }
 
-/** How the frame's page shows a non-HTML file, by its type: text as text, an image as an image, the rest (a PDF, a video) as the browser embeds it. */
-export function frameKind(file: string): 'text' | 'image' | 'embed' {
+/** How the frame's page shows a non-HTML file, by its type: Markdown rendered, text as text, an image as an image, the rest (a PDF, a video) as the browser embeds it. */
+export function frameKind(file: string): 'markdown' | 'text' | 'image' | 'embed' {
+  if (/\.(md|markdown)$/i.test(file)) return 'markdown';
   const mime = artifactMime(file);
   return mime.startsWith('image/') ? 'image' : mime.startsWith('text/') || mime === 'application/json' ? 'text' : 'embed';
 }
 
-/** The page that shows a non-HTML file in the frame. `src` is the file on the same origin; `text` its content, for a text. */
+/** The page that shows a non-HTML file in the frame. `src` is the file on the same origin; `text` its content, for a text or Markdown. */
 export function framePage(file: string, src: string, text: string | null): string {
   const kind = frameKind(file);
-  const shown = kind === 'text' ? `<pre>${escapeHtml(text ?? '')}</pre>`
+  const shown = kind === 'markdown' ? `<article class="md">${markdown(text ?? '')}</article>`
+    : kind === 'text' ? `<pre>${escapeHtml(text ?? '')}</pre>`
     : kind === 'image' ? `<img src="${attr(src)}" alt="${attr(file)}">`
       : `<embed src="${attr(src)}" style="width:100%;height:calc(100vh - 40px)">`;
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(file)}</title>`
-    + `<style>body{margin:0;padding:16px;background:#0d1117;color:#e6edf3;font:13px/1.5 ui-monospace,Menlo,monospace}img{max-width:100%}pre{margin:0;white-space:pre-wrap;word-break:break-word}</style>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(file.split('/').pop()!)}</title>`
+    + `<style>body{margin:0;padding:16px;background:#0d1117;color:#e6edf3;font:13px/1.5 ui-monospace,Menlo,monospace}img{max-width:100%}pre{margin:0;white-space:pre-wrap;word-break:break-word}`
+    // Markdown reads as a document: proportional text in a column, code in mono.
+    + `.md{max-width:860px;margin:0 auto;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.md h1,.md h2,.md h3{line-height:1.25;margin:1.4em 0 .5em}.md h1,.md h2{border-bottom:1px solid #30363d;padding-bottom:.3em}`
+    + `.md a{color:#58a6ff}.md code{font:13px ui-monospace,Menlo,monospace;background:#161b22;padding:.1em .3em;border-radius:4px}.md pre{background:#161b22;padding:12px;border-radius:6px;overflow:auto}.md pre code{padding:0}`
+    + `.md table{border-collapse:collapse}.md th,.md td{border:1px solid #30363d;padding:4px 10px}.md blockquote{margin:0;padding:0 1em;color:#8b949e;border-left:3px solid #30363d}</style>`
     + `</head><body>${shown}${ACTIVITY_SCRIPT}</body></html>`;
 }
 
@@ -219,9 +252,13 @@ export const ARTIFACT_CSS = `
         .art-row { margin-bottom:3px; }
         .art-link { color:#58a6ff;text-decoration:none; }
         .art-link:hover { text-decoration:underline; }
-        .art-copy { color:#8b949e;cursor:pointer;visibility:hidden; }
-        .art-row:hover .art-copy { visibility:visible; }
-        .art-copy:hover { color:#e6edf3; }
+        .art-copy, .art-hide { color:#8b949e;cursor:pointer; }
+        .art-copy:hover, .art-hide:hover { color:#e6edf3; }
+        /* One group per terminal: a divider between groups, its artifacts set in under its name. */
+        .art-group + .art-group { margin-top:6px;padding-top:6px;border-top:1px solid #30363d; }
+        .art-term { color:#8b949e;font-weight:600;margin-bottom:3px;overflow-wrap:anywhere; }
+        .art-group > .art-row, .art-group > .art-older { margin-left:12px; }
+        .art-ended { font-weight:400;font-style:italic; }
         .art-link { overflow-wrap:anywhere; }
         .art-version { color:#58a6ff;border:1px solid #1f6feb;border-radius:10px;padding:0 6px;font-size:10px; }
         .art-version.superseded { color:#8b949e;border-color:#30363d; }

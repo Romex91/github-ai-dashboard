@@ -7,7 +7,8 @@
 // only reads them, through runIn() like every other command in a clone:
 //
 //   <git dir>/ai-dashboard/artifacts/<id>/
-//     meta              title, file, open, source, created, commit, branch, seen, terminal — key=value lines
+//     meta              title, file, open, source, created, commit, branch, seen, terminal, terminal_id — key=value lines
+//     hidden            the user pressed "hide" on it (hide() below): it is listed no more
 //     file/<name>       a copy of the artifact, as it was when attached
 //     dir               a link to the folder it was attached from (not for piped input)
 //     status            `git status --short` when it was attached
@@ -25,6 +26,7 @@ const LIST = `d=${STORE}
   a=\${m%/meta}
   f=$(sed -n 's/^file=//p' "$m")
   printf '\\036id=%s\\npath=%s\\nbytes=%s\\nchanged=%s\\n' "\${a##*/}" "$a/file/$f" "$(wc -c < "$a/file/$f" | tr -d ' ')" "$(wc -l < "$a/status" | tr -d ' ')"
+  [ -e "$a/hidden" ] && printf 'hidden=1\\n'
   cat "$m"
 done 2>/dev/null
 :`;
@@ -32,9 +34,9 @@ done 2>/dev/null
 const JUDGE_ARTIFACTS = 5;
 const JUDGE_CHARS = 6000;
 /**
- * How far behind the newest artifact another one may be and still count as the
- * same stretch of work. Measured from the NEWEST artifact, not from now: a
- * checkout nobody touched for a month still shows its last report.
+ * How far behind its terminal's newest artifact another one may be and still
+ * count as the same stretch of work. Measured from the NEWEST artifact, not
+ * from now: a checkout nobody touched for a month still shows its last report.
  */
 const FRESH_MS = 12 * 60 * 60 * 1000;
 /**
@@ -87,6 +89,8 @@ function parse(out: string): Artifact[] {
       bytes: Number(field.get('bytes')),
       seen: text('seen'),
       terminal: text('terminal'),
+      terminalId: text('terminal_id'),
+      hidden: field.has('hidden'),
       version: 0,
       versions: 0,
     };
@@ -97,14 +101,15 @@ function parse(out: string): Artifact[] {
     // can name its own id. One that is not an id is not listed at all.
     .filter((artifact) => isId(artifact.id))
     .sort((a, b) => (a.id < b.id ? -1 : 1));
-  // Same file name, attached again: the next version of the same artifact.
+  // Same file name, attached again from the same terminal: the next version of the same artifact.
   const versions = new Map<string, number>();
+  const key = (artifact: Artifact): string => `${artifact.terminalId}\n${artifact.file}`;
   for (const artifact of found) {
-    artifact.version = (versions.get(artifact.file) ?? 0) + 1;
-    versions.set(artifact.file, artifact.version);
+    artifact.version = (versions.get(key(artifact)) ?? 0) + 1;
+    versions.set(key(artifact), artifact.version);
   }
   for (const artifact of found) {
-    artifact.versions = versions.get(artifact.file)!;
+    artifact.versions = versions.get(key(artifact))!;
     // `dir/` is the file where it lies NOW. Only the newest version may show
     // that; a superseded one is its own kept copy, or every version would read the same.
     if (artifact.version < artifact.versions || !/^dir\/[^/]+$/.test(artifact.open)) artifact.open = `file/${artifact.file}`;
@@ -123,7 +128,7 @@ async function list(addr: string): Promise<Artifact[]> {
  * command per checkout would be thirty of them, each a round trip over ssh.
  * A path that is gone since the walk is skipped.
  */
-export async function overview(host: string | null, paths: string[]): Promise<Omit<ArtifactRow, 'checkout'>[]> {
+export async function overview(host: string | null, paths: string[]): Promise<Omit<ArtifactRow, 'checkout' | 'group' | 'terminated'>[]> {
   if (!paths.length) return [];
   const out = await sh(cloneAddr(host, '/'), `for p in "$@"; do
   cd "$p" 2>/dev/null || continue
@@ -134,20 +139,30 @@ done`, paths, `artifacts of ${paths.length} checkouts${host ? ` on ${host}` : ''
     const end = block.indexOf('\n');
     const all = parse(end < 0 ? '' : block.slice(end + 1));
     const addr = cloneAddr(host, end < 0 ? block : block.slice(0, end));
-    return all.map((artifact) => ({ addr, artifact, fresh: isFresh(artifact, all[0]!) }));
+    return all.filter((artifact) => !artifact.hidden).map((artifact) => ({ addr, artifact, fresh: isFresh(artifact, all) }));
   });
 }
 
 /**
- * Is this what the latest stretch of work left: the newest version, attached
- * close to the newest artifact of all — and not before the user last typed in
- * one of the checkout's terminals, as the newest artifact recorded it. What
- * came before that keystroke they have seen; what several agents attached
- * since stays fresh together.
+ * Is this what its terminal's latest stretch of work left: the newest version,
+ * attached close to the newest artifact of the same terminal — and not before
+ * the user last typed in THAT terminal, as its newest artifact recorded it.
+ * What came before that keystroke they have seen. Typing to another terminal
+ * of the checkout says nothing about this one's artifacts. `all`: the
+ * checkout's artifacts, newest first.
  */
-function isFresh(artifact: Artifact, newest: Artifact): boolean {
+function isFresh(artifact: Artifact, all: Artifact[]): boolean {
+  const newest = all.find((each) => each.terminalId === artifact.terminalId)!;
   return artifact.version === artifact.versions && Date.parse(newest.created) - Date.parse(artifact.created) <= FRESH_MS
     && !(newest.seen && Date.parse(artifact.created) < Date.parse(newest.seen));
+}
+
+/** The user pressed "hide" on an artifact: it is listed no more. Its files stay, like every artifact's, until the stretch of work ends. */
+export async function hide(addr: string, id: string): Promise<void> {
+  assertId(id);
+  await sh(addr, `d=${STORE}/"$1"
+[ -d "$d" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
+: > "$d/hidden"`, [id], `hide artifact ${id}`);
 }
 
 /** One file of an artifact's directory, whole. base64 on the way, because a command's output is text. */
@@ -204,7 +219,7 @@ export async function clear(addr: string): Promise<void> {
  */
 export async function artifactsForJudge(addr: string): Promise<string> {
   const all = await list(addr);
-  const newest = all.filter((artifact) => isFresh(artifact, all[0]!)).slice(0, JUDGE_ARTIFACTS);
+  const newest = all.filter((artifact) => !artifact.hidden && isFresh(artifact, all)).slice(0, JUDGE_ARTIFACTS);
   return (await Promise.all(newest.map(async (artifact) => {
     // The kept copy: what the artifact said when it was attached. The judge cannot look at a page, but it can read what one says.
     const kept = async (): Promise<string> => (await bytesOf(addr, artifact.id, `file/${artifact.file}`)).toString('utf8');

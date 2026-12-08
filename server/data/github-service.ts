@@ -41,7 +41,7 @@ import { cleanAiCache } from './ai-cache.ts';
 import { EventFeed, said } from './event-feed.ts';
 import { withoutDiff } from './event-judge.ts';
 import { SkillInstaller } from './skill-install.ts';
-import { clear as clearArtifacts, count as countArtifacts, overview as artifactOverview } from './artifacts.ts';
+import { clear as clearArtifacts, count as countArtifacts, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import { desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
@@ -313,8 +313,8 @@ export class GithubService {
    * the page's data directory's business, so every read below names its hosts.
    */
   private remotes = new Map<string, Remote>();
-  /** What the last pass found attached to the checkouts — see scanArtifacts. */
-  private artifacts: ArtifactRow[] = [];
+  /** What the last pass found attached to the checkouts — see scanArtifacts. Their terminal's group is read when asked (grouped). */
+  private artifacts: Omit<ArtifactRow, 'group' | 'terminated'>[] = [];
   /** By clone address: when what is attached to it last read differently — see artifactsChangedSince. */
   private artifactsAt = new Map<string, number>();
   /** Whether the artifacts were read once: what the first read finds is not news. */
@@ -325,6 +325,8 @@ export class GithubService {
   private withTerminals = new Set<string>();
   /** Who was in each checkout's terminals at the last look — see notePresent. */
   private readonly present = new Map<string, Present[]>();
+  /** By machine (null: this one): when its terminals were last looked at, in ms. A terminal is known to have ended only by a look after its artifact. */
+  private readonly presentLooked = new Map<string | null, number>();
   /** Which checkouts' terminals are being worked in — see terminal-activity.ts and onActivity. */
   private activity = new TerminalActivity((addr) => this.onActivity(addr));
   /** By clone address: the statuses written into the checkout, oldest first — see checkout-status.ts. */
@@ -1008,9 +1010,9 @@ export class GithubService {
         return [];
       });
     }));
-    const now: ArtifactRow[] = found.flat().map((row) => ({ ...row, checkout: this.checkoutId(row.addr) })).sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
+    const now = found.flat().map((row) => ({ ...row, checkout: this.checkoutId(row.addr) })).sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
     // What each checkout's cell is drawn from: which artifacts, and which of them are fresh.
-    const drawn = (rows: ArtifactRow[]): Map<string, string> => {
+    const drawn = (rows: Omit<ArtifactRow, 'group' | 'terminated'>[]): Map<string, string> => {
       const by = new Map<string, string>();
       for (const { addr, artifact, fresh } of rows) by.set(addr, `${by.get(addr) ?? ''}${artifact.id}${fresh ? '+' : '-'} `);
       return by;
@@ -1087,6 +1089,10 @@ export class GithubService {
           return null;
         });
         if (looked) {
+          // Artifacts attached since the look before: this look settles whether their terminal still runs, so their cells are drawn again.
+          const since = this.presentLooked.get(host) ?? 0;
+          this.presentLooked.set(host, Date.now());
+          for (const { addr, artifact } of this.artifacts) if (parseCloneAddr(addr).host === host && Date.parse(artifact.created) >= since) this.artifactsAt.set(addr, Date.now());
           this.activity.sample(
             (addr) => parseCloneAddr(addr).host === host,
             new Map([...looked.shown].map(([path, screen]) => [cloneAddr(host, path), screen])),
@@ -1117,6 +1123,9 @@ export class GithubService {
   private async notePresent(addr: string, now: Present[]): Promise<void> {
     const was = this.present.get(addr);
     if (now.length) this.present.set(addr, now); else this.present.delete(addr);
+    // The Artifacts column heads each group with its terminal's name, or says it ended: drawn again when either changes.
+    const heads = (terminals: Present[] | undefined): string => (terminals ?? []).map((terminal) => `${terminal.key}=${terminal.session}`).join('\n');
+    if (heads(was) !== heads(now)) this.artifactsAt.set(addr, Date.now());
     const gone = (was ?? []).filter((terminal) => !now.some((still) => still.id === terminal.id));
     if (gone.length) await leftTheRoom(addr, gone.map((terminal) => terminal.name));
   }
@@ -1327,7 +1336,34 @@ export class GithubService {
   artifactOf(addr: string, id: string): ArtifactRow {
     const row = this.artifacts.find((each) => each.addr === addr && each.artifact.id === id);
     if (!row) throw new Error(`No artifact ${id} in ${addr}. Reload the page.`);
-    return row;
+    return this.grouped(row);
+  }
+
+  /**
+   * An artifact with the terminal it came from, as the Artifacts column heads
+   * its group: the session's name now — it may have been renamed since — or,
+   * once a look at its machine made after the artifact was attached found it
+   * no more, the name it had and "terminated". A terminal started since the
+   * last look is not ended. A session is told by its key, not its name or id:
+   * tmux reuses both.
+   */
+  private grouped(row: Omit<ArtifactRow, 'group' | 'terminated'>): ArtifactRow {
+    const { artifact } = row;
+    if (!artifact.terminalId) return { ...row, group: 'outside tmux', terminated: false };
+    const { host } = parseCloneAddr(row.addr);
+    const live = [...this.present].filter(([addr]) => parseCloneAddr(addr).host === host).flatMap(([, terminals]) => terminals)
+      .find((terminal) => terminal.key === artifact.terminalId);
+    if (live) return { ...row, group: live.session, terminated: false };
+    return { ...row, group: artifact.terminal, terminated: (this.presentLooked.get(host) ?? 0) > Date.parse(artifact.created) };
+  }
+
+  /** The user pressed "hide" on an artifact: it leaves every page now, and stays out of every later read. */
+  async hideArtifact(addr: string, id: string): Promise<void> {
+    this.requireConnected(addr);
+    this.artifactOf(addr, id);
+    await hideArtifactFile(addr, id);
+    this.artifacts = this.artifacts.filter((each) => !(each.addr === addr && each.artifact.id === id));
+    this.artifactsAt.set(addr, Date.now());
   }
 
   /** The name of the machine an address's host is (null: this one). A host not walked yet goes by its alias. */
@@ -1381,7 +1417,7 @@ export class GithubService {
   }
 
   artifactRows(hosts: string[]): ArtifactRow[] {
-    return this.artifacts.filter(({ addr }) => { const { host } = parseCloneAddr(addr); return host === null || hosts.includes(host); });
+    return this.artifacts.filter(({ addr }) => { const { host } = parseCloneAddr(addr); return host === null || hosts.includes(host); }).map((row) => this.grouped(row));
   }
 
   /** The clones the walks found — here, and on each of `hosts` — as dashboard rows. */
