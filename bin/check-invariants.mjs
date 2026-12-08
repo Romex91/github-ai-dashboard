@@ -1260,7 +1260,9 @@ check('the A/B containers can only "ssh" to the fake host',
 // Terminals are a page, left only by its back button: a dialog was one stray
 // click or key away from cutting the user off from the agents running in it.
 check('a row\'s tmux button is a link to the terminals page, which only its back button leaves',
-  /<a class="inline-action" data-testid="tmux-action" href="\$\{href\('\/terminals', \{ clonePath \}, query\)\}">/.test(rowRender)
+  /<a class="inline-action" data-testid="tmux-action" href="\$\{href\('\/terminals', \{ clonePath \}, query\)\}"\$\{browser\}>/.test(rowRender)
+  // In the tray the page opens in the browser: the tray window hides on blur.
+  && /const browser = view === 'tray' \? ' target="_blank" rel="noopener"' : '';/.test(rowRender)
   && /: backButton\(query\)\n/.test(read('server/render/terminal-view.ts'))
   && /pathname === '\/terminals' && req\.method === 'GET'\) \{\n[^\n]*\n    requireLocal\(req\);/.test(srv)
   && !/Escape/.test(read('server/render/terminals-page-html.ts')) && !/dlg-overlay/.test(read('server/render/terminals-page-html.ts')),

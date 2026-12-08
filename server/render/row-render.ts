@@ -593,10 +593,13 @@ export function liveStream(query: string, live: boolean, build: string): string 
  * A row's tmux / artifacts / open-in-VS Code buttons for the clone at `clonePath`.
  *
  * The tmux button is a link to the clone's terminals page (terminals-page-html.ts).
+ * In the tray it opens in the browser: the tray app hands a `_blank` link to
+ * it (tray/main.mjs), and the tray window hides the moment it loses focus.
  */
-function inlineActions({ query, vscode }: RowCtx, clonePath: string): string {
+function inlineActions({ query, vscode, view }: RowCtx, clonePath: string): string {
+  const browser = view === 'tray' ? ' target="_blank" rel="noopener"' : '';
   return (
-    `<a class="inline-action" data-testid="tmux-action" href="${href('/terminals', { clonePath }, query)}">tmux terminals${terminalActivityIcon(clonePath)}</a>`
+    `<a class="inline-action" data-testid="tmux-action" href="${href('/terminals', { clonePath }, query)}"${browser}>tmux terminals${terminalActivityIcon(clonePath)}</a>`
       + vscodeAction(vscode, clonePath, query)
   );
 }
