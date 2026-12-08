@@ -38,8 +38,7 @@ import { statusLines, updateStatus, writeStatus, type StatusLine } from './check
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines } from './cooperation.ts';
 import { cleanAiCache } from './ai-cache.ts';
-import { EventFeed, said } from './event-feed.ts';
-import { withoutDiff } from './event-judge.ts';
+import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { clear as clearArtifacts, count as countArtifacts, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
@@ -48,7 +47,7 @@ import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.t
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import {
-  checkoutId, cloneAddr, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  checkoutId, cloneAddr, DASH_EVENT_KINDS, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostSkills, type SkillDecision, type SshHost, type SshState, type StackPlace, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
@@ -80,7 +79,12 @@ const SAVED_VERDICTS = new URL('../../data/verdicts.json', import.meta.url).path
  * `updated_at` is when it was first seen, and the verdict is checked against it.
  */
 const DISCOVERED = ['title', 'html_url', 'number', 'state', 'updated_at', 'days', '_checkoutPRDiscovered'] as const;
-interface SavedVerdict { ai: AiVerdict; branch?: string | null; pr?: Partial<DashItem> }
+interface SavedVerdict { format: number; ai: AiVerdict; branch?: string | null; pr?: Partial<DashItem> }
+/**
+ * The shape of AiVerdict the saved ones have. Raised when it changes: a verdict
+ * saved in another shape is not taken back, so its row is fetched again, once.
+ */
+const VERDICT_FORMAT = 2;
 /** A saved verdict nobody listed for this long is let go. */
 const VERDICT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** Where this machine's home directory cannot be watched (home-watch.ts), what is attached is read again this often. */
@@ -105,11 +109,6 @@ const OLD_TTL_MS = 24 * 60 * 60 * 1000;
 const verdictTtl = (row: DashItem): number => (Date.now() - Date.parse(row.updated_at) < RECENT_MS ? RECENT_TTL_MS : OLD_TTL_MS);
 /** The host proxy caps claude at 16 across both A/B sides regardless, so this cannot run away. */
 const SWEEP_WORKERS = 8;
-/**
- * Sections a row lands in through someone ELSE's action. A PR I opened or a
- * thread I commented on is on the dashboard because of me, which is not news.
- */
-const ARRIVALS: Section[] = ['review', 'mentioned', 'mentioned-issue', 'assigned-issue'];
 /**
  * The in-depth judge runs `claude` inside the checkout. Under twin-servers
  * claude is not in the container at all — it is proxied to the HOST, where the
@@ -363,7 +362,8 @@ export class GithubService {
   }
   repoColors: RepoColorMap = loadRepoColors();
   /** The verdicts saved by an earlier run of the server, and by this one — see SAVED_VERDICTS. */
-  private savedVerdicts: Record<string, SavedVerdict> = readJson(SAVED_VERDICTS, {});
+  private savedVerdicts: Record<string, SavedVerdict> = Object.fromEntries(Object.entries(readJson<Record<string, SavedVerdict>>(SAVED_VERDICTS, {}))
+    .filter(([, saved]) => saved.format === VERDICT_FORMAT));
   private verdictsDue: NodeJS.Timeout | null = null;
   /** When each row's verdict last landed, by rowKey — see judgedSince. */
   private judgedAt = new Map<string, number>();
@@ -393,8 +393,8 @@ export class GithubService {
   private scannedSkills = false;
   /** Which skills differ between the machines — see skill-sync.ts. */
   private skillSync = new SkillSync(new URL('../../data/', import.meta.url).pathname);
-  /** What happened to the rows — see event-feed.ts. Saved next to the other data files. */
-  private feed = new EventFeed(new URL('../../data/events.json', import.meta.url).pathname);
+  /** What happened on the rows lately — see notifications.ts. Saved next to the other data files. */
+  private notifications = new Notifications(new URL('../../data/notifications.json', import.meta.url).pathname);
   /** Live row requests in flight. The sweep stands down while a page is waiting on rows. */
   live = 0;
   /** VS Code is installed here: the rows get an open-in-VS Code button. */
@@ -492,7 +492,6 @@ export class GithubService {
       ]);
       // Only a period seen before can have arrivals: its first pass is the
       // baseline, or opening "90 days" would announce every row in it.
-      const known = this.lists.has(period) ? new Set(this.rows.keys()) : null;
       this.clones = clones;
       this.noteCheckouts();
       // BEFORE the lists are published, and nothing awaited after them: model()
@@ -508,7 +507,6 @@ export class GithubService {
       if (!restored) writeJson(SAVED_LISTS, { ...readJson<SavedLists>(SAVED_LISTS, {}), [period]: { at: this.fetchedAt, lists } });
       this.prune();
       this.fillClones();
-      if (known) this.noteArrivals(period, known);
       this.repoColors = updateRepoColors([...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))]);
     });
   }
@@ -612,57 +610,53 @@ export class GithubService {
     return row;
   }
 
-  /** Remember the rows this pass brought in. They are announced once judged, so the notification can say what the row is about. */
-  private noteArrivals(period: PeriodValue, known: Set<string>): void {
-    for (const row of this.listedRows([period])) {
-      if (ARRIVALS.includes(row.section) && !known.has(rowKey(row))) this.feed.arrived(rowKey(row));
-    }
+  /** The notifications — see notifications.ts. */
+  private notificationsOf(kinds: DashEventKind[]): DashEvent[] {
+    return this.notifications.list(this.rows.values(), { login: this.username, teams: this.teams }).filter((event) => kinds.includes(event.kind));
   }
 
   /**
-   * The events of `kinds`, newest first, one notice each, in three lists: the
-   * ones still to look at, the ones marked as read, and the comments the AI
-   * judged not worth telling me. A row is drawn on the first notice about it
-   * only, in that order of the lists: the page may hold it once.
+   * The notifications of `kinds`, newest first, one notice each, in three
+   * lists: the ones still to look at, the ones marked as read, and the comments
+   * the AI judged not worth telling me. A row is drawn on the first notice about
+   * it only, in that order of the lists: the page may hold it once.
    */
   notices(kinds: DashEventKind[]): { fresh: Notice[]; old: Notice[]; unimportant: Notice[] } {
-    const rows = [...this.rows.values()];
     const drawn = new Set<DashItem>();
     const notice = (event: DashEvent): Notice => {
-      const row = rows.find((entry) => entry.section === event.section && entry.repo === event.repo && entry.number === event.number) ?? null;
-      const first = !!row && !drawn.has(row);
-      if (row) drawn.add(row);
+      const row = this.rowOfEvent(event)!;
+      const first = !drawn.has(row);
+      drawn.add(row);
       return { event, row, drawn: first };
     };
-    const events = this.feed.since(0, kinds).reverse();
+    const events = this.notificationsOf(kinds);
     const important = events.filter((event) => event.judged?.important !== false);
     const fresh = important.filter((event) => !event.read).map(notice);
     const old = important.filter((event) => event.read).map(notice);
     return { fresh, old, unimportant: events.filter((event) => event.judged?.important === false).map(notice) };
   }
 
-  /** One event by its id: the notification a gear or a `bad` sat next to. */
-  event(id: number): DashEvent {
-    const event = this.feed.event(id);
-    if (!event) throw new Error(`Notification ${id} is no longer held. Reload the page.`);
+  /** One notification by its key: the one a gear or a `bad` sat next to. */
+  event(key: string): DashEvent {
+    const event = this.notificationsOf([...DASH_EVENT_KINDS]).find((entry) => entry.key === key);
+    if (!event) throw new Error('That notification is no longer listed. Reload the page.');
     return event;
   }
 
-  /** I have seen these — see EventFeed.markRead. */
+  /** I have seen these: they move to the read ones. */
   markRead(mark: ReadMark): void {
-    this.feed.markRead(mark);
+    this.notifications.markRead(mark, this.notificationsOf([...DASH_EVENT_KINDS]));
   }
 
-  /** Every event after `id` of one of `kinds`, oldest first: the desktop notifications. A comment the AI judged unimportant pops up nothing. */
-  eventsSince(id: number, kinds: DashEventKind[]): DashEvent[] {
-    return this.feed.since(id, kinds).filter((event) => event.judged?.important !== false);
+  /** What the desktop pops up: the unread notifications of `kinds` that happened after `since`, oldest first. A comment the AI judged unimportant pops up nothing. */
+  popups(since: number, kinds: DashEventKind[]): DashEvent[] {
+    return this.notificationsOf(kinds).filter((event) => event.at > since && !event.read && event.judged?.important !== false).reverse();
   }
 
   /** Forget rows no list mentions any more. */
   private prune(): void {
     const keep = new Set([...this.listedRows(), ...this.checkoutRows(this.allHosts)].map(rowKey));
     for (const key of this.rows.keys()) if (!keep.has(key)) this.rows.delete(key);
-    this.feed.keepArrivals(keep);
     const subjects = new Set([...this.rows.values()].map(deepSubject));
     for (const subject of this.deeps.keys()) if (!subjects.has(subject)) this.deeps.delete(subject);
     this.progress.keep(subjects);
@@ -1500,7 +1494,7 @@ export class GithubService {
         this.saveVerdicts();
         if (item.html_url && ai.branch && item.section !== 'checkout') item._lastEditAt = editAt(this.cloneOn(item.repo, ai.branch));
         this.fillClones();
-        this.deepen(item, ai); this.restate(item); this.feed.note(key, item, ai, { login: this.username, teams: this.teams }); return ai;
+        this.deepen(item, ai); this.restate(item); return ai;
       },
       (err: unknown) => { item.aiFailed = true; item.aiError = err instanceof Error ? err.message : String(err); throw err; },
     ));
@@ -1512,8 +1506,8 @@ export class GithubService {
       this.verdictsDue = null;
       const kept = Object.entries(this.savedVerdicts).filter(([, saved]) => Date.now() - saved.ai.at < VERDICT_KEEP_MS);
       const now = [...this.rows].filter(([, row]) => row.ai).map(([key, row]): [string, SavedVerdict] => [key, row.section === 'checkout'
-        ? { ai: row.ai!, branch: row._checkoutBranch, pr: Object.fromEntries(DISCOVERED.map((field) => [field, row[field]])) }
-        : { ai: row.ai! }]);
+        ? { format: VERDICT_FORMAT, ai: row.ai!, branch: row._checkoutBranch, pr: Object.fromEntries(DISCOVERED.map((field) => [field, row[field]])) }
+        : { format: VERDICT_FORMAT, ai: row.ai! }]);
       this.savedVerdicts = Object.fromEntries([...kept, ...now]);
       writeJson(SAVED_VERDICTS, this.savedVerdicts);
     }, 3000);
@@ -1869,11 +1863,10 @@ export class GithubService {
     if (id && isPluginPrompt(id)) return promptDoc(id);
     const wanted = id ?? this.promptOf(item!);
     // A notification's question, around that notification: its row as the AI reads it, and the comment.
-    if (wanted === 'commentTriage' || wanted === 'reviewReason') {
+    if (wanted === 'needsMe' || wanted === 'reviewReason') {
       const row = event && this.rowOfEvent(event);
       if (!event || !row?.ai) return promptDoc(wanted);
-      const comment = wanted === 'commentTriage' ? said(event.by, event.url, event.body, event.review) : '';
-      return promptDoc(wanted, { event: { username: this.username, context: withoutDiff(row.ai.prContext), comment } });
+      return promptDoc(wanted, { event: dataOf(event, row, { login: this.username, teams: this.teams }) });
     }
     if (wanted === 'artifacts') return promptDoc(wanted);
     if (wanted === 'terminalName') return promptDoc(wanted, terminal ? { screen: await screenOf(terminal.addr, terminal.id) } : {});
@@ -1954,7 +1947,7 @@ export class GithubService {
   /** A model picked for `job`: saved, and what the old one wrote is judged again. Terminal names, checkout status updates, `bad` guesses and notifications are asked anew each time: nothing to redo for those. */
   modelChanged(job: AiJob, model: string): void {
     models.set(job, model);
-    if (job === 'checkoutStatus' || job === 'terminalName' || job === 'badRule' || job === 'commentTriage' || job === 'reviewReason') return;
+    if (job === 'checkoutStatus' || job === 'terminalName' || job === 'badRule' || job === 'needsMe' || job === 'reviewReason') return;
     this.promptChanged(job);
   }
 
@@ -1964,7 +1957,7 @@ export class GithubService {
     // The naming prompt is read when a terminal is named; no verdict was computed from it.
     if (id === 'terminalName') return;
     // Nor from the notifications' two: the next notification is read with the new text, and one already shown keeps its answer.
-    if (id === 'commentTriage' || id === 'reviewReason') return;
+    if (id === 'needsMe' || id === 'reviewReason') return;
     // No verdict was computed from this one either: it is part of the skill the agents read, so that is installed again.
     if (id === 'artifacts') {
       this.skills.changed();

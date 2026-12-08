@@ -636,7 +636,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // around the data of that row (`key`, or the tray's `url`) or that terminal.
     sendPatches(req, res, async (patch) => {
       const given = (name: string): string | undefined => param(req, name) || undefined;
-      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') ? Number(given('event')) : undefined };
+      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') };
       const onPlugin = pluginAt(req);
       // A terminal's screen, and the terminals an in-depth prompt quotes, are as private as the terminal. A plugin's span quotes what the plugin sent.
       if (at.session || at.key || at.url || onPlugin) requireLocal(req);
@@ -655,7 +655,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // A `bad` next to a gear: the dialog is up at once, opus's guess follows on the same response.
     sendPatches(req, res, async (patch) => {
       const given = (name: string): string | undefined => param(req, name) || undefined;
-      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') ? Number(given('event')) : undefined };
+      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') };
       const onPlugin = pluginAt(req);
       // Its prompt quotes what the gear's own does: a terminal's screen, a checkout's terminals.
       requireLocal(req);
@@ -846,10 +846,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       return sendPatches(req, res, (patch) => { patch.patchElements(peerBox(peerView(req))); });
     });
   } else if (pathname === '/api/notifications' && req.method === 'GET') {
-    // The tray app's poll (tray/main.mjs): what happened after the id it last
-    // saw. JSON and not a patch, because the reader is not a page.
+    // The tray app's poll (tray/main.mjs): the unread notifications that
+    // happened since it started. JSON and not a patch, because the reader is not a page.
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(notificationsJson(githubService.eventsSince(Number(param(req, 'since')), eventSettingsFor(req).kinds())));
+    res.end(notificationsJson(githubService.popups(Number(param(req, 'since')), eventSettingsFor(req).kinds())));
   } else if (pathname === '/api/prompt-version' && req.method === 'GET') {
     // A click in a prompt's history: put that version's text in the editor.
     // Nothing is saved; saving it is what restores it.
@@ -1046,8 +1046,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   } else if (pathname === '/api/events-read' && req.method === 'POST') {
     // "mark as read" on one notification line (it names its event), or on all of them.
     handlePost(req, res, () => {
-      const id = param(req, 'id');
-      githubService.markRead(id ? { id: Number(id) } : { upTo: Number(param(req, 'upTo')) });
+      const key = param(req, 'key');
+      githubService.markRead(key ? { key } : { upTo: Number(param(req, 'upTo')) });
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
   } else if (pathname === '/terminals' && req.method === 'GET') {

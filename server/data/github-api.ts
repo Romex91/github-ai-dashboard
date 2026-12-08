@@ -81,9 +81,44 @@ function reactionsByComment(comments: any[]): Map<number, string> {
   return byComment;
 }
 
+/**
+ * The dated events of a PR or an issue that the notifications list (see
+ * Happening): who was asked to review, who was assigned, merges, closes,
+ * reopens, drafts, force pushes. Read in the same GraphQL call as its comments,
+ * so they cost nothing more. The newest hundred: more than 7 days hold.
+ */
+export interface TimelineItem {
+  __typename: string;
+  createdAt: string;
+  actor: { login: string } | null;
+  /** ReviewRequestedEvent: a person (`login`) or a team (`combinedSlug`, org/slug). */
+  requestedReviewer?: { login?: string; combinedSlug?: string } | null;
+  /** AssignedEvent. */
+  assignee?: { login?: string } | null;
+}
+/** Each kind read, by its GraphQL type, with the fields it adds to `createdAt` and `actor`. */
+const EVENT_FIELDS: Record<string, string> = {
+  AssignedEvent: ',assignee{...on User{login}}',
+  ClosedEvent: '',
+  ReopenedEvent: '',
+  ReviewRequestedEvent: ',requestedReviewer{...on User{login},...on Team{combinedSlug}}',
+  MergedEvent: '',
+  ReadyForReviewEvent: '',
+  ConvertToDraftEvent: '',
+  HeadRefForcePushedEvent: '',
+};
+const ISSUE_EVENTS = ['AssignedEvent', 'ClosedEvent', 'ReopenedEvent'];
+const PR_EVENTS = Object.keys(EVENT_FIELDS);
+/** `ReviewRequestedEvent` → `REVIEW_REQUESTED_EVENT`, as itemTypes names it. */
+const itemType = (type: string): string => type.replace(/(?<!^)([A-Z])/g, '_$1').toUpperCase();
+const timeline = (types: string[]): string =>
+  `timelineItems(last:100,itemTypes:[${types.map(itemType).join(',')}]){nodes{__typename`
+  + types.map((type) => `,...on ${type}{createdAt,actor{login}${EVENT_FIELDS[type]}}`).join('')
+  + '}}';
+
 export async function fetchIssueDetails(repo: string, number: number) {
   const [owner, name] = repo.split('/');
-  const query = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){issue(number:${number}){body,labels(first:20){nodes{name}},assignees(first:20){nodes{login}},comments(first:100){nodes{databaseId,body,createdAt,url,author{login},reactions(first:20){nodes{content,user{login}}}}}}}}`;
+  const query = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){issue(number:${number}){body,createdAt,author{login},labels(first:20){nodes{name}},assignees(first:20){nodes{login}},comments(first:100){nodes{databaseId,body,createdAt,url,author{login},reactions(first:20){nodes{content,user{login}}}}},${timeline(ISSUE_EVENTS)}}}}`;
   const raw = await gh(['api', 'graphql', '-f', `query=${query}`], { reason: `issue details for ${repo}#${number}` });
   const issue = JSON.parse(raw).data.repository.issue;
   const comments: any[] = issue.comments?.nodes || [];
@@ -93,6 +128,9 @@ export async function fetchIssueDetails(repo: string, number: number) {
     assignees: issue.assignees?.nodes || [],
     comments: comments.map((c) => ({ author: c.author, body: c.body, createdAt: c.createdAt, url: c.url })),
     commentReactions: reactionsByComment(comments),
+    createdAt: issue.createdAt as string,
+    author: issue.author as { login: string } | null,
+    timeline: issue.timelineItems.nodes as TimelineItem[],
   };
 }
 
@@ -115,7 +153,7 @@ const tooLarge = (err: Error): string => {
 
 export async function fetchPRPromptData(repo: string, number: number) {
   const [owner, name] = repo.split('/');
-  const threadsQuery = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){pullRequest(number:${number}){url,comments(first:100){nodes{databaseId,reactions(first:20){nodes{content,user{login}}}}},commits(first:100){nodes{commit{oid,message,committedDate,author{user{login}}}}},reviewThreads(first:100){nodes{isOutdated,comments(first:100){nodes{databaseId,path,createdAt,body,author{login},replyTo{databaseId},line,originalLine,diffHunk}}}}}}}`;
+  const threadsQuery = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){pullRequest(number:${number}){url,createdAt,${timeline(PR_EVENTS)},comments(first:100){nodes{databaseId,reactions(first:20){nodes{content,user{login}}}}},commits(first:100){nodes{commit{oid,message,committedDate,author{user{login}}}}},reviewThreads(first:100){nodes{isOutdated,comments(first:100){nodes{databaseId,path,createdAt,body,author{login},replyTo{databaseId},line,originalLine,diffHunk}}}}}}}`;
   const [diffRaw, threadsRaw] = await Promise.all([
     gh(['pr', 'diff', String(number), '--repo', repo], { reason: `PR diff for ${repo}#${number}` }).catch(tooLarge),
     gh(['api', 'graphql', '-f', `query=${threadsQuery}`], { reason: `PR threads for ${repo}#${number}` }),
@@ -147,5 +185,7 @@ export async function fetchPRPromptData(repo: string, number: number) {
     reviewComments,
     commentReactions: reactionsByComment(prData.comments?.nodes || []),
     commits,
+    createdAt: prData.createdAt as string,
+    timeline: prData.timelineItems.nodes as TimelineItem[],
   };
 }

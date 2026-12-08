@@ -5,6 +5,7 @@ import { readCacheEntry, writeCacheEntry, hashPrompt } from './ai-cache.ts';
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData } from './github-api.ts';
 import { checkDivergence } from './repo-scan.ts';
 import { guarded, prompts } from './prompts.ts';
+import { happeningsOf, type DatedDetails, type Me } from './happenings.ts';
 import { models } from './models.ts';
 import type { AiVerdict, CiState, CommentStamp, DashItem, DivergeStatus, FailingCheck, PromptId, Section } from '../../shared/types.ts';
 
@@ -91,7 +92,6 @@ const MERGE_STATES: Record<string, string> = {
 const mergeState = (status: string | undefined): string => MERGE_STATES[status ?? ''] ?? 'UNKNOWN — GitHub has not said whether it can be merged';
 
 /** Who the judges answer to: my GitHub login and every team I am in, as `org/slug`. */
-export interface Me { login: string; teams: string[] }
 
 /**
  * My teams in the pull request's organisation, said outright. GitHub asks a
@@ -334,7 +334,7 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     if (!item._checkoutNoPrLookup) divergeStatus = await checkoutDivergence(item);
     if (item._checkoutNoPrLookup || !await discoverPr(item)) {
       return {
-        statusText: 'no PR', statusClass: 'warning', correspondence: null, autoArchive: false, lastCommentAt: null, commentStamps: [],
+        statusText: 'no PR', statusClass: 'warning', correspondence: null, autoArchive: false, lastCommentAt: null, commentStamps: [], happenings: [],
         branch: item._checkoutBranch ?? '', headRefOid: null, failing: [], ci: 'none', nextSteps: null, divergeStatus, prContext: '',
         updatedAt: item.updated_at, days: item.days, at,
       };
@@ -368,14 +368,15 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     }
   }
 
-  // Who, where and what ride along with when: the event feed announces each new
-  // comment by its text, links to it, and must not announce my own.
+  // Who, where and what ride along with when: the notifications list each
+  // comment by its text and links to it.
   const commentStamps: CommentStamp[] = [
     ...(details.comments || []).map((c: any) => ({ at: c.createdAt, by: c.author?.login ?? null, url: c.url, body: c.body || '' })),
     ...(details.reviews || []).map((r: any) => ({ at: r.submittedAt, by: r.author?.login ?? null, body: r.body || '', review: r.state })),
     ...(details.reviewComments || []).map((rc: any) => ({ at: rc.created_at, by: rc.user?.login ?? null, url: rc.url, body: rc.body || '' })),
   ].filter((stamp) => stamp.at).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const lastCommentAt = commentStamps.at(-1)?.at ?? null;
+  const happenings = happeningsOf(details as DatedDetails, me, (details.author?.login || item.author) === me.login);
 
   const prompt = buildPrompt(item, details, me);
   const model = models.of(promptIdFor(item));
@@ -411,9 +412,8 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     autoArchive: entry.autoArchive || false,
     lastCommentAt,
     commentStamps,
+    happenings,
     branch, headRefOid, failing, ci, nextSteps: null, divergeStatus,
-    // What the event feed names when it changes; GitHub only reports them for a pull request.
-    reviewDecision: details.reviewDecision ?? '', draft: details.isDraft === true, conflicting: details.mergeable === 'CONFLICTING',
     prContext: buildContext(item, details, me),
     updatedAt: item.updated_at, days: item.days, at,
   };

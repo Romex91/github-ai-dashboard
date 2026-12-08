@@ -1,15 +1,15 @@
 // The two questions a notification is asked before the tray shows it:
 //
-// - `commentTriage`: is this new comment (or the comment I was mentioned in)
-//   worth telling me? Two people talking to each other while nothing waits on
-//   me is not. Its answer also quotes the conversation the comment belongs to,
-//   which the tray shows when the pointer is over the line.
+// - `needsMe`: is an action expected from me because of what happened — a
+//   comment, a review, a merge, a CI result? Two people talking to each other
+//   while nothing waits on me is not. For a comment its answer also quotes the
+//   conversation it belongs to, which the tray shows under the pointer.
 // - `reviewReason`: why was my review asked for — by name, through a team, as
 //   an owner — and is the merge blocked on it?
 //
 // What the model is shown is the row's pull request or issue exactly as its
 // status judge laid it out (AiVerdict.prContext, without the diff: a comment's
-// worth does not hang on it), plus the comment itself, word for word. Nothing
+// worth does not hang on it), plus what happened — a comment word for word. Nothing
 // is fetched for it. The editable rules are prompts.ts's; the frame around
 // them is here, and prompt-docs.ts shows it through eventFrame.
 import { askJson, askWithin, overLimit } from './claude.ts';
@@ -25,8 +25,8 @@ export interface EventData {
   username: string;
   /** The row's pull request or issue, as its status judge was shown it. */
   context: string;
-  /** `commentTriage`: the comment, as `@who (url):` and its text in full. '' for `reviewReason`. */
-  comment: string;
+  /** `needsMe`: what happened — a comment as `@who (url):` and its text in full. '' for `reviewReason`. */
+  happened: string;
 }
 
 /** The row's context without its diff: everything up to the `Diff:` heading the status judge's layout ends with. */
@@ -40,11 +40,11 @@ const TRIAGE_SHAPE = {
   additionalProperties: false,
   required: ['important', 'reason', 'thread'],
   properties: {
-    important: { type: 'boolean', description: 'true when the comment is worth a notification for me' },
+    important: { type: 'boolean', description: 'true when an action is expected from me because of it' },
     reason: { type: 'string', description: 'why it does or does not need me, in one short sentence' },
     thread: {
       type: 'array',
-      description: 'the conversation the comment belongs to, oldest first',
+      description: 'for a comment or a review, the conversation it belongs to, oldest first; empty otherwise',
       items: {
         type: 'object',
         additionalProperties: false,
@@ -83,20 +83,20 @@ ${guarded(rules)}
 
 Answer with JSON: "reason", one sentence that follows "Review requested because ". At most ${limit} characters: a hard limit, an answer over it is thrown away, never cut.`;
   }
-  const comment = of?.comment ?? '‹the new comment: who wrote it, its address, its whole text›';
-  return `You read one new comment on GitHub for me, @${username}, and decide whether it is worth a notification.
+  const happened = of?.happened ?? '‹what happened: a comment with who wrote it, its address and its whole text; or who merged, closed, pushed, approved; or which checks failed›';
+  return `You read one thing that happened on GitHub for me, @${username}, and decide whether it is worth a notification.
 
-# Where it was written
+# Where it happened
 ${context}
 
-# The new comment
-${comment}
+# What happened
+${happened}
 
-Judge this comment alone. The data may show comments written after it: each of those gets a notification of its own, so what they ask of me does not make this one important.
+Judge this alone. The data may show what happened after it: each of those gets a notification of its own, so what they ask of me does not make this one important.
 
 ${guarded(rules)}
 
-Answer with JSON: "important" (true or false), "reason", and "thread" — the conversation the comment belongs to, each entry {"author", "text", "url"}. The reason and each thread text at most ${limit} characters: a hard limit, an answer over it is thrown away, never cut.`;
+Answer with JSON: "important" (true or false), "reason", and "thread" — for a comment or a review the conversation it belongs to, each entry {"author", "text", "url"}; empty otherwise. The reason and each thread text at most ${limit} characters: a hard limit, an answer over it is thrown away, never cut.`;
 }
 
 /** Ask `id` about one event. Throws when the model fails or keeps breaking the length limit. */
@@ -111,7 +111,7 @@ export async function judgeEvent(id: EventPrompt, of: EventData, what: string): 
     return { prompt: id, important: true, text: reason.trim(), thread: [] };
   }
   const answer = await askWithin(prompt,
-    (asked) => askJson<{ important: boolean; reason: string; thread: { author: string; text: string; url?: string }[] }>({ model, prompt: asked, schema: TRIAGE_SHAPE, reason: `comment triage: ${what}` }),
+    (asked) => askJson<{ important: boolean; reason: string; thread: { author: string; text: string; url?: string }[] }>({ model, prompt: asked, schema: TRIAGE_SHAPE, reason: `does it need me: ${what}` }),
     (reply) => overLimit([['reason', reply.reason], ...reply.thread.map((entry, n): [string, string] => [`thread[${n}].text`, entry.text])], limit), what);
   return { prompt: id, important: answer.important, text: answer.reason.trim(), thread: answer.thread.map((entry) => ({ author: entry.author.replace(/^@/, ''), text: entry.text, ...(entry.url && { url: entry.url }) })) };
 }

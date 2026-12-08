@@ -385,8 +385,8 @@ check('the sweep\'s unimportant verdicts are materialised for the rows the page 
 // of height difference between the twins.
 const verdictBody = (types.match(/export interface AiVerdict \{([\s\S]*?)\n\}/) || [])[1] ?? '';
 const verdictFields = [...verdictBody.matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1]);
-const readers = [rowRender, dashboard, patchSrc, srv, svc, read('server/data/triage.ts'), read('server/data/event-feed.ts'), read('server/data/deep-judge.ts')].join('\n');
-const unread = verdictFields.filter((f) => !new RegExp(`\\bai\\??\\.${f}\\b`).test(readers));
+const readers = [rowRender, dashboard, patchSrc, srv, svc, read('server/data/triage.ts'), read('server/data/notifications.ts'), read('server/data/deep-judge.ts')].join('\n');
+const unread = verdictFields.filter((f) => !new RegExp(`\\bai[?!]?\\.${f}\\b`).test(readers));
 check('every field on a verdict is read by the renderer or a route',
   verdictFields.length >= 10 && unread.length === 0,
   verdictFields.length < 10 ? `only parsed ${verdictFields.length} fields, so this proved nothing`
@@ -537,26 +537,35 @@ check('the tray window and the `tray` A/B viewport read one default size, and a 
 check('the tray app renders no dashboard content of its own',
   (trayMain.match(/data:text\/html/g) || []).length === 1 && !/executeJavaScript|insertCSS|preload/.test(trayMain),
   'content injected by the shell is invisible to the A/B suite');
-// What counts as an event is the service's call and its wording the renderer's;
+// What counts as a notification is the model's call and its wording the renderer's;
 // the controller only carries one to the other.
 check('notifications are decided in the model and worded in the view',
-  /this\.feed\.note\(key, item, ai, \{ login: this\.username, teams: this\.teams \}\)/.test(svc) && /note\(key: string, row: DashItem, ai: AiVerdict, me: Me\)/.test(read('server/data/event-feed.ts'))
-  && /notificationsJson\(githubService\.eventsSince\(/.test(srv),
+  /this\.notifications\.list\(this\.rows\.values\(\), \{ login: this\.username, teams: this\.teams \}\)/.test(svc)
+  && /notificationsJson\(githubService\.popups\(/.test(srv),
   'a route or the tray app deciding what is news is a decision outside the model');
-// Every kind is RECORDED and the setting only narrows what is handed out. Were
-// it applied on the way in, switching a kind off would throw its events away,
-// and one A/B run's switch would decide what every other data directory sees.
-check('the event settings filter what is read, never what is recorded',
-  !/EventSettings|event-settings/.test(read('server/data/event-feed.ts').replace(/^\s*\/\/.*$/gm, '')) && !/EventSettings/.test(svc)
-  && /eventsSince\(Number\(param\(req, 'since'\)\), eventSettingsFor\(req\)\.kinds\(\)\)/.test(srv)
-  && /\.\.\.githubService\.notices\(kinds\)/.test(srv) && /this\.feed\.since\(0, kinds\)/.test(svc),
-  'a kind switched off and on again comes back without its history');
+// The notifications are a view of the rows, like a table: nothing that happened
+// is stored, so the list is the same after an install, a restart or a server
+// that was down. Only my read marks and the AI's answers are kept, by key.
+check('the notifications are read from the rows\' verdicts; only read marks and AI answers are kept',
+  (() => {
+    const notes = read('server/data/notifications.ts');
+    return /interface Kept \{ at: number; read\?: true; judged\?: EventJudgement \}/.test(notes) && /writeJson\(this\.file, this\.kept\)/.test(notes)
+      && /ai!\.commentStamps/.test(notes) && /ai!\.happenings/.test(notes)
+      && !/runCmd|\bgh\(/.test(read('server/data/happenings.ts')) && /happeningsOf\(details as DatedDetails, me, /.test(read('server/data/ai-status.ts'));
+  })(),
+  'an event stored on the side drifts from GitHub, and is lost or kept wrong when the store is (the stray server of 2026-12-08 overwrote it for days)');
+// Every kind is listed and the setting only narrows what is handed out, per data directory.
+check('the event settings filter what is read, never what is listed',
+  !/EventSettings|event-settings/.test(read('server/data/notifications.ts').replace(/^\s*\/\/.*$/gm, '')) && !/EventSettings/.test(svc)
+  && /popups\(Number\(param\(req, 'since'\)\), eventSettingsFor\(req\)\.kinds\(\)\)/.test(srv)
+  && /\.\.\.githubService\.notices\(kinds\)/.test(srv) && /\.filter\(\(event\) => kinds\.includes\(event\.kind\)\)/.test(svc),
+  'one A/B run\'s switch would decide what every other data directory sees');
 // A notification is about a row, and shows it: the same renderer as the
 // row's own tab, so what the tray says can never differ from the dashboard.
 check('a notice in the tray is the reason and the row itself, drawn by the dashboard\'s own row renderers',
-  /\(drawn && row \? itemRow\(row, trayCtx\(row, view\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
+  /\(drawn \? itemRow\(row, trayCtx\(row, view\), /.test(read('server/render/tray-html.ts')) && /escapeHtml\(headline\(event\)\)/.test(read('server/render/tray-html.ts'))
   && /export function itemRow\(/.test(rowRender) && !/function prRow|function issueRow/.test(dashboard)
-  && /title: event\.kind === 'comment' \? [^\n]*: headline\(event\),/.test(read('server/render/notification-view.ts'))
+  && /title: event\.what === 'comment' \? [^\n]*: headline\(event\),/.test(read('server/render/notification-view.ts'))
   && /const drawn = new Set<DashItem>\(\)/.test(svc),
   'a feed line written by hand drifts from the row it is about');
 // The tray shell sends every new window to the real browser, so a plain
@@ -933,35 +942,30 @@ check('the tray page holds the terminals dialog its rows open, and shows a TODO 
   && !/checkout-btn"\][^\n]*display: none/.test(read('server/render/tray-html.ts')),
   'a "tmux terminals" button in the tray that opens nothing, or a TODO without the reports attached to its checkout');
 
-// Read is a mark ON the event, kept in the model: nothing is deleted, so the old
-// notifications are simply the marked ones.
-check('a notification marked as read moves to the old ones, one line at a time, and "mark all" never reaches past what the page showed',
-  /'id' in mark \? event\.id === mark\.id : event\.id <= mark\.upTo/.test(read('server/data/event-feed.ts'))
-  && /href\('\/api\/events-read', \{ id: event\.id \}, view\.query\)/.test(read('server/render/tray-html.ts'))
-  && !/SHOWN_EVENTS|earlier<\/span>/.test(read('server/render/tray-html.ts')) && /event\.read = true/.test(read('server/data/event-feed.ts'))
+// Read is a mark kept by the notification's key: the read ones are simply the marked ones.
+check('a notification marked as read moves to the read ones, one line at a time, and "mark all" never reaches past what the page showed',
+  /'key' in mark \? event\.key === mark\.key : !event\.read && event\.at <= mark\.upTo/.test(read('server/data/notifications.ts'))
+  && /href\('\/api\/events-read', \{ key: event\.key \}, view\.query\)/.test(read('server/render/tray-html.ts'))
   && /important\.filter\(\(event\) => !event\.read\)/.test(svc) && /important\.filter\(\(event\) => event\.read\)/.test(svc) && /pathname === '\/api\/events-read' && req\.method === 'POST'/.test(srv)
   && /href\('\/api\/events-read', \{ upTo: newest \}, view\.query\)/.test(read('server/render/tray-html.ts'))
   && /<div data-show="\$_old" style="display:none">/.test(read('server/render/tray-html.ts')),
-  'read notifications that are deleted instead of kept, a line that cannot be marked as read on its own, or a "mark all" that swallows an event nobody saw');
+  'a line that cannot be marked as read on its own, or a "mark all" that swallows a notification nobody saw');
 
-// A comment, a mention and a review request are read by an AI before anyone
-// sees them. Held with no id, they cannot be counted past by the tray app's
-// "everything after N", and a failed question still lands the event.
-check('a notification an AI reads is held without an id until it answers, and lands even when the AI fails',
+// A comment, a mention and a review request are read by an AI before they are
+// listed; a failed question still lists them.
+check('every notification is read by an AI before it is listed, and listed even when the AI fails',
   (() => {
-    const feed = read('server/data/event-feed.ts');
-    return /private held: Held\[\] = \[\]/.test(feed) && /event: Omit<DashEvent, 'id'>/.test(feed)
-      && /this\.land\(\{ \.\.\.held\.event, judged, at: Date\.now\(\) \}\)/.test(feed)
-      && /\(err: unknown\) => \{\s*console\.error\([^)]*err\);\s*this\.answer\(held, \{ prompt: held\.prompt, important: true, text: '', thread: \[\], failed: true \}\);/.test(feed)
-      && /for \(const held of saved\.held \?\? \[\]\) this\.ask\(held\)/.test(feed);
+    const notes = read('server/data/notifications.ts');
+    return /if \(!kept\?\.judged\) \{/.test(notes)
+      && /console\.error\([^)]*err\);\s*return \{ prompt: question\.prompt, important: true, text: '', thread: \[\], failed: true \};/.test(notes);
   })(),
-  'an event judged after a later one would be skipped by the tray app, or lost when its AI fails or the server restarts');
+  'a notification shown before its AI read it pops up though nothing is expected of me, or one lost when its AI fails');
 // What the AI judged unimportant pops up nothing and is listed apart; nothing else filters.
-check('a comment the AI judged unimportant pops up nothing and is folded apart; CI is only about my PRs',
-  /this\.feed\.since\(id, kinds\)\.filter\(\(event\) => event\.judged\?\.important !== false\)/.test(svc)
+check('a notification the AI judged unimportant pops up nothing and is folded apart; CI is only about my PRs',
+  /event\.at > since && !event\.read && event\.judged\?\.important !== false/.test(svc)
   && /unimportant: events\.filter\(\(event\) => event\.judged\?\.important === false\)/.test(svc)
   && /classified by AI as unimportant/.test(read('server/render/tray-html.ts'))
-  && /if \(row\.section === 'mine' && before\.ci !== ai\.ci\)/.test(read('server/data/event-feed.ts')),
+  && /if \(mine && checks\.length\)/.test(read('server/data/happenings.ts')),
   'a comment between two other people pops up on the desktop, or CI of somebody else\'s PR does');
 // The notification prompts are editable like every other, and the dialog shows the frame that is sent.
 // Development only: a saved prompt rewrites its built-in text in the source.
@@ -1308,7 +1312,7 @@ check("the terminals dialog's checkout row has a fixed, draggable height and scr
   const trayHtml = read('server/render/tray-html.ts');
   check('a stacked PR in a notification or a TODO says "(2/5 in stack #N)"',
     (rowSrc.match(/\$\{stackLabel\((ctx\.)?stack\)\}/g) ?? []).length === 3
-    && /stacks: githubService\.stackPlaces\(/.test(srv) && /\$\{stackLabel\(view\.stacks\[row\?\.html_url \|\| event\.url\]\)\}/.test(trayHtml) && !/ctxFor\([^)]*'tray'\)/.test(trayHtml.replace(/function trayCtx[\s\S]*?\n\}/, '')),
+    && /stacks: githubService\.stackPlaces\(/.test(srv) && /\$\{stackLabel\(view\.stacks\[row\.html_url\]\)\}/.test(trayHtml) && !/ctxFor\([^)]*'tray'\)/.test(trayHtml.replace(/function trayCtx[\s\S]*?\n\}/, '')),
     'a tray row is drawn without its stack place, or a PR title renderer lost the label');
 }
 // A checkout from the question dialog kills the terminals it shows, and the

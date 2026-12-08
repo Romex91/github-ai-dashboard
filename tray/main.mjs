@@ -236,18 +236,21 @@ app.whenReady().then(() => {
   // The window is only ever hidden, so this fires on quit alone; the default would quit on Windows and Linux anyway.
   app.on('window-all-closed', () => app.quit());
 
-  // Ids rise with the clock (see DashEvent.id), so "now" means "nothing before I started".
-  let since = Date.now();
+  // What happened while the app runs pops up, once each: the server lists the
+  // unread notifications that happened after `started`, and one already shown is skipped.
+  const started = Date.now();
+  const shown = new Set();
   let lastFailure = '';
   async function poll() {
-    const res = await fetch(`${SERVER}/api/notifications?since=${since}`);
+    const res = await fetch(`${SERVER}/api/notifications?since=${started}`);
     if (!res.ok) throw new Error(`${SERVER}/api/notifications answered ${res.status} — is the server older than the tray app?`);
     const { notifications } = await res.json();
     lastFailure = '';
     // The server is back: replace the "cannot reach" page.
     if (loadFailed) load();
     for (const notification of notifications) {
-      since = Math.max(since, notification.id);
+      if (shown.has(notification.key)) continue;
+      shown.add(notification.key);
       notify(notification);
     }
   }

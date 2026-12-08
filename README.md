@@ -28,15 +28,14 @@ Custom port: `PORT=9999 ./enable.sh`
 npm run tray
 ```
 
-Puts an icon in the menu bar (macOS) or system tray (Windows, Ubuntu). Clicking it opens a small window with a feed of what happened, newest first, and an **Open dashboard** button that opens the full page in your browser. Each of these lands in the feed and raises a desktop notification:
+Puts an icon in the menu bar (macOS) or system tray (Windows, Ubuntu). Clicking it opens a small window with the notifications, newest first, and an **Open dashboard** button that opens the full page in your browser. The notifications are what happened in the last 7 days on the PRs and issues of your dashboard, done by someone else:
 
-- someone else comments on or reviews something on your dashboard
-- CI starts failing on one of your PRs
-- CI passes on one of your PRs, after failing or running
-- a review is requested from you, you are mentioned, or an issue is assigned to you
-- a PR or issue changes and its status changes colour
+- a comment or a review
+- a review requested from you or your team, a mention, an assignment
+- CI failing or passing on one of your PRs
+- a merge, a close, a reopen, a PR turned to draft or ready, new commits
 
-**Settings** in that window switches each kind on or off. The feed keeps the last 200 events and survives a server restart. The server checks GitHub every 15 minutes, so an event can be that late.
+They are read from GitHub's own history, so the list is full right after an install. An AI reads each comment first and folds away the ones that do not need you. Mark one as read to move it to the read ones. **Settings** in that window switches each kind on or off. What happens while the tray app runs also raises a desktop notification. The server checks GitHub every 15 minutes, so one can be that late.
 
 Clicking a notification opens the PR or issue in your browser. The first run downloads Electron (about 100 MB). The dashboard server must be running; with a custom port use `PORT=9999 npm run tray`.
 

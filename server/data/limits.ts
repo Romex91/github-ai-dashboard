@@ -6,7 +6,7 @@ import { readJson, writeJson } from '../lib/json-file.ts';
 import type { AnyPromptId } from '../../shared/types.ts';
 
 /** The prompts that write a text the page shows: a row's status, a notification's reason. `nextSteps` rides in the `deepJudge` run, and shares its cell. */
-const STATUS_PROMPTS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'commentTriage', 'reviewReason'] as const;
+const STATUS_PROMPTS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'needsMe', 'reviewReason'] as const;
 export type StatusPrompt = typeof STATUS_PROMPTS[number];
 
 /** The status prompt `id` writes into, or null for a prompt that writes no status. */

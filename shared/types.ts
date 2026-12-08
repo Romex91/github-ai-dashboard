@@ -94,18 +94,14 @@ export interface AiVerdict {
   lastCommentAt: string | null;
   /** Every comment, review and review comment on the row, oldest first. */
   commentStamps: CommentStamp[];
+  /** Everything else GitHub dates that someone other than me did to the row, oldest first — see Happening. */
+  happenings: Happening[];
   /** Head branch and failing checks — '' and [] for an issue. */
   branch: string;
   headRefOid: string | null;
   failing: FailingCheck[];
   /** The checks as a whole — see CiState. */
   ci: CiState;
-  /** A PR's review decision as GitHub words it (APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED), '' for an issue or none. The feed names a change in it. */
-  reviewDecision?: string;
-  /** A PR is a draft. */
-  draft?: boolean;
-  /** A PR conflicts with its base branch (GitHub's mergeable is CONFLICTING). */
-  conflicting?: boolean;
   /**
    * Three concrete things I could do next — set once the in-depth judge (opus by default,
    * run from a checkout of the PR) has answered, and statusText / statusClass
@@ -137,6 +133,29 @@ export interface CommentStamp {
   body: string;
   /** A review only: what it decided, as GitHub words it (APPROVED, CHANGES_REQUESTED, COMMENTED). */
   review?: string;
+}
+
+/**
+ * What can happen on a row that the notifications list, each as GitHub dates it:
+ * - `comment`: a comment or a review
+ * - `mentioned`: a comment, or the description, that names me or a team of mine
+ * - `review-requested`, `assigned`: of me or a team of mine
+ * - `ci-failed`, `ci-passed`: the checks of the head commit of a PR of mine, as they finished
+ * - `merged` … `commits`: the row moved on
+ */
+export const HAPPENINGS = ['comment', 'mentioned', 'review-requested', 'assigned', 'ci-failed', 'ci-passed',
+  'merged', 'closed', 'reopened', 'ready', 'draft', 'force-pushed', 'commits'] as const;
+export type HappeningKind = typeof HAPPENINGS[number];
+
+/** Something dated that happened on a row. Comments are not kept as these: they are CommentStamps, read the same way. */
+export interface Happening {
+  what: HappeningKind;
+  /** When, as GitHub says (ISO). */
+  at: string;
+  /** Who did it; null for CI, or an account that is gone. */
+  by: string | null;
+  /** `review-requested`: the team it was asked of, '' for me by name. `ci-failed`: the failing checks, comma-separated. `commits`: how many. '' otherwise. */
+  detail: string;
 }
 
 /**
@@ -409,80 +428,79 @@ export const PLUGIN_PERIODS = ['today', 'yesterday', '7d', '30d'] as const;
 export type PluginPeriod = typeof PLUGIN_PERIODS[number];
 
 /**
- * What can happen to a row that is worth telling a person:
- * - `new`: it arrived through someone else's action — a review request, a mention, an assignment
- * - `comment`: someone other than me commented or reviewed
- * - `ci-failed`: a check started failing on a PR of mine
- * - `ci-passed`: every check on a PR of mine is green, after failing or running
- * - `status`: the row moved on GitHub in a way worth naming — merged, closed, approved, new commits… — with none of the above (`changes` says which)
- *
- * In the order the settings list them.
+ * The groups the notification settings switch on and off, in the order they list them:
+ * - `comment`: a comment or a review by someone else
+ * - `new`: I am asked for something — a review request, a mention, an assignment
+ * - `ci-failed`, `ci-passed`: the checks of a PR of mine finished
+ * - `status`: the row moved on — merged, closed, reopened, draft or ready, pushed to
  */
 export const DASH_EVENT_KINDS = ['comment', 'ci-failed', 'ci-passed', 'new', 'status'] as const;
 export type DashEventKind = typeof DASH_EVENT_KINDS[number];
+
+/** Which group each happening is switched with. */
+export const KIND_OF: Record<HappeningKind, DashEventKind> = {
+  comment: 'comment', mentioned: 'new', 'review-requested': 'new', assigned: 'new', 'ci-failed': 'ci-failed', 'ci-passed': 'ci-passed',
+  merged: 'status', closed: 'status', reopened: 'status', ready: 'status', draft: 'status', 'force-pushed': 'status', commits: 'status',
+};
 
 /** How big the tray window is, each side in percent of the screen it opens on (its work area: no menu bar, no Dock). */
 export interface TrayWindowShare { width: number; height: number }
 export const TRAY_SHARE_MIN = 20;
 export const TRAY_SHARE_MAX = 100;
 
-/** Something that happened to a row, as the service noticed it. Plain data; the wording is the renderer's. */
-export interface DashEvent {
-  /** Rises with every event and never repeats, across restarts too: a reader asks for "everything after N". */
-  id: number;
-  /** When the service noticed, in ms. Up to one refresh later than it happened. */
+/**
+ * One notification: a Happening of a row on the dashboard, in the last 7 days,
+ * by someone other than me — with the row it is about, whether I read it, and
+ * what the AI made of it. Plain data; the wording is the renderer's.
+ */
+export interface DashEvent extends Omit<Happening, 'at'> {
+  /** The same on every reading of the same happening: what a read mark and an AI answer are kept under. */
+  key: string;
+  /** When it happened on GitHub, in ms. */
   at: number;
   kind: DashEventKind;
   section: Section;
   repo: string;
   number: number;
   title: string;
-  /** Where a click goes: the newest comment for `comment` when GitHub gave it an address, otherwise the row. */
+  /** Where a click goes: the comment when GitHub gave it an address, otherwise the row. */
   url: string;
-  statusText: string;
-  /** `comment` only: who wrote it. One event per comment. */
-  by: string | null;
-  /** `comment` only: what it says; '' otherwise. */
+  /** `comment`, `mentioned`: what it says, word for word; '' for a mention in the description. */
   body: string;
-  /** `comment` only, when it is a review: what the review decided (APPROVED, CHANGES_REQUESTED, COMMENTED). */
+  /** A review: what it decided (APPROVED, CHANGES_REQUESTED, COMMENTED). */
   review?: string;
-  /** `ci-failed` only: the names of the failing checks. */
-  checks: string[];
-  /** `status` only: what changed, each in a few words ("merged", "approved", "new commits"). */
-  changes?: string[];
-  /** I marked it as read: it has left the notifications and is listed under the old ones. */
+  /** I marked it as read: it is listed under the read ones. */
   read: boolean;
-  /** What the AI made of it — a comment or a mention (`commentTriage`), a review request (`reviewReason`). Absent for a kind no AI reads. */
+  /** What the AI made of it: whether it needs me (`needsMe`), or why my review was asked for (`reviewReason`). Absent until it answered. */
   judged?: EventJudgement;
 }
 
-/** What `commentTriage` or `reviewReason` answered about one event. */
+/** What `needsMe` or `reviewReason` answered about one event. */
 export interface EventJudgement {
-  prompt: 'commentTriage' | 'reviewReason';
-  /** `commentTriage`: worth telling me. A comment that is not is listed apart, under "classified by AI as unimportant", and pops up nothing. Always true for a review request. */
+  prompt: 'needsMe' | 'reviewReason';
+  /** `needsMe`: an action is expected from me. One that expects none is listed apart, under "classified by AI as unimportant", and pops up nothing. Always true for a review request. */
   important: boolean;
-  /** `commentTriage`: why it is or is not worth telling me. `reviewReason`: why my review was asked for. */
+  /** `needsMe`: the action expected from me, or why there is none. `reviewReason`: why my review was asked for. */
   text: string;
-  /** `commentTriage`: the conversation that comment belongs to, as a correspondence row quotes it. */
+  /** `needsMe`, on a comment or a review: the conversation it belongs to, as a correspondence row quotes it; empty otherwise. */
   thread: CorrespondenceEntry[];
   /** The AI could not be asked, or failed: the event is shown, and the detail went to the dev console. */
   failed?: boolean;
 }
 
 /**
- * One notification, as the tray lists it: why it is there, and the row it is
- * about as the dashboard draws it now. `row` is null when the item has left the
- * dashboard since. A row is drawn once per page (its cells are patched by id):
- * `drawn` is false on every notification about it but the first.
+ * One notification, as the tray lists it, with the row it is about as the
+ * dashboard draws it now. A row is drawn once per page (its cells are patched
+ * by id): `drawn` is false on every notification about it but the first.
  */
 export interface Notice {
   event: DashEvent;
-  row: DashItem | null;
+  row: DashItem;
   drawn: boolean;
 }
 
-/** Which events a "mark as read" names: the one with `id`, or — with no id — every event up to `upTo` (the newest the page was showing). */
-export type ReadMark = { id: number } | { upTo: number };
+/** Which notifications a "mark as read" names: the one with `key`, or every unread one that happened up to `upTo` (the newest the page was showing). */
+export type ReadMark = { key: string } | { upTo: number };
 
 /** A step of a TODO that is finished. */
 export interface DoneStep {
@@ -559,10 +577,10 @@ export const MANUAL_REVIEW = 'Review PR manually';
  * - `reviewSteps`: its steps instead of `nextSteps` when the checkout is a PR my review was asked for
  * - `terminalName`: the model that names a tmux terminal
  * - `artifacts`: what the agents working in a checkout are told to attach — the user's part of the installed skill
- * - `commentTriage`: whether a new comment or mention is worth a notification
+ * - `needsMe`: whether a notification expects an action from me
  * - `reviewReason`: why my review was asked for, in a review request's notification
  */
-export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'commentTriage', 'reviewReason'] as const;
+export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'needsMe', 'reviewReason'] as const;
 export type PromptId = typeof PROMPT_IDS[number];
 /** A prompt a plugin declared (shared/plugin.ts): `plugin_<plugin>_<its id>`, letters, digits and `_` only, so it is a signal key like the others. */
 export type PluginPromptId = `plugin_${string}`;
@@ -594,7 +612,7 @@ export type ModelName = typeof MODELS[number];
  * updates read from a checkout's terminals, the terminal namer, the guess
  * behind a `bad` button, and the two that read a notification.
  */
-export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'checkoutStatus', 'terminalName', 'badRule', 'commentTriage', 'reviewReason'] as const;
+export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'checkoutStatus', 'terminalName', 'badRule', 'needsMe', 'reviewReason'] as const;
 export type AiJob = typeof AI_JOBS[number];
 
 /** One model picker: which question, what the dialog calls it, and the model it is sent to now. */

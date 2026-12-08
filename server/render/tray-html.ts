@@ -90,14 +90,14 @@ function ago(ms: number): string {
 }
 
 /**
- * What the AI made of a comment, shown while the pointer is over its line: the
- * conversation it belongs to, the line's own comment marked, and why the AI
- * thinks it does or does not need me — with the gear of the prompt that
+ * What the AI made of a notification, shown while the pointer is over its
+ * line: for a comment, the conversation it belongs to with the line's own
+ * comment marked; and why the AI thinks it does or does not need me — with the gear of the prompt that
  * decided, so a wrong call is one click from the rule that made it.
  */
 function threadTooltip(event: DashEvent, view: TrayView): string {
   const judged = event.judged;
-  if (judged?.prompt !== 'commentTriage' || judged.failed) return '';
+  if (judged?.prompt !== 'needsMe' || judged.failed) return '';
   const own = judged.thread.findLastIndex((entry) => !!entry.url && entry.url === event.url);
   const mine = own >= 0 ? own : judged.thread.length - 1;
   return (
@@ -107,7 +107,7 @@ function threadTooltip(event: DashEvent, view: TrayView): string {
           + `<span class="corr-author">@${escapeHtml(entry.author)}:</span> ${escapeHtml(entry.text)}`
         + `</span>`
       )).join('')
-      + `<span class="event-verdict" data-testid="event-verdict">${judged.important ? 'Needs me' : 'Not for me'}: ${escapeHtml(judged.text)}${promptGear({ id: 'commentTriage', event: event.id }, view.query)}</span>`
+      + `<span class="event-verdict" data-testid="event-verdict">${judged.important ? 'Needs me' : 'Not for me'}: ${escapeHtml(judged.text)}${promptGear({ id: 'needsMe', event: event.key }, view.query)}</span>`
     + `</span>`
   );
 }
@@ -119,7 +119,7 @@ function threadTooltip(event: DashEvent, view: TrayView): string {
  */
 function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
   const judged = event.judged;
-  const tools = judged && !judged.failed ? promptGear({ id: judged.prompt, event: event.id }, view.query) : '';
+  const tools = judged && !judged.failed ? promptGear({ id: judged.prompt, event: event.key }, view.query) : '';
   return (
     `<div class="event-line" data-testid="event-line">`
       // target=_blank: the tray shell hands every new window to the real browser.
@@ -129,8 +129,8 @@ function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
       + tools
       + (judged?.failed ? `<span class="event-detail event-failed" data-testid="event-ai-failed" data-ghd-error title="Click to copy">AI could not read it — see dev console</span>` : '')
       + `<span class="event-age">${ago(view.now - event.at)}</span>`
-      + (!read ? (`<span class="inline-action event-read" data-testid="mark-read" title="Mark as read: move this line to the old notifications"`
-        + ` data-on:click="@post('${href('/api/events-read', { id: event.id }, view.query)}')">✓</span>`) : '')
+      + (!read ? (`<span class="inline-action event-read" data-testid="mark-read" title="Mark as read: move this line to the read notifications"`
+        + ` data-on:click="@post('${href('/api/events-read', { key: event.key }, view.query)}')">✓</span>`) : '')
       + threadTooltip(event, view)
     + `</div>`
   );
@@ -140,8 +140,8 @@ function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
  * One notification: why it is there, and under it the row it is about, exactly
  * as its tab on the dashboard draws it (itemRow) — the status, the branch, the
  * failing checks and the buttons. A row is drawn once per page (its cells are
- * patched by id): a later notification about the same row, and one whose item
- * has left the dashboard, names it in a line instead.
+ * patched by id): a later notification about the same row names it in a line
+ * instead.
  */
 /** A row's context in the tray: with its PR's place in a stack, which no stack group around it says here. */
 function trayCtx(row: DashItem, view: TrayView): RowCtx {
@@ -155,10 +155,10 @@ function notice({ event, row, drawn }: Notice, view: TrayView): string {
     `<tr class="notice-why ${attr(TONE[event.kind])}" data-testid="event">`
         + `<td colspan="6">`
           + eventLine(event, view, event.read || event.judged?.important === false)
-          + (!drawn ? `<a class="event-row" data-testid="event-gone" href="${escapeHtml(row?.html_url || event.url)}" target="_blank" rel="noopener">${escapeHtml(`${repo}#${event.number}`)} ${escapeHtml(event.title)}${stackLabel(view.stacks[row?.html_url || event.url])}${!row ? `<span class="event-detail"> — no longer on the dashboard</span>` : ''}</a>` : '')
+          + (!drawn ? `<a class="event-row" data-testid="event-row-again" href="${escapeHtml(row.html_url)}" target="_blank" rel="noopener">${escapeHtml(`${repo}#${event.number}`)} ${escapeHtml(event.title)}${stackLabel(view.stacks[row.html_url])}</a>` : '')
         + `</td>`
       + `</tr>`
-      + (drawn && row ? itemRow(row, trayCtx(row, view), view.repoColors[repo] || '#8b949e') : '')
+      + (drawn ? itemRow(row, trayCtx(row, view), view.repoColors[repo] || '#8b949e') : '')
   );
 }
 
@@ -348,12 +348,12 @@ export function todoOrderSetting(order: TodoGroup[], query: string): string {
 
 /** The list itself, under one id: the settings route patches it in place when a switch changes what it holds. */
 function trayFeed(view: TrayView): string {
-  // The newest event on the page: "mark all" never reaches past what was shown.
-  const newest = Math.max(0, ...view.fresh.map((entry) => entry.event.id));
+  // The newest notification on the page: "mark all" never reaches past what was shown.
+  const newest = Math.max(0, ...view.fresh.map((entry) => entry.event.at));
   return (
     `<div id="feed" data-testid="feed">`
       + (view.fresh.length ? `<p class="feed-bar"><span class="inline-action" data-testid="mark-all-read" data-on:click="@post('${href('/api/events-read', { upTo: newest }, view.query)}')">mark all as read</span></p>`
-            + `<table class="feed cw-view"><tbody>${view.fresh.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">${!view.kinds.length ? 'Every kind of event is switched off.' : view.old.length ? 'Nothing new.' : 'Nothing has happened yet. New comments, CI results and review requests show up here.'}`
+            + `<table class="feed cw-view"><tbody>${view.fresh.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">${!view.kinds.length ? 'Every kind of event is switched off.' : view.old.length ? 'Nothing new.' : 'Nothing happened in the last 7 days. New comments, CI results and review requests show up here.'}`
             + `</p>`)
     + `</div>`
   );
@@ -361,7 +361,7 @@ function trayFeed(view: TrayView): string {
 
 /** The TV page's notifications: what I have not read, then what I have, dimmed. No buttons: a TV is only looked at. */
 export function tvFeed(view: TrayView): string {
-  if (!view.fresh.length && !view.old.length) return `<p class="empty">Nothing has happened yet.</p>`;
+  if (!view.fresh.length && !view.old.length) return `<p class="empty">Nothing happened in the last 7 days.</p>`;
   return (view.fresh.length ? `<table class="feed cw-view"><tbody>${view.fresh.map((entry) => notice(entry, view)).join('')}</tbody></table>` : `<p class="empty">Nothing new.</p>`)
     + (view.old.length ? `<div class="tv-old"><table class="feed cw-view"><tbody>${view.old.map((entry) => notice(entry, view)).join('')}</tbody></table></div>` : '');
 }

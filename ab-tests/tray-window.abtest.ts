@@ -5,8 +5,9 @@ import { DOCUMENT_CAPTURE, narrowViewports, perfTestSuite, UI_TIMEOUT_MS } from 
 // server's `/tray`, at a share of the screen; the `tray` viewport is the
 // default share (tray/window.json) of a laptop screen. So this capture IS the
 // tray window, at its default size.
-// A fresh container has seen no verdict change yet, so the feed is empty and
-// the page carries no clock-dependent text ("5m ago").
+// The notifications list what the rows' verdicts date in the last 7 days, each
+// with its age ("3h ago"): both sides read the same verdicts, so they match
+// unless a capture straddles a change of an age.
 //
 // Against a control that predates the tray app this fails by design: there the
 // path is a 404.

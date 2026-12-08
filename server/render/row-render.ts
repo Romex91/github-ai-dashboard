@@ -455,8 +455,8 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
   );
 }
 
-/** What a gear sat next to: a row (`key`, or the tray's `url`), a terminal (`session` in `clonePath`), a notification (`event`, its id), or a span on a plugin's tab (`plugin`, `span`). */
-export type PromptAt = { key?: string; url?: string; clonePath?: string; session?: string; event?: number; plugin?: string; span?: string };
+/** What a gear sat next to: a row (`key`, or the tray's `url`), a terminal (`session` in `clonePath`), a notification (`event`, its key), or a span on a plugin's tab (`plugin`, `span`). */
+export type PromptAt = { key?: string; url?: string; clonePath?: string; session?: string; event?: string; plugin?: string; span?: string };
 
 /**
  * The gear next to an agent's output: opens the prompt that agent was given
