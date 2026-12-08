@@ -619,6 +619,19 @@
   }
 
   // ---- measure, image, text
+  /**
+   * How far `v` is from `first`: `+12 ms (+3.4%)`. The difference keeps as many
+   * decimals as the two numbers have, so float noise never shows. No percent
+   * when `first` is 0.
+   */
+  function delta(v, first, unit) {
+    const decimals = Math.max(...[v, first].map((n) => (String(n).split('.')[1] || '').length));
+    const diff = Number((v - first).toFixed(decimals));
+    const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±');
+    const pct = first ? Math.round((v - first) / first * 1000) / 10 : null;
+    return `${sign(diff)}${Math.abs(diff)}${unit ? ` ${unit}` : ''}${pct != null ? ` (${sign(pct)}${Math.abs(pct)}%)` : ''}`;
+  }
+
   /** One group per row, one vertical bar per side in the side's color, left to right like every other comparison. */
   function measure(s) {
     if (!s.how) throw new Error('a measure section needs "how": a number nobody can reproduce is not a measurement');
@@ -635,9 +648,10 @@
     for (const r of rows) {
       const first = r.values[0];
       const bars = r.values.map((v, i) => {
-        const pct = i && first ? Math.round((v - first) / first * 1000) / 10 : null;
-        const tip = `${SIDES[i].name}: ${v} ${s.unit || ''}${pct != null ? ` (${pct > 0 ? '+' : ''}${pct}%)` : ''}`;
-        return `<div class="col" title="${esc(tip)}"><div class="v">${esc(v)}${pct != null ? `<small>${pct > 0 ? '+' : ''}${pct}%</small>` : ''}</div>`
+        // Against the first side: the difference in the measured unit, then in percent.
+        const change = i ? delta(v, first, s.unit) : '';
+        const tip = `${SIDES[i].name}: ${v} ${s.unit || ''}${change ? `, ${change}` : ''}`;
+        return `<div class="col" title="${esc(tip)}"><div class="v">${esc(v)}${change ? `<small>${esc(change)}</small>` : ''}</div>`
           + `<div class="bar ${TONE[SIDES[i].color]}" style="height:${Math.max(2, v / max * 140)}px"></div></div>`;
       }).join('');
       chart.append(el('div', 'group', `<div class="cols">${bars}</div><div class="lab">${rich(r.label)}${s.unit ? ` <span>${esc(s.unit)}</span>` : ''}</div>`));
@@ -694,7 +708,7 @@
           out.push(s.steps.outcomes.map((o, i) => `- **${SIDES[i].name}:** ${o}${SIDES[i].color === 'green' ? ' ✓' : SIDES[i].color === 'red' ? ' ✗' : ''}`).join('\n'));
         }
       } else if (s.type === 'code') out.push(s.files.map((f) => `- \`${f.path}\``).join('\n'));
-      else if (s.type === 'measure') out.push(`Measured: ${s.how}`, s.rows.map((r) => `- ${r.label}: ${r.values.map((v, i) => `${SIDES[i].name} ${v}`).join(', ')} ${s.unit || ''}`).join('\n'));
+      else if (s.type === 'measure') out.push(`Measured: ${s.how}`, s.rows.map((r) => `- ${r.label}: ${r.values.map((v, i) => `${SIDES[i].name} ${v}${s.unit ? ` ${s.unit}` : ''}${i ? `, ${delta(v, r.values[0], s.unit)}` : ''}`).join('; ')}`).join('\n'));
     }
     return out.join('\n\n') + '\n';
   }
