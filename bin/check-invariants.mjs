@@ -898,11 +898,31 @@ check('skills are only ever changed by the user\'s Apply, and only between machi
   'a sweep that "syncs" a half-edited skill, or a copy onto a host it guessed was empty');
 // A row starts on the recommended decision, which is never a delete; the
 // decisions travel only with Apply, and "decide later" rows are left out.
-check('every skill row starts on a copy, never a delete, and the decisions are uploaded only by Apply',
-  /data-bind="_skillDo\.s\$\{n\}"/.test(skillsView) && /filterSignals: \{include: \/\^_skillDo\\\\\.\/, exclude: \/\^\$\/\}/.test(skillsView)
-  && /skills\.map\(\(skill, n\) => \[`s\$\{n\}`, skill\.recommended\]\)/.test(skillsView) && /recommended: 'push' \| 'pull';/.test(read('shared/types.ts'))
-  && /recommended: newest\('there'\) > newest\('here'\) \? 'pull' : 'push',/.test(skillSync) && /\.filter\(\(\[, action\]\) => action\)/.test(srv),
-  'a skill deleted because a default said so, or every request carrying the decisions');
+// Where both sides changed it, or nobody knows who did, the default is to go
+// through it by hand; a merge with overlapping edits is never preselected. The
+// decisions and the hunk picks travel only with Apply.
+check('every skill row starts on a copy, a clean merge or "resolve manually", never a delete, and the decisions are uploaded only by Apply',
+  /data-bind="_skillDo\.s\$\{n\}"/.test(skillsView) && /filterSignals: \{include: \/\^_skill\(Do\|Hunk\)\\\\\.\/, exclude: \/\^\$\/\}/.test(skillsView)
+  && /skills\.map\(\(skill, n\) => \[`s\$\{n\}`, skill\.recommended\]\)/.test(skillsView) && /recommended: 'push' \| 'pull' \| 'manual' \| 'merge' \| '';/.test(read('shared/types.ts'))
+  && /: newest\('there'\) > newest\('here'\) \? 'pull' : 'push',/.test(skillSync) && /\.filter\(\(\[, action\]\) => action\)/.test(srv)
+  && /if \(parts && \(difference\.changed === 'both' \|\| difference\.changed === null\)\) difference\.recommended = 'manual';/.test(skillSync)
+  && /else if \(difference\.recommended === 'merge' && !merge\?\.clean\) difference\.recommended = '';/.test(skillSync),
+  'a skill deleted because a default said so, a copy preselected over edits on both sides, a merge with overlapping edits preselected, or every request carrying the decisions');
+// A hand resolution is worked out in full, and refused when a pick is missing,
+// before any machine is touched.
+check('a hand resolution with a missing pick changes nothing',
+  skillSync.indexOf('a pick is missing for one of its hunks') > 0
+  && skillSync.indexOf('a pick is missing for one of its hunks') < skillSync.indexOf('const stamp = new Date()', skillSync.indexOf('async apply(')),
+  'an Apply that writes half of a hand resolution, or one built from picks for another diff');
+// ~/.claude/CLAUDE.md is written over like a skill: what was there is copied
+// aside first, and the write goes THROUGH the file, so a link into a dotfiles
+// folder stays one. A merge whose edits overlap refuses before anything is touched.
+check('CLAUDE.md is backed up before it is written or deleted, written through a link, and a merge with overlaps changes nothing',
+  (skillSync.match(/cp -L "\$f" "\$HOME\/\.claude\/skills-backup\/\$\{GLOBAL_FILE\}-\$\{stamp\}"\n(fi\n)?\$\{bytes|cp -L "\$f" "\$HOME\/\.claude\/skills-backup\/\$\{GLOBAL_FILE\}-\$\{stamp\}"\nrm -f -- "\$f"/g) || []).length === 2
+  && /base64 --decode > "\$f" <<'GHD_PACKED'/.test(skillSync)
+  && skillSync.indexOf("if (!merge.clean) throw new Error(") > 0
+  && skillSync.indexOf("if (!merge.clean) throw new Error(") < skillSync.indexOf('const stamp = new Date()', skillSync.indexOf('async apply(')),
+  'an Apply that overwrites the global instructions with no way back, replaces a linked CLAUDE.md with a plain file, or half-merges');
 // One button per host, in a row of its own under the tabs: beside them, long
 // buttons squeezed the tab labels onto two lines.
 const { skillBar, skillDialogBody } = await import('../server/render/skills-view.ts');

@@ -775,6 +775,12 @@ export interface DiffLine {
   text: string;
 }
 
+/**
+ * The agents' global instructions, `~/.claude/CLAUDE.md`: not a skill, but kept
+ * the same on every machine the same way, as one more item of one file.
+ */
+export const GLOBAL_INSTRUCTIONS = '~/.claude/CLAUDE.md';
+
 /** A file of a skill that is not the same on this machine and on an ssh host. */
 export interface SkillFileDifference {
   path: string;
@@ -786,9 +792,30 @@ export interface SkillFileDifference {
    * (see SkillSync.detail); null there for a file that is not text or is too large.
    */
   diff?: DiffLine[] | null;
+  /**
+   * The file as "resolve manually" splits it: runs both copies share, and
+   * between them each place they differ (a hunk), the host's lines against this
+   * machine's. Only on the dialog's copy; null for a file that is not text or
+   * is too large, which cannot be resolved by hand.
+   */
+  hunks?: SkillSegment[] | null;
 }
 
-/** A skill that is not the same on this machine and on one ssh host. */
+/** Which copy's lines a hunk keeps: the host's (left), this machine's (right), or both, the host's first. */
+export const HUNK_PICKS = ['left', 'right', 'both'] as const;
+export type HunkPick = typeof HUNK_PICKS[number];
+
+/** A run of a file both copies share, or a hunk: where they differ, with the pick it starts on. */
+export type SkillSegment = { same: string[] } | { left: string[]; right: string[]; pick: HunkPick };
+
+/**
+ * Which copy changed since the two last agreed (were identical, as a scan saw
+ * them): one side, both — a copy either way would lose the other's edit — or
+ * null when they have never been seen to agree.
+ */
+export type SkillChange = 'here' | 'there' | 'both' | null;
+
+/** A skill (or GLOBAL_INSTRUCTIONS) that is not the same on this machine and on one ssh host. */
 export interface SkillDifference {
   skill: string;
   /** Whether each side has the skill at all. */
@@ -796,12 +823,25 @@ export interface SkillDifference {
   there: boolean;
   /** Which side changed one of the differing files last. */
   newer: 'here' | 'there';
+  /** Which side changed it since the two last agreed. */
+  changed: SkillChange;
   /**
-   * What the resolver preselects: copy from the side that has the newer text,
-   * or — for a skill only one side has — copy it to the side that lacks it.
-   * Never a delete, and never applied without the user's Apply.
+   * What the resolver preselects: copy from the only side that changed it
+   * since they last agreed; for a skill only one side has, copy it to the side
+   * that lacks it; where both changed it, or there is no record of who did,
+   * resolve it manually, hunk by hunk. Where a file of it cannot be resolved by
+   * hand (not text, too large): a clean merge when both changed it, else copy
+   * from the newer side when nobody knows who did, else nothing ('', decide
+   * later). Never a delete, and never applied without the user's Apply.
    */
-  recommended: 'push' | 'pull';
+  recommended: 'push' | 'pull' | 'manual' | 'merge' | '';
+  /**
+   * Only on the dialog's copy: whether the two copies merge into one that
+   * keeps both sides' edits, and the files where they overlap. A merge with no
+   * record of the last agreed copy keeps every line either side has. Null when
+   * a merge is not on offer: one side lacks the skill.
+   */
+  merge?: { clean: boolean; conflicts: string[]; guessed: boolean } | null;
   /** Only the files that differ. */
   files: SkillFileDifference[];
   /** Names this exact state of the two copies: a decision applies to it and to nothing later. */
@@ -816,9 +856,11 @@ export interface HostSkills {
 
 /**
  * What to do about one differing skill: copy it to the host (`push`) or from
- * it (`pull`), delete it on one side, or leave the two copies as they are.
+ * it (`pull`), resolve it hunk by hunk (`manual`), merge the two into one on
+ * both, delete it on one side, or leave
+ * the two copies as they are.
  */
-export const SKILL_ACTIONS = ['push', 'pull', 'delete-there', 'delete-here', 'ignore'] as const;
+export const SKILL_ACTIONS = ['push', 'pull', 'manual', 'merge', 'delete-there', 'delete-here', 'ignore'] as const;
 export type SkillAction = typeof SKILL_ACTIONS[number];
 
 /** One row of the resolver, decided. */
@@ -826,6 +868,8 @@ export interface SkillDecision {
   skill: string;
   signature: string;
   action: SkillAction;
+  /** `manual` only: each hunk's pick, by file then hunk, in the order SkillFileDifference.hunks has them. */
+  picks?: HunkPick[][];
 }
 
 /**

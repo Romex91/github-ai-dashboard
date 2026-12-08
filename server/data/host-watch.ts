@@ -8,20 +8,21 @@
 // — and prints a word when something is different:
 //
 //   ready    it is running (after every connect: look at everything once)
-//   skills   a file under ~/.claude/skills was added, removed or edited
+//   skills   a file under ~/.claude/skills, or ~/.claude/CLAUDE.md, was added, removed or edited
 //   repo <dir>/.git  that checkout appeared, went away, switched branch, or had
 //                    its index written (a commit, an add): its "N changed" chip
 //   artifacts  an agent attached something to a checkout, or what was attached was cleared
 //   peer <json>  the dashboard running ON the host answered /api/peer differently (peer.ts);
 //                `peer` alone: it no longer answers
+//   load …   how busy the host is, every round (host-load.ts)
 //   .        nothing; see below
 //
 // It looks rather than being told because the one thing every host has is a
 // POSIX shell: inotify tools are not installed everywhere, and a whole home
 // directory is more than inotify will watch anyway.
 //
-// The script is READ-ONLY on the host: find, stat, cat, cksum, and a GET of the
-// host's own dashboard.
+// The script is READ-ONLY on the host: find, stat, cat, cksum, a GET of the
+// host's own dashboard, and the looks of host-load.ts.
 //
 // The dot on every round is what ends the script when the connection is gone:
 // a host that lost its reader gets a broken pipe on the next one. Without it a
@@ -33,6 +34,8 @@ import type { ChildProcess } from 'node:child_process';
 import { spawnSsh } from '../lib/helpers.ts';
 import { hostFindGits } from './repo-scan.ts';
 import { PEER_PORT } from './peer.ts';
+import { LOAD_SNIPPET, parseLoad } from './host-load.ts';
+import type { MachineLoad } from '../../shared/types.ts';
 
 /** Between two looks at the skills and at the branch and index of every known checkout. */
 const ROUND_SECONDS = 3;
@@ -50,7 +53,7 @@ cd "$HOME" || exit 1
 echo ready
 skills_were=; repos_were=; arts_were=; peer_was=; gits=; round=0
 while :; do
-  skills=$( (cd "$HOME/.claude/skills" 2>/dev/null && { ${SKILL_FILES(`-c '%Y %s %n'`)} || ${SKILL_FILES(`-f '%m %z %N'`)}; }) | cksum )
+  skills=$( { (cd "$HOME/.claude/skills" 2>/dev/null && { ${SKILL_FILES(`-c '%Y %s %n'`)} || ${SKILL_FILES(`-f '%m %z %N'`)}; }); stat -L -c '%Y %s' "$HOME/.claude/CLAUDE.md" 2>/dev/null || stat -L -f '%m %z' "$HOME/.claude/CLAUDE.md" 2>/dev/null; } | cksum )
   if [ $((round % ${FIND_EVERY})) -eq 0 ]; then gits=$(${hostFindGits()}); fi
   repos=$(printf '%s\\n' "$gits" | while IFS= read -r g; do [ -n "$g" ] && printf '%s\\t%s %s\\n' "$g" "$(cat "$g/HEAD" 2>/dev/null)" "$(stat -c %Y "$g/index" 2>/dev/null || stat -f %m "$g/index" 2>/dev/null)"; done)
   if [ "$skills" != "$skills_were" ]; then [ -z "$skills_were" ] || echo skills; skills_were=$skills; fi
@@ -68,6 +71,7 @@ while :; do
   if [ "$arts" != "$arts_were" ]; then [ -z "$arts_were" ] || echo artifacts; arts_were=$arts; fi
   peer=$(curl -sf -m 2 http://localhost:${PEER_PORT}/api/peer 2>/dev/null | tr -d '\\n')
   if [ "$peer" != "$peer_was" ]; then printf 'peer %s\\n' "$peer"; peer_was=$peer; fi
+${LOAD_SNIPPET}
   echo .
   round=$((round + 1))
   sleep ${ROUND_SECONDS}
@@ -89,9 +93,10 @@ export interface HostWatch {
  * made — whatever happened while it was away was not seen. `onRepos` gets the
  * checkouts that changed, as directories on the host, once per round; with
  * none, everything is to be looked at (a new connection). (`onRepos` is what
- * reads the artifacts then: they are read after every walk.)
+ * reads the artifacts then: they are read after every walk.) `onLoad` gets
+ * the host's load every round, and null when the connection ends.
  */
-export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: string[]) => void, onArtifacts: () => void, onPeer: (json: string | null) => void): HostWatch {
+export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: string[]) => void, onArtifacts: () => void, onPeer: (json: string | null) => void, onLoad: (load: MachineLoad | null) => void): HostWatch {
   let child: ChildProcess | undefined;
   let retry: NodeJS.Timeout | undefined;
   let connected = false;
@@ -116,6 +121,7 @@ export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: st
         else if (line.startsWith('repo ')) moved.push(line.slice('repo '.length).replace(/\/\.git$/, ''));
         else if (line === 'artifacts') onArtifacts();
         else if (line.startsWith('peer')) onPeer(line.slice('peer '.length) || null);
+        else if (line.startsWith('load ')) { const load = parseLoad(line); if (load) onLoad(load); }
         else if (line === '.' && moved.length) { onRepos(moved); moved = []; }
       }
     });
@@ -125,6 +131,8 @@ export function watchHost(host: string, onSkills: () => void, onRepos: (dirs: st
       if (connected) console.log(`ssh host ${host}: the watch ended; trying again every ${RETRY_MS / 1000}s`);
       // Its dashboard is not heard from any more either.
       if (connected) onPeer(null);
+      // Nor is its load: a number from before it went away would read as now.
+      onLoad(null);
       connected = false;
       waiting = true;
       if (!stopped) retry = setTimeout(connect, RETRY_MS);

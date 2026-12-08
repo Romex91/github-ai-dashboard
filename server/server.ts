@@ -34,7 +34,7 @@ import { VERSION } from './data/self-update.ts';
 import { Peering, type Hello } from './data/peer.ts';
 import { MainLink, PeerLinkStore, holdReverse, type PeerLink } from './data/peer-link.ts';
 import { mainDown, mainDownPage, peerBox, type PeerView } from './render/peer-view.ts';
-import { cloneAddr, parseCheckoutId, type DashItem, type ModelPick, type RowKind, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
+import { cloneAddr, parseCheckoutId, type DashItem, type ModelPick, type RowKind, type HunkPick, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
@@ -51,7 +51,7 @@ import { buildTrayHtml, todoOrderSetting, trayLive, type TrayView } from './rend
 import { promptDialog, promptMeta, promptPreview } from './render/prompt-view.ts';
 import { badDialog, badPending } from './render/bad-output-view.ts';
 import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
-import { skillBar, skillDialogBody, skillDecisions, skillDone } from './render/skills-view.ts';
+import { skillBar, skillDialogBody, skillDecisions, skillDone, skillHunkPicks } from './render/skills-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
 // repo root — DATA_DIR and the /public static route are both resolved from it.
@@ -1326,8 +1326,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const found = await githubService.hostSkills(param(req, 'host'));
       patch.patchElements(skillDialogBody(found, requestQuery(req)));
       // Cleared first: a merge would keep the last host's decisions for rows this one does not have.
-      signals(patch, { _skillDo: null });
-      signals(patch, { _skillDo: skillDecisions(found), _skillOpen: true });
+      signals(patch, { _skillDo: null, _skillHunk: null });
+      signals(patch, { _skillDo: skillDecisions(found), _skillHunk: skillHunkPicks(found), _skillOpen: true });
     });
   } else if (pathname === '/api/skill-apply' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
@@ -1335,9 +1335,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const order = param(req, 'order').split(',').map((entry) => entry.split(':'));
       const decided = Object.entries((data._skillDo ?? {}) as Record<string, string>).filter(([, action]) => action);
       const host = param(req, 'host');
+      // A hand-resolved row's picks, `{f<k>: {h<j>: pick}}`, as lists by file then hunk.
+      const hunks = (data._skillHunk ?? {}) as Record<string, Record<string, Record<string, string>>>;
+      const listed = <T>(byKey: Record<string, T>): T[] => Object.entries(byKey).sort(([a], [b]) => Number(a.slice(1)) - Number(b.slice(1))).map(([, value]) => value);
       const decisions = decided.map(([position, action]) => {
         const [skill, signature] = order[Number(position.slice(1))] ?? [];
-        return { skill: skill ?? '', signature: signature ?? '', action: action as SkillAction };
+        const picks = action === 'manual' ? listed(hunks[position] ?? {}).map((file) => listed(file) as HunkPick[]) : undefined;
+        return { skill: skill ?? '', signature: signature ?? '', action: action as SkillAction, ...(picks && { picks }) };
       });
       await githubService.resolveSkills(host, decisions);
       // The dialog stays open and says what was done, over what is left to decide; the buttons under the tabs count again.
@@ -1345,8 +1349,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       return sendPatches(req, res, (patch) => {
         patch.patchElements(skillDialogBody(left, requestQuery(req), decisions.map(({ skill, action }) => skillDone(host, skill, action))));
         patch.patchElements(skillBar(githubService.skillDifferences(hostsOf(req)), requestQuery(req)));
-        signals(patch, { _skillDo: null });
-        signals(patch, { _skillDo: skillDecisions(left) });
+        signals(patch, { _skillDo: null, _skillHunk: null });
+        signals(patch, { _skillDo: skillDecisions(left), _skillHunk: skillHunkPicks(left) });
       });
     });
   } else if (pathname === '/api/ssh/connect' && req.method === 'POST') {

@@ -7,18 +7,32 @@
 // machine's on the right. Every row starts on the recommended decision — copy
 // from the side with the newer text, or to the side that lacks the skill — with
 // a coloured hint saying why; one Apply carries out the rows as they stand.
+// The agents' global instructions, ~/.claude/CLAUDE.md, is one more row.
 //
 // The decisions live in the page as `$_skillDo.s<n>` — underscore-prefixed, so
 // they ride only the one request that applies them.
 import { escapeHtml } from '../lib/helpers.ts';
-import type { DiffLine, HostSkills, SkillAction, SkillDifference, SkillFileDifference } from '../../shared/types.ts';
+import { GLOBAL_INSTRUCTIONS, type DiffLine, type HostSkills, type SkillAction, type SkillDifference, type SkillFileDifference, type SkillSegment } from '../../shared/types.ts';
 import { attr, closeCross, dayAndTime, href } from './row-render.ts';
 
 const HERE = 'this machine';
 /** A machine's name the way a command would spell it. */
 const name = (host: string): string => `<code>${escapeHtml(host)}</code>`;
 
+/** A skill as the dialog names it: `/name`, or the global instructions' path. */
+const itemName = (skill: string): string => (skill === GLOBAL_INSTRUCTIONS ? skill : `/${skill}`);
+/** What a row is, in a sentence. */
+const kind = (skill: string): string => (skill === GLOBAL_INSTRUCTIONS ? 'file' : 'skill');
+
 const openDialog = (host: string, query: string): string => `@get('${href('/api/skill-host', { host }, query)}')`;
+
+/** What differs, counted: "2 differing skills", "differing CLAUDE.md", "1 differing skill and CLAUDE.md". */
+function differing(skills: SkillDifference[]): string {
+  const count = skills.filter((skill) => skill.skill !== GLOBAL_INSTRUCTIONS).length;
+  const global = count < skills.length;
+  const named = count ? `${count} differing skill${count === 1 ? '' : 's'}` : '';
+  return global ? (named ? `${named} and CLAUDE.md` : 'differing CLAUDE.md') : named;
+}
 
 /** The row of buttons under the tabs: one per host with differing skills. Empty when every skill is the same everywhere; patched again after an Apply. */
 export function skillBar(hosts: HostSkills[], query: string): string {
@@ -27,7 +41,7 @@ export function skillBar(hosts: HostSkills[], query: string): string {
     `<span id="skill-bar" class="skill-bar" data-testid="skill-bar">`
       + hosts.map(({ host, skills }) => (
         `<button class="skill-btn" data-testid="skill-host" data-on:click="${attr(openDialog(host, query))}">`
-          + `Resolve ${skills.length} differing skill${skills.length === 1 ? '' : 's'} between ${HERE} and ${escapeHtml(host)}`
+          + `Resolve ${differing(skills)} between ${HERE} and ${escapeHtml(host)}`
         + `</button>`
       )).join('')
     + `</span>`
@@ -155,18 +169,30 @@ interface Option {
  * agree. Two copies that differ are settled by copying.
  */
 function options(skill: SkillDifference, host: string): Option[] {
-  // Why the recommended copy is the recommended one.
+  const what = kind(skill.skill);
+  // Why the recommended choice is the recommended one.
   const why = !skill.there ? `Recommended: ${name(host)} does not have it`
     : !skill.here ? `Recommended: ${HERE} does not have it`
-      : 'Recommended: newest';
+      : skill.recommended === 'manual' ? (skill.changed === 'both' ? 'Recommended: both changed it since they last agreed' : 'Recommended: no record of which side changed it')
+        : skill.changed === 'both' ? 'Recommended: both changed it, in different lines'
+          : skill.changed ? `Recommended: only ${skill.changed === 'here' ? HERE : name(host)} changed it since they last agreed`
+            : 'Recommended: newest';
   const recommended = (action: SkillAction): Pick<Option, 'hint'> => (skill.recommended === action ? { hint: { text: why, tone: 'good' } } : {});
   const lastCopy: Pick<Option, 'hint'> = { hint: { text: 'removes the only copy', tone: 'danger' } };
+  // A copy over a side that changed it too throws that side's edit away.
+  const loses = (side: 'here' | 'there'): Pick<Option, 'hint'> => (skill.changed === 'both' ? { hint: { text: `loses what ${side === 'here' ? HERE : name(host)} changed`, tone: 'danger' } } : {});
+  const merge = skill.merge;
   const all: (Option | false)[] = [
-    skill.here && { action: 'push', label: `copy skill from ${HERE} to ${name(host)}`, ...recommended('push') },
-    skill.there && { action: 'pull', label: `copy skill from ${name(host)} to ${HERE}`, ...recommended('pull') },
-    !skill.here && { action: 'delete-there', label: `delete skill on ${name(host)}`, ...lastCopy },
-    !skill.there && { action: 'delete-here', label: `delete skill on ${HERE}`, ...lastCopy },
-    { action: 'ignore', label: 'ignore the difference in this skill' },
+    skill.here && { action: 'push', label: `copy ${what} from ${HERE} to ${name(host)}`, ...loses('there'), ...recommended('push') },
+    skill.there && { action: 'pull', label: `copy ${what} from ${name(host)} to ${HERE}`, ...loses('here'), ...recommended('pull') },
+    // Hunk by hunk: every file of it has to be text both sides could be read for.
+    skill.here && skill.there && skill.files.every((file) => file.hunks) && { action: 'manual', label: 'resolve manually: pick each differing part, see the result', ...recommended('manual') },
+    // Where only one side changed it, a merge is that side's copy: not offered twice.
+    !!merge?.clean && skill.changed !== 'here' && skill.changed !== 'there' && { action: 'merge', label: `merge both into one, on both machines`,
+      ...(merge.guessed ? { hint: { text: 'no record of their last agreed copy: keeps every line either side has', tone: 'danger' } } : {}), ...recommended('merge') },
+    !skill.here && { action: 'delete-there', label: `delete ${what} on ${name(host)}`, ...lastCopy },
+    !skill.there && { action: 'delete-here', label: `delete ${what} on ${HERE}`, ...lastCopy },
+    { action: 'ignore', label: `ignore the difference in this ${what}` },
     { action: '', label: 'decide later' },
   ];
   return all.filter((option): option is Option => option !== false);
@@ -177,7 +203,65 @@ function brief(skill: SkillDifference, host: string): string {
   if (!skill.there) return `only on ${HERE}`;
   if (!skill.here) return `only on ${name(host)}`;
   const count = skill.files.length;
-  return `${count} file${count === 1 ? '' : 's'} differ${count === 1 ? 's' : ''} · newer on ${skill.newer === 'here' ? HERE : name(host)}`;
+  const side = (which: 'here' | 'there'): string => (which === 'here' ? HERE : name(host));
+  const who = skill.changed === 'both' ? 'changed on both since they last agreed'
+    : skill.changed ? `changed on ${side(skill.changed)} since they last agreed`
+      : `newer on ${side(skill.newer)}`;
+  const overlap = skill.merge && !skill.merge.clean ? ` · <span class="skill-hint-danger">cannot merge: ${skill.merge.conflicts.map(escapeHtml).join(', ')}</span>` : '';
+  return `${count} file${count === 1 ? '' : 's'} differ${count === 1 ? 's' : ''} · ${who}${overlap}`;
+}
+
+/** Unchanged lines kept around a hunk; a longer run between two hunks is one gap row. */
+const HUNK_CONTEXT = 3;
+
+/**
+ * "Resolve manually" for one file: four columns — the host's copy, the picks,
+ * this machine's copy, and the result. Unchanged runs show a few lines around
+ * each hunk; each hunk is one row whose result column shows what its pick
+ * keeps, as the pick changes (`$_skillHunk.s<n>.f<k>.h<j>`).
+ */
+function hunkTable(parts: SkillSegment[], n: number, k: number, host: string): string {
+  // A side with no lines in a hunk says so, plainly: the other side added them.
+  const lines = (run: string[], tone = ''): string => (run.length
+    ? `<td class="${attr(`hunk-text${tone}`)}">${run.map(escapeHtml).join('\n')}</td>`
+    : `<td class="hunk-text hunk-empty">nothing here</td>`);
+  const plain = (line: string): string => `<tr class="hunk-same">${lines([line])}<td></td>${lines([line])}${lines([line])}</tr>`;
+  let hunk = 0;
+  const rows = parts.map((part, at) => {
+    if ('same' in part) {
+      const { same } = part;
+      const head = at === 0 ? [] : same.slice(0, HUNK_CONTEXT);
+      const tail = at === parts.length - 1 ? [] : same.slice(Math.max(head.length, same.length - HUNK_CONTEXT));
+      const hidden = same.length - head.length - tail.length;
+      return head.map(plain).join('')
+        + (hidden ? `<tr class="diff-gap"><td colspan="4">⋯ ${hidden} unchanged line${hidden === 1 ? '' : 's'}</td></tr>` : '')
+        + tail.map(plain).join('');
+    }
+    const signal = `_skillHunk.s${n}.f${k}.h${hunk++}`;
+    const pick = (value: string, label: string): string => (
+      `<label><input type="radio" name="${attr(`hunk-${n}-${k}-${hunk}`)}" value="${attr(value)}" data-testid="hunk-pick-${attr(value)}" data-bind="${attr(signal)}"/> ${label}</label>`
+    );
+    return (
+      `<tr class="hunk" data-testid="skill-hunk">`
+        + lines(part.left, ' diff-del')
+        + `<td class="hunk-picks">${pick('left', 'pick left')}${pick('right', 'pick right')}${pick('both', 'pick both')}</td>`
+        + lines(part.right, ' diff-add')
+        + `<td class="hunk-text hunk-result">`
+          + `<div data-show="${attr(`$${signal} !== 'right'`)}">${part.left.map(escapeHtml).join('\n')}</div>`
+          + `<div data-show="${attr(`$${signal} !== 'left'`)}">${part.right.map(escapeHtml).join('\n')}</div>`
+        + `</td>`
+      + `</tr>`
+    );
+  }).join('');
+  return (
+    `<div class="skill-diff hunk-table">`
+      + `<table>`
+        + `<colgroup><col/><col class="hunk-picks-col"/><col/><col/></colgroup>`
+        + `<thead><tr><th>${name(host)}</th><th></th><th>${HERE}</th><th>result</th></tr></thead>`
+        + `<tbody>${rows}</tbody>`
+      + `</table>`
+    + `</div>`
+  );
 }
 
 /** One skill: its name and how it differs — click to unfold the diff of every file — and the decisions under it. */
@@ -185,7 +269,7 @@ function skillRow(skill: SkillDifference, n: number, host: string): string {
   return (
     `<div class="skill-row" data-testid="skill-row">`
       + `<details>`
-        + `<summary data-testid="skill-expand"><span class="skill-name">/${escapeHtml(skill.skill)}</span> <span class="skill-brief">${brief(skill, host)}</span></summary>`
+        + `<summary data-testid="skill-expand"><span class="skill-name">${escapeHtml(itemName(skill.skill))}</span> <span class="skill-brief">${brief(skill, host)}</span></summary>`
         + skill.files.map((file) => (
           `<div class="skill-file" data-testid="skill-file">`
             + `<div class="skill-path">${escapeHtml(file.path)}</div>`
@@ -201,6 +285,12 @@ function skillRow(skill: SkillDifference, n: number, host: string): string {
           + `</label>`
         )).join('')
       + `</div>`
+      // Shown while "resolve manually" is the decision: every file, hunk by hunk.
+      + (skill.files.every((file) => file.hunks)
+        ? `<div class="skill-manual" data-testid="skill-manual" style="display:none" data-show="${attr(`$_skillDo.s${n} === 'manual'`)}">`
+          + skill.files.map((file, k) => `<div class="skill-file"><div class="skill-path">${escapeHtml(file.path)}</div>${hunkTable(file.hunks!, n, k, host)}</div>`).join('')
+          + `</div>`
+        : '')
     + `</div>`
   );
 }
@@ -209,12 +299,15 @@ function skillRow(skill: SkillDifference, n: number, host: string): string {
 export function skillDone(host: string, skill: string, action: SkillAction): string {
   // Plain text, escaped where it is drawn: not name(), which is markup.
   const there = host;
+  const it = itemName(skill);
   switch (action) {
-    case 'push': return `Copied /${skill} from ${HERE} to ${there}.`;
-    case 'pull': return `Copied /${skill} from ${there} to ${HERE}.`;
-    case 'delete-there': return `Deleted /${skill} on ${there} (a copy is in ~/.claude/skills-backup there).`;
-    case 'delete-here': return `Deleted /${skill} on ${HERE} (a copy is in ~/.claude/skills-backup).`;
-    case 'ignore': return `Left /${skill} as it is on both, and stopped asking about this difference.`;
+    case 'push': return `Copied ${it} from ${HERE} to ${there}.`;
+    case 'pull': return `Copied ${it} from ${there} to ${HERE}.`;
+    case 'manual': return `Resolved ${it} by hand: ${HERE} and ${there} now both have the result.`;
+    case 'merge': return `Merged ${it}: ${HERE} and ${there} now both have both sides' changes (the copies before are in ~/.claude/skills-backup).`;
+    case 'delete-there': return `Deleted ${it} on ${there} (a copy is in ~/.claude/skills-backup there).`;
+    case 'delete-here': return `Deleted ${it} on ${HERE} (a copy is in ~/.claude/skills-backup).`;
+    case 'ignore': return `Left ${it} as it is on both, and stopped asking about this difference.`;
   }
 }
 
@@ -224,16 +317,16 @@ export function skillDone(host: string, skill: string, action: SkillAction): str
  * dialog stays open on what is left, so the user sees the answer.
  */
 export function skillDialogBody({ host, skills }: HostSkills, query: string, done: string[] = []): string {
-  const only = '{filterSignals: {include: /^_skillDo\\./, exclude: /^$/}}';
+  const only = '{filterSignals: {include: /^_skill(Do|Hunk)\\./, exclude: /^$/}}';
   // Which skill each `s<n>` is, and the difference it was decided about: the decisions name positions.
   const order = skills.map((skill) => `${skill.skill}:${skill.signature}`).join(',');
   return (
     `<div id="skill-dialog-body">`
       + closeCross('skill-close', '$_skillOpen = false', { corner: true })
-      + `<div class="dlg-title" data-testid="skill-title">Skills that differ between ${HERE} and ${name(host)}</div>`
+      + `<div class="dlg-title" data-testid="skill-title">Skills and ${GLOBAL_INSTRUCTIONS} that differ between ${HERE} and ${name(host)}</div>`
       + (done.length ? `<div class="skill-done" data-testid="skill-done" role="status"><b>Done.</b>${done.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div>` : '')
       + `<div class="dlg-subtitle" data-testid="skill-summary">`
-        + (skills.length ? 'The recommended decision is selected for every skill. Change the ones you disagree with, then apply once. Click a skill to see what differs. A copy makes the receiving side identical to the sending one.' : 'Every skill is the same on both now.')
+        + (skills.length ? 'Where there is a recommended decision, it is selected. Change the ones you disagree with, then apply once. Click a row to see what differs. A copy makes the receiving side identical to the sending one; a merge gives both sides both sets of changes.' : 'Everything is the same on both now.')
       + `</div>`
       + skills.map((skill, n) => skillRow(skill, n, host)).join('')
       + `<div class="dlg-subtitle">Whatever a machine has now is copied to ~/.claude/skills-backup there first, before a copy and before a delete.</div>`
@@ -249,6 +342,14 @@ export function skillDialogBody({ host, skills }: HostSkills, query: string, don
   );
 }
 
+/** Every hunk's starting pick: `{s<n>: {f<k>: {h<j>: pick}}}`, for the rows that can be resolved by hand. */
+export function skillHunkPicks({ skills }: HostSkills): Record<string, Record<string, Record<string, string>>> {
+  return Object.fromEntries(skills.flatMap((skill, n) => (skill.files.every((file) => file.hunks)
+    ? [[`s${n}`, Object.fromEntries(skill.files.map((file, k) => [`f${k}`,
+      Object.fromEntries(file.hunks!.filter((part) => !('same' in part)).map((part, j) => [`h${j}`, (part as { pick: string }).pick]))]))]]
+    : [])));
+}
+
 /** Every row's starting decision: the recommended one. */
 export function skillDecisions({ skills }: HostSkills): Record<string, string> {
   return Object.fromEntries(skills.map((skill, n) => [`s${n}`, skill.recommended]));
@@ -258,7 +359,7 @@ export const SKILLS_CSS = `
         .skill-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 12px; }
         .skill-btn { background: none; border: 1px solid #d29922; color: #d29922; padding: 2px 8px; border-radius: 3px; font-family: inherit; font-size: 11px; cursor: pointer; }
         .skill-btn:hover { background: #d29922; color: #0d1117; }
-        .skill-modal { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;z-index:300;max-width:1200px;width:94%;max-height:88vh;overflow-y:auto;font-size:12px;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
+        .skill-modal { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;z-index:300;max-width:1800px;width:96%;max-height:88vh;overflow-y:auto;font-size:12px;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
         .skill-modal code { color:#e6edf3;background:#21262d;border-radius:3px;padding:0 4px; }
         .skill-row { background:#0d1117;border-radius:4px;padding:8px 10px;margin-bottom:8px; }
         .skill-row summary { cursor:pointer; }
@@ -289,4 +390,14 @@ export const SKILLS_CSS = `
         .skill-diff .diff-del .diff-word { background:rgba(248,81,73,.45);border-radius:2px; } .skill-diff .diff-add .diff-word { background:rgba(63,185,80,.45);border-radius:2px; }
         .skill-diff .diff-none { background:#0d1117; }
         .skill-diff .diff-gap td { text-align:center;color:#484f58;background:#0d1117;padding:2px 8px; }
-        .skill-diff-none { margin:6px 0;color:#8b949e; }`;
+        .skill-diff-none { margin:6px 0;color:#8b949e; }
+        /* Resolve manually: host | picks | this machine | result. */
+        .hunk-table .hunk-picks-col { width:110px; }
+        .hunk-table .hunk-text { white-space:pre-wrap;overflow-wrap:anywhere;padding:1px 8px; }
+        .hunk-table td + td { border-left:1px solid #21262d; }
+        .hunk-table .hunk-same td { color:#8b949e; }
+        .hunk-table tr.hunk > td { border-top:1px solid #30363d;border-bottom:1px solid #30363d;padding-top:4px;padding-bottom:4px; }
+        .hunk-table .hunk-picks { display:flex;flex-direction:column;gap:2px;white-space:nowrap; }
+        .hunk-table .hunk-picks label { cursor:pointer;color:#8b949e; } .hunk-table .hunk-picks label:has(input:checked) { color:#e6edf3; }
+        .hunk-table .hunk-result { background:rgba(56,139,253,.10); }
+        .hunk-table .hunk-empty { color:#484f58;font-style:italic;background:#0d1117; }`;

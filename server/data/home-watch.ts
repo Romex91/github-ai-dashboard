@@ -1,7 +1,7 @@
 // ONE watch over the home directory, for the two things the dashboard used to
 // find out by looking again on a timer or on a click:
 //
-// - a skill under ~/.claude/skills was edited, added or removed — so the
+// - a skill under ~/.claude/skills, or ~/.claude/CLAUDE.md, was edited, added or removed — so the
 //   comparison with the ssh hosts (skill-sync.ts) is redone when it happens,
 //   not within fifteen minutes;
 // - a git checkout appeared, went away, switched branch or had its index
@@ -34,6 +34,8 @@ const REPOS_SETTLE_MS = 1000;
 const ARTIFACTS_SETTLE_MS = 300;
 
 const SKILLS = join('.claude', 'skills');
+/** The agents' global instructions, kept the same across machines like a skill (skill-sync.ts). */
+const GLOBAL_INSTRUCTIONS = join('.claude', 'CLAUDE.md');
 
 /**
  * Where skills live, from the home directory: ~/.claude/skills itself, and the
@@ -42,13 +44,13 @@ const SKILLS = join('.claude', 'skills');
  */
 function skillRoots(home: string): string[] {
   const dir = join(home, SKILLS);
-  if (!existsSync(dir)) return [SKILLS];
+  if (!existsSync(dir)) return [SKILLS, GLOBAL_INSTRUCTIONS];
   const linked = readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isSymbolicLink() && existsSync(join(dir, entry.name)))
     .map((entry) => relative(home, realpathSync(join(dir, entry.name))))
     // A skill linked from outside the home directory is outside this watch.
     .filter((path) => !path.startsWith('..'));
-  return [SKILLS, ...linked];
+  return [SKILLS, GLOBAL_INSTRUCTIONS, ...linked];
 }
 
 /**
