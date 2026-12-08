@@ -318,19 +318,37 @@ const lastRead = new Map<string, string[]>();
  * what it already showed, and only what reads differently is news. No session
  * is held open for it — tmux keeps the lines, and reading them again is one
  * command per terminal.
+ *
+ * At most `budget` characters, shared out equally among the terminals with
+ * news, each keeping its newest lines. Not the tail of all of them together:
+ * that kept the last terminal or two in session order, and the news of the
+ * first — an agent done, or asking — never reached the status (2026-12-08).
  */
-export async function newLines(addr: string): Promise<string> {
+export async function newLines(addr: string, budget: number): Promise<string> {
   const { host } = parseCloneAddr(addr);
-  const parts: string[] = [];
+  const news: { name: string; fresh: string[] }[] = [];
   for (const session of await sessions(addr)) {
     const key = `${host ?? ''}\0${session.id}`;
     const now = (await log(host, session)).split('\n');
     const before = new Set(lastRead.get(key) ?? []);
     lastRead.set(key, now);
     const fresh = now.filter((line) => line && !before.has(line));
-    if (fresh.length) parts.push(`## Terminal "${session.name}"\n\n\`\`\`\n${fresh.join('\n')}\n\`\`\``);
+    if (fresh.length) news.push({ name: session.name, fresh });
   }
-  return parts.join('\n\n');
+  const share = Math.floor(budget / Math.max(1, news.length));
+  return news.map(({ name, fresh }) => `## Terminal "${name}"\n\n\`\`\`\n${newest(fresh, share)}\n\`\`\``).join('\n\n');
+}
+
+/** The newest of `lines` that fit in `chars`, whole lines; the newest line alone, cut to its end, when even it does not. */
+export function newest(lines: string[], chars: number): string {
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of [...lines].reverse()) {
+    if (used + line.length + 1 > chars) break;
+    kept.unshift(line);
+    used += line.length + 1;
+  }
+  return kept.length ? kept.join('\n') : (lines.at(-1) ?? '').slice(-chars);
 }
 
 /** The whole naming prompt: the fixed frame around the editable `instructions` and what the terminal shows. */

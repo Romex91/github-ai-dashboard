@@ -34,7 +34,7 @@ import { guessRule, type BadOutput } from './bad-output.ts';
 import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
 import { createSession, inVscode, installCommand, killAll, newLines, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
-import { statusLines, updateStatus, writeStatus, type StatusLine } from './checkout-status.ts';
+import { NEW_LINES_SHOWN, statusLines, updateStatus, writeStatus, type StatusLine } from './checkout-status.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines } from './cooperation.ts';
 import { cleanAiCache } from './ai-cache.ts';
@@ -350,6 +350,8 @@ export class GithubService {
   private restatedAt = new Map<string, number>();
   /** The checkouts whose status is being updated right now: one question at a time each. */
   private updating = new Set<string>();
+  /** Checkouts whose terminals reported again while their status was being updated: updated once more after. */
+  private reportedAgain = new Set<string>();
   /** When the newest pass landed. The footer reports this, not the render time. */
   fetchedAt: number | null = null;
   username = '';
@@ -1274,12 +1276,14 @@ export class GithubService {
    * status is not written either, so a row changes only when there is news.
    */
   private onActivity(addr: string): void {
-    if (!DEEP_JUDGE || this.updating.has(addr)) return;
+    if (!DEEP_JUDGE) return;
+    // One at a time per checkout; a report that comes meanwhile — the terminals fell still, say — is not lost: it runs once that one is done.
+    if (this.updating.has(addr)) { this.reportedAgain.add(addr); return; }
     const row = [...this.rows.values()].find((candidate) => candidate.ai && this.cloneFor(candidate, candidate.ai)?.path === addr);
     if (!row) return;
     this.updating.add(addr);
     void (async () => {
-      const lines = await newLines(addr);
+      const lines = await newLines(addr, NEW_LINES_SHOWN);
       if (!lines) return;
       const current = row.ai!.statusText;
       const answer = await updateStatus({
@@ -1289,7 +1293,10 @@ export class GithubService {
       if (answer.statusText === current) return;
       const line = await writeStatus(addr, answer.needsMe, answer.statusText);
       this.noteStatus(addr, [...this.statuses.get(addr) ?? [], line]);
-    })().catch((err: Error) => console.error(`status update failed for ${addr}:`, err.message)).finally(() => { this.updating.delete(addr); });
+    })().catch((err: Error) => console.error(`status update failed for ${addr}:`, err.message)).finally(() => {
+      this.updating.delete(addr);
+      if (this.reportedAgain.delete(addr)) this.onActivity(addr);
+    });
   }
 
   /**

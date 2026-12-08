@@ -1234,7 +1234,8 @@ check('the A/B containers can only "ssh" to the fake host',
 {
   const cs = read('server/data/checkout-status.ts');
   check('terminal activity asks the small status question, and only when there is news',
-    /if \(!DEEP_JUDGE \|\| this\.updating\.has\(addr\)\) return;/.test(svc) && /const lines = await newLines\(addr\);\s*if \(!lines\) return;/.test(svc)
+    /if \(!DEEP_JUDGE\) return;/.test(svc) && /if \(this\.updating\.has\(addr\)\) \{ this\.reportedAgain\.add\(addr\); return; \}/.test(svc)
+    && /const lines = await newLines\(addr, NEW_LINES_SHOWN\);\s*if \(!lines\) return;/.test(svc)
     && /if \(answer\.statusText === current\) return;/.test(svc) && /'--tools', ''/.test(cs) && !/checkout:/.test(cs.slice(cs.indexOf('askClaude({')))
     && /deepKey\(item, ai, clone, progress\.stamp, review\);/.test(svc),
     'minutes of opus reading the repository every time a terminal prints, for as long as an agent works');
@@ -1278,6 +1279,22 @@ check('the activity icon is inside every tmux button and follows two declared si
   'an icon reading a signal the page never declared: an error on every row, and no icon');
 const tmuxSrc = read('server/data/tmux.ts');
 const termView = read('server/render/terminal-view.ts');
+// A checkout's status follows its terminals (onActivity). Two ways it went
+// stale (2026-12-08): the new lines of all terminals were cut to their common
+// tail, so the first terminals' news never reached the question; and a report
+// that came while an update ran was dropped — often the one saying the work stopped.
+{
+  const { newest } = await import('../server/data/tmux.ts');
+  const lines = Array.from({ length: 80 }, (_, n) => `line ${n} ${'x'.repeat(50)}`);
+  const kept = newest(lines, 2000);
+  check('a status update sees every terminal\'s newest lines, and a report during an update is not lost',
+    kept.length <= 2000 && kept.endsWith(lines[79]) && !kept.includes('line 0 ')
+      && /const share = Math\.floor\(budget \/ Math\.max\(1, news\.length\)\);/.test(tmuxSrc)
+      && /await newLines\(addr, NEW_LINES_SHOWN\)/.test(svc) && !/newLines\.slice\(/.test(read('server/data/checkout-status.ts'))
+      && /if \(this\.updating\.has\(addr\)\) \{ this\.reportedAgain\.add\(addr\); return; \}/.test(svc)
+      && /if \(this\.reportedAgain\.delete\(addr\)\) this\.onActivity\(addr\);/.test(svc),
+    'a status that keeps saying what an agent was doing, because its terminal\'s news was cut or its report dropped');
+}
 const termEl = read('public/terminal.ts');
 // A terminal route is a shell. The server listens on every interface, so each
 // of them has to refuse the network by itself; one that forgets is a remote

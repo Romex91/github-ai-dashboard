@@ -17,8 +17,8 @@ import { parseCloneAddr } from '../../shared/types.ts';
 
 /** How many statuses of a checkout are read: the one shown, and the history a writer sees. */
 const HISTORY = 8;
-/** New terminal lines an update is shown, at most: the newest. An agent that printed a thousand is summed up by its last ones. */
-const NEW_LINES_SHOWN = 6000;
+/** New terminal lines an update is shown, in characters, shared among the terminals (tmux.ts newLines): an agent that printed a thousand is summed up by its last ones. */
+export const NEW_LINES_SHOWN = 6000;
 
 /** One line of status.md. */
 export interface StatusLine {
@@ -121,7 +121,7 @@ ${past || '(none)'}
 What its tmux terminals printed since the last look, newest last. They are
 ${working ? 'still printing' : 'standing still now'}:
 
-${newLines.slice(-NEW_LINES_SHOWN)}
+${newLines}
 
 Write the status. Be conservative:
 - If the new lines add nothing I need to know, answer with the status shown
