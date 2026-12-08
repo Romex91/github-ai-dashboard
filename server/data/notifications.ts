@@ -151,7 +151,9 @@ export function questionOf(event: DashEvent): EventPrompt {
 
 /** What the AI is shown about `event`: its row as the status judge read it, and what happened. */
 export function dataOf(event: DashEvent, row: DashItem, me: Me): EventData {
-  return { username: me.login, context: withoutDiff(row.ai!.prContext), happened: questionOf(event) === 'reviewReason' ? '' : happened(event) };
+  if (questionOf(event) === 'reviewReason') return { username: me.login, context: withoutDiff(row.ai!.prContext), happened: '' };
+  const whose = row.section === 'mine' ? 'On my PR' : `On @${row.author}'s ${row.html_url.includes('/pull/') ? 'PR' : 'issue'}, not mine`;
+  return { username: me.login, context: withoutDiff(row.ai!.prContext), happened: `${whose}:\n${happened(event)}` };
 }
 
 /** What happened, in plain words, as the AI reads it. */

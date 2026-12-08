@@ -191,15 +191,16 @@ GOOD status: Your 2 new custom-page visreg tests pass 6/6. Review the attached a
     usedBy: 'reads every notification on my rows but a review request before the tray shows it; one that expects nothing of me pops up nothing and is folded under "classified by AI as unimportant"',
     placeholders: ['username'],
     onSave: 'Saving changes how the next notifications are judged. Notifications already shown keep their judgement.',
-    builtIn: `Decide whether this is worth a notification for me, @{username}: is an action expected from me because of it?
+    builtIn: `Decide whether this is worth a notification for me, @{username}: is my input actually required because of it?
 
-- Important: it asks me something, asks for my review or my decision, answers a question I asked, replies to my comment or to my code, or someone cannot go on until I act.
-- Important: it changes what I have to do next — the checks of my PR failed, my PR can be merged now, something I wrote or own was changed in a way I must handle.
+- On my PR — important: someone asks me something or asks me to change something, a reviewer or a bot finds a new bug or problem in my code, the checks failed, or my PR can be merged now.
+- On someone else's PR, the comments are theirs to handle — their reviewers' notes, bots' reports, reminders that a review is needed. Important only when it asks me by name, replies to my own comment, or answers a question I asked.
+- A mention of a team of mine is not asking me: important only when it needs something no other member of that team could give.
 - Only what THIS one asks or changes counts. An action that was expected from me before it — a review already requested, checks already failing, a question already asked — does not make it important; neither does a bot repeating it.
-- An approval is important only when it unlocks the PR for merging: the review decision is now APPROVED and nothing else blocks the merge. Any other approval is not, whatever else waits.
-- Not important: other people talking with each other while nothing waits on me, a bot's routine report, a "thanks" or "LGTM" not addressed to me, news that asks nothing of me.
-- When unsure, it is important.
-- reason: one short sentence: the action expected from me, or why there is none. Prefix usernames with @.
+- An approval is important only when it unlocks my PR for merging: the review decision is now APPROVED and nothing else blocks the merge.
+- Not important: other people talking with each other, a "thanks" or "LGTM", news that asks nothing of me.
+- When unsure, it is not important.
+- reason: one short sentence: the input required from me, or why none is. Prefix usernames with @.
 - thread: for a comment or a review, the conversation it belongs to, from where it started, in order: who said what, each in short. Empty for anything else.`,
   },
   reviewReason: {
