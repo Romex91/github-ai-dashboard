@@ -100,7 +100,8 @@ function stackGroups(items: DashItem[], stacks: PrStack[], row: (item: DashItem)
 /** The headings of a dashboard table; a table of issues has no CI, and its column stays for the others' sake. */
 function dashHeadings(kind: RowKind, query: string): Record<string, Heading> {
   return {
-    'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: 'Title', sorts: true }, 'branch-col': { label: 'Branch', sorts: true },
+    'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: kind === 'Checkout' ? 'PR' : 'Title', sorts: true },
+    'path-col': { label: 'Path', sorts: true }, 'branch-col': { label: 'Branch', sorts: true },
     'status-col': { label: 'AI-Status', sorts: true }, 'artifacts-col': { label: `Artifacts ${promptGear({ id: 'artifacts' }, query)}`, sorts: false },
     'ci-col': kind === 'Issue' ? { label: '', sorts: false } : { label: 'CI', sorts: true }, 'days-col': { label: 'Days', sorts: true },
   };
@@ -295,7 +296,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>`
         + `<style>${PAGE_CSS}</style>`
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _artOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _artOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}}"`
         + ` data-effect="localStorage.setItem('tab', $_tab); localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
@@ -460,6 +461,7 @@ ${ROW_CSS}
         .ci-col { font-size: 11px; vertical-align: top; }
         .repo-col { font-weight: 500; width: 5%; }
         .title-col { width: 18%; }
+        .path-col { width: 14%; font-size: 11px; color: #8b949e; overflow-wrap: anywhere; }
         .status-col { font-size: 11px; width: 37%; position: relative; }
         .branch-col { font-size: 11px; width: 24%; position: relative; }
         .ci-col { width: 8%; }

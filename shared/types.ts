@@ -362,7 +362,7 @@ export type RowKind = typeof ROW_KINDS[number];
 
 /** The columns each kind of row has, by their class, in the order they start in. */
 export const ROW_COLUMNS: Record<RowKind, readonly string[]> = {
-  Checkout: ['repo-col', 'title-col', 'branch-col', 'status-col', 'artifacts-col', 'ci-col', 'days-col'],
+  Checkout: ['repo-col', 'title-col', 'path-col', 'branch-col', 'status-col', 'artifacts-col', 'ci-col', 'days-col'],
   Pr: ['repo-col', 'title-col', 'branch-col', 'status-col', 'ci-col', 'days-col'],
   Issue: ['repo-col', 'title-col', 'status-col', 'ci-col', 'days-col'],
   Correspondence: ['repo-col', 'title-col', 'status-col', 'ci-col', 'days-col'],

@@ -8,7 +8,7 @@ import type { ColumnLayout, RowKind } from '../../shared/types.ts';
 
 /** What the menu calls each column. */
 const COLUMN_NAMES: Record<string, string> = {
-  'repo-col': 'Repo', 'title-col': 'Title', 'branch-col': 'Branch', 'status-col': 'AI-Status',
+  'repo-col': 'Repo', 'title-col': 'Title', 'path-col': 'Path', 'branch-col': 'Branch', 'status-col': 'AI-Status',
   'artifacts-col': 'Artifacts', 'ci-col': 'CI', 'days-col': 'Days',
 };
 /** What the menu calls each kind of row. */
@@ -32,6 +32,8 @@ export function columnsMenuReopen(query: string): string {
 export function columnsMenu(kind: RowKind, layout: ColumnLayout, query: string): string {
   const post = (params: Record<string, string>, extra = '') => `@post('${href('/api/columns', { kind, ...params }, query)}'${extra})`;
   const shown = layout.order.length - layout.hidden.length;
+  // A checkout's title is the PR found for it; its path is a column of its own.
+  const name = (column: string): string => (kind === 'Checkout' && column === 'title-col' ? 'PR' : COLUMN_NAMES[column] ?? column);
   const grouped = new Set(columnGroups(layout).filter((group) => group.length > 1).flat());
   // Dropped on a column: the dragged one goes before it. The column's name rides a header, as it is only known while dragging.
   const dropBefore = (before: string) => `evt.preventDefault(); ${post({ op: 'move', before }, `, {headers: {'x-column': evt.dataTransfer.getData('text/plain')}}`)}`;
@@ -44,7 +46,7 @@ export function columnsMenu(kind: RowKind, layout: ColumnLayout, query: string):
         + ` data-on:dragover="evt.preventDefault()" data-on:drop="${attr(dropBefore(column))}">`
         + `<span class="colm-grip" title="Drag to put it elsewhere">⋮⋮</span>`
         + `<label><input type="checkbox" data-testid="columns-show"${hidden ? '' : ' checked'}${!hidden && shown === 1 ? ' disabled' : ''}`
-          + ` data-on:change="${attr(post({ op: 'toggle', col: column }))}"> ${COLUMN_NAMES[column] ?? column}</label>`
+          + ` data-on:change="${attr(post({ op: 'toggle', col: column }))}"> ${name(column)}</label>`
       + `</li>`
     );
   };
@@ -53,7 +55,7 @@ export function columnsMenu(kind: RowKind, layout: ColumnLayout, query: string):
     const on = layout.joined.some(([x, y]) => x === a && y === b);
     return (
       `<li class="colm-link"><button class="colm-join${on ? ' on' : ''}" data-testid="columns-join"`
-        + ` title="${on ? `${COLUMN_NAMES[a]} and ${COLUMN_NAMES[b]} are one column, one under the other. Click to make them two again.` : `Draw ${COLUMN_NAMES[a]} and ${COLUMN_NAMES[b]} as one column, one under the other.`}"`
+        + ` title="${on ? `${name(a)} and ${name(b)} are one column, one under the other. Click to make them two again.` : `Draw ${name(a)} and ${name(b)} as one column, one under the other.`}"`
         + ` data-on:click="${attr(post({ op: 'join', col: a }))}">${on ? '🔗 connected' : '🔗'}</button></li>`
     );
   };

@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
 import { checkoutActions } from './checkout-actions-view.ts';
-import { MODELS, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnLayout, type ColumnLayouts, type ColumnWidthMap, type DashItem, type RowKind, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type StackPlace, type TerminalActivities } from '../../shared/types.ts';
+import { MODELS, parseCheckoutId, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnLayout, type ColumnLayouts, type ColumnWidthMap, type DashItem, type RowKind, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type StackPlace, type TerminalActivities } from '../../shared/types.ts';
 
 /**
  * Everything a row's cells need beyond the row itself.
@@ -621,7 +621,25 @@ export function inlineActionsCell(index: number, inner: string): string {
 }
 
 /**
- * A checkout row's title cell: the PR the AI pass found for it, then the path.
+ * A checkout's `hide`, asked twice: the click asks "hide this checkout?" in
+ * its place, and only "yes, hide" posts. `$_hideAsk` names the one checkout
+ * asking; another row's `hide` moves the question there.
+ */
+function hideAction(clonePath: string, query: string): string {
+  // Encoded: an `ssh://…` path spelled out in the expression put a `//` in it, and the click set nothing.
+  const me = attr(jsString(encodeURIComponent(clonePath)));
+  return (
+    ` <span class="inline-action checkout-hide" data-testid="checkout-hide" title="Hide this checkout from the list. Settings in the tray › Show hidden checkouts brings it back."`
+      + ` data-show="$_hideAsk !== ${me}" data-on:click="$_hideAsk = ${me}">hide</span>`
+    + `<span class="checkout-hide-ask" data-testid="checkout-hide-ask" style="display:none" data-show="$_hideAsk === ${me}"> hide this checkout? `
+      + `<span class="inline-action" data-testid="checkout-hide-yes" data-on:click="$_hideAsk = ''; @post('${href('/api/checkout-hide', { clonePath }, query)}')">yes, hide</span> `
+      + `<span class="inline-action" data-testid="checkout-hide-no" data-on:click="$_hideAsk = ''">no</span>`
+    + `</span>`
+  );
+}
+
+/**
+ * A checkout row's PR cell: the PR the AI pass found for it, empty until then.
  * Its own function because the PR arrives after first paint, and the cell is
  * re-rendered whole rather than prepended to — a second `#pr-link` is what a
  * prepend onto an already-painted cell produced.
@@ -633,10 +651,18 @@ export function checkoutTitleCell(ctx: RowCtx, item: DashItem): string {
       + (item._checkoutPRDiscovered && item.title ? (`<div id="pr-link-${i}" data-testid="pr-link">`
           + `<a href="${escapeHtml(item.html_url)}">#${item.number} ${escapeHtml(item.title)}</a>${stackLabel(ctx.stack)}${item.state ? chip(item.state, STATE_TONES[item.state] ?? 'grey') : ''}`
         + `</div>`) : '')
-      + escapeHtml(item._checkoutDisplayPath ?? '')
+    + `</td>`
+  );
+}
+
+/** A checkout row's path cell: where the clone is, its machine in a colour of its own, and on the Checkouts tab its `hide`. */
+function checkoutPathCell(ctx: RowCtx, item: DashItem): string {
+  const { name, path } = parseCheckoutId(item._checkoutDisplayPath ?? '');
+  return (
+    `<td class="path-col" data-testid="path">`
+      + `<span class="path-host" data-testid="path-host">${escapeHtml(name)}</span>:${escapeHtml(path)}`
       // On the Checkouts tab only (no view): the list it takes the row off. Settings › Show hidden checkouts brings it back.
-      + (ctx.view ? '' : ` <span class="inline-action checkout-hide" data-testid="checkout-hide" title="Hide this checkout from the list. Settings in the tray › Show hidden checkouts brings it back."`
-        + ` data-on:click="@post('${href('/api/checkout-hide', { clonePath: item._checkoutPath ?? '' }, ctx.query)}')">hide</span>`)
+      + (ctx.view ? '' : hideAction(item._checkoutPath ?? '', ctx.query))
     + `</td>`
   );
 }
@@ -661,6 +687,7 @@ export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, arti
       + arrangeRow('Checkout', ctx, {
         'repo-col': `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(item.repo.split('/').pop() ?? item.repo)}</td>`,
         'title-col': checkoutTitleCell(ctx, item),
+        'path-col': checkoutPathCell(ctx, item),
         'branch-col': `<td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>`,
         'status-col': statusCell(item, ctx),
         'artifacts-col': artifactsCell,
@@ -687,6 +714,8 @@ export const ROW_CSS = `
         .correspondence-citations a:hover { color: #c9d1d9; }
         .archive-tooltip { display: none; position: absolute; left: 0; bottom: 100%; background: #161b22; border: 1px solid #f85149; border-radius: 4px; padding: 4px 8px; color: #f85149; font-weight: 700; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
         .action-btn-archive:hover .archive-tooltip { display: block; }
+        /* The machine in a checkout's path, so rows on different machines tell apart at a glance. */
+        .path-host { color: #d2a8ff; }
         .status-good { color: #3fb950; }
         .status-warning { color: #d29922; }
         .status-bad { color: #f85149; }
@@ -729,7 +758,7 @@ export const ROW_CSS = `
             table.cw-view, table.cw-view > tbody { display: block; width: 100%; }
             table.cw-view tr { display: flex; }
             table.cw-view td { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
-            .cw-view .repo-col { flex-grow: 6; } .cw-view .title-col { flex-grow: 22; } .cw-view .branch-col { flex-grow: 16; }
+            .cw-view .repo-col { flex-grow: 6; } .cw-view .title-col { flex-grow: 22; } .cw-view .path-col { flex-grow: 14; } .cw-view .branch-col { flex-grow: 16; }
             .cw-view .status-col { flex-grow: 34; } .cw-view .artifacts-col { flex-grow: 16; } .cw-view .ci-col { flex-grow: 10; } .cw-view .days-col { flex-grow: 4; }
             tr[data-cw] > td { position: relative; }
             tr[data-cw] > td:not(:last-child)::after { content: ''; position: absolute; top: 15%; bottom: 15%; right: 0; width: 6px; border-right: 1px solid #484f58; cursor: col-resize; touch-action: none; }
@@ -754,6 +783,7 @@ export const ROW_CSS = `
             td { border-bottom: none; box-sizing: border-box; }
             .repo-col { width: auto; }
             .title-col { width: 100%; order: 1; }
+            .path-col { width: 100%; order: 1; }
             .branch-col { width: 100%; order: 2; }
             .status-col { width: 100%; order: 3; }
             .artifacts-col { width: 100%; order: 4; }

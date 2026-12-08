@@ -1680,7 +1680,10 @@ check('an unreachable host is walked again by itself, and an open page sees its 
 
 // --- a checkout hidden from the list, and brought back from Settings ----------
 check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidden from the tray\'s Settings',
-  /data-testid="checkout-hide"/.test(read('server/render/row-render.ts')) && /\(ctx\.view \? '' :/.test(read('server/render/row-render.ts'))
+  /data-testid="checkout-hide"/.test(read('server/render/row-render.ts')) && /\(ctx\.view \? '' : hideAction\(/.test(read('server/render/row-render.ts'))
+  // A click only asks; "yes, hide" is what posts.
+  && /data-on:click="\$_hideAsk = \$\{me\}">hide<\/span>/.test(read('server/render/row-render.ts'))
+  && /data-testid="checkout-hide-yes" data-on:click="\$_hideAsk = ''; @post\('\$\{href\('\/api\/checkout-hide'/.test(read('server/render/row-render.ts'))
     && /data-testid="checkout-unhide"/.test(read('server/render/tray-html.ts'))
     && (srv.match(/checkoutsFor\(req, hosts\)\.shown/g) || []).length === 3 && /checkouts: checkoutsFor\(req, hostsOf\(req\)\)\.shown/.test(srv)
     && !/checkouts: githubService\.checkoutRows\(/.test(srv),
