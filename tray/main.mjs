@@ -127,9 +127,12 @@ app.whenReady().then(() => {
     void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<body style="background:#0d1117;color:#8b949e;font:13px system-ui;padding:24px">${text}</body>`)}`);
   });
   // A link that leaves the server belongs in the real browser, not in the tray window.
+  // So does a checkout's terminals page: the window hides the moment it loses
+  // focus, so a terminal in it could not be typed into. Every such link, however
+  // it was drawn (the tray page, a row patched later, a dialog), lands here.
   win.webContents.setWindowOpenHandler(({ url }) => { openInBrowser(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (event, url) => {
-    if (isDashboard(url)) return;
+    if (isDashboard(url) && new URL(url).pathname !== '/terminals') return;
     event.preventDefault();
     openInBrowser(url);
   });

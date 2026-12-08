@@ -305,6 +305,7 @@ function patchPicker(patch: Patcher, item: DashItem, ctx: RowCtx, scan: Scan, fi
     cloneTargets: scan.cloneTargets,
     machines: githubService.machinesOf([...scan.cloneTargets, ...scan.clones.map((clone) => clone.path)]),
     query: ctx.query,
+    vscode: githubService.vscode,
     checking: scan.quick,
   }));
   if (first) signals(patch, { clonePath: scan.cloneTargets[0], _dialogReady: true });

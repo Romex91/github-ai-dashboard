@@ -5,7 +5,7 @@
 // `[data-action="cancel"]`. They are kept byte-identical to the old markup so
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
-import { attr, chip, cloneChips, closeCross, href, jsString } from './row-render.ts';
+import { attr, chip, cloneChips, closeCross, href, inlineActions, jsString } from './row-render.ts';
 import { hostClass, hostLoadLine, hostName } from './host-view.ts';
 import { parseCheckoutId, parseCloneAddr, type ScannedClone } from '../../shared/types.ts';
 
@@ -15,15 +15,16 @@ function shownPath(shown: string): string {
   return `<span class="${hostClass(name)}">${escapeHtml(name)}</span>:${escapeHtml(path)}`;
 }
 
-function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, n: number): string {
+function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, vscode: boolean, n: number): string {
   // The dialog spells the dirty chip out; the row version is terser.
   const chips = cloneChips(clone, (count) => `dirty: ${count} file${count !== 1 ? 's' : ''}`);
 
   let actions: string;
   if (clone.divergeStatus === 'diverged') {
-    actions = `<span style="color:#f85149;font-size:10px">Local and remote branches are diverged — resolve manually</span>`;
+    actions = `<span style="color:#f85149;font-size:10px">Local and remote branches are diverged — resolve manually</span> ${inlineActions({ query, vscode }, clone.path)}`;
   } else if (clone.dirty && (clone.divergeStatus === 'behind' || !clone.onPRBranch)) {
-    actions = `<span style="color:#f85149;font-size:10px">dirty — commit or stash first</span>`;
+    // Nothing to press here: where the commit or the stash happens is.
+    actions = `<span style="color:#f85149;font-size:10px">dirty — commit or stash first</span> ${inlineActions({ query, vscode }, clone.path)}`;
   } else if (clone.divergeStatus === 'behind' || !clone.onPRBranch) {
     const label = !clone.onPRBranch ? 'Checkout branch' : 'Pull latest';
     const action = !clone.onPRBranch ? 'checkout' : 'pull';
@@ -69,6 +70,8 @@ interface PickerData {
   machines: { host: string | null; name: string }[];
   /** The page's callback query — see pageQuery() in row-render.ts. */
   query: string;
+  /** Whether VS Code is installed: a clone the dialog cannot switch gets its VS Code button. */
+  vscode: boolean;
   /** Drawn from memory, and each clone is being looked at now (Scan.quick): the next patch replaces this one. */
   checking?: boolean;
 }
@@ -96,7 +99,7 @@ export function repoPicker(data: PickerData): string {
       `<div class="dlg-host" data-testid="dlg-host">`
         + `<div class="dlg-host-head">${hostName(name)} ${hostLoadLine(host)}${here}</div>`
         + (mine.length
-          ? `<ul class="dlg-clone-list">${mine.map(({ clone, n }) => cloneRow(clone, branch, data.key, data.query, n)).join('')}</ul>`
+          ? `<ul class="dlg-clone-list">${mine.map(({ clone, n }) => cloneRow(clone, branch, data.key, data.query, data.vscode, n)).join('')}</ul>`
           : `<div class="dlg-empty">No clone of ${escapeHtml(data.repo)} here.</div>`)
       + `</div>`
     );

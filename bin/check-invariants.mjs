@@ -1281,9 +1281,13 @@ check('the A/B containers can only "ssh" to the fake host',
 // Terminals are a page, left only by its back button: a dialog was one stray
 // click or key away from cutting the user off from the agents running in it.
 check('a row\'s tmux button is a link to the terminals page, which only its back button leaves',
-  /<a class="inline-action" data-testid="tmux-action" href="\$\{href\('\/terminals', \{ clonePath \}, query\)\}"\$\{browser\}>/.test(rowRender)
-  // In the tray the page opens in the browser: the tray window hides on blur.
-  && /const browser = view === 'tray' \? ' target="_blank" rel="noopener"' : '';/.test(rowRender)
+  /<a class="inline-action" data-testid="tmux-action" href="\$\{href\('\/terminals', \{ clonePath \}, query\)\}">/.test(rowRender)
+  // In the tray the page opens in the browser: the tray window hides on blur. The
+  // tray app decides, so a row patched later or a dialog's button cannot miss it.
+  && /if \(isDashboard\(url\) && new URL\(url\)\.pathname !== '\/terminals'\) return;/.test(read('tray/main.mjs'))
+  && !/const browser = view === 'tray'/.test(rowRender)
+  // A clone the checkout dialog cannot switch (dirty, diverged) gets the same buttons, to go and fix it.
+  && (read('server/render/repo-picker-view.ts').match(/\$\{inlineActions\(\{ query, vscode \}, clone\.path\)\}/g) || []).length === 2
   && /: backButton\(query\)\n/.test(read('server/render/terminal-view.ts'))
   && /pathname === '\/terminals' && req\.method === 'GET'\) \{\n[^\n]*\n    requireLocal\(req\);/.test(srv)
   && !/Escape/.test(read('server/render/terminals-page-html.ts')) && !/dlg-overlay/.test(read('server/render/terminals-page-html.ts')),
