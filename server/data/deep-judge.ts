@@ -14,59 +14,108 @@
 //   ANSWER and hands it back as `structured_output`. The prompt texts are
 //   editable (the gear's dialog) and say nothing about format, so an edit can change
 //   what the answer SAYS and never what shape it has.
-import { createHash } from 'node:crypto';
-import { askClaude, askWithin, overLimit } from './claude.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import { askClaude, askWithin, forgetSession, overLimit } from './claude.ts';
+import { lineDiff } from '../lib/line-diff.ts';
 import { DEFAULT_LIMIT, limits } from './limits.ts';
 import { readCacheEntry, writeCacheEntry } from './ai-cache.ts';
 import { guarded, prompts } from './prompts.ts';
 import { models } from './models.ts';
 import { terminalLogs } from './tmux.ts';
+import { logLines } from './cooperation.ts';
 import { runIn } from '../lib/helpers.ts';
 import { artifactsForJudge } from './artifacts.ts';
-import { parseCloneAddr, type AiVerdict, type Clone, type DashItem, type StatusClass } from '../../shared/types.ts';
+import { parseCloneAddr, type AiVerdict, type Clone, type DashItem, type StatusClass, TODO_VERBS, type TodoChange } from '../../shared/types.ts';
 
 /** An opus run that reads a repository takes minutes, not seconds. */
 const DEEP_TIMEOUT = 10 * 60 * 1000;
-/** How many items one answer may add to a checklist. */
-const ADDS = 2;
+/** How many changes one answer may make to a checklist: enough to compose a list of steps at once. */
+const CHANGES = 8;
 
-/**
- * The answer's shape for a checklist whose open items are `open`: "done" can
- * only name one of them, word for word, so a ticked item is always a real one.
- */
-function answerSchema(open: string[]) {
+/** The answer's shape: the status, the checklist's changes in the verbs an agent's `scripts/todo` has, and the detail. */
+function answerSchema() {
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['statusText', 'statusClass', 'done', 'add', 'detail'],
+    required: ['statusText', 'statusClass', 'todo', 'detail'],
     properties: {
       statusText: { type: 'string' },
       statusClass: { type: 'string', enum: ['good', 'bad'] },
-      done: open.length ? { type: 'array', items: { type: 'string', enum: open } } : { type: 'array', maxItems: 0, items: { type: 'string' } },
-      add: { type: 'array', maxItems: ADDS, items: { type: 'string' } },
+      todo: {
+        type: 'array', maxItems: CHANGES,
+        items: { type: 'object', additionalProperties: false, required: ['verb', 'item', 'to'], properties: { verb: { type: 'string', enum: [...TODO_VERBS] }, item: { type: 'string' }, to: { type: 'string' } } },
+      },
       detail: { type: 'string' },
     },
   };
 }
 
 /** How the opus answer is held to its shape — said in the dialog, because unlike the haiku prompts' "You are a JSON API" it is nowhere in the prompt. */
-export const DEEP_FORMAT = `The answer's shape is not in this prompt. The claude CLI is run with the JSON schema below and rejects any other reply. "done" takes only the checklist's open items, word for word.\n\n${JSON.stringify(answerSchema(['‹an open item of the checklist›']), null, 2)}`;
+export const DEEP_FORMAT = `The answer's shape is not in this prompt. The claude CLI is run with the JSON schema below and rejects any other reply. "done", "rename" and "remove" take only the checklist's open items, word for word.\n\n${JSON.stringify(answerSchema(), null, 2)}`;
 
-const fences = (open: string[]) => [
+const FENCES = [
   '--restricted', '--tools', 'Read,Grep,Glob',
-  '--no-session-persistence',
-  '--output-format', 'json', '--json-schema', JSON.stringify(answerSchema(open)),
+  '--output-format', 'json', '--json-schema', JSON.stringify(answerSchema()),
 ];
+
+/**
+ * How long a judge's session is worth going on with: the prompt cache's life.
+ * A resumed session is read again in full on every run; within this window
+ * that is a cheap cache read, past it full price for a history that only
+ * grows, and a fresh session with the whole picture costs less.
+ */
+const RESUME_MS = 5 * 60_000;
+/**
+ * The parts of the picture that change between runs, as their headings in it.
+ * A resumed run is sent only these, and only as patches to what the judge saw
+ * last; the rest of the prompt is its frame, and a change there (an edited
+ * prompt, another subject) starts a fresh session.
+ */
+const LIVE_PARTS = {
+  checklist: 'My checklist', checkout: 'The checkout', terminals: 'Terminals open in the checkout',
+  cooperation: 'Cooperation log', artifacts: 'Artifacts attached to the checkout', pr: 'The pull request',
+} as const;
+type LivePart = keyof typeof LIVE_PARTS;
+/** A judge's session in a checkout: what it was last shown, and when. */
+interface Session { id: string; at: number; frame: string; parts: Record<LivePart, string> }
+/** By clone address. Not kept over a restart: the first run after one starts fresh. */
+const sessions = new Map<string, Session>();
+/** Under twin-servers every run is a fresh one, as before: a new session id each time would miss the host proxy's cache. */
+const SESSIONS = process.env.TWIN_SERVERS !== 'true';
+
+/**
+ * What a resumed judge is sent: each live part that changed, as a patch to the
+ * text it saw last (or whole, where a patch would be longer). The cooperation
+ * log is already only its new lines.
+ */
+function patches(was: Record<LivePart, string>, now: Record<LivePart, string>): string {
+  const changed = (Object.keys(LIVE_PARTS) as LivePart[]).filter((part) => was[part] !== now[part] && !(part === 'cooperation' && now[part] === '(nothing new)'));
+  const body = changed.map((part) => {
+    if (part === 'cooperation') return `## ${LIVE_PARTS[part]}: new lines\n\n${now[part]}`;
+    const diff = lineDiff(was[part], now[part]);
+    const patch = diff?.map((line) => (line.kind === '@' ? `@@ ${line.text} unchanged lines @@` : `${line.kind}${line.text}`)).join('\n');
+    return patch !== undefined && patch.length < now[part].length
+      ? `## ${LIVE_PARTS[part]}: patch (" " unchanged, "-" gone, "+" new)\n\n${patch}`
+      : `## ${LIVE_PARTS[part]}: as it stands now\n\n${now[part]}`;
+  });
+  return `# What changed since your last answer
+
+The same checkout, a little later. Below is every part of the picture that
+changed, as a patch to what you saw or whole; every part not here is as it
+was. Judge again, by the same rules, and answer in the same shape. Your earlier
+changes to the checklist are in it already.
+
+${body.length ? body.join('\n\n') : 'Nothing in it changed; only time passed.'}
+`;
+}
 
 /** What the in-depth judge said about one PR. */
 export interface DeepVerdict {
   statusText: string;
   statusClass: StatusClass;
-  /** The open checklist items it saw carried out. */
-  done: string[];
-  /** Items the checklist lacks, to join its end. */
-  add: string[];
-  /** What exactly to do for the first item still open after `done`. */
+  /** Its changes to the checklist, in the verbs an agent's `scripts/todo` has. */
+  todo: TodoChange[];
+  /** What exactly to do for the first item still open after `todo`. */
   detail: string;
   /** When opus gave this answer, in ms — not when it was read back from the cache: a status an agent wrote since is newer than it. */
   at: number;
@@ -94,16 +143,16 @@ export interface Progress {
  *
  * NOT the row's age and not which files are dirty — both change with nothing
  * to re-judge, and every miss here is minutes of opus. NOT what the terminals
- * show either, for the same reason twice over: a terminal someone is working
- * in changes every second. They are read when a judgement runs, and what makes one
- * run is still the PR or the checkout moving; in between, the small status
- * update follows the terminals (checkout-status.ts). The artifacts the same way: an agent attaches one when it stops, and by then
- * the checkout has moved.
+ * show either: a terminal someone is working in changes every second. They are
+ * read when a judgement runs; what makes one run is the PR or the checkout
+ * moving, or the terminals printing news (github-service.ts onActivity, which
+ * counts it into `stamp`). The artifacts the same way: an agent attaches one
+ * when it stops, and by then the checkout has moved.
  */
 export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone, stamp: string, review: boolean): string {
   return createHash('md5').update(JSON.stringify([
     // The number is the fixed wording's: raise it when assemble() changes what is asked, or old answers stay.
-    'deep/7', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
+    'deep/8', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
     clone.path, clone.localHead, clone.dirty,
     prompts.text('deepJudge'), prompts.text('nextSteps'),
     // A PR my review was asked for gets the review steps instead; any other keeps the key it had.
@@ -123,6 +172,8 @@ interface Parts {
   steps: string;
   checkout: string;
   terminals: string;
+  /** The cooperation log's lines since the last judgement. */
+  cooperation: string;
   artifacts: string;
   pr: string;
   checklist: string;
@@ -137,7 +188,7 @@ interface Parts {
  * sit in ONE guarded block — its end marker says it appears once — and the
  * fixed rules for the answer come after them, so the built-in word is the last.
  */
-function assemble({ subject, where, judge, steps, checkout, terminals, artifacts, pr, checklist, skills, me }: Parts): string {
+function assemble({ subject, where, judge, steps, checkout, terminals, cooperation, artifacts, pr, checklist, skills, me }: Parts): string {
   return `You are inside a checkout of ${subject}${where}
 You can read any file in it. You cannot change anything and cannot run commands.
 
@@ -155,15 +206,24 @@ open. Its first open item is all my TODO list shows.
 
 ${checklist}
 
-- "done": every open item that the checkout, its terminals, its artifacts and
-  the pull request show was carried out, word for word as it stands above.
-  Never one you are unsure of: I tick it myself then.
-- "add": at most ${ADDS} items this pull request needs and the list lacks, each an
-  order to me of at most 8 words that starts with a verb. Most of the time,
-  none. Never one the list already has, in any wording.
-- "detail": what exactly I do now for the first item still open once yours are
-  ticked: the file, the person, the command, and what you found that it should
-  look at. At most ${limits.of('deepJudge')} characters. With no item open, say what is left, if anything.
+You keep this list. "todo" is your changes to it, at most ${CHANGES}, in the same
+four verbs the agents in this checkout use (\`scripts/todo\` of the dashboard's
+skill), each as {verb, item, to}:
+- done: an open item the checkout, its terminals, its artifacts or the pull
+  request show was carried out. Never one you are unsure of: I tick it myself then.
+- add: a step this pull request needs and the list lacks, an order to me of at
+  most 8 words that starts with a verb. Never one the list already has, in any
+  wording. "to" is the open item it goes before; '' puts it at the end.
+- rename: an open item whose wording no longer fits the work; "to" is the new wording.
+- remove: an open item that no longer applies.
+"item" is an open item word for word as it stands above (for add, the new
+item); "to" is '' for done and remove. Change only what the evidence calls for:
+most of the time, nothing. An item I added or reworded stands unless it is
+done or plainly no longer applies. One an agent added or reworded is like
+your own.
+- "detail": what exactly I do now for the first item still open once your
+  changes are made: the file, the person, the command, and what you found that
+  it should look at. At most ${limits.of('deepJudge')} characters. With no item open, say what is left, if anything.
 
 About merging. I am ${me}; the pull request below names its author and its
 merge state.
@@ -196,6 +256,14 @@ expected, and is never a step: a database operation, a migration, a data
 backfill, a long build or test suite, a deploy. Suggest checking a terminal only
 when it looks stuck: the same lines over and over, retries in a loop, no
 progress for a long time, a script hung on a prompt, a lock or the network.
+
+# Cooperation log
+
+What the agents working in this checkout wrote into their shared log since you
+last looked, oldest first: what they are doing, and every change they made to
+the checklist ("TODO add: …", "TODO done: …").
+
+${cooperation}
 
 # Artifacts attached to the checkout
 
@@ -230,7 +298,25 @@ and the next steps lead there. If it is a default branch or a detached HEAD
 with nothing of mine in it, say so in a few words and keep the steps small.`;
 
 /** What the opus judge is sent about one checkout, around the two editable texts. */
-export interface DeepData { subject: string; where: string; checkout: string; terminals: string; artifacts: string; pr: string; checklist: string; skills: string }
+export interface DeepData { subject: string; where: string; checkout: string; terminals: string; cooperation: string; artifacts: string; pr: string; checklist: string; skills: string }
+
+/** Lines a cooperation log shows the judge before the first judgement, and at most ever: the log of a long day is long. */
+const LOG_FIRST = 20, LOG_MOST = 200;
+
+/**
+ * The log's lines written since `since` (ms; 0: never judged): each starts
+ * "YYYY-MM-DD HH:MM", the clock of the checkout's machine, read as this one's.
+ * The minute `since` falls in is included: a line is sooner repeated than lost.
+ */
+function newSince(lines: string[], since: number): string[] {
+  if (!since) return lines.slice(-LOG_FIRST);
+  const from = new Date(since);
+  from.setSeconds(0, 0);
+  return lines.filter((line) => {
+    const at = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(line);
+    return !at || new Date(+at[1]!, +at[2]! - 1, +at[3]!, +at[4]!, +at[5]!) >= from;
+  }).slice(-LOG_MOST);
+}
 
 /** The checklist a prompt text starts every checkout with: its `- [ ] item` lines, in order. */
 export function defaultChecklist(text: string): string[] {
@@ -262,9 +348,10 @@ done`;
 }
 
 /** Read it off the checkout as it is NOW: its terminals and artifacts are looked at here. */
-export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, history: string, review: boolean, activity: string): Promise<DeepData> {
+export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, history: string, review: boolean, activity: string, since: number): Promise<DeepData> {
   const { host, path } = parseCloneAddr(clone.path);
-  const [logs, artifacts] = [await terminalLogs(clone.path), await artifactsForJudge(clone.path)];
+  const [logs, artifacts, said] = [await terminalLogs(clone.path), await artifactsForJudge(clone.path), await logLines(clone.path)];
+  const cooperation = newSince(said, since).join('\n') || '(nothing new)';
   // How long they have been at work, and since when I have not looked (github-service.ts activityOf), above what they show.
   const terminals = logs && `${activity}\n\n${logs}`;
   const skills = review && ai.prContext ? (await skillsAt(clone.path)) || '(none)' : '';
@@ -285,6 +372,7 @@ Local HEAD: ${clone.localHead}
 Pushed: ${!clone.trackingHead ? 'no, the branch is not on the remote' : clone.trackingHead === clone.localHead ? 'yes, the remote branch is at the same commit' : `the remote branch is at ${clone.trackingHead} (DIFFERENT from the local HEAD)`}
 ${dirty}`,
       terminals: terminals || '(none)',
+      cooperation,
       artifacts: artifacts || '(none)',
       pr: NO_PR,
       skills: '',
@@ -299,6 +387,7 @@ Local HEAD: ${clone.localHead}
 PR head on GitHub: ${ai.headRefOid}${clone.localHead === ai.headRefOid ? ' (the same commit)' : ' (DIFFERENT from the local HEAD)'}
 ${dirty}`,
     terminals: terminals || '(none)',
+    cooperation,
     artifacts: artifacts || '(none)',
     pr: ai.prContext,
     skills,
@@ -333,36 +422,55 @@ const PLACEHOLDERS: DeepData = {
   terminals: '‹how long the terminals have been printing and when I last looked at them, then the last lines of every tmux terminal open in the checkout›',
   artifacts: '‹the fresh artifacts attached to the checkout›',
   pr: '‹the pull request, as the haiku judge was shown it›',
+  cooperation: '‹the lines the agents wrote into the checkout\'s cooperation log since the last judgement›',
   checklist: '‹the checklist of this checkout: the default items, then the added ones, each ticked or not, and by whom›',
   skills: '‹the Claude Code skills and commands on the checkout\'s machine and in its repository, each with its description›',
 };
 
 /** Ask opus, from inside `clone`. Answers from the cache when this exact question was asked before. */
-export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean, activity: string): Promise<DeepVerdict> {
+export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean, activity: string, since: number): Promise<DeepVerdict> {
   const cached = readCacheEntry(key);
   if (cached?.checklist) return { statusText: cached.statusText, statusClass: cached.statusClass, ...cached.checklist, at: Date.parse(cached.timestamp ?? '') || 0 };
-  const open = progress.checklist.filter((item) => !item.done).map((item) => item.title);
-  const prompt = assemble({
-    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill(review ? 'reviewSteps' : 'nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history, review, activity),
-  });
+  const parts: Parts = {
+    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill(review ? 'reviewSteps' : 'nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history, review, activity, since),
+  };
+  const live = Object.fromEntries((Object.keys(LIVE_PARTS) as LivePart[]).map((part) => [part, parts[part]])) as Record<LivePart, string>;
+  const frame = assemble({ ...parts, ...Object.fromEntries(Object.keys(LIVE_PARTS).map((part) => [part, ''])) });
+  // The full picture first; then, while runs come close together, only patches to it.
+  const last = SESSIONS ? sessions.get(clone.path) : undefined;
+  const resume = last !== undefined && Date.now() - last.at < RESUME_MS && last.frame === frame;
+  sessions.delete(clone.path);
+  if (last && !resume) void forgetSession(clone.path, last.id).catch((err: Error) => console.error(`judge session in ${clone.path}:`, err.message));
+  const session = resume ? last.id : randomUUID();
+  let started = resume;
+  const prompt = resume ? patches(last.parts, live) : assemble(parts);
   const limit = limits.of('deepJudge');
   const answer = await askWithin(prompt, async (asked) => {
+    const flags = !SESSIONS ? [...FENCES, '--no-session-persistence'] : [...FENCES, ...(started ? ['--resume', session] : ['--session-id', session])];
+    // A retry for length within the session: it has the prompt already, so only what went wrong.
+    const said = SESSIONS && started && asked !== prompt ? asked.slice(prompt.length).trim() : asked;
+    started = true;
     const raw = await askClaude({
-      model: models.of('deepJudge'), prompt: asked, checkout: clone.path, flags: fences(open), timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}`,
+      model: models.of('deepJudge'), prompt: said, checkout: clone.path, flags, timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}${resume ? ' (patches)' : ''}`,
     });
     const reply = JSON.parse(raw);
     const found = reply.structured_output as DeepVerdict | undefined;
     // The CLI validates against answerSchema(). This is for the reply that has no answer at all.
-    if (reply.is_error || !found || !Array.isArray(found.done)) {
+    if (reply.is_error || !found || !Array.isArray(found.todo)) {
       throw new Error(`in-depth judge gave no usable answer in ${clone.path}: ${String(reply.result ?? raw).slice(0, 500)}`);
     }
     return found;
   }, (found) => overLimit([
     ['statusText', found.statusText],
     ['detail', found.detail],
-    ...found.add.map((title, n): [string, string] => [`add[${n}]`, title]),
-  ], limit), `in-depth judgement in ${clone.path}`);
-  const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, done: answer.done, add: answer.add, detail: answer.detail, at: Date.now() };
-  writeCacheEntry(key, { statusText: verdict.statusText, statusClass: verdict.statusClass, checklist: { done: verdict.done, add: verdict.add, detail: verdict.detail }, timestamp: new Date(verdict.at).toISOString() });
+    ...found.todo.map((change, n): [string, string] => [`todo[${n}]`, `${change.item} ${change.to}`]),
+  ], limit), `in-depth judgement in ${clone.path}`).catch((err: Error) => {
+    // A session whose run failed is not gone on with: the next run starts fresh.
+    if (SESSIONS) void forgetSession(clone.path, session).catch((gone: Error) => console.error(`judge session in ${clone.path}:`, gone.message));
+    throw err;
+  });
+  if (SESSIONS) sessions.set(clone.path, { id: session, at: Date.now(), frame, parts: live });
+  const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, todo: answer.todo, detail: answer.detail, at: Date.now() };
+  writeCacheEntry(key, { statusText: verdict.statusText, statusClass: verdict.statusClass, checklist: { todo: verdict.todo, detail: verdict.detail }, timestamp: new Date(verdict.at).toISOString() });
   return verdict;
 }

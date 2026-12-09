@@ -26,8 +26,8 @@ export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
   {
     name: SKILL_NAME,
-    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/tmux', 'scripts/tmux-picker.sh', 'assets/report.html', 'assets/console-screenshot.html'],
-    commands: ['scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status'],
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/ask-hook', 'scripts/stop-hook', 'assets/report.html', 'assets/console-screenshot.html'],
+    commands: ['scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/ask-hook', 'scripts/stop-hook'],
   },
   { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
   { name: 'github-ai-dashboard-suggest-improvements', files: ['SKILL.md'], commands: [] },
@@ -38,10 +38,6 @@ const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
  * copy under an old name is one of them, out of date, and is removed.
  */
 const OLD_NAMES = ['dashboard-artifacts', 'github-ai-dashboard-diff-by-diff-review'];
-/** Ends the line that sources the picker, so a second install finds the first one's. */
-const RC_MARK = '# github-ai-dashboard: a VS Code terminal attaches to its checkout\'s tmux session';
-const PICKER = `~/.claude/skills/${SKILL_NAME}/scripts/tmux-picker.sh`;
-const RC_LINE = `[ -f ${PICKER} ] && . ${PICKER} ${RC_MARK}`;
 /**
  * The line every agent on the machine is told at the start of every session.
  * A skill's description only INVITES an agent to load it, and agents decline;
@@ -72,6 +68,37 @@ export function agentLineScript(): string {
     `  printf '%s\\n' ${shq(AGENT_LINE)} >> "$f"`,
     'done',
   ].join('\n');
+}
+
+/**
+ * Registers the Decisions hooks in ~/.claude/settings.json: scripts/ask-hook on
+ * AskUserQuestion (a question without a fresh report is refused) and
+ * scripts/stop-hook on Stop (a turn that ends with a question in plain text is
+ * sent back to ask it with a report). Held by the harness, not left to an
+ * agent's memory of the Decisions rules. Run with
+ * each new version, in a login shell with npx's folder first, as the install
+ * itself: a version manager's node is a shim that works only there. The hook
+ * names the real node binary behind it, so it runs whatever PATH Claude Code
+ * has. Every other setting stays as it is; a
+ * settings.json that does not parse is not touched, and the install says so.
+ */
+export function askHookScript(): string {
+  const merge = [
+    "const fs = require('fs');",
+    "const f = process.env.HOME + '/.claude/settings.json';",
+    "const text = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '{}';",
+    'let s;',
+    "try { s = JSON.parse(text || '{}'); } catch (e) { console.error(f + ' does not parse, so the ask-hook is not registered: ' + e.message); process.exit(1); }",
+    `const command = (name) => JSON.stringify(process.execPath) + ' "$HOME/.claude/skills/${SKILL_NAME}/scripts/' + name + '"';`,
+    's.hooks = s.hooks || {};',
+    // An earlier install's entry is replaced, not added again: the node it names may have moved.
+    "const register = (event, name, entry) => { s.hooks[event] = [...(s.hooks[event] || []).filter((m) => !(m.hooks || []).some((h) => String(h.command).includes('/scripts/' + name))), entry]; };",
+    "register('PreToolUse', 'ask-hook', { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: command('ask-hook') }] });",
+    // A Haiku call: give it a minute, past the 50 s the script allows the call.
+    "register('Stop', 'stop-hook', { hooks: [{ type: 'command', command: command('stop-hook'), timeout: 60 }] });",
+    "fs.writeFileSync(f, JSON.stringify(s, null, 2) + '\\n');",
+  ].join(' ');
+  return `"\${SHELL:-sh}" -lc ${shq(`PATH="$GHD_NPX_DIR:$PATH" node -e ${shq(merge)}`)}`;
 }
 
 /** npx downloads the CLI the first time; a slow link needs minutes, not the default one. */
@@ -117,7 +144,7 @@ function skillFiles(): { skill: string; name: string; bytes: Buffer }[] {
  * npx is looked up first in a login shell, then in an interactive one: nvm,
  * fnm, asdf and the like often load only from an rc file that stops early when
  * the shell is not interactive (roman-cc's `.bashrc`). The interactive shell
- * only names the path, with no terminal and the tmux picker off; the install
+ * only names the path, with no terminal; the install
  * runs in a login shell with npx's folder first on the PATH, so its node is found too.
  * An npx that does not run (left behind without its node) counts as none.
  */
@@ -129,18 +156,7 @@ function installScript(): string {
   const add = (skill: string): string => `PATH="$GHD_NPX_DIR:$PATH" DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add ${stage(skill)} --global --agent claude-code --skill ${skill} --copy --yes`;
   return [
     'set -e',
-    // The picker's line goes FIRST in the rc file: an rc that ends by opening a
-    // menu or another tmux would get there before a line at the bottom. Only
-    // rc files that exist, plus the one of the login shell. Written through
-    // `cat >` so a symlinked rc stays a symlink.
-    `for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do`,
-    `  [ -f "$rc" ] || [ "$rc" = "$HOME/.$(basename "\${SHELL:-sh}")rc" ] || continue`,
-    `  touch "$rc"`,
-    `  grep -qF ${shq(RC_MARK)} "$rc" && continue`,
-    `  { printf '%s\\n' ${shq(RC_LINE)}; cat "$rc"; } > "$rc.ghd-tmp" && cat "$rc.ghd-tmp" > "$rc"`,
-    `  rm -f "$rc.ghd-tmp"`,
-    'done',
-    // Before the version check, like the rc line: a machine that has the skill may still lack the line.
+    // Before the version check: a machine that has the skill may still lack the line.
     agentLineScript(),
     // Every skill has this version, or every skill is installed again.
     `${SKILLS.map(({ name }) => `[ "$(cat "$HOME/.claude/skills/${name}/VERSION" 2>/dev/null)" = ${version} ]`).join(' && ')} && exit 0`,
@@ -149,9 +165,10 @@ function installScript(): string {
     // manager left behind without its node is passed over; a version manager's shim, which needs the login PATH, is not.
     'runs() { [ -x "$1" ] && "${SHELL:-sh}" -lc \'PATH="$(dirname "$0"):$PATH" "$0" --version\' "$1" </dev/null >/dev/null 2>&1; }',
     'npx=$("${SHELL:-sh}" -lc \'command -v npx\' </dev/null 2>/dev/null || true)',
-    'runs "$npx" || npx=$(GHD_TMUX_PICKER_DISABLE=1 "${SHELL:-sh}" -ic \'command -v npx\' </dev/null 2>/dev/null | tail -n 1 || true)',
+    'runs "$npx" || npx=$("${SHELL:-sh}" -ic \'command -v npx\' </dev/null 2>/dev/null | tail -n 1 || true)',
     'runs "$npx" || { echo "no npx that runs on $(hostname): install node, or put npx and its node on the PATH of a login or an interactive shell" >&2; exit 127; }',
     'GHD_NPX_DIR=$(dirname "$npx"); export GHD_NPX_DIR',
+    askHookScript(),
     ...SKILLS.flatMap(({ name: skill, commands }) => [
       `rm -rf ${stage(skill)}`,
       `mkdir -p ${[...new Set(files.filter((file) => file.skill === skill).map((file) => `${stage(skill)}/${file.name}`.replace(/\/[^/]*$/, '')))].join(' ')}`,

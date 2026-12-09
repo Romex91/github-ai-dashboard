@@ -46,6 +46,19 @@ export function askClaude({ model, prompt, reason, timeout = CLAUDE_TIMEOUT, che
   return ssh(host, `exec "$SHELL" -lc ${shq(`cd ${shq(path)} && DISABLE_AUTOUPDATER=1 ${['claude', ...args].map(shq).join(' ')}`)}`, options);
 }
 
+/**
+ * Delete a judge's saved session `id` on the machine of `checkout`: claude
+ * keeps each under ~/.claude/projects/<folder>/, where `claude --resume` in
+ * that checkout would list it among the user's own.
+ */
+export function forgetSession(checkout: string, id: string): Promise<string> {
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`not a session id: ${id}`);
+  const script = `rm -rf "$HOME"/.claude/projects/*/${id}.jsonl "$HOME"/.claude/projects/*/${id}`;
+  const { host } = parseCloneAddr(checkout);
+  const reason = `forget judge session ${id}`;
+  return host ? ssh(host, script, { reason }) : runCmd('sh', ['-c', script], { reason });
+}
+
 export async function claudeVersion(): Promise<string> {
   return (await runCmd('claude', ['--version'])).trim();
 }

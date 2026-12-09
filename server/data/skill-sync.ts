@@ -32,7 +32,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { runCmd, shOn, shq } from '../lib/helpers.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
-import { GLOBAL_INSTRUCTIONS, HUNK_PICKS, SKILL_ACTIONS, type DiffLine, type HunkPick, type SkillChange, type SkillDecision, type SkillDifference, type SkillFileDifference, type SkillSegment } from '../../shared/types.ts';
+import { fullDiff, lineDiff, lines } from '../lib/line-diff.ts';
+import { GLOBAL_INSTRUCTIONS, HUNK_PICKS, SKILL_ACTIONS, type HunkPick, type SkillChange, type SkillDecision, type SkillDifference, type SkillFileDifference, type SkillSegment } from '../../shared/types.ts';
 
 const ABSENT = 'absent';
 /** This machine, as a machine name. */
@@ -41,10 +42,6 @@ const HERE = '';
 const DIFF_BYTES = 256 * 1024;
 /** A copy of a large skill over a slow link. */
 const INSTALL_TIMEOUT = 5 * 60 * 1000;
-/** Lines of unchanged text shown around a change. */
-const CONTEXT = 3;
-/** Above this many line pairs a diff is not computed: the table would not fit in memory. */
-const DIFF_BUDGET = 4_000_000;
 
 interface FileStat {
   /** Checksum and size. */
@@ -114,47 +111,6 @@ function parseScan(out: string): Skills {
     skills.set(skill, (skills.get(skill) ?? new Map()).set(path, { id, mtime: Number(mtime), mode }));
   }
   return skills;
-}
-
-// A final newline ends the last line; it does not start an empty one.
-const lines = (text: string): string[] => (text === '' ? [] : text.replace(/\n$/, '').split('\n'));
-
-/** How `from` turns into `to`, line by line, every line; null when the two are too long to compare. */
-function fullDiff(from: string, to: string): DiffLine[] | null {
-  const a = lines(from);
-  const b = lines(to);
-  if (a.length * b.length > DIFF_BUDGET) return null;
-  // lcs[i][j]: the longest common run of lines between a[i..] and b[j..].
-  const lcs = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
-    }
-  }
-  const all: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) { all.push({ kind: ' ', text: a[i]! }); i++; j++; }
-    else if (j < b.length && (i === a.length || lcs[i]![j + 1]! > lcs[i + 1]![j]!)) { all.push({ kind: '+', text: b[j]! }); j++; }
-    else { all.push({ kind: '-', text: a[i]! }); i++; }
-  }
-  return all;
-}
-
-/** How `from` turns into `to`, line by line, with only the changes and a little around them. */
-function lineDiff(from: string, to: string): DiffLine[] | null {
-  const all = fullDiff(from, to);
-  if (!all) return null;
-  const near = all.map((_, at) => all.slice(Math.max(0, at - CONTEXT), at + CONTEXT + 1).some((line) => line.kind !== ' '));
-  const shown: DiffLine[] = [];
-  all.forEach((line, at) => {
-    if (near[at]) shown.push(line);
-    // A run of unchanged lines far from any change is one gap, which says how
-    // many it stands for — so the reader of the diff can still number the lines.
-    else if (at === 0 || near[at - 1]) shown.push({ kind: '@', text: String(near.indexOf(true, at) < 0 ? all.length - at : near.indexOf(true, at) - at) });
-  });
-  return shown;
 }
 
 /** Does `run` appear in `text` as consecutive lines? */
@@ -252,6 +208,10 @@ async function mergeText(here: string, base: string, there: string): Promise<str
 export class SkillSync {
   /** What each machine's last scan found. A machine that could not be scanned has no entry and takes no part. */
   private scans = new Map<string, Skills>();
+  /** Each host's differences as its dialog shows them, worked out after the scan that found them: the dialog opens on these at once. */
+  private described = new Map<string, SkillDifference[]>();
+  /** A host's description being worked out: a second asker waits for it rather than reading the files again. */
+  private describing = new Map<string, Promise<SkillDifference[]>>();
   private readonly ignoredFile: string;
   private readonly agreedFile: string;
   /** The text of every agreed file, one file each, named by its id. */
@@ -278,11 +238,34 @@ export class SkillSync {
       },
     )));
     await this.agree();
+    // Every host whose differences changed is described again now, ahead of its dialog.
+    for (const host of [...this.scans.keys()].filter((machine) => machine !== HERE && (machines.includes(HERE) || machines.includes(machine)))) {
+      if (this.differences(host).length && !this.ready(host)) {
+        void this.describe(host).catch((err: Error) => console.error(`skills: could not read the differences with ${host} —`, err.message));
+      }
+    }
+  }
+
+  /** The two sides of every difference, as `skill:signature`: what a description was worked out for. */
+  private key(differences: SkillDifference[]): string {
+    return differences.map((difference) => `${difference.skill}:${difference.signature}`).join(',');
+  }
+
+  /** The host's description from the last scan, if it still matches what that scan found; else null. No command runs. */
+  ready(host: string): SkillDifference[] | null {
+    const described = this.described.get(host);
+    return described && this.key(described) === this.key(this.differences(host)) ? described : null;
+  }
+
+  /** Whether two descriptions of a host show the same differences. */
+  same(a: SkillDifference[], b: SkillDifference[]): boolean {
+    return this.key(a) === this.key(b);
   }
 
   /** Stop comparing a machine. */
   forget(machine: string): void {
     this.scans.delete(machine);
+    this.described.delete(machine);
   }
 
   /** `host/skill` → the signature of the difference the user chose to leave. */
@@ -478,6 +461,22 @@ export class SkillSync {
    */
   async detail(host: string): Promise<SkillDifference[]> {
     await this.scan([HERE, host]);
+    return this.describe(host);
+  }
+
+  /** The differences the last scan found with `host`, with their diffs and merges (see detail): kept for its next dialog. */
+  private async describe(host: string): Promise<SkillDifference[]> {
+    while (this.describing.has(host)) await this.describing.get(host);
+    const ready = this.ready(host);
+    if (ready) return ready;
+    const work = this.workOut(host).then((described) => { this.described.set(host, described); return described; })
+      .finally(() => this.describing.delete(host));
+    this.describing.set(host, work);
+    return work;
+  }
+
+  /** The diffs, merges and hunks of every difference with `host`: one read per machine, then the work here. */
+  private async workOut(host: string): Promise<SkillDifference[]> {
     const differences = this.differences(host);
     const [mine, theirs] = await this.texts(host, differences);
     /** '' for a file that is not there, null for one that is not text or was not read. */

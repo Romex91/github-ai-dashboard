@@ -79,8 +79,7 @@ export function promptDoc(id: AnyPromptId, of: PromptData & { plugin?: PluginOut
   const sameRun = DEEP.includes(id) ? DEEP.filter((other) => steps.includes(other)) : [];
   const status = statusPromptOf(id);
   const job = jobOf(id);
-  // The in-depth judge's cell is also rewritten between its runs, from what the checkout's terminals print: that question's model is picked here too.
-  const pickers = !job ? [] : job === 'deepJudge' ? [models.pick('deepJudge'), models.pick('checkoutStatus')] : [models.pick(job)];
+  const pickers = job ? [models.pick(job)] : [];
   return {
     id, asDefault: promptsAsDefaults(), model: job && models.of(job), models: pickers, limit: status && limits.of(status), ...describe(id), versions: prompts.versions(id), before, after, filled, format: DEEP.includes(id) ? DEEP_FORMAT : '',
     sameRun: sameRun.map((other) => ({ id: other, title: describe(other).title })),

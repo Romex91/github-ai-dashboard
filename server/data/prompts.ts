@@ -169,13 +169,33 @@ Ticking:
 Adding:
 - When someone waits for a reply from @{username} that no item covers (a direct question, an unanswered review comment, a decision only I can make), add "Reply to @<who> about <what>".
 
+A performance optimization (the point of the change is to make something faster or lighter): once you see it is one, add these, in this order, right after "Finish and commit the initial implementation" (perf tests come before any other check):
+- Cover every happy path with perf tests
+- Compose shaka-perf --filters for this PR's tests
+- Run visreg compare with the --filter for the latest changes
+- Review the visual changes
+- Run perf compare with the --filter for the latest changes
+- Review the perf findings
+A perf item is done when the checkout shows what follows its name:
+- "Cover every happy path with perf tests": an .abtest.ts test for every happy path the change touches
+- "Compose shaka-perf --filters for this PR's tests": the --filter value, in a terminal or the cooperation log
+- "Run visreg compare with the --filter for the latest changes": the compare finished in a terminal, for the current head
+- "Review the visual changes": the visreg compare's report.html attached, and no question in it waits on me; or the compare found no visual change
+- "Run perf compare with the --filter for the latest changes": the compare finished in a terminal, for the current head
+- "Review the perf findings": the perf compare's report.html attached, and no question in it waits on me
+
+Changing the list — be mindful, it is my plan:
+- Change it only on evidence you can point to in the checkout, its terminals, its artifacts, the cooperation log or the pull request. When unsure, leave it.
+- An item I added or reworded keeps its wording. Reword it only when what it says is no longer true. An item an agent added or reworded is like one of yours: change it as freely.
+- Never add back an item I removed.
+
 The detail of the open item:
 - When someone waits on me, say so first, naming them: unblocking others goes before my own work.
 - Name the file, the command or the person, and what you found that it should look at. Never "read the comments" or "investigate": you have just done that.`,
   },
   reviewSteps: {
     title: 'TODO list: PRs I review',
-    usedBy: 'the same run as the in-depth judgement, in place of "Checklist of my own PRs" when the checkout is a pull request my review was asked for: its "- [ ]" lines are the checklist, the rest says how the AI ticks, adds and explains items',
+    usedBy: 'the same run as the in-depth judgement, in place of "TODO list: my PRs" when the checkout is a pull request my review was asked for: its "- [ ]" lines are the checklist, the rest says how the AI ticks, adds and explains items',
     placeholders: ['username'],
     onSave: JUDGES_AGAIN,
     builtIn: `What @{username} does on a checkout of a pull request their review was asked for, in order:
@@ -189,6 +209,26 @@ Ticking:
 - A skill run is done when it finished in a terminal of this checkout, or its reports are attached, for the current head.
 - "Walk through the reports" is done when no attached report about the current head has a question waiting on me.
 - The last item is done when my latest review is of the current head.
+
+A performance optimization (the point of the change is to make something faster or lighter): once you see it is one, add these, in this order, before "Run the deep review skill" (perf coverage comes before any other check):
+- Check every happy path is covered by perf tests
+- Compose shaka-perf --filters for this PR's tests
+- Run visreg compare with the --filter for the latest changes
+- Review the visual changes
+- Run perf compare with the --filter for the latest changes
+- Review the perf findings
+A perf item is done when the checkout shows what follows its name:
+- "Check every happy path is covered by perf tests": an .abtest.ts test for every happy path the change touches
+- "Compose shaka-perf --filters for this PR's tests": the --filter value, in a terminal or the cooperation log
+- "Run visreg compare with the --filter for the latest changes": the compare finished in a terminal, for the current head
+- "Review the visual changes": the visreg compare's report.html attached, and no question in it waits on me; or the compare found no visual change
+- "Run perf compare with the --filter for the latest changes": the compare finished in a terminal, for the current head
+- "Review the perf findings": the perf compare's report.html attached, and no question in it waits on me
+
+Changing the list — be mindful, it is my plan:
+- Change it only on evidence you can point to in the checkout, its terminals, its artifacts, the cooperation log or the pull request. When unsure, leave it.
+- An item I added or reworded keeps its wording. Reword it only when what it says is no longer true. An item an agent added or reworded is like one of yours: change it as freely.
+- Never add back an item I removed.
 
 My previous review:
 - When @{username} has reviewed this pull request before, check every comment of my latest review against the commits pushed since. An outdated review comment means its lines changed, not that it was addressed: read the code.
