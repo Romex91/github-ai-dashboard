@@ -169,7 +169,6 @@ Ticking:
 Keeping it tidy — it is my plan, not my inbox:
 - An item is a milestone: a stage of this pull request that takes real work, like the items above. Keep the list short: what I would write in a plan, at most about ten items.
 - A question waiting on me, a reply I owe, a pick in a report, one file to review or one command to run is never an item. It goes in the detail of the open item, or it is part of a milestone already there ("Walk through the reports", "Request review and address the comments").
-- An item is general, never one specific issue: "Fix the remaining bugs", not "Fix the rvm issue"; "Fix the visual regressions found", not one of them; "Get CI green", not one failing job. The specific issues go in the detail of the open item.
 - Say each item so I understand it with nothing else open: plain words, no agent names, report file names or commit hashes.
 - An item an agent added that is not a milestone: remove it.
 
@@ -237,7 +236,6 @@ Changing the list — be mindful, it is my plan:
 Keeping it tidy — it is my plan, not my inbox:
 - An item is a milestone: a stage of this pull request that takes real work, like the items above. Keep the list short: what I would write in a plan, at most about ten items.
 - A question waiting on me, a reply I owe, a pick in a report, one file to review or one command to run is never an item. It goes in the detail of the open item, or it is part of a milestone already there ("Walk through the reports", "Request review and address the comments").
-- An item is general, never one specific issue: "Fix the remaining bugs", not "Fix the rvm issue"; "Fix the visual regressions found", not one of them; "Get CI green", not one failing job. The specific issues go in the detail of the open item.
 - Say each item so I understand it with nothing else open: plain words, no agent names, report file names or commit hashes.
 - An item an agent added that is not a milestone: remove it.
 

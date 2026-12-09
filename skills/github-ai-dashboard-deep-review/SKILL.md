@@ -58,7 +58,7 @@ $R note --report scan-timeout --section s1 --file server/scan.ts --label "Timeou
 $R pair --report scan-timeout --title "A slow host" --left-image before.png --right-image after.png
 $R mark --report scan-timeout --section s2 --label "Slow host" \
    --left-x 210 --left-y 140 --left-note "unreachable" --right-x 210 --right-y 140 --right-note "listed"
-$R steps --report scan-timeout --section s2 --step "Connect a host that answers in 1 s" --step "Open the Checkouts tab" \
+$R steps --report scan-timeout --under s2 --step "Connect a host that answers in 1 s" --step "Open the Checkouts tab" \
    --outcomes "Host listed as unreachable, Host listed with its checkouts"
 $R show --report scan-timeout
 ```
@@ -80,7 +80,7 @@ What goes in, only where it applies:
 1. **ONE decision.** The one choice in the chunk the user might want otherwise: a name, a data shape, where code lives, a default, what is NOT done, with at most three alternatives. A chunk with two choices is two chunks: split it; a report holds one decision. A chunk with no choice still gets one: "Accept this chunk as it is". What the user already asked for is not a decision: never list it as one. The decision and its alternatives live in your question (step 2 below), never in the report: the report shows only the difference between its two sides. Everything in it serves that one decision: only its lines get red and green arrows. Another change in the same lines is another report.
 2. **code**: ALWAYS, even when the diff is large: never leave it out or replace it with a summary. The chunk's hunks; each changed file is drawn as its own side-by-side diff. Annotate only the lines of this report's decision: its label sits between the two sides, with an arrow to the old line and one to the new line, each with its note. The script diffs the whole file and leaves out every hunk no note of yours points into: it is not this decision, and `report coverage` lists it until the report it belongs to notes it. Annotations say what the diff cannot: why, what else depends on it. Never one that repeats the code.
 3. **shots**: ALWAYS when the chunk alters behaviour, even if it is only a refactor that should not. A `pair` of the real app before and after, by the report rules. Where a screenshot cannot show the behaviour, show it another way: the output of the same command on both sides (`report console`), or a measurement. A chunk that alters behaviour with none of these is not ready to show.
-4. **steps**: with every pair of a bug fix or a feature: the reproduction steps that lead to those screenshots, and `--outcomes`, what each side shows after the last step (comma-separated, left then right). They are drawn under the pair, each in its side's color (`--left-side-color`, `--right-side-color`: a fix is red then green).
+4. **steps**: with every pair of a bug fix or a feature: the reproduction steps that lead to those screenshots, and `--outcomes`, what each side shows after the last step (comma-separated, left then right). Give them `--under` that pair: a section of their own, drawn inside it, each outcome in its side's color (`--left-side-color`, `--right-side-color`: a fix is red then green).
 5. **pr**: when the chunk is pushed and has a PR, give its URL as `--right-side-url` on `report new`; every file and line number then links to its lines on GitHub.
 6. **measure**: when the chunk is about speed or size: a profile, a benchmark, a count — run it on both sides and put in the numbers.
 

@@ -134,7 +134,7 @@ sh <skill dir>/scripts/todo remove perf-pass "Run the QA skill"
 
 - **`show` when you start a task**: the list is what the user expects next.
 - **`done` the moment you carried an item out**, not at the end of the session.
-- **An item is a milestone, an order to the user**: a stage of the pull request that takes real work, a few words that start with a verb, in the order they do it. The list stays short, about ten items, and each is general: "Fix the remaining bugs", not "Fix the rvm issue"; "Get CI green", not one failing job. The specific issue goes in your status and the cooperation log.
+- **An item is a milestone, an order to the user**: a stage of the pull request that takes real work, a few words that start with a verb, in the order they do it. The list stays short, about ten items.
 - **A question is not an item.** When you need the user, that is `status ask`, not `todo add`: a question, a pick in a report, a reply, one file to review or one command to run never goes on the list.
 - **Be mindful: it is the user's plan.** Change only what you can point to evidence for. Keep the wording the user gave an item; reword one only when what it says is no longer true. What you and other agents add shows as the AI's, and the judge may reword or remove it. Never add back an item the user removed.
 - Every change also goes into the cooperation log by itself, so the judge and the other agents read it.
@@ -180,7 +180,7 @@ sh <skill dir>/scripts/artifact rm 20261130-101502-4242
 
 `add` prints the new artifact's id. That is the whole API: `add`, `list`, `rm`.
 
-**A report with screenshots or code is built with `scripts/report`, never by hand.** One call per piece: `report new`, then `pair` / `screenshots` / `console` for screenshots, `mark` for each arrow, `steps` for the reproduction steps, `code` and `note` for a diff, `measure` for numbers on both sides. Every argument is a named flag. Every call prints the report's outline with the section ids the next call takes as `--section`; `report help` lists every command with an example. You never write its JSON or HTML.
+**A report with screenshots or code is built with `scripts/report`, never by hand.** One call per piece: `report new`, then `pair` / `screenshots` / `console` for screenshots, `mark` for each arrow, `steps` for the reproduction steps (a section of their own), `code` and `note` for a diff, `measure` for numbers on both sides. Every argument is a named flag. Any section can go inside another with `--under <id>`: it is drawn there, after what that one holds. Every call prints the report's outline with the section ids the next call takes as `--section` and `--under`; `report help` lists every command with an example. You never write its JSON or HTML.
 
 ```sh
 R="node <skill dir>/scripts/report"
@@ -191,7 +191,7 @@ $R pair --report login-race --title "Logout" --left-image before.png --right-ima
 $R mark --report login-race --section s1 --label "Session after logout" \
    --left-x 320 --left-y 88 --left-note "still signed in" \
    --right-x 320 --right-y 88 --right-note "signed out"
-$R steps --report login-race --section s1 --step "Sign in" --step "Wait for the token refresh" --step "Click Log out" \
+$R steps --report login-race --under s1 --step "Sign in" --step "Wait for the token refresh" --step "Click Log out" \
    --outcomes "Still signed in, The sign-in page"
 $R attach --report login-race --artifact-title "Fixed: token refresh raced the logout"
 ```
@@ -211,7 +211,7 @@ Every report follows these, wherever it is built: here, in a deep review, for an
 - **Viewport:** mobile (390 px wide) when the change shows there; it takes less space. A desktop-only change may use desktop shots. An element below the fold: a taller viewport instead of scrolling; `--crop-top` and `--crop-height` show only the part that matters. **Never a narrow strip:** every screenshot shows at least 700 px from top to bottom (`report` refuses less), so the page around the difference stays in it; take it with a viewport that tall, and never cut the file down yourself. **Never crop a screenshot sideways**: every screenshot keeps the full width of its viewport, so the page around the difference stays in it. A row wider than the report scrolls sideways there.
 - **Not a web page** (a command, a test run): `report console` runs nothing itself; run the same command on each side, save each output, and give it the files.
 - **Every comparison says everything with its marks.** A pair, a triage (three options) or a quartet (four), of screenshots or of texts, has no captions and no verdicts: each `report mark` points at a difference, its label names it, and each note says what THAT side shows there, never what changed or what another side shows. Every difference gets a mark, on every side it shows on; a section without one is refused. The user should never have to spot a difference by eye. Put an arrow's point on the element's edge that faces the label, so it does not cross the element, at x and y measured from the page you screenshot (`getBoundingClientRect()`), never guessed: an arrow that points at empty space shows nothing; `--ring-radius` only for a large element (a block, a popup, a section). The label says the difference in a few words ("Focus jumps to top"), not just the element's name; a note is two to four words about its own side ("stays", "jumps up").
-- **Reproduction steps go with the screenshots they lead to** (`report steps --report <name> --section <id>`), drawn under them as "Reproduction steps". `--outcomes` says what each side shows after the last step, comma-separated, one per side in order; a wrong count is refused. Each is drawn in its side's color. A change with screenshots and no steps is refused. Steps any developer can follow from a fresh start. A step is what the user does in the app (open a page, click, wait, close the lid) and what they see; never "run this script", and never a command they would not type themselves. A script you wrote may make a screenshot or a console output as evidence, but the steps lead the user to the bug in the app. A bug you cannot lead the user to that way is not shown yet: reproduce it in the app first, or report it as unconfirmed and do not ask the user to approve its fix as a bug fix.
+- **Reproduction steps go under the screenshots they lead to**: `report steps --report <name> --under <id>`, a section of its own drawn inside that one. `--outcomes` says what each side shows after the last step, comma-separated, one per side in order; a wrong count is refused. Each is drawn in its side's color. Steps any developer can follow from a fresh start. A step is what the user does in the app (open a page, click, wait, close the lid) and what they see; never "run this script", and never a command they would not type themselves. A script you wrote may make a screenshot or a console output as evidence, but the steps lead the user to the bug in the app. A bug you cannot lead the user to that way is not shown yet: reproduce it in the app first, or report it as unconfirmed and do not ask the user to approve its fix as a bug fix.
 - **Look at the drawn report before you ask about it.** `attach` catches red boxes and broken rules, never an arrow that ends on nothing. After each `attach`, screenshot the report's page (the path `attach` prints) and look at every section: each arrow ends on the element its label names, on every side, and the screenshot under it is the part of the page you meant. One that misses: measure again on the page, fix the mark, attach again. A report whose arrows you have not looked at is not ready to show.
 - **`attach` is the only way it reaches the dashboard.** It builds the page and loads it in headless Chrome first: a rule the report breaks, a red box or a console error is a problem. Any problem, and nothing is attached: it prints each one with what to change. Fix them with the same calls (`report remove --report <name> --part <id>` takes a piece back), and `attach` again. `report show` lists the rules still broken.
 - It exits 2 when it cannot check (no Chrome): that is not a clean report; say so to the user.
@@ -223,6 +223,7 @@ Every report follows these, wherever it is built: here, in a deep review, for an
 **The file is served from where it lies.** `add` keeps a copy and a link to the file's folder; the user's link opens the file in that folder. So:
 
 - An HTML report may use what sits next to it — `<img src="shots/after.png">`, a stylesheet, a script — by relative path. Nothing to upload, nothing to inline.
+- **A shaka-perf report: attach `full-report.html`**, from the run's output folder, never `self-contained-performance-report.html`. The full one loads its screenshots and traces from the files next to it; the self-contained one packs them all into the page, so it is huge and slow to open.
 - Leave the file and its folder in place. Attach from a folder that stays, never from one a cleanup removes.
 - The user sees the file as it is NOW. To update a report, edit it and `add` it again: that records the new version with the commit it describes.
 
@@ -271,6 +272,18 @@ When the next step is the user's choice between options — two designs, two fix
 A question from the user — typed, or written into your prompt tool in place of an answer — is answered, not turned into a decision.
 
 - **Answer it, in plain words, in your reply.** Find out what you must first, then say it. The answer comes first and is the whole reply: no status or recap in its place, no "see the report".
+- **Several questions: answer as an FAQ.** Each question on its own line, quoted and bold, its answer under it, a blank line before the next:
+
+  ```markdown
+  > **Why were the reports deleted?**
+
+  The storage move at 14:15 copied only the newest artifacts; the 31 older reports stayed in the old folder, which it then removed.
+
+  > **Why several reports about accordions?**
+
+  MUI split the accordion into four classes, and each migration rewrites one of them.
+  ```
+
 - **Do not fire back.** While the user is asking, no prompt tool, no question back, no options, no "want me to …?". A report is fine when it shows the answer better than words; it does not ask anything.
 - **Stay there until they say to go on.** One question can lead to the next. Go back to reports and the prompt tool only when they tell you to: "continue", "go on", "back to the reports", or new work.
 - A request worded as a question ("can you fix the test?") is an order: do it.
@@ -300,7 +313,7 @@ $R screenshots --report pick-layout --title "First screen" --image a.png --image
 $R mark --report pick-layout --section s1 --label "Save button" --position above \
    --target-screenshot 1 --target-x 340 --target-y 610 --target-note "always visible" \
    --target-screenshot 2 --target-x 340 --target-y 200 --target-note "hidden in a tab"
-$R steps --report pick-layout --section s1 --step "Open Settings" \
+$R steps --report pick-layout --under s1 --step "Open Settings" \
    --outcomes "One page to scroll, Four tabs, Step 1 of 9"
 $R attach --report pick-layout --artifact-title "Decide: settings layout"
 ```
@@ -310,6 +323,7 @@ $R attach --report pick-layout --artifact-title "Decide: settings layout"
 - **Options that are changes to files** (code, a skill, a config): `$R code --report <name> --file <path> --option-version worktree --option-version file:<B's copy> …`, one version per option in their order. Each option gets a column with its path, line numbers and folds, diffed against the first. Point at lines with `$R note --report <name> --section s1 --file <path> --label "…" --target-option 2 --target-line-containing "…" --target-note "…"`, the three `--target-…` flags once per option. The same flags work on a change's code: option 1 is the old side, 2 the new one.
 - **Every label can be dragged** on the page, any direction, its arrows following: place labels where they read best by default, the user moves the rest.
 - **Words that show on a screen are a screen**: a title, a label, a button's text, a message the app shows is built into the app and screenshot where it shows. Words in a file no screen shows (a prompt, a rule in a skill) are a change to that file: `$R code` above, its options diffed side by side. **Words in no file and on no screen** (a commit message, a reply to a reviewer): `$R texts --report <name> --title "…" --text '…'`, one `--text` per option, in their order, drawn side by side like the screenshots. `\n` starts a new line; a line starting `- ` or `1. ` is a list item. Mark them like three or four screenshots, with a line of the text in place of x and y: `$R mark --report <name> --section s1 --label "…" --position above --target-screenshot 2 --target-line-containing "…" --target-note "…"`, the three `--target-…` flags once per option it shows on; the same limits and copies as screenshots. Never skip the report because there is nothing to screenshot.
+- **`report custom` only for what the user asked for**: a table, a log, a list they asked to see that no other section shows. `--asked` takes their words, and the page heads the section with them. Your own evidence and ideas go in the other sections, never in a custom one.
 - One screenshots section per aspect of the decision: two `screenshots` sections showing different places the options differ are better than one crowded one.
 - Steps say how to see each option yourself; `--outcomes` says what each option shows, one per option in order. Each option has its color (`report option --color`, default grey), used for everything on its side. Say what you could not verify in your question.
 - Same page, same viewport, same scroll for every option.

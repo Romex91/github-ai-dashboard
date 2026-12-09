@@ -212,9 +212,8 @@ skill), each as {verb, item, to}:
 - done: an open item the checkout, its terminals, its artifacts or the pull
   request show was carried out. Never one you are unsure of: I tick it myself then.
 - add: a milestone this pull request needs and the list lacks, an order to me
-  of at most 8 words that starts with a verb, and general ("Fix the remaining
-  bugs", never "Fix the rvm issue"). Never one the list already has, in any
-  wording, and never a question, a reply, one specific issue, file or command:
+  of at most 8 words that starts with a verb. Never one the list already has,
+  in any wording, and never a question, a reply or a single file or command:
   those go in "detail". "to" is the open item it goes before; '' puts it at the end.
 - rename: an open item whose wording no longer fits the work; "to" is the new wording.
 - remove: an open item that no longer applies, or one an agent added that is

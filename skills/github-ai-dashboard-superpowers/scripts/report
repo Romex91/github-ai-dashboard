@@ -52,10 +52,15 @@ SCREENSHOTS
          on three or four screenshots: the five --target-… flags once per arrow; screenshots count from 1
          x and y are pixels of that screenshot; an arrow has its side's color;
          a note, two to four words, says what THAT screenshot shows
-  report steps --report login-race --section s1 --step "Sign in" --step "Click Log out"
-         --outcomes "Still signed in, The sign-in page"
-         what each side shows after the last step, comma-separated, one per side in order,
-         each drawn in its side's color
+  report steps --report login-race --under s1 --step "Sign in" --step "Click Log out"
+         --outcomes "Still signed in, The sign-in page"   [--title "Reproduction steps"]
+         a section of its own: how to see it yourself, then what each side shows after the last step,
+         comma-separated, one per side in order, each drawn in its side's color.
+         Best --under the screenshots it leads to.
+
+UNDER ANOTHER SECTION
+  --under s1 on any command that adds a section (pair, screenshots, console, code, move, texts,
+         measure, custom, steps): drawn inside s1, after what s1 holds. Removing s1 removes it too.
 
 CODE
   report code --report scan-timeout --file server/scan.ts
@@ -95,6 +100,13 @@ CODE
   report hide --report r --section s1 --file f --all-but-rows-near-notes [--rows-around-notes 3]
          a big file: draw only what the decision is about; the page says how many lines are hidden
 
+CUSTOM — only what the user asked for
+  report custom --report r --title "Raw timings" --asked "show me the raw timings too"
+         (--html-file fragment.html | --text 'line\\nline')
+         something the user asked to see that no section above shows: a table, a log, a list.
+         --asked is the user's request, in their words; the page heads the section with it.
+         Never your own idea: anything you want to show goes in the sections above
+
 TEXT
   report texts --report pick-todo --title "The checklist" --text 'Run deep review\\nRun QA' --text '…'
          options (or two sides) that are words, not screens: a list, a wording, a prompt.
@@ -115,7 +127,7 @@ FINISH
   report attach --report r --artifact-title "Fixed: token refresh raced the logout"
          builds it and loads it in headless Chrome first; a report that breaks a rule
          or draws a red box is not attached, and every problem is printed
-  report remove --report r --part s3     a section (s3), a mark (s3.m1), steps (s3.steps),
+  report remove --report r --part s3     a section (s3) with everything under it, a mark (s3.m1),
          a file (s3.f1), a note (s3.f1.n1) or a hide (s3.f1.h1)
   report remove --report r --whole-report
   report list                     this checkout's reports
@@ -151,18 +163,19 @@ const FLAGS = {
   new: { one: ['report', 'kind', 'title', 'summary', 'left-side', 'right-side', 'left-side-url', 'right-side-url', 'left-side-color', 'right-side-color'] },
   set: { one: ['report', 'title', 'summary', 'recommendation', 'left-side', 'right-side', 'left-side-url', 'right-side-url', 'left-side-color', 'right-side-color'] },
   option: { one: ['report', 'letter', 'name', 'summary', 'color'], bool: ['recommended'] },
-  pair: { one: ['report', 'title', 'left-image', 'right-image', 'crop-top', 'crop-height'] },
-  screenshots: { one: ['report', 'title', 'crop-top', 'crop-height'], many: ['image'] },
-  console: { one: ['report', 'title', 'command', 'left-output-file', 'right-output-file'] },
+  pair: { one: ['report', 'under', 'title', 'left-image', 'right-image', 'crop-top', 'crop-height'] },
+  screenshots: { one: ['report', 'under', 'title', 'crop-top', 'crop-height'], many: ['image'] },
+  console: { one: ['report', 'under', 'title', 'command', 'left-output-file', 'right-output-file'] },
   mark: { one: ['report', 'section', 'label', 'position', 'left-x', 'left-y', 'left-note', 'right-x', 'right-y', 'right-note', 'ring-radius'], many: ['target-screenshot', 'target-option', 'target-x', 'target-y', 'target-note', 'target-line-containing'] },
-  steps: { one: ['report', 'section', 'outcomes'], many: ['step'] },
-  code: { one: ['report', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'], many: ['option-version'] },
+  steps: { one: ['report', 'under', 'title', 'outcomes'], many: ['step'] },
+  code: { one: ['report', 'under', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'], many: ['option-version'] },
   note: { one: ['report', 'section', 'file', 'label', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note'], many: ['target-option', 'target-line-containing', 'target-note', 'target-match'] },
   align: { one: ['report', 'section', 'file', 'algorithm'], many: ['keep-paired-line-containing'] },
   hide: { one: ['report', 'section', 'file', 'from-line-containing', 'to-line-containing', 'rows-around-notes'], bool: ['all-but-rows-near-notes'] },
-  measure: { one: ['report', 'title', 'how', 'unit'], many: ['row-label', 'values'] },
-  texts: { one: ['report', 'title'], many: ['text'] },
-  move: { one: ['report', 'old-path', 'new-path', 'old-version', 'new-version', 'title', 'add-to-section'] },
+  measure: { one: ['report', 'under', 'title', 'how', 'unit'], many: ['row-label', 'values'] },
+  texts: { one: ['report', 'under', 'title'], many: ['text'] },
+  custom: { one: ['report', 'under', 'title', 'asked', 'html-file', 'text'] },
+  move: { one: ['report', 'under', 'old-path', 'new-path', 'old-version', 'new-version', 'title', 'add-to-section'] },
   remove: { one: ['report', 'part'], bool: ['whole-report'] },
   show: { one: ['report'] },
   attach: { one: ['report', 'artifact-title'] },
@@ -230,7 +243,7 @@ function drawn(what, s, max) {
 const need = (what, s) => (s === undefined || s === '' ? refuse(`${what} is missing`) : s);
 const TITLE_MAX = { change: 8, decision: 25 };
 const KINDS = ['change', 'decision'];
-const ALLOWED = { change: ['shots', 'texts', 'code', 'measure'], decision: ['shots', 'texts', 'code', 'measure'] };
+const ALLOWED = { change: ['shots', 'texts', 'code', 'measure', 'custom', 'steps'], decision: ['shots', 'texts', 'code', 'measure', 'custom', 'steps'] };
 const COLORS = ['green', 'red', 'grey'];
 const color = (what, c) => (COLORS.includes(c) ? c : refuse(`${what} is green, red or grey, not "${c ?? ''}"`));
 
@@ -243,9 +256,9 @@ function load(slug) {
   const file = join(dirOf(slug), 'report.json');
   if (!existsSync(file)) refuse(`no report "${slug}" in this checkout (report list); start one with: report new --report ${slug} --kind … --title "…"`);
   const r = JSON.parse(readFileSync(file, 'utf8'));
-  // Sides became a list (name, link, copied text), steps lost --expect, a review became a change, text and image
-  // sections went: a report begun before cannot be rebuilt.
-  if (!KINDS.includes(r.kind) || (r.sides && !Array.isArray(r.sides)) || (r.sides && r.sides.some((x) => !x.color)) || r.sections.some((x) => (x.steps && typeof x.steps.outcomes?.[0] !== 'string') || (x.type === 'measure' && !x.rows[0]?.values) || !ALLOWED[r.kind].includes(x.type))) {
+  // Sides became a list (name, link, copied text), steps became a section of their own, a review became a change,
+  // text and image sections went: a report begun before cannot be rebuilt.
+  if (!KINDS.includes(r.kind) || (r.sides && !Array.isArray(r.sides)) || (r.sides && r.sides.some((x) => !x.color)) || r.sections.some((x) => x.steps !== undefined && x.type !== 'steps' || (x.type === 'measure' && !x.rows[0]?.values) || !ALLOWED[r.kind].includes(x.type))) {
     refuse(`"${slug}" was begun by an older report CLI: remove it (report remove --report ${slug} --whole-report) and build it again`);
   }
   return r;
@@ -296,16 +309,13 @@ function outline(slug, r) {
     if (!r.recommendation) out.push('  recommendation: (none yet: report set --recommendation)');
   }
   for (const s of r.sections) {
-    out.push(`  ${s.id}  ${s.type}  ${s.title || ''}`);
+    out.push(`  ${s.id}  ${s.type}  ${s.title || ''}${s.parent ? `  (under ${s.parent})` : ''}`);
     if (s.type === 'texts') (s.annotations || []).forEach((a, i) => out.push(`      ${s.id}.m${i + 1}  ${a.at}: ${a.label.replace(/\n/g, ' ')}`));
     if (s.type === 'shots') {
       s.shots.forEach((shot, i) => out.push(`      screenshot ${i + 1}: ${sideNames(r)[i] ?? '(no such side)'}`));
       (s.annotations || []).forEach((a, i) => out.push(`      ${s.id}.m${i + 1}  ${a.at ? `${a.at}: ` : ''}${a.label.replace(/\n/g, ' ')}`));
-      out.push(s.steps ? `      ${s.id}.steps  ${s.steps.steps.length} reproduction steps` : '      (no reproduction steps: report steps)');
     }
-    if (s.type === 'texts' && s.steps) {
-      out.push(`      ${s.id}.steps  ${s.steps.steps.length} reproduction steps`);
-    }
+    if (s.type === 'steps') out.push(`      ${s.steps.length} steps, then what each side shows`);
     if (s.type === 'code') s.files.forEach((f, i) => {
       out.push(`      ${s.id}.f${i + 1}  ${f.oldPath ? `${f.oldPath} → ` : ''}${f.path} (${f.versions ? f.versions.join(' | ') : `${f.from}..${f.to}`})`);
       if (f.align?.algorithm || f.align?.anchors?.length) out.push(`        aligned: ${[f.align.algorithm, ...f.align.anchors.map((x) => `kept paired "${x}"`)].filter(Boolean).join(', ')}`);
@@ -588,8 +598,7 @@ function rules(r) {
     const n = sideNames(r).length;
     if (s.type === 'texts' && s.texts.length !== n) out.push(`${s.id} has ${s.texts.length} texts and the report ${n} sides (${sideNames(r).join(', ')}): remove it (report remove --report ${r.slug} --part ${s.id}) and add one --text per side`);
     if (s.type === 'shots' && s.shots.length !== n) out.push(`${s.id} has ${s.shots.length} screenshots and the report ${n} sides (${sideNames(r).join(', ')}): remove it (report remove --report ${r.slug} --part ${s.id}) and add one screenshot per side`);
-    if (s.type === 'shots' && !s.steps && r.kind !== 'decision') out.push(`${s.id} has screenshots and no reproduction steps: report steps --report ${r.slug} --section ${s.id} --step "…" --outcomes "${sideNames(r).map((x) => `what ${x} shows`).join(', ')}"`);
-    if (s.steps && s.steps.outcomes.length !== n) out.push(`${s.id}'s steps have ${s.steps.outcomes.length} outcomes and the report ${n} sides: report steps again with one outcome per side`);
+    if (s.type === 'steps' && s.outcomes.length !== n) out.push(`${s.id} has ${s.outcomes.length} outcomes and the report ${n} sides: remove it (report remove --report ${r.slug} --part ${s.id}) and add it again with one outcome per side`);
     // Every difference is pointed at: an unmarked set of screenshots or texts leaves the user to spot it.
     if (s.type === 'shots' && !(s.annotations || []).length) out.push(`${s.id}: no mark on the screenshots: ${s.shots.length === 2 ? `report mark --report ${r.slug} --section ${s.id} --label "what differs" --left-x … --left-y … --left-note "…" --right-x … --right-y … --right-note "…"` : `report mark --report ${r.slug} --section ${s.id} --label "what differs" --position above --target-screenshot 1 --target-x … --target-y … --target-note "…" (once per screenshot)`}`);
     if (s.type === 'texts' && !(s.annotations || []).length) out.push(`${s.id}: no mark on the texts: report mark --report ${r.slug} --section ${s.id} --label "what differs" --position above --target-screenshot 1 --target-line-containing "…" --target-note "…" (once per text it shows on)`);
@@ -735,9 +744,8 @@ const COMMANDS = {
     if (!targets.length) refuse('a label needs at least one arrow: --target-screenshot, --target-x, --target-y, --target-note');
     s.annotations.push({ at, label, targets });
   },
+  /** How to see it yourself, then what each side shows: a section like any other, best put --under what it leads to. */
   steps(a, r) {
-    const s = section(r, a.one('section'));
-    if (s.type !== 'shots' && s.type !== 'texts') refuse(`${s.id} is a ${s.type} section: steps go under screenshots or texts`);
     const steps = a.all('step').map((x, i) => limit(`--step ${i + 1}`, x, 25));
     if (!steps.length) refuse('give the steps, one --step each: what to open, what to click, what to type');
     const names = sideNames(r);
@@ -745,7 +753,7 @@ const COMMANDS = {
       .split(',').map((x) => x.trim());
     if (outcomes.length !== names.length) refuse(`--outcomes has ${outcomes.length} and the report has ${names.length} sides (${names.join(', ')}): one outcome per side, comma-separated, in that order (an outcome holds no comma)`);
     outcomes.forEach((x, i) => { if (!x) refuse(`--outcomes: the outcome for ${names[i]} is empty`); limit(`--outcomes, ${names[i]}`, x, 15); });
-    s.steps = { steps, outcomes };
+    return addSection(r, { type: 'steps', title: a.one('title') || 'Reproduction steps', steps, outcomes });
   },
   code(a, r) {
     const path = need('--file', a.one('file')).replace(/^\.\//, '');
@@ -869,6 +877,20 @@ const COMMANDS = {
     texts.forEach((t, i) => { if (!t) refuse(`--text ${i + 1} is empty`); limit(`--text ${i + 1}`, t, 120); });
     return addSection(r, { type: 'texts', title: need('--title', a.one('title')), texts });
   },
+  /**
+   * Something the user asked to see that no other section shows: an HTML
+   * fragment (kept as it was when added) or plain text. Never the agent's own
+   * idea — the page heads it with the user's words that asked for it.
+   */
+  custom(a, r) {
+    const asked = limit('--asked', need('--asked (the user\'s words that asked for this, quoted)', a.one('asked')), 40);
+    const file = a.one('html-file'), text = a.one('text');
+    if (!file === !text) refuse('give --html-file <fragment.html> or --text "…", one of them');
+    if (file && !existsSync(resolve(file))) refuse(`no file at ${resolve(file)}`);
+    const body = file ? { html: readFileSync(resolve(file), 'utf8') } : { text: text.replace(/\\n/g, '\n').trim() };
+    if (body.html !== undefined && /<(html|head|body)\b/i.test(body.html)) refuse(`${file} is a whole page: give only the fragment that goes inside the section`);
+    return addSection(r, { type: 'custom', title: need('--title', a.one('title')), asked, ...body });
+  },
   measure(a, r) {
     const names = sideNames(r);
     const rows = groups(a, ['row-label', 'values']).map((x, i) => {
@@ -885,11 +907,12 @@ const COMMANDS = {
       rmSync(dirOf(slug), { recursive: true, force: true }); say(`removed report "${slug}"`); process.exit(0);
     }
     const id = need('--part (or --whole-report)', a.one('part'));
-    const m = /^(s\d+)(?:\.(m\d+|steps|f\d+)(?:\.([nh]\d+))?)?$/.exec(id) || refuse(`--part "${id}" is not a part: s3, s3.m1, s3.steps, s3.f1, s3.f1.n1, s3.f1.h1 (report show --report ${slug})`);
+    const m = /^(s\d+)(?:\.(m\d+|f\d+)(?:\.([nh]\d+))?)?$/.exec(id) || refuse(`--part "${id}" is not a part: s3, s3.m1, s3.f1, s3.f1.n1, s3.f1.h1 (report show --report ${slug})`);
     const s = section(r, m[1]);
     const nth = (list, part) => { const i = Number(part.slice(1)) - 1; if (!list?.[i]) refuse(`no ${id}`); return i; };
-    if (!m[2]) r.sections.splice(r.sections.indexOf(s), 1);
-    else if (m[2] === 'steps') { if (!s.steps) refuse(`no ${id}`); delete s.steps; }
+    // A section goes with everything under it.
+    const under = (id) => [id, ...r.sections.filter((x) => x.parent === id).flatMap((x) => under(x.id))];
+    if (!m[2]) { const gone = new Set(under(s.id)); r.sections = r.sections.filter((x) => !gone.has(x.id)); }
     else if (m[2][0] === 'm') s.annotations.splice(nth(s.annotations, m[2]), 1);
     else if (!m[3]) { s.files.splice(nth(s.files, m[2]), 1); if (!s.files.length) r.sections.splice(r.sections.indexOf(s), 1); }
     else { const f = s.files[nth(s.files, m[2])]; const list = m[3][0] === 'n' ? f.notes : f.hides; list.splice(nth(list, m[3]), 1); }
@@ -1093,7 +1116,11 @@ async function main() {
     if (pairs.size === 1) printCoverage(...[...pairs][0].split('\t'), true);
     return;
   }
+  // Any section can go under another: drawn inside it, after what it holds.
+  if (a.has('under') && a.has('add-to-section')) refuse('--under or --add-to-section, not both: a file added to a section is under it already');
+  const parent = a.has('under') ? section(r, a.one('under')) : null;
   const made = COMMANDS[command](a, r, slug);
+  if (parent) made.parent = parent.id;
   save(slug, r);
   say(outline(slug, r));
   if (made?.id) say(`\nadded ${made.id}`);

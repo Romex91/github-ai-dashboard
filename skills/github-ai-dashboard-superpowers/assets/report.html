@@ -22,7 +22,8 @@
 
     "sides"           change: [{ "name" (text in `backticks` is copied with a click), "url", "color": "green"|"red"|"grey" }] × 2, left then right
                       (default Before, After): they head every pair and every code diff. A decision's sides are its options.
-  { "type": "shots", "title", "shots": [one per side], "annotations": [...], "steps": { "steps": [], "outcomes": ["text", one per side] } }
+  Any section may have "parent": the id of the section it is drawn inside, after what that one holds.
+  { "type": "shots", "title", "shots": [one per side], "annotations": [...] }
       shot { "src", "crop": { "top", "height" } }: headed by its side, and nothing else under it.
       Two shots: a pair, labels in the gap between them; each annotation
         { "label", "note", "y", "left": { "x", "y", "arrow_color", "note", "ring" }, "right": { ... } }
@@ -31,8 +32,6 @@
         { "at": "above"|"below", "label", "targets": [{ "shot", "x", "y", "arrow_color", "note" }] }
       Every x, y is in that screenshot's own pixels. Every note belongs to THAT shot. Every
       "arrow_color" is filled in from its side's color: the JSON need not carry one.
-      "steps" are drawn under the screenshots as "Reproduction steps": what to
-      do to see them, then what each side shows after the last step.
   { "type": "code", "title", "files": [{ "path", "renamedFrom", "diff", "old", "new", "annotations": [{ "label", "left": { "line", "to", "arrow_color", "note" }, "right": { ... } }] }] }
       "to" (optional): the last line of a range; the arrow points at the middle of a box around all of it.
       "left" or "right" may be null: a new file has no old line to point at, a deleted file no new one.
@@ -42,7 +41,10 @@
         "annotations": [{ "label", "targets": [{ "side", "line", "note" }] }] }] }
       One column per option, each diffed against the first; what all of them share is folded.
   { "type": "measure", "title", "how", "unit", "rows": [{ "label", "values": [one number per side] }] }
-  { "type": "texts", "title", "texts": [one text per side], "annotations": [...], "steps": as on shots }
+  { "type": "steps", "title", "steps": ["what to do", …], "outcomes": ["what each side shows after the last step", one per side] }
+  { "type": "texts", "title", "texts": [one text per side], "annotations": [...] }
+  { "type": "custom", "title", "asked": the user's words that asked for it, "html": a fragment | "text": plain lines }
+      Something the user asked to see that no other section shows, headed by their request.
       Options that are words, side by side, each headed by its side. A line starting
       "- " or "1. " is a list item.
       Each annotation { "at": "above"|"below", "label", "targets": [{ "shot", "line", "note" }] }, as on
@@ -75,6 +77,9 @@
   .section.folded { padding-bottom: 0; }
   .section.folded > h2 { margin-bottom: 0; border-bottom: 0; border-radius: 12px; }
   .section.folded > :not(h2) { display: none; }
+  /* A section under another: inside it, after what it holds. */
+  .section.sub { margin: 18px 0 0; border-width: 1px 0 0; border-radius: 0; padding: 12px 0 0; }
+  .section.sub > h2 { font-size: 17px; }
   .section > button.copy { position: absolute; top: 14px; right: 110px; z-index: 3; }
   .broken { padding: 10px 14px; margin: 0 0 12px; color: #fff; background: var(--bad); border-radius: 8px; font-weight: 600; }
   .good { color: var(--good); } .bad { color: var(--bad); }
@@ -126,8 +131,7 @@
   .shotstage .frame { position: relative; margin: 8px 0; overflow: hidden; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.14), 0 0 0 1px rgba(0,0,0,.08); background: #fff; }
   .shotstage .frame img { display: block; position: absolute; left: 0; }
   /* reproduction steps, under their screenshots */
-  .repro { margin: 18px 0 0; padding: 12px 14px; border-top: 1px solid var(--line); }
-  .repro h3 { margin: 0 0 6px; font-size: 17px; }
+  .repro { padding: 0 14px; }
   .steps { margin: 0; padding-left: 24px; } .steps li { margin: 6px 0; }
   .outcomes { margin: 10px 0 0; padding: 0; list-style: none; } .outcomes li { margin: 4px 0; } .outcomes li.muted { color: var(--muted); }
   /* texts: one column per side, headed by it, in its color */
@@ -141,6 +145,9 @@
   /* A marked line of a text: boxed in its side's color, an arrow from its label pointing at it. */
   .tmark { display: block; border: 2px solid #8a939d; border-radius: 4px; padding: 2px 4px; margin: 2px -6px; }
   .tmark.good { border-color: var(--good); } .tmark.bad { border-color: var(--bad); }
+  .custom .asked { color: #57606a; font-style: italic; margin: 0 0 10px; }
+  .custom-body { overflow-x: auto; }
+  .custom-body table { border-collapse: collapse; } .custom-body td, .custom-body th { border: 1px solid #d0d7de; padding: 4px 8px; }
   .textstage { position: relative; } .textstage .band { height: 120px; }
   .same { margin: 18px 0 6px; padding-top: 10px; border-top: 1px dashed var(--line); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-size: 13px; }
   /* measure, image */
@@ -941,15 +948,13 @@
       if (redraw) draggable(g, a.src || a, label, redraw);
     }
   }
-  /** Under the screenshots: how to get to what they show. */
-  function repro(s) {
-    const st = s.steps;
+  /** How to see it yourself, then what each side shows after the last step. */
+  function repro(st) {
     (st.steps || []).forEach((step, i) => limit(`reproduction step ${i + 1}`, step, 25));
     if (!(st.steps || []).length) throw new Error('"steps" has no step');
     if ((st.outcomes || []).length !== SIDES.length) throw new Error(`the steps have ${(st.outcomes || []).length} outcomes, and the report has ${SIDES.length} sides: one per side`);
     st.outcomes.forEach((o, i) => limit(`${SIDES[i].name}'s outcome`, o, 15));
     const box = el('div', 'repro');
-    box.append(el('h3', '', 'Reproduction steps'));
     box.append(el('ol', 'steps', st.steps.map((step) => `<li>${rich(step)}</li>`).join('')));
     // What each side shows, in the side's color.
     box.append(el('ul', 'outcomes', st.outcomes.map((o, i) => `<li class="${TONE[SIDES[i].color]}"><b>${sideName(SIDES[i])}:</b> ${rich(o)}</li>`).join('')));
@@ -1024,6 +1029,25 @@
     return stage;
   }
 
+  /** What the user asked for, under their words: an HTML fragment as given, or plain lines ("- " and "1. " are list items). */
+  function custom(s) {
+    if (!s.asked) throw new Error('a custom section needs "asked": the user\'s words that asked for it');
+    const box = el('div', 'custom');
+    box.append(el('p', 'asked', `You asked: “${rich(s.asked)}”`));
+    if (s.html !== undefined) box.append(el('div', 'custom-body', s.html));
+    else {
+      const body = el('div', 'custom-body');
+      let list = null;
+      for (const line of String(s.text || '').split('\n')) {
+        const item = /^(- |\d+\. )(.*)$/.exec(line);
+        if (item) { if (!list) { list = el(item[1] === '- ' ? 'ul' : 'ol'); body.append(list); } list.append(el('li', '', rich(item[2]))); }
+        else { list = null; if (line.trim()) body.append(el('p', '', rich(line))); }
+      }
+      box.append(body);
+    }
+    return box;
+  }
+
   function measure(s) {
     if (!s.how) throw new Error('a measure section needs "how": a number nobody can reproduce is not a measurement');
     limit('how it was measured', s.how, 25);
@@ -1056,8 +1080,12 @@
   // ---- every section, then the nav
   const holder = document.getElementById('sections'), nav = document.getElementById('nav');
   const drawn = [];
-  (R.sections || []).forEach((s, i) => {
-    const card = el('section', 'section');
+  // A section is drawn with the ones under it inside, after what it holds; only the top ones are in the nav.
+  const SECTIONS = R.sections || [];
+  const under = (id) => SECTIONS.filter((x) => x.parent === id);
+  const inOrder = (list) => list.flatMap((s) => [s, ...inOrder(under(s.id))]);
+  const draw = (s, i, parent) => {
+    const card = el('section', parent ? 'section sub' : 'section');
     card.id = s.id || `s${i + 1}`;
     const head = el('h2', '', rich(s.title || s.type));
     const fold = el('button', 'fold', '▴ Fold');
@@ -1074,26 +1102,28 @@
           const stage = shots(one); drawn.push(stage); card.append(scroller(stage));
           const copy = el('button', 'copy copy-image', 'Copy image'); copy.stage = stage; card.append(copy);
         });
-        if (s.steps) card.append(repro(s));
       }
+      else if (s.type === 'steps') card.append(repro(s));
       else if (s.type === 'measure') card.append(measure(s));
+      else if (s.type === 'custom') card.append(custom(s));
       else if (s.type === 'texts') {
         copies(s).forEach((one, k) => {
           if (k) card.append(el('div', 'same', 'Same texts, more marks'));
           const stage = texts(one); drawn.push(stage); card.append(stage);
         });
-        if (s.steps) card.append(repro(s));
       }
       else throw new Error(`unknown section type "${s.type}"`);
     } catch (err) { fail(card, err); }
+    under(s.id).forEach((child, k) => card.append(draw(child, k, s)));
+    if (parent) return card;
     holder.append(card);
     const b = el('button', '', esc(s.title || s.type));
     b.onclick = () => { setFolded(card, false); card.scrollIntoView({ behavior: 'smooth' }); };
     nav.append(b);
-  });
-  if (R.kind !== 'decision' && (R.sections || []).some((s) => s.type === 'shots') && !(R.sections || []).some((s) => s.steps)) {
-    fail(holder, new Error('screenshots and no reproduction steps: add them to the screenshots they lead to (`report steps --report <name> --section <id> --step … --outcomes …`)'));
-  }
+    return card;
+  };
+  for (const s of SECTIONS) if (s.parent && !SECTIONS.some((x) => x.id === s.parent)) fail(holder, new Error(`${s.id} is under ${s.parent}, and there is no ${s.parent}`));
+  SECTIONS.filter((s) => !s.parent).forEach((s, i) => draw(s, i, null));
   // A folded section is drawn when it opens: hidden, its boxes measure nothing.
   const drawAll = () => { for (const box of drawn) { if (box.closest('.section.folded')) continue; try { box.draw(); } catch (err) { fail(box, err); } } };
   /** Fold or open a section. Folded while its title bar was stuck, the page goes back to that bar, so the next section follows it. */
@@ -1116,15 +1146,14 @@
     if (R.summary) out.push(R.summary);
     for (const o of R.options || []) out.push(`- **${o.key}: ${o.name}**${o.recommended ? ' (recommended)' : ''} — ${o.summary}`);
     if (R.recommendation) out.push(`**Recommendation.** ${R.recommendation}`);
-    for (const s of R.sections || []) {
-      out.push(`### ${s.title || s.type}`);
-      if (s.type === 'shots') {
-        out.push('_(paste the copied image here)_');
-        if (s.steps) {
-          out.push('**Reproduction steps**', s.steps.steps.map((step, i) => `${i + 1}. ${step}`).join('\n'));
-          out.push(s.steps.outcomes.map((o, i) => `- **${SIDES[i].name}:** ${o}${SIDES[i].color === 'green' ? ' ✓' : SIDES[i].color === 'red' ? ' ✗' : ''}`).join('\n'));
-        }
-      } else if (s.type === 'code') out.push(s.files.map((f) => `- \`${f.path}\``).join('\n'));
+    for (const s of inOrder(SECTIONS.filter((x) => !x.parent))) {
+      out.push(`${s.parent ? '####' : '###'} ${s.title || s.type}`);
+      if (s.type === 'shots') out.push('_(paste the copied image here)_');
+      else if (s.type === 'steps') {
+        out.push(s.steps.map((step, i) => `${i + 1}. ${step}`).join('\n'));
+        out.push(s.outcomes.map((o, i) => `- **${SIDES[i].name}:** ${o}${SIDES[i].color === 'green' ? ' ✓' : SIDES[i].color === 'red' ? ' ✗' : ''}`).join('\n'));
+      } else if (s.type === 'custom') out.push(`_You asked: “${s.asked}”_`, s.text ?? '_(see the report)_');
+      else if (s.type === 'code') out.push(s.files.map((f) => `- \`${f.path}\``).join('\n'));
       else if (s.type === 'texts') out.push(s.texts.map((t, i) => `**${SIDES[i].name}**\n\n${t}`).join('\n\n'));
       else if (s.type === 'measure') out.push(`Measured: ${s.how}`, s.rows.map((r) => `- ${r.label}: ${r.values.map((v, i) => `${SIDES[i].name} ${v}${s.unit ? ` ${s.unit}` : ''}${i ? `, ${delta(v, r.values[0], s.unit)}` : ''}`).join('; ')}`).join('\n'));
     }
