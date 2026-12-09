@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Raises the patch number of package.json's version and stages package.json:
 // run by .githooks/pre-commit, so every commit carries a version of its own.
-// Two dashboards pair only when they run the same version (server/data/peer-role.ts).
+// A display shows its main host's dashboard only when both run the same version (server/server.ts otherMainVersion).
 // Only package.json is staged: whatever else is staged is the user's, and left as it is.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';

@@ -1,6 +1,6 @@
-// What a page says about the main host: the line in the tray's Settings, and
-// a display's own page while it cannot show its main's — the main does not
-// answer, or runs another version. Which machine is the main host is one line
+// What a page says about the main host: the line in the tray's Settings, a
+// display's own page while it cannot show its main's — the main does not
+// answer, or runs another version — and the page of two main hosts that met. Which machine is the main host is one line
 // of the settings gist (settings-sync.ts); this only draws it.
 import { escapeHtml } from '../lib/helpers.ts';
 import { attr, href } from './row-render.ts';
@@ -12,7 +12,6 @@ export interface PeerView {
   main: string;
   /** The other dashboards that show the main's, as far as the main sees them. */
   displays: string[];
-  query: string;
 }
 
 const CSS = `<style>`
@@ -26,16 +25,14 @@ const post = (path: string, params: Record<string, string>, query: string) => `@
 
 /**
  * The tray Settings section: which machine is the main host. Drawn by the
- * main, for whichever machine looks: on a display, a button makes that
- * machine the main host (it takes the settings from the gist, and this one
- * becomes its display).
+ * main, for whichever machine looks. Nothing here changes it: a display
+ * becomes the main host only while the main does not answer (mainDown).
  */
-export function peerSetting({ me, main, displays, query }: PeerView): string {
+export function peerSetting({ me, main, displays }: PeerView): string {
   const shown = [...new Set([...displays, ...(me === main ? [] : [me])])];
   const body = me === main
     ? `<p>Main host: <b>${escapeHtml(main)}</b> (this machine).${shown.length ? ` Shown on: ${shown.map(escapeHtml).join(', ')}.` : ''}</p>`
-    : `<p>Main host: <b>${escapeHtml(main)}</b>. This machine shows its dashboard.</p>`
-      + `<p><span class="inline-action" data-testid="become-main-setting" data-on:click="${attr(post('/api/display/become-main', {}, query))}">make ${escapeHtml(me)} the main host</span></p>`;
+    : `<p>Main host: <b>${escapeHtml(main)}</b>. This machine shows its dashboard.</p>`;
   return `<div id="peer-setting" data-testid="peer-setting">${body}</div>`;
 }
 
@@ -72,25 +69,47 @@ export function mainDownPage(view: MainDownView & { title: string }): string {
 /** A display on another version than its main's: it shows nothing of the main's until it is updated. */
 export interface OtherVersionView { main: string; mine: string; theirs: string; query: string }
 
+/** Whether version `a` (1.2.3) comes after `b`. */
+const later = (a: string, b: string): boolean => {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  const at = x.findIndex((part, i) => part !== y[i]);
+  return at >= 0 && x[at]! > (y[at] ?? 0);
+};
+
+/** The older of the two is the one to update: this machine has a button for itself, the main is named. */
 export function otherVersion({ main, mine, theirs, query }: OtherVersionView): string {
-  return `<div id="main-down"><div class="peer-card" data-testid="other-version">`
-    + `<p>The main host <b>${escapeHtml(main)}</b> runs dashboard ${escapeHtml(theirs)}; this machine runs ${escapeHtml(mine)}. It shows ${escapeHtml(main)}'s dashboard once both run the same version.</p>`
-    + `<div class="peer-choices"><button class="peer-recommended" data-testid="update-display" data-on:click="${attr(post('/api/display/install-update', {}, query))}">Update this machine</button></div>`
-    + `</div></div>`;
+  const said = `<p>The main host <b>${escapeHtml(main)}</b> runs dashboard ${escapeHtml(theirs)}; this machine runs ${escapeHtml(mine)}. It shows ${escapeHtml(main)}'s dashboard once both run the same version.</p>`;
+  const act = later(mine, theirs)
+    ? `<p data-testid="update-main">Update ${escapeHtml(main)}: it runs the older version.</p>`
+    : `<div class="peer-choices"><button class="peer-recommended" data-testid="update-display" data-on:click="${attr(post('/api/display/install-update', {}, query))}">Update this machine</button></div>`;
+  return `<div id="main-down"><div class="peer-card" data-testid="other-version">${said}${act}</div></div>`;
 }
 
 export function otherVersionPage(view: OtherVersionView & { title: string }): string {
   return page(view.title, view.query, otherVersion(view));
 }
 
-/** A display's own page: what it says while it cannot show the main's. The stream reloads it once it can. */
-function page(title: string, query: string, body: string): string {
+/** Two main hosts met: this one and `other`. */
+export interface PickMainView { me: string; other: string; query: string; title: string }
+
+/** Every page of a paused machine, its displays' too: the user picks the main host, and the page reloads once it is picked. */
+export function pickMainPage({ me, other, query, title }: PickMainView): string {
+  const pick = (name: string, label: string, testid: string) => `<button data-testid="${testid}" data-on:click="${attr(post('/api/pick-main', { main: name }, query))}">${escapeHtml(label)}</button>`;
+  return page(title, query, `<div class="peer-card" data-testid="pick-main">`
+    + `<p><b>${escapeHtml(me)}</b> and <b>${escapeHtml(other)}</b> are both main hosts. Keep one:</p>`
+    + `<div class="peer-choices">${pick(me, `${me} (this machine)`, 'pick-this')}${pick(other, other, 'pick-other')}</div>`
+    + `<p>Both are paused until you pick. The other one will show its dashboard.</p>`
+    + `</div>`, '/api/paused-live');
+}
+
+/** A display's or a paused machine's own page. Its stream reloads it once the main's can be shown. */
+function page(title: string, query: string, body: string, live = '/api/display-live'): string {
   return '<!DOCTYPE html>\n'
     + `<html lang="en"><head><script src="/public/error-banner.ts"></script><meta charset="UTF-8"/><title>${escapeHtml(title)}</title>${CSS}`
     + `<style>body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:24px}</style></head>`
     + `<body data-signals="{_reload: false, _waiting: false}">`
       + `<div hidden data-effect="$_reload && location.reload()"></div>`
-      + `<div hidden data-init="@get('${href('/api/display-live', {}, query)}', {retryMaxCount: Infinity})"></div>`
+      + `<div hidden data-init="@get('${href(live, {}, query)}', {retryMaxCount: Infinity})"></div>`
       + body
       + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
     + `</body></html>`;

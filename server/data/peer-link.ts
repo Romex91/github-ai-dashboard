@@ -1,4 +1,4 @@
-// A display's way to its main host (peer-role.ts): two ports on the display's
+// A display's way to its main host (settings-sync.ts names it): two ports on the display's
 // loopback that lead to the main's dashboard and artifacts server. The server
 // pipes every request a display's page makes through them (server.ts).
 //
@@ -13,7 +13,8 @@
 // The display's ssh also runs a small script on the main that says every few
 // seconds whether the main's dashboard answers (`up` / `down`), and prints its
 // `/api/peer` when that changes, as the host watch does: that is how a display
-// learns its main went away, and which version the main runs, without asking
+// learns its main went away, which version the main runs, and when the main
+// itself became another machine's display, without asking
 // on a timer of its own. Without its own ssh, the display asks the same
 // question itself, every round, through the main's link: nothing else can tell it.
 import type { ChildProcess } from 'node:child_process';
@@ -41,6 +42,22 @@ export class PeerLinkStore {
   clear(): void { rmSync(this.file, { force: true }); }
 }
 
+/**
+ * This machine paused: it was a main host and met another (settings-sync.ts).
+ * Decided at start, like a display: a paused machine runs no work and every
+ * page asks the user which of the two is the main host. Per machine: never synced.
+ */
+export interface Paused { other: string; alias: string | null; port: number }
+
+export class PauseStore {
+  private readonly file: string;
+  constructor(dir: string) { this.file = join(dir, 'peer-pause.json'); }
+  /** The other main host, and the ssh alias this machine reaches it by (null: it cannot), or null when not paused. */
+  read(): Paused | null { return readJson<Paused | null>(this.file, null); }
+  write(paused: Paused): void { writeJson(this.file, paused); }
+  clear(): void { rmSync(this.file, { force: true }); }
+}
+
 /** The pauses between tries of a main that does not answer: 5 s, doubling, at most 30 s. */
 const backoff = (attempt: number): number => Math.min(30_000, 5_000 * 2 ** Math.max(0, attempt - 1));
 const ROUND_SECONDS = 3;
@@ -63,15 +80,20 @@ export class MainLink {
   private readonly myPort: number;
   /** Run when the main stops answering: requests still waiting on it are cut, so their pages show the waiting page. */
   onDown: () => void = () => undefined;
+  /** Run when the main says another machine is the main host now: this display follows it, rather than show it through the old one. */
+  onMoved: (main: string) => void = () => undefined;
 
   constructor(link: PeerLink, myPort: number) {
     this.link = link;
     this.myPort = myPort;
   }
 
-  /** The main's `/api/peer`, or nothing: its version is what a display checks against its own. */
+  /** The main's `/api/peer`, or nothing: its version is what a display checks against its own, its main whom it follows. */
   private said(json: string): void {
-    if (json) this.state.version = (JSON.parse(json) as PeerInfo).version;
+    if (!json) return;
+    const info = JSON.parse(json) as PeerInfo;
+    this.state.version = info.version;
+    if (info.main !== this.link.main) this.onMoved(info.main);
   }
 
   get dashboardPort(): number { return this.myPort + 2; }

@@ -3,6 +3,7 @@
 // on. Nothing is exchanged and nothing is decided here: which machine is the
 // main host is one line of the settings gist (settings-sync.ts), and a
 // display does whatever its main says (peer-link.ts).
+import { ssh } from '../lib/helpers.ts';
 
 /** The port the dashboard on a host listens on: the same as this one's, unless a test says otherwise. */
 export const PEER_PORT = process.env.GHD_PEER_PORT || process.env.PORT || '7777';
@@ -19,6 +20,13 @@ export interface PeerInfo {
   main: string;
   /** The names of the machines it has connected over ssh. */
   connects: string[];
+  /** It met another main host and waits for the user to pick one of the two: it is no one's main until then. */
+  paused?: boolean;
+}
+
+/** The main host another dashboard is part of, when that is not `me`: itself if it is a main, its main if it is a display. Null for a paused one. */
+export function mainOf(info: PeerInfo, me: string): string | null {
+  return info.paused || info.main === me ? null : info.main;
 }
 
 /** One other dashboard, and the ssh alias this one reaches it by. */
@@ -55,3 +63,21 @@ export class Peering {
   other(name: string): PeerInfo | null { return this.others.get(name)?.info ?? null; }
 }
 
+/**
+ * The dashboards `hosts` run, each asked once and all at the same time: what
+ * a machine with ssh hosts looks at before it does any work. A host without a
+ * dashboard answers nothing; one ssh cannot reach is left out (the hosts list
+ * says why, helpers.ts heard()).
+ */
+export async function lookAround(hosts: string[]): Promise<{ alias: string; info: PeerInfo }[]> {
+  const asked = await Promise.allSettled(hosts.map(async (alias) => {
+    const json = await ssh(alias, `curl -sf -m 3 http://localhost:${PEER_PORT}/api/peer || true`, { reason: 'is there a dashboard', timeout: 10_000 });
+    return json.trim() ? [{ alias, info: JSON.parse(json) as PeerInfo }] : [];
+  }));
+  return asked.flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : []));
+}
+
+/** Say `path` to the dashboard on `alias` (port `port`), over ssh, from its own loopback: the handshake of two main hosts. */
+export async function tell(alias: string, port: number, path: string): Promise<void> {
+  await ssh(alias, `curl -sf -m 5 -X POST 'http://localhost:${port}${path}'`, { reason: 'tell the other main host', timeout: 15_000 });
+}
