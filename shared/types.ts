@@ -88,10 +88,18 @@ export function rowKey(item: DashItem): string {
 /** A row's status color: there are two, and only two. */
 export type StatusClass = 'good' | 'bad';
 
+/** A checkout whose status is red, and since when: the terminals page's "require action" list. */
+export interface ActionRow {
+  row: DashItem;
+  since: number;
+}
+
 export interface AiVerdict {
   statusText: string;
   /** Green: no action needed from me now, it's cooking. Red: it needs my action. */
   statusClass: StatusClass;
+  /** When the status shown was written: by an agent's status line, or by the in-depth judge. Absent: `at`. */
+  statusAt?: number;
   correspondence: CorrespondenceEntry[] | null;
   /** The AI judged my involvement trivial; the row is hidden as unimportant. */
   autoArchive: boolean;

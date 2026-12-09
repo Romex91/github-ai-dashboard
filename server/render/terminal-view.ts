@@ -9,9 +9,9 @@
 // the buttons. What is INSIDE a terminal is the one thing on the page it does
 // not draw: `<tmux-term>` is a custom element (public/terminal.ts) that opens
 // the stream named in its attributes and hands the bytes to xterm.js.
-import { escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type ArtifactRow, type ColumnLayouts, type DashItem, type TerminalList, type TmuxSession } from '../../shared/types.ts';
-import { attr, attrs, closeCross, ctxFor, href, jsString, promptGear, rowSlot } from './row-render.ts';
+import { ago, escapeHtml } from '../lib/helpers.ts';
+import { parseCloneAddr, rowKey, type ActionRow, type ArtifactRow, type ColumnLayouts, type DashItem, type TerminalList, type TmuxSession } from '../../shared/types.ts';
+import { attr, attrs, closeCross, ctxFor, href, inlineActions, jsString, promptGear, rowSlot } from './row-render.ts';
 import { checkoutWithArtifacts } from './artifact-view.ts';
 
 /**
@@ -53,6 +53,8 @@ export interface TerminalDialog {
   /** Every artifact, and the artifacts server their links lead to. */
   artifacts: ArtifactRow[];
   artifactsOrigin: string;
+  /** The checkouts whose status is red, the latest first: the button in the head and its list. */
+  attention: ActionRow[];
   /** Whether the dialog keeps its row current over a stream of its own. Off where a page must go quiet to be measured. */
   live: boolean;
   /**
@@ -156,14 +158,15 @@ function lostWork(sessions: number, artifacts: number, log: boolean): string {
  * another branch ends them, and the user gets to look at what they are doing
  * before agreeing.
  */
-export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, artifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts }: TerminalDialog): string {
+export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, artifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention }: TerminalDialog): string {
   const { sessions, install } = list;
   const head = confirm
     ? `<span class="term-path term-question" data-testid="term-question">Are you sure you want to ${confirm.checkoutRow ? 'change branch to' : 'checkout'} ${escapeHtml(confirm.branch)}?`
         + ` It ends ${escapeHtml(lostWork(sessions.length, confirm.artifacts, confirm.log))}.</span>`
         + closeCross('term-close', CLOSE)
     : backButton(query)
-        + `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(shown)}</span>`;
+        + `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(shown)}</span>`
+        + attentionView(attention, query, vscode);
   // Bottom right, where the eye lands after the terminals: a new terminal, or the yes to the question. The VS Code button is the row's.
   const actions = confirm ? confirmButton(addr, confirm, query)
     : install ? '' : `<span class="inline-action" data-testid="term-new" data-on:click="@post('${href('/api/terminals/new', { clonePath: addr }, query)}')">+ new terminal</span>`;
@@ -278,9 +281,49 @@ export function terminalFrame(event: 'sid' | 'out' | 'exit' | 'fail' | 'note', s
   return `event: ${event}\ndata: ${session} ${data.replace(/\s+/g, ' ')}\n\n`;
 }
 
+/**
+ * The checkouts whose status is red, in one place: a button that counts them,
+ * and its list, the latest to turn red first, each with its terminals and
+ * VS Code. Patched whole by the row's stream as statuses change.
+ */
+export function attentionView(rows: ActionRow[], query: string, vscode: boolean): string {
+  const n = rows.length;
+  if (!n) return `<span id="term-attn"></span>`;
+  const now = Date.now();
+  return (
+    `<span id="term-attn" class="term-attn-wrap" data-signals__ifmissing="{_attnOpen: false}">`
+      + `<button class="term-attn" data-testid="term-attn" data-on:click="$_attnOpen = !$_attnOpen">${n} checkout${n === 1 ? ' requires' : 's require'} action</button>`
+      + `<div class="term-attn-panel" data-testid="term-attn-panel" data-show="$_attnOpen" style="display:none">`
+        + `<div class="term-attn-close"><span class="inline-action" data-on:click="$_attnOpen = false">Close</span></div>`
+        + `<table class="term-attn-table">`
+          + rows.map(({ row, since }) => (
+            `<tr data-testid="term-attn-row">`
+              + `<td class="term-attn-where">${escapeHtml(row._checkoutDisplayPath ?? row._checkoutPath ?? '')}<div class="term-attn-branch">${escapeHtml(row._checkoutBranch ?? '')}</div></td>`
+              + `<td class="status-bad term-attn-status">${escapeHtml(row.ai!.statusText)}</td>`
+              + `<td class="term-attn-ago">${ago(now - since)}</td>`
+              + `<td class="term-attn-actions">${inlineActions({ query, vscode }, row._checkoutPath!)}</td>`
+            + `</tr>`
+          )).join('')
+        + `</table>`
+      + `</div>`
+    + `</span>`
+  );
+}
+
 export const TERMINAL_CSS = `
         .term-modal { position:fixed;top:3vh;left:2vw;right:2vw;bottom:3vh;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;z-index:300;display:flex;flex-direction:column;gap:8px;font-size:12px;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
         .term-head { display:flex;align-items:center;gap:8px; }
+        .term-attn { color:#f85149;background:#21262d;border:1px solid #f85149;border-radius:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;font:inherit; }
+        .term-attn:hover { background:#2d1a1d; }
+        .term-attn-table { border-collapse:collapse;width:100%;table-layout:fixed; }
+        .term-attn-table td { padding:6px 8px;border-top:1px solid #30363d;vertical-align:top; }
+        .term-attn-where { width:32%;overflow-wrap:anywhere;color:#e6edf3; }
+        .term-attn-branch { color:#8b949e; }
+        .term-attn-ago { width:72px;color:#8b949e;white-space:nowrap; }
+        .term-attn-actions { width:190px;white-space:nowrap; }
+        .term-attn-status { color:#f85149; }
+        .term-attn-panel { position:fixed;top:10vh;left:10vw;right:10vw;max-height:75vh;overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;box-shadow:0 0 0 100vmax rgba(0,0,0,.6);z-index:400;padding:8px; }
+        .term-attn-close { text-align:right;padding:4px 8px; }
         /* On its own page the frame is the whole window. */
         .term-page .term-modal { top:0;left:0;right:0;bottom:0;border:0;border-radius:0; }
         .term-back { color:#e6edf3;background:#21262d;border:1px solid #30363d;border-radius:6px;padding:3px 10px;text-decoration:none;white-space:nowrap; }

@@ -244,3 +244,12 @@ export function todayStr(at = Date.now()) {
   now.setMinutes(now.getMinutes() - offset);
   return now.toISOString().slice(0, 16).replace('T', ' ');
 }
+
+/** How long ago, in a few letters: "just now", "5m ago", "3h ago", "2d ago". */
+export function ago(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / (24 * 60))}d ago`;
+}

@@ -47,7 +47,7 @@ import { desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
-import {
+import { type ActionRow,
   checkoutId, cloneAddr, DASH_EVENT_KINDS, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
@@ -289,6 +289,7 @@ const emptyRemote = (host: string, error: string | null = null): Remote => ({ ho
 function applyDeep(ai: AiVerdict, deep: DeepVerdict, steps: NextStep[]): void {
   ai.statusText = deep.statusText;
   ai.statusClass = deep.statusClass;
+  ai.statusAt = deep.at;
   ai.nextSteps = steps;
 }
 
@@ -1213,6 +1214,13 @@ export class GithubService {
     ai.statusText = line.text;
     // Red when the writer needs me; otherwise it is work going on, and nothing of mine to do.
     ai.statusClass = line.ask ? 'bad' : 'good';
+    ai.statusAt = line.at;
+  }
+
+  /** The checkouts whose status is red, the latest to turn red first. */
+  needingAction(hosts: string[]): ActionRow[] {
+    return this.checkoutRows(hosts).filter((row) => row.ai?.statusClass === 'bad')
+      .map((row) => ({ row, since: row.ai!.statusAt ?? row.ai!.at })).sort((a, b) => b.since - a.since);
   }
 
   /** The statuses of a checkout as a judge is shown them: who said what, how long ago. */

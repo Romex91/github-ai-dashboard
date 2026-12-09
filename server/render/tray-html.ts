@@ -8,7 +8,7 @@
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { peerSetting, type PeerView } from './peer-view.ts';
-import { escapeHtml } from '../lib/helpers.ts';
+import { ago, escapeHtml } from '../lib/helpers.ts';
 import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnLayouts, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
 import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, stackLabel, terminalActivitySignals, type RowCtx } from './row-render.ts';
@@ -83,14 +83,6 @@ export interface TrayView {
 const TONE: Record<DashEventKind, string> = {
   comment: 'blue', 'ci-failed': 'red', 'ci-passed': 'green', new: 'purple', status: 'muted',
 };
-
-function ago(ms: number): string {
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`;
-  return `${Math.floor(minutes / (24 * 60))}d ago`;
-}
 
 /**
  * What the AI made of a notification, shown while the pointer is over its

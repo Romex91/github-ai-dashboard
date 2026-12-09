@@ -39,7 +39,7 @@ import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes }
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
-import { tabTitleOffer, terminalConnecting, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
+import { attentionView, tabTitleOffer, terminalConnecting, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
 import { artifactFrame, artifactMime, artifactsCell, FRAME_DIR, frameKind, framedHtml, framePage } from './render/artifact-view.ts';
@@ -150,11 +150,11 @@ function tvView(req: http.IncomingMessage): TvView {
 }
 
 /** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
-function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'artifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts'> {
+function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'artifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention'> {
   return {
     checkout: githubService.checkoutOf(addr), shown: githubService.shownOf(addr), repoColors: githubService.repoColors,
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
-    columnLayouts: columnLayoutFor(req).all(),
+    columnLayouts: columnLayoutFor(req).all(), attention: githubService.needingAction(hostsOf(req)),
   };
 }
 
@@ -1137,10 +1137,16 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // Sent once on connect too: what changed between the dialog's drawing and this stream. A second drawing is harmless.
       let sent = '';
       let sentLoad = '';
+      let sentAttention = '';
       while (open) {
-        const row = terminalRow(addr, checkoutFor(req, addr));
+        const drawn = checkoutFor(req, addr);
+        const row = terminalRow(addr, drawn);
         if (row !== sent) patch.patchElements(row);
         sent = row;
+        // The head's "require action" button and its list, as statuses turn red and green.
+        const attention = attentionView(drawn.attention, drawn.query, drawn.vscode);
+        if (attention !== sentAttention) patch.patchElements(attention);
+        sentAttention = attention;
         // Each machine's terminals and load, in the row's checkout dialogs.
         const load = JSON.stringify(hostLoadSignals(githubService.hostLoads(hostsOf(req))));
         if (load !== sentLoad) patch.patchSignals(load);

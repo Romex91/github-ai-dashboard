@@ -594,6 +594,12 @@ check('a checkout\'s checklist is its prompt\'s "- [ ]" lines, then the items ad
   && /pathname === '\/api\/todo-add' && req\.method === 'POST'[\s\S]{0,400}githubService\.addItem\(param\(req, 'subject'\), typed\)/.test(srv),
   'a checklist that ignores the prompt the user edited, or a typed item that leaks into every TODO\'s box');
 
+check('the terminals page counts the red checkouts and lists them, the latest red first, kept current by the row\'s stream',
+  /needingAction\(hosts: string\[\]\): ActionRow\[\] \{\s*return this\.checkoutRows\(hosts\)\.filter\(\(row\) => row\.ai\?\.statusClass === 'bad'\)[\s\S]{0,160}\.sort\(\(a, b\) => b\.since - a\.since\)/.test(svc)
+  && /const attention = attentionView\(drawn\.attention, drawn\.query, drawn\.vscode\);\s*if \(attention !== sentAttention\) patch\.patchElements\(attention\);/.test(read('server/server.ts'))
+  && /ai\.statusAt = line\.at;/.test(svc) && /ai\.statusAt = deep\.at;/.test(svc),
+  'a list in another order than the time each status turned red, or one that goes stale while the page is open');
+
 check('a status is green or red, never a third color: green is "no action needed now", red "it needs my action"',
   /export type StatusClass = 'good' \| 'bad';/.test(read('shared/types.ts'))
   && /statusClass: \{ type: 'string', enum: \['good', 'bad'\] \}/.test(read('server/data/deep-judge.ts'))
@@ -1953,7 +1959,7 @@ check('a display starts no work, sends every route but its own few to the main, 
     'uncommitted work on the receiving machine replaced by the sender\'s files');
   const terminalSrc = readFileSync(new URL('../public/terminal.ts', import.meta.url), 'utf8');
   const { terminalDialog } = await import('../server/render/terminal-view.ts');
-  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, artifacts: [], artifactsOrigin: '', live: false, historyKeys });
+  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, artifacts: [], artifactsOrigin: '', live: false, historyKeys, attention: [] });
   check('the back/forward keys setting reaches every terminal, and only xterm\'s handling of those keys changes',
     / history-keys/.test(termWith(true)) && !/history-keys/.test(termWith(false))
       && /if \(this\.hasAttribute\('history-keys'\)\) \{\n\s*term\.attachCustomKeyEventHandler/.test(terminalSrc)
