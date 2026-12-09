@@ -578,7 +578,7 @@ check('the tray page opens the dashboard and every event in the real browser',
 
 // --- the in-depth judge and the editable prompts ----------------------------
 const deep = read('server/data/deep-judge.ts');
-const deepArgs = deep.slice(deep.indexOf('const fences'), deep.indexOf('];', deep.indexOf('const fences')));
+const deepArgs = deep.slice(deep.indexOf('const FENCES'), deep.indexOf('];', deep.indexOf('const FENCES')));
 // It runs inside the user's checkouts. Read-only is the tool list, not a
 // sentence in a prompt the user can edit.
 check('the in-depth judge has no tool that writes or runs anything',
@@ -594,11 +594,20 @@ check('a checkout\'s checklist is its prompt\'s "- [ ]" lines, then the items ad
   && /pathname === '\/api\/todo-add' && req\.method === 'POST'[\s\S]{0,400}githubService\.addItem\(param\(req, 'subject'\), typed\)/.test(srv),
   'a checklist that ignores the prompt the user edited, or a typed item that leaks into every TODO\'s box');
 
-check('the terminals page counts the red checkouts and lists them, the latest red first, kept current by the row\'s stream',
-  /needingAction\(hosts: string\[\]\): ActionRow\[\] \{\s*return this\.checkoutRows\(hosts\)\.filter\(\(row\) => row\.ai\?\.statusClass === 'bad'\)[\s\S]{0,160}\.sort\(\(a, b\) => b\.since - a\.since\)/.test(svc)
+check('the terminals page counts the red checkouts with a terminal open and lists them, the latest red first, kept current by the row\'s stream',
+  /needingAction\(hosts: string\[\]\): ActionRow\[\] \{\s*return this\.checkoutRows\(hosts\)\.filter\(\(row\) => row\.ai\?\.statusClass === 'bad' && this\.withTerminals\.has\(row\._checkoutPath!\)\)[\s\S]{0,160}\.sort\(\(a, b\) => b\.since - a\.since\)/.test(svc)
   && /const attention = attentionView\(drawn\.attention, drawn\.query, drawn\.vscode\);\s*if \(attention !== sentAttention\) patch\.patchElements\(attention\);/.test(read('server/server.ts'))
   && /ai\.statusAt = line\.at;/.test(svc) && /ai\.statusAt = deep\.at;/.test(svc),
-  'a list in another order than the time each status turned red, or one that goes stale while the page is open');
+  'a list in another order than the time each status turned red, one that goes stale while the page is open, or one that lists checkouts nobody has a terminal in');
+
+check('a keystroke that answers a red status turns it green at once, with no AI, and has it judged again, once per red status; an Enter on the page counts without waiting for the next look',
+  /if \(was !== undefined && at > was\) this\.noteAnswer\(clone\.path, at\);/.test(svc)
+  && /if \(!this\.answers\(addr, at\)\) return;\s*this\.answeredAt\.set\(addr, at\);\s*this\.restatedAt\.set\(addr, Date\.now\(\)\);[\s\S]{0,160}this\.restate\(row\);\s*this\.followLive\(addr\);/.test(svc)
+  && /if \(answeredAt > judgedAt && answeredAt > \(line\?\.at \?\? 0\)\) \{[\s\S]{0,80}ai\.statusClass = 'good';/.test(svc)
+  && /if \(bytes\.includes\(0x0d\)\) this\.noteAnswer\(addr, Date\.now\(\)\);/.test(svc)
+  && /githubService\.typedInPage\(tmux\.checkoutOfTerminal\(param\(req, 'sid'\)\), bytes\);/.test(srv)
+  && /if \(at <= since \|\| this\.answered\.get\(addr\) === since\) return false;/.test(svc),
+  'a status that stays red after I answered until an AI has read the whole checkout, or a judge run on every keystroke');
 
 check('a status is green or red, never a third color: green is "no action needed now", red "it needs my action"',
   /export type StatusClass = 'good' \| 'bad';/.test(read('shared/types.ts'))
@@ -608,13 +617,13 @@ check('a status is green or red, never a third color: green is "no action needed
   'a yellow the AI is told about again, or a page that colors one');
 
 check('a renamed checklist item is a rename on top of the defaults and adds, so the × and the add box keep working, and the rename sends only its own box',
-  /\.map\(\(title\) => renamed\[title\] \?\? title\)/.test(svc)
+  /const titled = \(title: string\): string => renamed\[title\] \?\? title;/.test(svc)
   && /filterSignals: \{include: \/\^_todoName\\\\\.\$\{field\}\$\/, exclude: \/\^\$\/\}/.test(read('server/render/tray-html.ts')),
   'a renamed list frozen as a copy that × and the add box no longer change, or a rename that uploads every TODO\'s signals');
 
 check('an item taken off a checklist stays off: the judge cannot add it back, and keep() forgets it with its subject',
   /if \(this\.removed\(subject\)\.includes\(title\)\) \{\s*if \(auto\) return;/.test(read('server/data/todo-progress.ts'))
-  && /this\.saved\.added, this\.saved\.removed, this\.saved\.renamed\]/.test(read('server/data/todo-progress.ts'))
+  && /this\.saved\.added, this\.saved\.removed, this\.saved\.renamed, this\.saved\.judged\]/.test(read('server/data/todo-progress.ts'))
   && /\.filter\(\(title\) => !removed\.has\(title\)\)/.test(svc),
   'a removed item the judge re-adds on its next run, or a removed list that outlives its PR');
 
@@ -625,11 +634,20 @@ check('a TODO\'s whole checklist folds behind its count: the click flips a page-
   'a list that opens with a request per click, or an add box shown with the list folded');
 
 // editable texts are only ever placed INSIDE a frame the code writes.
+check('the in-depth judge gets the whole picture first, then only patches to it while its runs come within the prompt cache\'s life; a break, an edited frame or a failed run starts fresh, and a retired session is deleted from the machine',
+  /const resume = last !== undefined && Date\.now\(\) - last\.at < RESUME_MS && last\.frame === frame;/.test(deep)
+  && /const RESUME_MS = 5 \* 60_000;/.test(deep)
+  && /if \(last && !resume\) void forgetSession\(clone\.path, last\.id\)/.test(deep)
+  && /if \(SESSIONS\) void forgetSession\(clone\.path, session\)[^\n]*\n\s*throw err;/.test(deep)
+  && /const SESSIONS = process\.env\.TWIN_SERVERS !== 'true';/.test(deep)
+  && /import \{ fullDiff, lineDiff, lines \} from '\.\.\/lib\/line-diff\.ts';/.test(read('server/data/skill-sync.ts')),
+  'a session resumed hours later (its whole growing history read at full price), patches against a frame the judge never saw, or judge sessions piling up in the user\'s claude --resume list');
 check('the in-depth judge answers through a schema, whatever its prompts say',
-  /'--output-format', 'json', '--json-schema', JSON\.stringify\(answerSchema\(open\)\)/.test(deepArgs) && /reply\.structured_output/.test(deep)
+  /'--output-format', 'json', '--json-schema', JSON\.stringify\(answerSchema\(\)\)/.test(deepArgs) && /reply\.structured_output/.test(deep)
   && !/JSON\.parse\(reply\.result/.test(deep)
-  // The judge can tick only an open item of the checklist, word for word: a made-up title is refused by the CLI.
-  && /done: open\.length \? \{ type: 'array', items: \{ type: 'string', enum: open \} \}/.test(deep) && /flags: fences\(open\)/.test(deep),
+  // The judge changes the list in the four verbs, and only an open item, word for word: a made-up title changes nothing.
+  && /enum: \[\.\.\.TODO_VERBS\]/.test(deep) && /const flags = !SESSIONS \? \[\.\.\.FENCES, '--no-session-persistence'\] : \[\.\.\.FENCES, /.test(deep)
+  && /if \(!open\.includes\(item\)\) \{ console\.error\(/.test(svc),
   'an edited prompt that asks for prose breaks the TODO panel, or the judge ticks an item that is not on the list');
 check('an editable prompt is only the rules: the data and the "Return:" shape stay in code, the shape after the rules',
   /\$\{guarded\(`Rules:\\n\$\{rules\}`\)\}\n\nReturn: \$\{returnShape\}\n\nLength: /.test(aiStatus) && /return assemble\(id, ghUsername, buildContext\(item, d, me\), prompts\.fill\(id, \{ username: ghUsername \}\)\);/.test(aiStatus)
@@ -659,7 +677,7 @@ const settingsView = read('server/render/prompt-view.ts');
 const promptDocs = read('server/data/prompt-docs.ts');
 check('the fixed text a prompt dialog shows is built by the function that builds the real prompt',
   /if \(of\) return assemble\(id, of\.username, of\.context, slot\);/.test(aiStatus) && /return assemble\(id, '‹your GitHub username›', data, slot\);/.test(aiStatus)
-  && /export function deepFrame[\s\S]{0,900}return assemble\(\{/.test(deep) && /const prompt = assemble\(\{[\s\S]{0,160}\.\.\.await deepData\(ai, clone, progress, history, review, activity\),/.test(deep)
+  && /export function deepFrame[\s\S]{0,900}return assemble\(\{/.test(deep) && /const parts: Parts = \{[\s\S]{0,160}\.\.\.await deepData\(ai, clone, progress, history, review, activity, since\),/.test(deep) && /const prompt = resume \? patches\(last\.parts, live\) : assemble\(parts\);/.test(deep)
   && /return namePrompt\(slot, /.test(read('server/data/tmux.ts')) && /prompt: namePrompt\(prompts\.text\('terminalName'\)/.test(read('server/data/tmux.ts'))
   && /const shown = frame\(id, data\)\.replace\(/.test(promptDocs) && /shown\.replace\([^\n]*\.split\(SLOT\)\.map\(parts\)/.test(promptDocs)
   && /<pre class="prompt-fixed"/.test(settingsView) && !/<textarea[^>]*prompt-(before|after)/.test(settingsView),
@@ -680,17 +698,6 @@ check('every checkout is judged, whatever its branch',
   && /if \(item\._checkoutNoPrLookup \|\| !await discoverPr\(item\)\)/.test(read('server/data/ai-status.ts')),
   'a clone on main with a week of uncommitted work reads "no PR" and nothing else');
 
-// The picker stays out of an agent's shell by these names; a server that kept
-// one of them would hand it to the VS Code it opens.
-{
-  const helpers = read('server/lib/helpers.ts');
-  const picker = read('skills/github-ai-dashboard-superpowers/scripts/tmux-picker.sh');
-  const dropped = (helpers.match(/export const AGENT_ENV = \[([^\]]+)\]/)?.[1].match(/[A-Z_]+/g) || []).join(' ');
-  const read_ = (picker.match(/for _ghd_var in ([A-Z_ \\\n]+); do/)?.[1].match(/[A-Z_]+/g) || []).join(' ');
-  check('the server drops every agent variable the terminal picker looks for', dropped.length > 0 && dropped === read_
-    && /for \(const name of AGENT_ENV\) delete process\.env\[name\]/.test(helpers),
-    'a VS Code opened from the dashboard inherits the mark and no terminal becomes a tmux session');
-}
 
 // The dialog opens on the text that can be edited. The fixed part is one click
 // away, and every page that has the dialog has to declare the signal it reads.
@@ -705,7 +712,7 @@ check('a prompt dialog keeps its built-in text folded until asked, on every page
 check('a gear names the line it is on, and the dialog is filled with that line\'s data',
   /promptGear\(\{ id: 'terminalName', clonePath: addr, session: session\.id \}, query\)/.test(read('server/render/terminal-view.ts'))
   && /const stepsPrompt = todo\.group === 'review' \? 'reviewSteps' : 'nextSteps';/.test(read('server/render/tray-html.ts')) && /promptGear\(todo\.url \? \{ id: stepsPrompt, url: todo\.url \} : \{ id: stepsPrompt, key: ctx\.key \}, view\.query\)/.test(read('server/render/tray-html.ts'))
-  && /\{ deep: \{ \.\.\.await deepData\(ai, clone, this\.progressOf\(subject\), this\.historyOf\(clone\.path\), review, this\.activityOf\(clone\.path\)\), username: this\.username, review \} \}/.test(svc) && /\{ screen: await screenOf\(terminal\.addr, terminal\.id\) \}/.test(svc)
+  && /\{ deep: \{ \.\.\.await deepData\(ai, clone, this\.progressOf\(subject\), this\.historyOf\(clone\.path\), review, this\.activityOf\(clone\.path\), this\.deeps\.get\(subject\)\?\.verdict\?\.at \?\? 0\), username: this\.username, review \} \}/.test(svc) && /\{ screen: await screenOf\(terminal\.addr, terminal\.id\) \}/.test(svc)
   && /\{ haiku: \{ username: this\.username, context: ai\.prContext \} \}/.test(svc)
   && /if \(at\.session \|\| at\.key \|\| at\.url \|\| onPlugin\) requireLocal\(req\);/.test(srv)
   && /\{ id: other\.id, \.\.\.at \}/.test(settingsView),
@@ -796,7 +803,7 @@ check('the installer appends one line to each present agent\'s global instructio
     // attach checks before it adds: the rules, then the page's red boxes in headless Chrome.
     && /const found = rules\(r\);\n    if \(!found\.length\) found\.push\(\.\.\.redBoxes\(out\)\);/.test(cli)
     // Hidden rows never ride in the page, and every change is counted: coverage after an attach, and on demand.
-    && /const whole = !hidden\.size && /.test(cli) && /if \(command === 'coverage'\)/.test(cli) && /printCoverage\(\.\.\.\[\.\.\.pairs\]\[0\]\.split\('\\t'\), true\)/.test(cli)
+    && /const whole = Buffer\.byteLength\(oldText\) \+ Buffer\.byteLength\(newText\) <= WHOLE_FILE_MAX \* 2;/.test(cli) && /if \(g\.foreign\) anns\.push\(\.\.\.foreignNotes\(g\.rows\)\);/.test(page) && /if \(command === 'coverage'\)/.test(cli) && /printCoverage\(\.\.\.\[\.\.\.pairs\]\[0\]\.split\('\\t'\), true\)/.test(cli)
     // The sides are named once per report: no per-pair heading flag, and the page heads pairs and diffs with them.
     && /function setSides\(a, r\)/.test(cli) && !/'left-heading'/.test(cli) && /el\('div', 'sides', `<span>\$\{sideHead\(SIDES\[0\]\)\}/.test(page)
     // One screenshot per side, and one outcome per side: the CLI refuses another count, the page draws a red box for one.
@@ -835,14 +842,33 @@ check('the installer appends one line to each present agent\'s global instructio
     'a skill that never reaches the machines, or one no agent is told to use');
 }
 
+// The skills dialog opened on a fresh scan of both machines, file reads and a
+// diff per file: seconds before anything showed. It opens on what the last
+// scan worked out, and a fresh look follows on the same stream.
+check('the skills dialog shows the state worked out after the last scan before it looks again',
+  (() => {
+    const route = read('server/server.ts').split("pathname === '/api/skill-host'")[1]?.split('} else if')[0] ?? '';
+    return route.indexOf('readyHostSkills(') > -1 && route.indexOf('readyHostSkills(') < route.indexOf('await ')
+      && /changedHostSkills\(host, ready\)/.test(route);
+  })()
+  && /void this\.describe\(host\)\.catch/.test(read('server/data/skill-sync.ts')),
+  'a skills dialog that stays empty while both machines are scanned and every differing file is read and diffed');
+
 // The AI names a terminal again as its work changes, keeping the old name
 // while it fits; a name the user typed is theirs and is never replaced.
 check('terminals the AI named are named again on status updates, with their old name offered; typed names stay',
   /if \(session\.typed\) continue;/.test(read('server/data/tmux.ts'))
   && /const current = session\.placeholder \|\| session\.typed \? null : session\.name;/.test(read('server/data/tmux.ts'))
   && /# Its name now/.test(read('server/data/tmux.ts'))
-  && /void renameAutoNamed\(addr\)\.catch/.test(svc),
+  && /void renameAutoNamed\(addr\)\.then\(\(\) => this\.lookAgain\(addr\)\)\.catch/.test(svc),
   'a terminal named after its first task forever, or a name the user typed replaced by the AI');
+
+check('a terminal has ONE name: its title and its artifacts\' group both come from the last look (terminalNames), looked at again after every rename, sent on the row\'s stream',
+  /await this\.lookAgain\(addr\);\s*const names = this\.terminalNames\(addr\);/.test(svc)
+  && /const names = terminalNameSignals\(githubService\.terminalNames\(addr\)\);\s*if \(names !== sentNames\) patch\.patchSignals\(names\);/.test(read('server/server.ts'))
+  && /data-text="\$_termNames\.\$\{nameKey\(session\.id\)\}"/.test(read('server/render/terminal-view.ts'))
+  && /if \(live\) return \{ \.\.\.row, group: live\.session, terminated: false \};/.test(svc),
+  'a title and an artifact group that name the same terminal differently until the page is reloaded');
 
 // Two artifact reads at once can end in the wrong order (a slow host holds
 // one back), and the older list would hide a report attached in between.
@@ -1078,10 +1104,10 @@ const deepSrc = read('server/data/deep-judge.ts');
 check('a ticked TODO step is remembered, crossed out, and makes the judge name the next one; refresh asks about every TODO',
   /finishStep\(subject: string\): void \{[\s\S]*?this\.progress\.markDone\(subject, step\.title, false\);\s*this\.redeepen\(subject\);/.test(svc)
   && /refreshTodos\(\): void \{\s*for \(const subject of this\.deeps\.keys\(\)\) \{\s*this\.progress\.ask\(subject\);\s*this\.redeepen\(subject\);/.test(svc)
-  // What the judge ticks and adds is marked auto, and only my own ticks and adds make a new question: no loop.
-  && /for \(const title of verdict\.done\) this\.progress\.markDone\(url, title, true\);\s*for \(const title of verdict\.add\) this\.progress\.add\(url, title, true\);/.test(svc)
+  // What the judge or an agent changes is marked auto, and only my own changes move the stamp: no loop. An agent's change is news instead.
+  && /for \(const change of verdict\.todo\) this\.applyTodo\(url, change, 'judge'\);/.test(svc) && /this\.progress\.add\(subject, item, true, /.test(svc)
   && /this\.done\(subject\)\.filter\(\(step\) => !step\.auto\)/.test(todoProgress) && /\.filter\(\(item\) => !item\.auto\)\.map\(\(item\) => item\.title\)/.test(todoProgress)
-  && /'deep\/7', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'done', 'add', 'detail'\]/.test(deepSrc)
+  && /'deep\/8', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'todo', 'detail'\]/.test(deepSrc)
   && /pathname === '\/api\/todo-done' && req\.method === 'POST'/.test(srv) && /pathname === '\/api\/todo-refresh' && req\.method === 'POST'/.test(srv)
   && /id="todo-check-\$\{attr\(stepId\(todo\.subject, step\.title\)\)\}"/.test(read('server/render/tray-html.ts')) && /<s>\$\{escapeHtml\(step\.title\)\}<\/s>/.test(read('server/render/tray-html.ts')),
   'a finished step that comes back after a restart, a judge that re-asks itself in a loop, or a next step that appears already ticked');
@@ -1164,14 +1190,13 @@ check('a shell script sent to a machine travels on stdin, never as one long argu
   const resolver = read(`${skillScripts}/tmux`);
   const tmuxNow = read('server/data/tmux.ts');
   // A script that defines `tmux() { sh …/tmux …; }` calls the resolver by that name; any other `tmux` call is the PATH's.
-  const bareTmux = ['artifact', 'coop', 'status', 'tmux-picker.sh'].filter((name) => !/^tmux\(\) \{ sh "\$\(dirname "\$0"\)\/tmux" "\$@"; \}$/m.test(read(`${skillScripts}/${name}`)))
+  const bareTmux = ['artifact', 'coop', 'status'].filter((name) => !/^tmux\(\) \{ sh "\$\(dirname "\$0"\)\/tmux" "\$@"; \}$/m.test(read(`${skillScripts}/${name}`)))
     .filter((name) => read(`${skillScripts}/${name}`).split('\n')
     .some((line) => !/^\s*#/.test(line) && /(^|[\s;&|(`$])tmux\s+(-u|list-|new-|set-|attach|display|kill|send|has-)/.test(line)));
   check('one tmux resolver for the dashboard and the skill: the tmux that can talk to the running server, said out loud when none can',
     /server exited unexpectedly\|protocol version mismatch/.test(resolver) && /exec "\$bin" -u "\$@"/.test(resolver)
     && /const RESOLVER = readFileSync\(new URL\('\.\.\/\.\.\/skills\/github-ai-dashboard-superpowers\/scripts\/tmux'/.test(tmuxNow) && !/WHERE_IS_TMUX|pgrep/.test(tmuxNow)
     && /tmux\(\) \{ sh "\$\(dirname "\$0"\)\/tmux" "\$@"; \}/.test(read(`${skillScripts}/artifact`)) && /tmux\(\) \{ sh "\$\(dirname "\$0"\)\/tmux" "\$@"; \}/.test(read(`${skillScripts}/coop`))
-    && /_ghd_tmux\(\) \{ sh "\$HOME\/\.claude\/skills\/github-ai-dashboard-superpowers\/scripts\/tmux" "\$@"; \}/.test(read(`${skillScripts}/tmux-picker.sh`))
     && /'scripts\/tmux'/.test(read('server/data/skill-install.ts')) && !bareTmux.length
     && /failed, so this artifact does not know when the user last typed/.test(read(`${skillScripts}/artifact`)),
     bareTmux.length ? `these skill scripts call tmux by name, not through scripts/tmux: ${bareTmux.join(', ')}`
@@ -1311,18 +1336,48 @@ check('the A/B containers can only "ssh" to the fake host',
     first && woke && quietBefore && again && notYet && froze && kept,
     'an opus run on every look at a busy terminal, or none when one falls still');
 }
-// Following the terminals must stay cheap: a small question without tools, not
-// the in-depth judge, never two at once for a checkout, none at all when no
-// terminal printed anything new, and nothing written when the answer is the
-// status the row already shows.
+// The TODO list is kept by the judge and the checkout's agents with the same
+// four verbs (scripts/todo; the judge's "todo" answer). The judge's own changes
+// must not make it ask again — that loops — while an agent's or mine must.
+{
+  const { TodoProgress } = await import('../server/data/todo-progress.ts');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'todo-'));
+  const progress = new TodoProgress(join(dir, 'p.json'));
+  const s0 = progress.stamp('x');
+  progress.rename('x', 'Merge', 'Merge it', true); progress.remove('x', 'Run the QA skill', true);
+  const judgeQuiet = progress.stamp('x') === s0;
+  progress.rename('x', 'Merge it', 'Merge after review', false);
+  const agentHeard = progress.stamp('x') !== s0;
+  progress.add('x', 'Review the perf findings', true, 'Walk through the reports');
+  const placed = progress.before('x', 'Review the perf findings') === 'Walk through the reports';
+  const todo = read('skills/github-ai-dashboard-superpowers/scripts/todo');
+  const judge = read('server/data/deep-judge.ts');
+  check('the TODO list has one API: an agent\'s scripts/todo and the judge\'s answer, the judge\'s own changes never re-asking it',
+    judgeQuiet && agentHeard && placed
+      && /add\|done\|rename\|remove\)/.test(todo) && /export const TODO_VERBS = \['add', 'done', 'rename', 'remove'\] as const;/.test(read('shared/types.ts'))
+      && /enum: \[\.\.\.TODO_VERBS\]/.test(judge) && /scripts\/todo/.test(judge) && /# Cooperation log/.test(judge)
+      && /for \(const change of verdict\.todo\) this\.applyTodo\(url, change, 'judge'\);/.test(svc)
+      && /this\.takeAsked\(host, await takeTodoChanges\(host, paths\)\);/.test(svc),
+    'agents and the judge editing the list two different ways, or a judge that re-runs on its own renames forever');
+}
+// A checkout's status has ONE writer: the in-depth judge, with the prompt the
+// user edits. Terminal news makes it run again (a second, fixed-prompt writer
+// rewrote the status between runs and ignored every rule the user wrote).
+// Never two runs at once for a checkout, and none when no terminal printed
+// anything new.
 {
   const cs = read('server/data/checkout-status.ts');
-  check('terminal activity asks the small status question, and only when there is news',
+  check('terminal news and an agent\'s list change re-run the in-depth judge, and only when there is news',
     /if \(!DEEP_JUDGE\) return;/.test(svc) && /if \(this\.updating\.has\(addr\)\) \{ this\.reportedAgain\.add\(addr\); return; \}/.test(svc)
     && /const lines = await newLines\(addr, NEW_LINES_SHOWN\);\s*if \(!lines\) return;/.test(svc)
-    && /if \(answer\.statusText === current\) return;/.test(svc) && /'--tools', ''/.test(cs) && !/checkout:/.test(cs.slice(cs.indexOf('askClaude({')))
-    && /deepKey\(item, ai, clone, progress\.stamp, review\);/.test(svc),
-    'minutes of opus reading the repository every time a terminal prints, for as long as an agent works');
+    && /this\.hasNews\(addr\);\s*await this\.deepen\(row, row\.ai!\);/.test(svc)
+    && /this\.hasNews\(addr\);\s*this\.deepen\(row, row\.ai!\);/.test(svc)
+    && /news \? `\$\{progress\.stamp\}\/news \$\{news\}` : progress\.stamp/.test(svc)
+    && !/askClaude|updateStatus|writeStatus/.test(cs + svc.match(/import .* from '\.\/checkout-status\.ts';/)[0]),
+    'a checkout status written by a second prompt that ignores the user\'s rules, or opus run on a terminal that printed nothing');
   // Nothing an AI writes is cut to fit: an answer over its limit goes back to be written again.
   const { askWithin, overLimit } = await import('../server/data/claude.ts');
   const sent = [];
@@ -1333,7 +1388,7 @@ check('the A/B containers can only "ssh" to the fake host',
   check('an AI text over its limit is asked for again, never cut',
     got === 'short enough' && sent.length === 2 && sent[1].startsWith('the prompt') && /statusText: 250 characters, at most 200/.test(sent[1]) && fails
     && !/\bclip\(|TEXT_LIMIT|\.slice\(0, *TEXT|…`/.test([svc, cs, aiStatus, deep].join('\n'))
-    && [aiStatus, deep, cs].every((src) => /await askWithin\(prompt,/.test(src))
+    && [aiStatus, deep].every((src) => /await askWithin\(prompt,/.test(src))
     && !/cut -c/.test(statusScript) && /refused, \$length characters/.test(statusScript),
     'a status that ends in "…" mid-thought, or one that fills half the row');
   check('the status file is one contract: the skill writes it, the server reads it, and it ends with the stretch of work',
@@ -1344,7 +1399,7 @@ check('the A/B containers can only "ssh" to the fake host',
 }
 // Terminals are a page, left only by its back button: a dialog was one stray
 // click or key away from cutting the user off from the agents running in it.
-check('a row\'s tmux button is a link to the terminals page, which only its back button leaves',
+check('a row\'s tmux button is a link to the terminals page, which only its Open Dashboard link leaves',
   /<a class="inline-action" data-testid="tmux-action" href="\$\{href\('\/terminals', \{ clonePath \}, query\)\}">/.test(rowRender)
   // In the tray the page opens in the browser: the tray window hides on blur. The
   // tray app decides, so a row patched later or a dialog's button cannot miss it.
@@ -1352,7 +1407,7 @@ check('a row\'s tmux button is a link to the terminals page, which only its back
   && !/const browser = view === 'tray'/.test(rowRender)
   // A clone the checkout dialog cannot switch (dirty, diverged) gets the same buttons, to go and fix it.
   && (read('server/render/repo-picker-view.ts').match(/\$\{inlineActions\(\{ query, vscode \}, clone\.path\)\}/g) || []).length === 2
-  && /: backButton\(query\)\n/.test(read('server/render/terminal-view.ts'))
+  && /: dashboardButton\(query\)\n/.test(read('server/render/terminal-view.ts'))
   && /pathname === '\/terminals' && req\.method === 'GET'\) \{\n[^\n]*\n    requireLocal\(req\);/.test(srv)
   && !/Escape/.test(read('server/render/terminals-page-html.ts')) && !/dlg-overlay/.test(read('server/render/terminals-page-html.ts')),
   'a terminals dialog an overlay click or Escape closes, with an agent at work inside');
@@ -1392,7 +1447,7 @@ const termView = read('server/render/terminal-view.ts');
   check('a status update sees every terminal\'s newest lines, and a report during an update is not lost',
     kept.length <= 2000 && kept.endsWith(lines[79]) && !kept.includes('line 0 ')
       && /const share = Math\.floor\(budget \/ Math\.max\(1, news\.length\)\);/.test(tmuxSrc)
-      && /await newLines\(addr, NEW_LINES_SHOWN\)/.test(svc) && !/newLines\.slice\(/.test(read('server/data/checkout-status.ts'))
+      && /await newLines\(addr, NEW_LINES_SHOWN\)/.test(svc)
       && /if \(this\.updating\.has\(addr\)\) \{ this\.reportedAgain\.add\(addr\); return; \}/.test(svc)
       && /if \(this\.reportedAgain\.delete\(addr\)\) this\.onActivity\(addr\);/.test(svc),
     'a status that keeps saying what an agent was doing, because its terminal\'s news was cut or its report dropped');
@@ -1443,13 +1498,16 @@ check('a terminal that exits leaves the shared stream at once',
   /event === 'exit'\) \{[^}]*hub\.leave\(session\)/.test(termEl) && /if \(!ended\) hub\.leave\(session\)/.test(termEl),
   'an exited terminal stays in the stream, and its reconnect fails with "No terminal"');
 // The terminals dialog shows its checkout's row — the Checkouts tab's own
-// drawing, artifacts and all — and keeps it current over a stream of its own,
+// drawing, without the Artifacts column: each terminal's artifacts sit under
+// its card — and keeps both current over a stream of its own,
 // which must end with the dialog: a stream left open per dialog ever shown is a
 // leak, and an A/B page never goes quiet.
-check('the terminals dialog draws its checkout as the Checkouts tab does, streams it, ends that stream with the dialog, and has none under TWIN_SERVERS',
-  /checkoutWithArtifacts\(checkout, ctx, color, artifacts, artifactsOrigin\)/.test(termView)
+check('the terminals dialog draws its checkout as the Checkouts tab does minus the Artifacts column, each terminal\'s artifacts under its card, streams both, ends that stream with the dialog, and has none under TWIN_SERVERS',
+  /<tbody>\$\{checkoutRow\(checkout, ctx, color\)\}<\/tbody>/.test(termView) && /\+ artifacts\n\s*\+ `<\/div>`/.test(termView)
+  && /terminalArtifacts: githubService\.terminalArtifacts\(addr\)/.test(srv) && /if \(sentArts\.get\(id\) !== block\) patch\.patchElements\(block\);/.test(srv)
+  && /const terminal = live\.find\(\(each\) => each\.key === row\.artifact\.terminalId\);/.test(svc)
   && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\)/.test(read('server/render/dashboard-html.ts')) && /checkoutWithArtifacts\(todo\.row, ctx/.test(read('server/render/tray-html.ts'))
-  && !/checkoutRow\(/.test([read('server/render/dashboard-html.ts'), read('server/render/tray-html.ts'), termView].join('\n'))
+  && !/checkoutRow\(/.test([read('server/render/dashboard-html.ts'), read('server/render/tray-html.ts')].join('\n'))
   && /\(live \? `<div hidden id="term-row-live" data-init="@get\('\$\{href\('\/api\/terminals\/row', \{ clonePath: addr \}, query\)\}', \{requestCancellation: 'cleanup'/.test(termView)
   && /\.\.\.checkoutFor\(req, dialog\.addr\), live: !TWIN_SERVERS/.test(srv) && !/patchElements\(terminalDialog\(/.test(srv),
   'a dialog whose row drifts from the Checkouts tab, a stream that outlives its dialog, or a dialog drawn without its row');
@@ -1544,7 +1602,7 @@ check('artifacts are read in the clone through runIn()',
   /return runIn\(addr, 'sh', \['-c', script, 'sh', \.\.\.args\]/.test(artifactsSrc) && !/readFileSync|ssh\(/.test(artifactsSrc),
   'a local file read shows nothing for a checkout on an ssh host');
 check('the dashboard reads artifacts where the skill writes them',
-  /ai-dashboard\/artifacts/.test(artifactsSrc) && /store="\$git_dir\/ai-dashboard\/artifacts"/.test(artifactScript)
+  /s="\$d\/artifacts"/.test(artifactsSrc) && /store="\$checkout_dir\/artifacts"/.test(artifactScript)
   && /git status --short > "\$dir\/status"/.test(artifactScript) && /git rev-parse HEAD/.test(artifactScript)
   && /mv "\$dir\/meta\.part" "\$dir\/meta"/.test(artifactScript)
   // The link to the file's folder is what lets a page load what sits next to it; `open` names the file through it.
@@ -1644,19 +1702,18 @@ const flowSvc = read('server/data/github-service.ts');
 const flowSrv = read('server/server.ts');
 const flowView = read('server/render/terminal-view.ts');
 const flowInstall = read('server/data/skill-install.ts');
-const flowPicker = read('skills/github-ai-dashboard-superpowers/scripts/tmux-picker.sh');
 const flowCoop = read('skills/github-ai-dashboard-superpowers/scripts/coop');
 check('a tagged terminal belongs to the checkout it is tagged with and to no other',
   /pane\.checkout \? pane\.checkout === path : pane\.cwd === path \|\| pane\.cwd\.startsWith\(`\$\{path\}\/`\)/.test(flowTmux)
-  && /set-option -t "\$_ghd_session" @ghs_checkout "\$_ghd_top"/.test(flowPicker) && /'@ghs_checkout', path/.test(flowTmux),
-  'a terminal that cd-ed into another checkout shows up in that one\'s dialog, or the picker and the dashboard tag differently');
+  && /'@ghs_checkout', path/.test(flowTmux),
+  'a terminal that cd-ed into another checkout shows up in that one\'s dialog');
 check('a checkout to another branch asks while a terminal is open or the agents\' log is not empty, then ends terminals, artifacts and log together',
   /if \(leaving && !terminate\) \{\s*const \[sessions, artifacts, log\] = await Promise\.all\(\[terminalsOf\(addr\), countArtifacts\(addr\), heldCooperation\(addr\)\]\);\s*if \(sessions\.length \|\| log\) return \{ sessions, artifacts, log \};/.test(flowSvc)
   // Both ways in go through that one switch: a PR's checkout dialog, and a checkout row's "change branch".
   && /const open = await this\.switchBranch\(clonePath, branch, terminate\);\s*if \(open\) return \{ diverged: false, confirm: open \};/.test(flowSvc)
   && /const open = await this\.switchBranch\(addr, branch, terminate\);/.test(flowSvc)
   // Nothing is ended before git has actually switched: a failed fetch must leave the clone with everything it had.
-  && /await runIn\(addr, 'git', \['checkout', branch\]\);[^;]*?if \(leaving\) \{\s*await killAll\(addr\);\s*await clearArtifacts\(addr\);\s*await forgetCooperation\(addr\);/.test(flowSvc)
+  && /await runIn\(addr, 'git', \['checkout', branch\]\);[^;]*?if \(leaving\) \{\s*await killAll\(addr\);[^;]*?await clearCheckoutDir\(addr\);/.test(flowSvc)
   && (flowSrv.match(/if \(terminate\) requireLocal\(req\);/g) || []).length === 2
   && /Are you sure you want to \$\{confirm\.checkoutRow \? 'change branch to' : 'checkout'\} \$\{escapeHtml\(confirm\.branch\)\}\?/.test(flowView)
   && /It ends \$\{escapeHtml\(lostWork\(sessions\.length, confirm\.artifacts, confirm\.log\)\)\}/.test(flowView) && /terminate: 1 \}/.test(flowView),
@@ -1669,18 +1726,13 @@ check('deleting a checkout is asked for, this machine only, and rm -rf only ever
   'a crafted key or a subdirectory reaches rm -rf, a delete is accepted from another machine, or the button deletes without asking');
 check('the cooperation log ends only when a checkout SEEN with a terminal has none left',
   /else if \(this\.withTerminals\.delete\(addr\)\) await forgetCooperation\(addr\);/.test(flowSvc)
-  && /log="\$git_dir\/ai-dashboard\/cooperation\.md"/.test(flowCoop) && /"\$d\/cooperation\.md"/.test(read('server/data/cooperation.ts')),
+  && /log="\$dir\/cooperation\.md"/.test(flowCoop) && /"\$d\/cooperation\.md"/.test(read('server/data/cooperation.ts')),
   'agents working without tmux lose their log on every pass, or the skill writes a file the dashboard does not delete');
 check('only the row button starts a terminal, and a machine without tmux gets the command instead of an error',
   /const list = await githubService\.terminals\(addr, param\(req, 'start'\) === '1'\);/.test(flowSrv)
   && (flowSrv.match(/githubService\.terminals\(addr, false\)/g) || []).length === 2
   && /if \(install\) return \{ sessions: \[\], install \};/.test(flowSvc) && /if \(!await installed\(host\)\) return \[\];/.test(flowTmux),
   'typing exit in the last terminal starts a new one for ever, or a host without tmux breaks checkout and the dialog');
-check('the VS Code picker tracks terminals by PID under a lock, and stays out of agent shells',
-  /until mkdir "\$_ghd_dir\/lock"/.test(flowPicker) && /kill -0 "\$_ghd_pid"/.test(flowPicker) && /> "\$_ghd_dir\/\$\$"/.test(flowPicker)
-  && /CLAUDECODE/.test(flowPicker) && /\[ "\$\{TERM_PROGRAM:-\}" = vscode \]/.test(flowPicker) && /\[ -z "\$\{TMUX:-\}" \]/.test(flowPicker)
-  && /grep -qF \$\{shq\(RC_MARK\)\} "\$rc" && continue/.test(flowInstall) && flowInstall.includes("'scripts/tmux-picker.sh'"),
-  'two VS Code terminals restored at once share a session, an agent shell hangs inside tmux, or every install adds another rc line');
 
 // --- settings in a gist -------------------------------------------------------
 // The gist holds SETTINGS. The list of what goes up is spelled out in one
@@ -1698,15 +1750,31 @@ check('only settings are synced to the gist: no cache, no AI verdicts, nothing m
 // every setting from the gist as it is, and the gist names the main host.
 check('settings have one writer, the main host: pushed up, never merged; a new main takes the gist whole',
   !/merge\(|mtimeMs|statSync/.test(settingsSync)
-    && /if \(doc\.main && doc\.main !== this\.me\) return doc\.main;/.test(settingsSync)
+    // A main that meets another never settles it: the two wait for the user's pick, which the gist carries.
+    && /if \(doc\.pick\?\.includes\(this\.me\)\) return \{ pickWith: other\(doc\.pick\) \};/.test(settingsSync)
+    && /if \(!state\.wasMain\) return \{ displayOf: doc\.main \};/.test(settingsSync)
     && /if \(doc\.files\[name\]\) writeText\(path, JSON\.stringify\(doc\.files\[name\]\.content\)\);\n\s*else rmSync\(path, \{ force: true \}\);/.test(settingsSync)
     && /await this\.save\(state, \{ \.\.\.doc, version: 1, main: this\.me \}\);/.test(settingsSync)
     && ['hidden-checkouts.json', 'todo-order.json'].every((name) => SYNCED_FILES.includes(name)) && !SYNCED_FILES.includes('main-host.json'),
   'two machines each keeping settings and trading them by file time: a clock a few minutes off loses an edit');
 check('the settings gist is secret, and an A/B container never syncs',
   /public: false/.test(settingsSync) && /const settingsSync = new SettingsSync\(DATA_DIR, githubService\.machine\);/.test(srv)
-    && /if \(mainLink\) mainLink\.start\(\);\nelse if \(TWIN_SERVERS\) startWork\(\);\nelse \{/.test(srv),
+    && /if \(mainLink\) mainLink\.start\(\);\nelse if \(TWIN_SERVERS\) startWork\(\);\nelse if \(PAUSED\) \{/.test(srv),
   'a container syncing would write test fixtures into the real account\'s settings through the gh proxy');
+
+// The Decisions rules, held by the harness: the installer registers ask-hook on every machine, with the node it found.
+{
+  const inst = read('server/data/skill-install.ts');
+  check('every machine gets the ask-hook and the stop-hook: no question to the user without a fresh report, in the prompt tool or in plain text',
+    /'scripts\/ask-hook', 'scripts\/stop-hook', 'assets\/report\.html'/.test(inst)
+      && /'GHD_NPX_DIR=\$\(dirname "\$npx"\); export GHD_NPX_DIR',\n\s*askHookScript\(\),/.test(inst)
+      && /permissionDecision: 'deny'/.test(read('skills/github-ai-dashboard-superpowers/scripts/ask-hook'))
+      // and its other half: a question left in plain text at the end of a turn sends the agent back.
+      && /register\('Stop', 'stop-hook'/.test(inst) && /'scripts\/ask-hook', 'scripts\/stop-hook'\]/.test(inst)
+      && /if \(process\.env\.GHD_STOP_HOOK\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
+      && /if \(input\.stop_hook_active\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
+    'an agent asks a follow-up "quick clarification" with no report, and nothing stops it');
+}
 
 // --- dragged column widths -------------------------------------------------
 // A width is a setting: saved per data directory, synced through the gist, and
@@ -1774,9 +1842,30 @@ check('an unreachable host is walked again by itself, and an open page sees its 
   check('the picker\'s checkout and the change-branch dialog end a stretch of work through the same switchBranch()',
     /const open = await this\.switchBranch\(addr, branch, terminate\);/.test(body('checkoutBranch'))
       && /const open = await this\.switchBranch\(clonePath, branch, terminate\);/.test(body('sync'))
-      && /await killAll\(addr\);\s*await clearArtifacts\(addr\);\s*await forgetCooperation\(addr\);/.test(body('switchBranch'))
-      && !/clearArtifacts\(/.test(svc.replace(body('switchBranch'), '').replace(/import[^\n]*clearArtifacts[^\n]*/, '')),
+      && /await killAll\(addr\);[^;]*?await clearCheckoutDir\(addr\);\s*\/\/[^\n]*\n\s*this\.progress\.forget\(`checkout:\$\{addr\}`\);/.test(body('switchBranch'))
+      && !/clearCheckoutDir\(/.test(svc.replace(body('switchBranch'), '').replace(/import[^\n]*clearCheckoutDir[^\n]*/, '')),
     'one of the two ways to change a branch leaves the old branch\'s artifacts, terminals or log behind');
+}
+
+// --- no VS Code terminal picker: VS Code terminals are plain shells ----------
+check('nothing attaches a VS Code terminal to tmux: no picker script, no rc line, no session list read back',
+  !existsSync('skills/github-ai-dashboard-superpowers/scripts/tmux-picker.sh')
+    && !/tmux-picker|RC_MARK|vscode-terminals|inVscode/.test(read('server/data/skill-install.ts') + read('server/data/tmux.ts') + read('server/data/github-service.ts') + read('server/data/cooperation.ts') + read('shared/types.ts')),
+  'every VS Code terminal opens inside tmux with the mouse on, and a drag no longer copies');
+
+// --- the checkout's folder: the dashboard's files never go into a project ----
+{
+  const dirSrc = read('server/data/checkout-dir.ts');
+  const dirScript = read('skills/github-ai-dashboard-superpowers/scripts/checkout-dir');
+  const scripts = ['coop', 'status', 'todo', 'artifact', 'report', 'ask-hook'].map((f) => read(`skills/github-ai-dashboard-superpowers/scripts/${f}`));
+  const server = ['artifacts.ts', 'cooperation.ts', 'checkout-status.ts', 'tmux.ts', 'home-watch.ts', 'host-watch.ts'].map((f) => read(`server/data/${f}`));
+  check('the skill and the dashboard keep a checkout\'s files in ONE folder outside the project, and a branch change deletes it only when the path is known',
+    /\.local\/state\/github-ai-dashboard\/checkouts\/%s\\n' "\$HOME" "\$\(printf %s "\$top" \| sed 's\|\/\|%\|g'\)"/.test(dirScript)
+      && /d="\$HOME\/\.local\/state\/github-ai-dashboard\/checkouts\/\$\(printf %s "\$t" \| sed 's\|\/\|%\|g'\)"/.test(dirSrc)
+      // An empty path would be every checkout's folder: rm -rf runs only after the path was set.
+      && /\[ -n "\$t" \] && d=/.test(dirSrc) && /`\$\{DIR\} && rm -rf "\$d"`/.test(dirSrc) && /\[ -n "\$top" \]/.test(dirScript)
+      && ![...scripts, ...server].some((src) => /ai-dashboard\/|'ai-dashboard'|absolute-git-dir/.test(src)),
+    'the agents write where the dashboard does not read, its files land in a project, or a rm -rf with an empty path deletes every checkout\'s folder');
 }
 
 // --- stacked PRs (gh stack) ------------------------------------------------
@@ -1846,7 +1935,22 @@ check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidde
     seen === 'lf@lf-alias' && peering.list().length === 0
     && !exists(new URL('../server/data/peer-role.ts', import.meta.url)) && !/settings|hello|merge/i.test(peer.replace(/^\/\/.*$/gm, ''))
     && !/\/api\/main-host|\/api\/peer\/hello/.test(srv)
-    && /const main = await settingsSync\.round\(\)[^\n]*\n\s*if \(main === githubService\.machine\) \{ startWork\(\); settingsSync\.start\(becomeDisplayOf\); \}\n\s*else becomeDisplayOf\(main\);/.test(srv)
+    // A machine with ssh hosts looks at each before any work; another main in sight means both pause for the user's pick.
+    && /const met = \(await lookAround\(new SshHosts\(DATA_DIR\)\.connected\(\)\)\)\.find/.test(srv)
+    && /const role = met \? null : await settingsSync\.round\(\)/.test(srv)
+    && /\} else if \('main' in role!\) \{ startWork\(\); settingsSync\.start\(pauseWith\); \}/.test(srv)
+    && /const other = peering\.list\(\)\.find\(\(\{ info \}\) => mainOf\(info, githubService\.machine\)\);/.test(srv)
+    && /pathname === '\/api\/peer\/meet' && req\.method === 'POST'/.test(srv)
+    // A paused machine works on nothing and shows only the pick, on every page.
+    && /const PAUSED: Paused \| null = TWIN_SERVERS \|\| DISPLAY \? null : pauses\.read\(\);/.test(srv)
+    && /if \(PAUSED && !PAUSED_LOCAL\.has\(pathname\)/.test(srv)
+    // A display whose main stepped down follows the new one.
+    && /if \(info\.main !== this\.link\.main\) this\.onMoved\(info\.main\);/.test(read('server/data/peer-link.ts'))
+    // A display becomes the main host only while its main does not answer: nothing on any page makes one otherwise.
+    && /if \(mainLink!\.status\(\)\.up\) throw new Error/.test(srv) && !/\/api\/peer\/recheck/.test(srv)
+    && !/become-main/.test(read('server/render/peer-view.ts').split('export function mainDown(')[0])
+    // A link's own ssh options win over the shared master's: ssh keeps the first value of an option.
+    && /spawn\('ssh', \[\.\.\.extra, \.\.\.SSH_OPTIONS,/.test(read('server/lib/helpers.ts'))
     && /if \(!mainLink!\.status\(\)\.up \|\| otherMainVersion\(\)\) \{ mainIsDown\(req, res\); return; \}/.test(srv)
     && /await settingsSync\.takeOver\(\);\n\s*peerLinks\.clear\(\);/.test(srv)
     // Found through the watch already open to the host, by a GET only.
@@ -1959,7 +2063,7 @@ check('a display starts no work, sends every route but its own few to the main, 
     'uncommitted work on the receiving machine replaced by the sender\'s files');
   const terminalSrc = readFileSync(new URL('../public/terminal.ts', import.meta.url), 'utf8');
   const { terminalDialog } = await import('../server/render/terminal-view.ts');
-  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, artifacts: [], artifactsOrigin: '', live: false, historyKeys, attention: [] });
+  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: [] });
   check('the back/forward keys setting reaches every terminal, and only xterm\'s handling of those keys changes',
     / history-keys/.test(termWith(true)) && !/history-keys/.test(termWith(false))
       && /if \(this\.hasAttribute\('history-keys'\)\) \{\n\s*term\.attachCustomKeyEventHandler/.test(terminalSrc)

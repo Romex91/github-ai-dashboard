@@ -34,22 +34,23 @@ import { isPluginPrompt, prompts } from './prompts.ts';
 import { guessRule, type BadOutput } from './bad-output.ts';
 import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
-import { createSession, inVscode, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
-import { NEW_LINES_SHOWN, statusLines, updateStatus, writeStatus, type StatusLine } from './checkout-status.ts';
+import { createSession, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
+import { NEW_LINES_SHOWN, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type StatusLine } from './checkout-status.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines } from './cooperation.ts';
+import { clear as clearCheckoutDir } from './checkout-dir.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
-import { clear as clearArtifacts, count as countArtifacts, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
+import { count as countArtifacts, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
-import { desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
+import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow,
   checkoutId, cloneAddr, DASH_EVENT_KINDS, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StretchOfWork, type TerminalActivities, type TerminalList, type Todo, type TodoGroup, type UpdateInfo,
+  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -342,6 +343,10 @@ export class GithubService {
   /** The plugins (plugins.ts), and when the user last typed in each checkout's terminals, in ms — a later keystroke is an `active` event. */
   private readonly plugins = new Plugins();
   private typedAt = new Map<string, number>();
+  /** By clone address: the red status (by when it turned red) a keystroke already had judged again — see answers(). */
+  private answered = new Map<string, number>();
+  /** By clone address: when the user answered its red status — a status of its own, green, until a newer one comes. */
+  private answeredAt = new Map<string, number>();
   /**
    * When I last looked at each checkout's terminals, by clone address: typed in
    * them, opened their dialog, or had one of them on a page that was not hidden.
@@ -359,6 +364,8 @@ export class GithubService {
   private restatedAt = new Map<string, number>();
   /** The checkouts whose status is being updated right now: one question at a time each. */
   private updating = new Set<string>();
+  /** By clone address: how many times its terminals printed news. Part of the in-depth question, so news makes it run again. */
+  private news = new Map<string, number>();
   /** Checkouts whose terminals reported again while their status was being updated: updated once more after. */
   private reportedAgain = new Set<string>();
   /** When the newest pass landed. The footer reports this, not the render time. */
@@ -965,6 +972,19 @@ export class GithubService {
     return { host, skills: await this.skillSync.detail(host) };
   }
 
+  /** One host's as the last scan left them, worked out already: null when there is nothing ready. No command runs. */
+  readyHostSkills(host: string): HostSkills | null {
+    this.requireConnected(`ssh://${host}/`);
+    const skills = this.skillSync.ready(host);
+    return skills && { host, skills };
+  }
+
+  /** One host's looked at again (hostSkills), or null when they are what `shown` already says. */
+  async changedHostSkills(host: string, shown: HostSkills | null): Promise<HostSkills | null> {
+    const found = await this.hostSkills(host);
+    return shown && this.skillSync.same(shown.skills, found.skills) ? null : found;
+  }
+
   /** Carry out the user's decisions about the skills that differ between this machine and `host`. */
   resolveSkills(host: string, decisions: SkillDecision[]): Promise<void> {
     this.requireConnected(`ssh://${host}/`);
@@ -1136,6 +1156,8 @@ export class GithubService {
           return null;
         });
         if (said) for (const path of paths) this.noteStatus(cloneAddr(host, path), said.get(path) ?? []);
+        // And the changes they asked for to their TODO lists.
+        this.takeAsked(host, await takeTodoChanges(host, paths));
       }));
     });
   }
@@ -1166,6 +1188,36 @@ export class GithubService {
     this.typedAt.set(clone.path, at);
     if (at > (this.lookedAt.get(clone.path) ?? 0)) this.lookedAt.set(clone.path, at);
     if (was !== undefined && at > was) this.plugins.active({ kind: 'typing', checkout: clone.path, host, repo, branch: clone.currentBranch, at, ...(line ? { line } : {}) });
+    if (was !== undefined && at > was) this.noteAnswer(clone.path, at);
+  }
+
+  /** Keys typed in a terminal on the dashboard's page: an Enter sent them, which answers now, not at the next look. */
+  typedInPage(addr: string, bytes: Buffer): void {
+    if (bytes.includes(0x0d)) this.noteAnswer(addr, Date.now());
+  }
+
+  /**
+   * The user typed in the checkout at `addr` at `at`: the first time since its
+   * status turned red, that is the answer to what it asked. Green at once, as
+   * "you answered": the agent is at work, nothing waits on me. The judge looks
+   * again too, and its newer word replaces this one.
+   */
+  private noteAnswer(addr: string, at: number): void {
+    if (!this.answers(addr, at)) return;
+    this.answeredAt.set(addr, at);
+    this.restatedAt.set(addr, Date.now());
+    for (const row of this.rows.values()) if (row.ai && this.cloneFor(row, row.ai)?.path === addr) this.restate(row);
+    this.followLive(addr);
+  }
+
+  /** A keystroke at `at` is the first in the checkout at `addr` since its status turned red. */
+  private answers(addr: string, at: number): boolean {
+    const red = [...this.rows.values()].find((row) => row.ai?.statusClass === 'bad' && this.cloneFor(row, row.ai)?.path === addr);
+    if (!red) return false;
+    const since = red.ai!.statusAt ?? red.ai!.at;
+    if (at <= since || this.answered.get(addr) === since) return false;
+    this.answered.set(addr, since);
+    return true;
   }
 
   /**
@@ -1210,16 +1262,24 @@ export class GithubService {
     const addr = this.cloneFor(row, ai)?.path;
     const line = addr ? this.statuses.get(addr)?.at(-1) : undefined;
     // The answer's own time, not when it landed here: one read back from the cache after a restart is as old as it was.
-    if (!line || line.at <= (this.deeps.get(deepSubject(row))?.verdict?.at ?? 0)) return;
+    const judgedAt = this.deeps.get(deepSubject(row))?.verdict?.at ?? 0;
+    const answeredAt = addr ? this.answeredAt.get(addr) ?? 0 : 0;
+    if (answeredAt > judgedAt && answeredAt > (line?.at ?? 0)) {
+      ai.statusText = 'You answered: the agent is at work.';
+      ai.statusClass = 'good';
+      ai.statusAt = answeredAt;
+      return;
+    }
+    if (!line || line.at <= judgedAt) return;
     ai.statusText = line.text;
     // Red when the writer needs me; otherwise it is work going on, and nothing of mine to do.
     ai.statusClass = line.ask ? 'bad' : 'good';
     ai.statusAt = line.at;
   }
 
-  /** The checkouts whose status is red, the latest to turn red first. */
+  /** The checkouts with a terminal open whose status is red, the latest to turn red first. */
   needingAction(hosts: string[]): ActionRow[] {
-    return this.checkoutRows(hosts).filter((row) => row.ai?.statusClass === 'bad')
+    return this.checkoutRows(hosts).filter((row) => row.ai?.statusClass === 'bad' && this.withTerminals.has(row._checkoutPath!))
       .map((row) => ({ row, since: row.ai!.statusAt ?? row.ai!.at })).sort((a, b) => b.since - a.since);
   }
 
@@ -1324,13 +1384,12 @@ export class GithubService {
 
   /**
    * The terminals of the checkout at `addr` went to work, fell still, or have
-   * been at work for another five minutes (TerminalActivity's report): its
-   * status is looked at again — by the small question of checkout-status.ts,
-   * not by the in-depth judge, which reads a repository for minutes.
+   * been at work for another five minutes (TerminalActivity's report): the
+   * in-depth judge runs again — the one status writer, with the one prompt
+   * the user edits.
    *
    * And only when there is something to look at: with no new line on any
-   * terminal the question is not asked at all. An answer that repeats the
-   * status is not written either, so a row changes only when there is news.
+   * terminal it does not run at all.
    */
   private onActivity(addr: string): void {
     if (!DEEP_JUDGE) return;
@@ -1343,15 +1402,9 @@ export class GithubService {
       const lines = await newLines(addr, NEW_LINES_SHOWN);
       if (!lines) return;
       // The same news may rename its terminals: the AI's names follow the work, and keep while they fit.
-      void renameAutoNamed(addr).catch((err: Error) => console.error(`terminal names of ${addr}:`, err.message));
-      const current = row.ai!.statusText;
-      const answer = await updateStatus({
-        addr, current, newLines: lines, history: this.statuses.get(addr) ?? [], working: this.activity.state(addr) === 'active',
-        subject: row.html_url ? `the pull request ${row.repo}#${row.number} "${row.title}"` : `the branch ${row._checkoutBranch ?? '(detached)'} of ${row.repo}, which has no pull request`,
-      });
-      if (answer.statusText === current) return;
-      const line = await writeStatus(addr, answer.needsMe, answer.statusText);
-      this.noteStatus(addr, [...this.statuses.get(addr) ?? [], line]);
+      void renameAutoNamed(addr).then(() => this.lookAgain(addr)).catch((err: Error) => console.error(`terminal names of ${addr}:`, err.message));
+      this.hasNews(addr);
+      await this.deepen(row, row.ai!);
     })().catch((err: Error) => console.error(`status update failed for ${addr}:`, err.message)).finally(() => {
       this.updating.delete(addr);
       if (this.reportedAgain.delete(addr)) this.onActivity(addr);
@@ -1387,8 +1440,25 @@ export class GithubService {
       sessions = await terminalsOf(addr);
     }
     await this.noteTerminals(addr, sessions.length > 0);
-    const held = sessions.length ? await inVscode(addr) : new Set<string>();
-    return { sessions: sessions.map((session) => ({ ...session, vscode: held.has(session.id) })), install: null };
+    // The names the artifacts are grouped under, read now: the titles below are taken from the same place.
+    await this.lookAgain(addr);
+    const names = this.terminalNames(addr);
+    return { sessions: sessions.map((session) => ({ ...session, name: names[session.id] ?? session.name })), install: null };
+  }
+
+  /**
+   * Each terminal's name, by tmux session id, as the last look at the checkout
+   * at `addr` saw it: the ONE source of a terminal's name, for its title and
+   * for the group its artifacts are listed under, so the two never disagree.
+   */
+  terminalNames(addr: string): Record<string, string> {
+    return Object.fromEntries((this.present.get(addr) ?? []).map((terminal) => [terminal.id, terminal.session]));
+  }
+
+  /** Who is in the terminals of the checkout at `addr`, looked at now rather than at the next round: after a rename. */
+  private async lookAgain(addr: string): Promise<void> {
+    const { host, path } = parseCloneAddr(addr);
+    await this.notePresent(addr, (await screens(host, [path])).present.get(path) ?? []);
   }
 
   /** Every artifact here and on each of `hosts`, newest first — the Artifacts tab. */
@@ -1479,6 +1549,18 @@ export class GithubService {
   /** One checkout's row, as the Checkouts tab holds it. */
   checkoutOf(addr: string): DashItem | null {
     return [...this.rows.values()].find((row) => row.section === 'checkout' && row._checkoutPath === addr) ?? null;
+  }
+
+  /** The artifacts of the checkout at `addr`, under the terminal each came from, by the same look the terminals' names come from. */
+  terminalArtifacts(addr: string): TerminalArtifacts {
+    const live = this.present.get(addr) ?? [];
+    const byTerminal: Record<string, ArtifactRow[]> = Object.fromEntries(live.map((terminal) => [terminal.id, []]));
+    const ended: ArtifactRow[] = [];
+    for (const row of this.artifacts.filter((each) => each.addr === addr).map((each) => this.grouped(each))) {
+      const terminal = live.find((each) => each.key === row.artifact.terminalId);
+      if (terminal) byTerminal[terminal.id]!.push(row); else ended.push(row);
+    }
+    return { byTerminal, ended };
   }
 
   artifactRows(hosts: string[]): ArtifactRow[] {
@@ -1628,14 +1710,16 @@ export class GithubService {
    * opened a PR for, a default branch, a detached HEAD: the checkout is all
    * there is to go on, and "no PR" says nothing about what is in it.
    */
-  private deepen(item: DashItem, ai: AiVerdict): void {
+  private deepen(item: DashItem, ai: AiVerdict): Promise<void> | undefined {
     const url = deepSubject(item);
     if (!DEEP_JUDGE || item.isIssue || !url || (item.html_url && !ai.branch)) return;
     const clone = this.cloneFor(item, ai);
     if (!clone) return;
     const progress = this.progressOf(url);
     const review = this.isReview(url);
-    const key = deepKey(item, ai, clone, progress.stamp, review);
+    // Left out while there was no news since the start: the answers given before a restart stay valid.
+    const news = this.news.get(clone.path);
+    const key = deepKey(item, ai, clone, news ? `${progress.stamp}/news ${news}` : progress.stamp, review);
     // A branch without a PR has no such moment — its row's date is the scan's — and comes after every PR.
     const changedAt = item.html_url ? item.updated_at : '';
     const known = this.deeps.get(url);
@@ -1655,14 +1739,15 @@ export class GithubService {
       else ai.statusText = 'no PR, opus is reading the checkout…';
     }
     const lane = this.deepTurn++ % DEEP_LANES;
-    this.deepLanes[lane] = this.deepLanes[lane]!
+    return this.deepLanes[lane] = this.deepLanes[lane]!
       // The statuses so far are read when the run starts, like the terminals.
-      .then(() => deepJudge(key, ai, clone, this.username, progress, this.historyOf(clone.path), review, this.activityOf(clone.path)))
+      // The cooperation log since its last answer: what the agents did, their changes to the list among it.
+      .then(() => deepJudge(key, ai, clone, this.username, progress, this.historyOf(clone.path), review, this.activityOf(clone.path), known?.verdict?.at ?? 0))
       .then(
         (verdict) => {
-          // The items the judge saw carried out are ticked for me, and the ones it found missing join the list.
-          for (const title of verdict.done) this.progress.markDone(url, title, true);
-          for (const title of verdict.add) this.progress.add(url, title, true);
+          // The judge keeps the list, with the verbs the agents use.
+          for (const change of verdict.todo) this.applyTodo(url, change, 'judge');
+          void writeTodoList(clone.path, this.listOf(url)).catch((err: Error) => console.error(`TODO list of ${clone.path}:`, err.message));
           deep.verdict = verdict;
           deep.detailFor = this.stepsLeft(url)[0]?.title ?? '';
           deep.state = 'ready';
@@ -1697,7 +1782,62 @@ export class GithubService {
     const defaults = defaultChecklist(prompts.fill(this.isReview(subject) ? 'reviewSteps' : 'nextSteps', { username: this.username }));
     const removed = new Set(this.progress.removed(subject));
     const renamed = this.progress.renamed(subject);
-    return [...new Set([...defaults, ...this.progress.added(subject)].map((title) => renamed[title] ?? title))].filter((title) => !removed.has(title));
+    const titled = (title: string): string => renamed[title] ?? title;
+    const list = [...new Set(defaults.map(titled))];
+    // An added item goes before the one it was added before, while that one is on the list; else at the end.
+    for (const added of this.progress.added(subject)) {
+      const title = titled(added);
+      if (list.includes(title)) continue;
+      const at = list.indexOf(titled(this.progress.before(subject, added)));
+      list.splice(at < 0 ? list.length : at, 0, title);
+    }
+    return list.filter((title) => !removed.has(title));
+  }
+
+  /** The checklist with what is done, as the checkout's todo.md holds it. */
+  private listOf(subject: string): { title: string; done: boolean }[] {
+    const done = new Set(this.progress.done(subject).map((step) => step.title));
+    return this.checklist(subject).map((title) => ({ title, done: done.has(title) }));
+  }
+
+  /**
+   * One change to a subject's checklist, by the judge or an agent of the
+   * checkout: either is an AI's, shown "by AI", which the judge may reword or
+   * remove like its own, and which is no news to it. Ticking, rewording and removing take
+   * an open item only; an add of an item the list has changes nothing. A
+   * change that names no open item is said in the console and dropped.
+   */
+  private applyTodo(subject: string, { verb, item, to }: TodoChange, by: string): void {
+    const done = new Set(this.progress.done(subject).map((step) => step.title));
+    const open = this.checklist(subject).filter((title) => !done.has(title));
+    if (verb === 'add') {
+      if (!this.checklist(subject).includes(item)) this.progress.add(subject, item, true, open.includes(to) ? to : '');
+      return;
+    }
+    if (!open.includes(item)) { console.error(`TODO ${verb} by ${by}: "${item}" is not an open item of ${subject}`); return; }
+    if (verb === 'done') this.progress.markDone(subject, item, true);
+    else if (verb === 'remove') this.progress.remove(subject, item, true);
+    else if (to) this.progress.rename(subject, item, to, true);
+  }
+
+  /** Something happened in a checkout the judge has not seen — its terminals printed, an agent changed its list: its next question is a new one. */
+  private hasNews(addr: string): void {
+    this.news.set(addr, (this.news.get(addr) ?? 0) + 1);
+  }
+
+  /** The changes the agents of checkouts on one machine asked for (scripts/todo), taken in; each touched checkout's todo.md written again. */
+  private takeAsked(host: string | null, asked: Map<string, AskedChange[]>): void {
+    for (const [path, changes] of asked) {
+      const addr = cloneAddr(host, path);
+      const row = [...this.rows.values()].find((candidate) => candidate.ai && this.cloneFor(candidate, candidate.ai)?.path === addr);
+      if (!row) { console.error(`TODO changes in ${addr}: no row of the dashboard is that checkout`); continue; }
+      const subject = deepSubject(row);
+      for (const change of changes) this.applyTodo(subject, change, change.by);
+      void writeTodoList(addr, this.listOf(subject)).catch((err: Error) => console.error(`TODO list of ${addr}:`, err.message));
+      // An agent's changes leave the checklist's stamp alone, as the judge's do: they are news, and the judge looks again.
+      this.hasNews(addr);
+      this.deepen(row, row.ai!);
+    }
   }
 
   /** The checklist items not finished, the one to take now first: it carries the judge's detail, while that is about it. */
@@ -1991,7 +2131,7 @@ export class GithubService {
       const clone = this.cloneFor(item!, ai);
       const subject = deepSubject(item!);
       const review = this.isReview(subject);
-      return promptDoc(wanted, clone ? { deep: { ...await deepData(ai, clone, this.progressOf(subject), this.historyOf(clone.path), review, this.activityOf(clone.path)), username: this.username, review } } : {});
+      return promptDoc(wanted, clone ? { deep: { ...await deepData(ai, clone, this.progressOf(subject), this.historyOf(clone.path), review, this.activityOf(clone.path), this.deeps.get(subject)?.verdict?.at ?? 0), username: this.username, review } } : {});
     }
     if (!ai?.prContext) return promptDoc(wanted);
     // A row's haiku prompt is the one of ITS section, whatever id the link carried.
@@ -2059,10 +2199,10 @@ export class GithubService {
    * question nobody asks any more. Drop them and judge again — the cache is
    * keyed on the prompt, so only the rows this prompt is behind cost anything.
    */
-  /** A model picked for `job`: saved, and what the old one wrote is judged again. Terminal names, checkout status updates, `bad` guesses and notifications are asked anew each time: nothing to redo for those. */
+  /** A model picked for `job`: saved, and what the old one wrote is judged again. Terminal names, `bad` guesses and notifications are asked anew each time: nothing to redo for those. */
   modelChanged(job: AiJob, model: string): void {
     models.set(job, model);
-    if (job === 'checkoutStatus' || job === 'terminalName' || job === 'badRule' || job === 'needsMe' || job === 'reviewReason') return;
+    if (job === 'terminalName' || job === 'badRule' || job === 'needsMe' || job === 'reviewReason') return;
     this.promptChanged(job);
   }
 
@@ -2258,6 +2398,8 @@ export class GithubService {
     child.unref();
     child.stderr.destroy();
     if (exit !== 'running' && exit !== 0) throw new Error(`VS Code did not open ${clonePath} (code exited ${exit}): ${said.trim() || '(it said nothing)'}`);
+    // Exited at once: it handed the folder to a VS Code already running, whose window macOS keeps behind.
+    if (exit === 0) await bringVsCodeForward();
   }
 
   /**
@@ -2279,8 +2421,10 @@ export class GithubService {
     // refused leaves the clone where it was — with everything it had.
     if (leaving) {
       await killAll(addr);
-      await clearArtifacts(addr);
-      await forgetCooperation(addr);
+      // Everything kept about the stretch of work that is leaving: the log, statuses, TODO list, artifacts and reports.
+      await clearCheckoutDir(addr);
+      // A checkout with no pull request keeps its checklist under its path: it described the branch that left.
+      this.progress.forget(`checkout:${addr}`);
       this.withTerminals.delete(addr);
     }
     return null;

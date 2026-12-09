@@ -31,18 +31,18 @@ import { pluginPanel, type PluginTabView } from './render/plugin-tab-view.ts';
 import { buildTvHtml, tvLive, type TvView } from './render/tv-html.ts';
 import { lanAddresses, lanName } from './data/lan-address.ts';
 import { VERSION } from './data/self-update.ts';
-import { PEER_PORT, Peering } from './data/peer.ts';
-import { MainLink, PeerLinkStore, holdReverse, type PeerLink } from './data/peer-link.ts';
-import { mainDown, mainDownPage, otherVersion, otherVersionPage, type PeerView } from './render/peer-view.ts';
-import { cloneAddr, parseCheckoutId, type DashItem, type ModelPick, type RowKind, type HunkPick, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
+import { PEER_PORT, Peering, lookAround, mainOf, tell } from './data/peer.ts';
+import { MainLink, PauseStore, PeerLinkStore, holdReverse, type Paused, type PeerLink } from './data/peer-link.ts';
+import { mainDown, mainDownPage, otherVersion, otherVersionPage, pickMainPage, type PeerView } from './render/peer-view.ts';
+import { cloneAddr, parseCheckoutId, type DashItem, type ModelPick, type RowKind, type HostSkills, type HunkPick, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
-import { attentionView, tabTitleOffer, terminalConnecting, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
+import { attentionView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
-import { artifactFrame, artifactMime, artifactsCell, FRAME_DIR, frameKind, framedHtml, framePage } from './render/artifact-view.ts';
+import { artifactFrame, artifactMime, artifactsCell, terminalArtifactBlocks, FRAME_DIR, frameKind, framedHtml, framePage } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -52,7 +52,7 @@ import { buildTrayHtml, todoOrderSetting, trayLive, type TrayView } from './rend
 import { promptDialog, promptMeta, promptPreview } from './render/prompt-view.ts';
 import { badDialog, badPending } from './render/bad-output-view.ts';
 import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
-import { skillBar, skillDialogBody, skillDecisions, skillDone, skillHunkPicks } from './render/skills-view.ts';
+import { skillBar, skillDialogBody, skillDialogLooking, skillDecisions, skillDone, skillHunkPicks } from './render/skills-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
 // repo root — DATA_DIR and the /public static route are both resolved from it.
@@ -150,10 +150,10 @@ function tvView(req: http.IncomingMessage): TvView {
 }
 
 /** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
-function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'artifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention'> {
+function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'terminalArtifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention'> {
   return {
     checkout: githubService.checkoutOf(addr), shown: githubService.shownOf(addr), repoColors: githubService.repoColors,
-    artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
+    terminalArtifacts: githubService.terminalArtifacts(addr), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
     columnLayouts: columnLayoutFor(req).all(), attention: githubService.needingAction(hostsOf(req)),
   };
 }
@@ -184,6 +184,7 @@ const peering = new Peering(() => ({
   name: githubService.machine, version: VERSION, port: Number(PORT), main: DISPLAY ? DISPLAY.main : githubService.machine,
   // A display runs no walk: what it can reach is its main, when it holds the link itself.
   connects: DISPLAY ? (DISPLAY.alias ? [DISPLAY.main] : []) : githubService.connectedNames(),
+  paused: !!PAUSED,
 }));
 githubService.onPeer = (host, json) => peering.seen(host, json);
 /**
@@ -194,7 +195,7 @@ githubService.onPeer = (host, json) => peering.seen(host, json);
 const viewerOf = (req: http.IncomingMessage): string => (req.headers['x-ghd-viewer'] as string | undefined) ?? githubService.machine;
 /** The main host, as the viewer's machine is told: this machine draws every page, so it is the main. */
 const peerView = (req: http.IncomingMessage): PeerView => ({
-  me: viewerOf(req), main: githubService.machine, query: requestQuery(req),
+  me: viewerOf(req), main: githubService.machine,
   displays: peering.list().filter(({ info }) => info.main === githubService.machine).map(({ info }) => info.name),
 });
 
@@ -208,6 +209,37 @@ const peerView = (req: http.IncomingMessage): PeerView => ({
 const peerLinks = new PeerLinkStore(DATA_DIR);
 const DISPLAY: PeerLink | null = TWIN_SERVERS ? null : peerLinks.read();
 const mainLink = DISPLAY ? new MainLink(DISPLAY, Number(PORT)) : null;
+/**
+ * This machine paused (peer-link.ts PauseStore), decided at start too: it was
+ * a main host and met another, the other main named here. It runs no work, and
+ * every page is the user's pick of the two until the settings gist names one.
+ */
+const pauses = new PauseStore(DATA_DIR);
+const PAUSED: Paused | null = TWIN_SERVERS || DISPLAY ? null : pauses.read();
+/** Two main hosts met: this one stops working until the user picks one. */
+function pauseFor(paused: Paused): void {
+  pauses.write(paused);
+  restartAs(`${paused.other} is a main host too: waiting for the user to pick one`);
+}
+/**
+ * This main host found another over ssh (`alias`, or null when only the gist
+ * can carry it): the pick goes into the gist, the other is told at once, and
+ * this one pauses. Once: a meeting already under way is not started again.
+ */
+let meeting = false;
+async function meet(other: string, alias: string | null, port: number): Promise<void> {
+  if (meeting || restarting) return;
+  meeting = true;
+  await settingsSync.meet(other);
+  if (alias) {
+    await tell(alias, port, `/api/peer/meet?with=${encodeURIComponent(githubService.machine)}`).catch((err: Error) => {
+      console.error(`${other} could not be told that ${githubService.machine} is a main host too (it reads the pick from the settings gist within 30 s) —`, err.message);
+    });
+  }
+  pauseFor({ other, alias, port });
+}
+// The main became another machine's display: follow the new main, rather than show it through the old one.
+if (mainLink) mainLink.onMoved = (main) => { if (main !== githubService.machine) void becomeDisplayOf(main); };
 /** The main's version, when the display knows it and it is not this machine's: then the display shows nothing of the main's. */
 const otherMainVersion = (): string | null => {
   const version = mainLink?.status().version ?? null;
@@ -223,9 +255,17 @@ function restartAs(why: string): void {
   console.log(`restarting: ${why}`);
   setTimeout(() => process.exit(0), 300).unref();
 }
-/** The settings gist names another machine the main host: this one becomes its display. */
-function becomeDisplayOf(main: string): void {
-  peerLinks.write({ main, alias: peering.aliasOf(main), port: peering.other(main)?.port ?? Number(PEER_PORT) });
+/**
+ * Another machine is the main host: this one becomes its display. Its link
+ * goes by the ssh host that reaches the main's dashboard, when this machine
+ * has one (`alias`, or what the host watch saw), or else it waits for the main
+ * to hold the link onto it.
+ */
+async function becomeDisplayOf(main: string, way: { alias: string | null; port: number } | null = null): Promise<void> {
+  const seen = peering.aliasOf(main);
+  const found = way?.alias ? way : seen ? { alias: seen, port: peering.other(main)!.port } : null;
+  peerLinks.write({ main, alias: found?.alias ?? null, port: found?.port ?? Number(PEER_PORT) });
+  pauses.clear();
   restartAs(`${main} is the main host: this machine becomes its display`);
 }
 /** The main's links onto its displays that cannot reach it themselves (holdReverse), by alias. */
@@ -233,6 +273,14 @@ const reverses = new Map<string, () => void>();
 /** The host watch said something new about another dashboard: hold the link of each display of this machine that has no way here. */
 peering.onChange = () => {
   if (TWIN_SERVERS || DISPLAY) return;
+  // Another main host in sight, or a display of one: the two meet, and the user picks.
+  const other = peering.list().find(({ info }) => mainOf(info, githubService.machine));
+  if (other) {
+    const main = mainOf(other.info, githubService.machine)!;
+    const direct = other.info.name === main;
+    void meet(main, direct ? other.alias : null, other.info.port);
+    return;
+  }
   const need = new Map(peering.list()
     .filter(({ info }) => info.main === githubService.machine && !info.connects.includes(githubService.machine))
     .map(({ info, alias }) => [alias, info.port]));
@@ -397,10 +445,12 @@ function fromThisMachine(req: http.IncomingMessage): boolean {
 
 /**
  * What a display answers itself rather than its main: what is about THIS
- * machine — the pairing, the waiting page, VS Code here, the tray window's
+ * machine — who the main host is, the waiting and update pages, VS Code here, the tray window's
  * size here. (`/public/` too: the same files on both, by the same version.)
  */
 const DISPLAY_LOCAL = new Set(['/api/peer', '/api/display-live', '/api/display/become-main', '/api/display/install-update', '/api/open-vscode', '/api/tray-window']);
+/** What a paused machine answers: who it is, the user's pick, and its page's stream. */
+const PAUSED_LOCAL = new Set(['/api/peer', '/api/peer/meet', '/api/peer/picked', '/api/pick-main', '/api/paused-live']);
 
 /**
  * Hand a display's request to its main, through the link (peer-link.ts), and
@@ -606,6 +656,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   // A display answers only what is about this machine; the rest is the main's.
   if (mainLink && !DISPLAY_LOCAL.has(pathname) && !pathname.startsWith('/public/')) {
     toMain(req, res, mainLink.dashboardPort);
+    return;
+  }
+  // A paused machine answers the user's pick and nothing else: no page of its own work, which it does not do.
+  if (PAUSED && !PAUSED_LOCAL.has(pathname) && !pathname.startsWith('/public/')) {
+    if (req.headers.accept?.includes('text/html')) {
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end(pickMainPage({ me: githubService.machine, other: PAUSED.other, query: requestQuery(req), title: 'GitHub AI Dashboard' }));
+    } else if (req.headers['datastar-request']) void sendPatches(req, res, (patch) => signals(patch, { _reload: true }));
+    else res.writeHead(409, { 'Content-Type': 'text/plain' }).end(`${githubService.machine} and ${PAUSED.other} are both main hosts: pick one on the dashboard's page.`);
     return;
   }
 
@@ -822,27 +880,56 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       }
     });
   } else if (pathname === '/api/display/become-main' && req.method === 'POST') {
-    // A display becomes the main host: every setting from the gist, the gist names it, and it does the work.
-    // The old main, if it still answers, is told to read the gist now rather than at its next round.
+    // A display becomes the main host, only while its main does not answer: every setting from the gist, the gist names it,
+    // and it does the work. Should the old main come back, the two meet in the settings gist and the user picks one.
     handlePost(req, res, async () => {
       if (!DISPLAY) throw new Error('This machine is the main host already.');
+      if (mainLink!.status().up) throw new Error(`${DISPLAY.main} answers: it stays the main host.`);
       await settingsSync.takeOver();
       peerLinks.clear();
       restartAs('the user made this machine the main host');
-      if (mainLink!.status().up) await fetch(`http://127.0.0.1:${mainLink!.dashboardPort}/api/peer/recheck`, { method: 'POST' });
       return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/pick-main' && req.method === 'POST') {
+    // Two main hosts met, and the user picked one: the gist names it; this machine works if it is the one, else shows it.
+    handlePost(req, res, async () => {
+      if (!PAUSED) throw new Error('This machine is not waiting for a pick.');
+      const main = param(req, 'main');
+      if (main !== githubService.machine && main !== PAUSED.other) throw new Error(`${main} is not one of the two main hosts.`);
+      await settingsSync.decide(main);
+      // The other paused machine reads the pick now rather than at its next look at the gist.
+      if (PAUSED.alias) {
+        await tell(PAUSED.alias, PAUSED.port, '/api/peer/picked').catch((err: Error) => {
+          console.error(`${PAUSED.other} could not be told of the pick (it reads it from the settings gist within 30 s) —`, err.message);
+        });
+      }
+      if (main === githubService.machine) { pauses.clear(); restartAs('the user picked this machine as the main host'); }
+      else await becomeDisplayOf(main, PAUSED);
+      return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/peer/meet' && req.method === 'POST') {
+    // Another main host found this one over ssh, and wrote the pick into the gist: this one pauses too.
+    handleRaw(req, res, async () => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' }).end(githubService.machine);
+      if (!TWIN_SERVERS && !DISPLAY && !PAUSED) pauseFor({ other: param(req, 'with'), alias: peering.aliasOf(param(req, 'with')), port: peering.other(param(req, 'with'))?.port ?? Number(PEER_PORT) });
+    });
+  } else if (pathname === '/api/peer/picked' && req.method === 'POST') {
+    // The user picked on the other machine's page: read the pick now.
+    handleRaw(req, res, async () => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' }).end(githubService.machine);
+      askPick?.();
+    });
+  } else if (pathname === '/api/paused-live' && req.method === 'GET') {
+    // A paused machine's page: held open while it waits; the restart that ends the wait ends the stream, and the page,
+    // reconnecting, reloads into whatever this machine is now.
+    sendPatches(req, res, async (patch) => {
+      if (!PAUSED) { signals(patch, { _reload: true }); return; }
+      await new Promise((resolve) => { req.on('close', resolve); });
     });
   } else if (pathname === '/api/display/install-update' && req.method === 'POST') {
     // A display on another version than its main's: its own update, the one thing it runs.
     handlePost(req, res, async () => {
       await githubService.installUpdate();
-      return sendPatches(req, res);
-    });
-  } else if (pathname === '/api/peer/recheck' && req.method === 'POST') {
-    // A display just became the main host: read the gist now, and step down.
-    handlePost(req, res, async () => {
-      const main = await settingsSync.round();
-      if (main !== githubService.machine) becomeDisplayOf(main);
       return sendPatches(req, res);
     });
   } else if (pathname === '/api/peer/checkout-id' && req.method === 'GET') {
@@ -1138,6 +1225,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sent = '';
       let sentLoad = '';
       let sentAttention = '';
+      let sentNames = '';
+      const sentArts = new Map<string, string>();
       while (open) {
         const drawn = checkoutFor(req, addr);
         const row = terminalRow(addr, drawn);
@@ -1151,6 +1240,15 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const load = JSON.stringify(hostLoadSignals(githubService.hostLoads(hostsOf(req))));
         if (load !== sentLoad) patch.patchSignals(load);
         sentLoad = load;
+        // What each terminal attached, under its card; an ended terminal's, after the cards. Only the blocks that changed.
+        for (const [id, block] of Object.entries(terminalArtifactBlocks(drawn.terminalArtifacts, drawn.artifactsOrigin, drawn.query))) {
+          if (sentArts.get(id) !== block) patch.patchElements(block);
+          sentArts.set(id, block);
+        }
+        // The terminals' titles, from where the artifacts take their terminals.
+        const names = terminalNameSignals(githubService.terminalNames(addr));
+        if (names !== sentNames) patch.patchSignals(names);
+        sentNames = names;
         await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
       }
     });
@@ -1200,6 +1298,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       connecting: (attempt, lastReason) => res.write(terminalFrame('note', id, terminalConnecting(attempt, lastReason))),
       sid: (sid) => { githubService.terminalShown(addr, sid); sids.push(sid); res.write(terminalFrame('sid', id, sid)); },
       data: (bytes) => res.write(terminalFrame('out', id, bytes.toString('base64'))),
+      size: (cols, rows) => res.write(terminalFrame('size', id, `${cols} ${rows}`)),
       failed: (attempt, reason, waitMs) => res.write(terminalFrame('note', id, terminalRetry(attempt, reason, waitMs))),
       end: (reason, gone) => {
         res.write(terminalFrame(gone ? 'fail' : 'exit', id, reason));
@@ -1212,7 +1311,9 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   } else if (pathname === '/api/terminals/input' && req.method === 'POST') {
     requireLocal(req);
     handleRaw(req, res, async () => {
-      tmux.typeInto(param(req, 'sid'), await bodyOf(req));
+      const bytes = await bodyOf(req);
+      tmux.typeInto(param(req, 'sid'), bytes);
+      githubService.typedInPage(tmux.checkoutOfTerminal(param(req, 'sid')), bytes);
       res.writeHead(204).end();
     });
   } else if (pathname === '/api/terminals/resize' && req.method === 'POST') {
@@ -1366,12 +1467,23 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     });
   } else if (pathname === '/api/skill-host' && req.method === 'GET') {
     // A click on a host's "Resolve … differing skills" button: every one of them, to decide about.
+    // What the last scan found opens the dialog at once; a look made now follows, and replaces it only if it differs.
     sendPatches(req, res, async (patch) => {
-      const found = await githubService.hostSkills(param(req, 'host'));
-      patch.patchElements(skillDialogBody(found, requestQuery(req)));
-      // Cleared first: a merge would keep the last host's decisions for rows this one does not have.
-      signals(patch, { _skillDo: null, _skillHunk: null });
-      signals(patch, { _skillDo: skillDecisions(found), _skillHunk: skillHunkPicks(found), _skillOpen: true });
+      const host = param(req, 'host');
+      const show = (found: HostSkills): void => {
+        patch.patchElements(skillDialogBody(found, requestQuery(req)));
+        // Cleared first: a merge would keep the last host's decisions for rows this one does not have.
+        signals(patch, { _skillDo: null, _skillHunk: null });
+        signals(patch, { _skillDo: skillDecisions(found), _skillHunk: skillHunkPicks(found), _skillOpen: true });
+      };
+      const ready = githubService.readyHostSkills(host);
+      if (ready) show(ready);
+      else {
+        patch.patchElements(skillDialogLooking(host));
+        signals(patch, { _skillOpen: true });
+      }
+      const changed = await githubService.changedHostSkills(host, ready);
+      if (changed) show(changed);
     });
   } else if (pathname === '/api/skill-apply' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
@@ -1556,12 +1668,30 @@ http.createServer((req, res) => {
 // work, so a main that comes back after another took over never judges a row
 // twice; a gist that names nobody is claimed. Never in an A/B container: its
 // data/ is a test fixture, and its `gh` is a caching proxy to the host's real account.
+/** The settings gist says this main met `other`: pause, by the way the host watch knows to it, if any. */
+const pauseWith = (other: string): void => pauseFor({ other, alias: peering.aliasOf(other), port: peering.other(other)?.port ?? Number(PEER_PORT) });
+/** A paused machine's look at the gist for the user's pick, run now: the other machine says when it was made. */
+let askPick: (() => void) | null = null;
 const startWork = () => githubService.start(new Triage(DATA_DIR).period(), new SshHosts(DATA_DIR).connected(), new IgnoredCheckouts(DATA_DIR).pieces());
 if (mainLink) mainLink.start();
 else if (TWIN_SERVERS) startWork();
-else {
+else if (PAUSED) {
+  // The user picks on the page, here or on the other main's; either way the gist says it.
+  askPick = settingsSync.waitForPick((main) => {
+    if (main !== githubService.machine) { void becomeDisplayOf(main, PAUSED); return; }
+    // Picked on the other machine's page: this one was the main the user kept, and takes every setting as the gist has it.
+    void settingsSync.takeOver().then(() => { pauses.clear(); restartAs('the user picked this machine as the main host'); });
+  });
+} else {
+  // A machine with ssh hosts looks at each once before any work: another main host there, or a display of one,
+  // means the two meet and the user picks. Without hosts there is nobody to meet.
+  const met = (await lookAround(new SshHosts(DATA_DIR).connected())).find(({ info }) => mainOf(info, githubService.machine));
   // Without the gist (no network, gh signed out) this machine works as the main host, and says why.
-  const main = await settingsSync.round().catch((err: Error) => { console.error('settings gist unreadable, working as the main host —', err.message); return githubService.machine; });
-  if (main === githubService.machine) { startWork(); settingsSync.start(becomeDisplayOf); }
-  else becomeDisplayOf(main);
+  const role = met ? null : await settingsSync.round().catch((err: Error) => { console.error('settings gist unreadable, working as the main host —', err.message); return { main: true } as const; });
+  if (met) {
+    const main = mainOf(met.info, githubService.machine)!;
+    await meet(main, met.info.name === main ? met.alias : null, met.info.port);
+  } else if ('main' in role!) { startWork(); settingsSync.start(pauseWith); }
+  else if ('displayOf' in role!) await becomeDisplayOf(role.displayOf);
+  else pauseWith(role!.pickWith);
 }

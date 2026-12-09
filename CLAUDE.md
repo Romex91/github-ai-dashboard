@@ -129,7 +129,7 @@ Do not add a route on the main port that returns an artifact's bytes.
 Artifacts are WRITTEN by agents, not by this server — by
 `skills/github-ai-dashboard-superpowers/scripts/artifact`, a skill the dashboard installs on
 this machine and on every connected ssh host (`server/data/skill-install.ts`) —
-into `<git dir>/ai-dashboard/artifacts/` of the checkout. `server/data/artifacts.ts`
+into `artifacts/` of the checkout's folder (below). `server/data/artifacts.ts`
 only reads that directory (`dir` in it is a link to the folder the file was
 attached from; the link in the Checkouts table opens the file through it). SKILL.md has one slot, `<!-- ARTIFACTS-PROMPT -->`: the installer fills it with
 the `artifacts` prompt (`prompts.ts`), which the user edits from the gear on the
@@ -139,24 +139,28 @@ hash of the skill's files.
 
 That skill, `github-ai-dashboard-superpowers`, is the ONE place for everything an
 agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
-`<git dir>/ai-dashboard/cooperation.md`), the checkout's status line (`scripts/status`) and the VS Code terminal picker
-(`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
+`cooperation.md` of the checkout's folder), and the checkout's status line (`scripts/status`). Do not
 add a skill for a new need; add a section. The two exceptions, each asked
 for by the user as a skill of its own: `github-ai-dashboard-deep-review`, the
 user's way of reviewing code with an agent (superpowers' "Code review" section
 sends agents to it), and `github-ai-dashboard-suggest-improvements`, the way an
 agent puts its own ideas to the user (superpowers' "Ideas" section). The
-installer puts all three on every machine under one version. Five things share a contract across the
+installer puts all three on every machine under one version. Six things share a contract across the
 skill and the server, so change both sides together:
 
-- a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it);
+- the checkout's folder: everything the skill and the dashboard write about a
+  checkout lives in `~/.local/state/github-ai-dashboard/checkouts/<its top
+  folder, every / as %>/` on its machine, never in the project
+  (`scripts/checkout-dir` prints it, `server/data/checkout-dir.ts` builds it);
+- a session's checkout is its `@ghs_checkout` tag (`tmux.ts` sets it);
 - the cooperation log's path (`scripts/coop` writes it, `server/data/cooperation.ts` deletes it
   and writes `[agent-name] left the room.` when a terminal of the checkout ends);
 - a session's agent name is the `[name]` at the start of its `@ghs_status` (`scripts/coop` sets it, `tmux.ts` reads it);
-- the status file (`<git dir>/ai-dashboard/status.md`: `scripts/status` and `server/data/checkout-status.ts` both write its lines, the latter reads them, `cooperation.ts` deletes it);
-- a checkout to another branch ends the stretch of work: terminals, artifacts
-  and the log go together, in `GithubService.sync`, and only after the user
-  agreed in the terminals dialog.
+- the status file (`status.md` of the checkout's folder: `scripts/status` writes its lines, `server/data/checkout-status.ts` reads them, `cooperation.ts` deletes it);
+- the TODO files (`todo-changes.md` of the checkout's folder: `scripts/todo` appends the changes an agent asks for, `checkout-status.ts` takes them in; `todo.md`: `checkout-status.ts` writes the list, `scripts/todo show` prints it). The four verbs are `TODO_VERBS` in `shared/types.ts`, and the judge answers in the same ones (`deep-judge.ts`);
+- a checkout to another branch ends the stretch of work: the terminals and the
+  checkout's whole folder go together (`switchBranch` in `github-service.ts`),
+  and only after the user agreed in the terminals dialog.
 
 ### The server tells the page; the page never polls
 
@@ -280,15 +284,9 @@ in `server/data/prompts.ts` (`server/data/prompt-defaults.ts`). Those edits are
 the user's own, made on the page: they still need the review below before a
 commit.
 
-Each time you edit one of these:
-
-1. Stage the changed file (`git add <file>`). This is the one exception to the
-   "never stage without asking" rule. Stage only the file you edited, nothing
-   else. The staged diff is the user's review queue.
-2. Say so loudly in your reply, naming each file, and ask for a review, e.g.
-   **"Reminder: you still need to review the skill (`skills/…/SKILL.md`, staged)."**
-3. Repeat the reminder at the end of every later reply until the user says
-   they reviewed it.
+Each time you edit one of these, stage the changed file (`git add <file>`).
+This is the one exception to the "never stage without asking" rule. Stage only
+the file you edited, nothing else. The staged diff is the user's review queue.
 
 ## Commit messages
 Commit messages will be shown to users in the auto-update feature.

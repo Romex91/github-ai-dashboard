@@ -26,16 +26,14 @@ export interface RunCmdOptions {
 
 export const CMD_TIMEOUT = 60000;
 
-/**
- * The variables AI coding agents set in their shells: the same names
- * `scripts/tmux-picker.sh` reads to stay out of an agent's shell.
- */
+/** The variables AI coding agents set in their shells. */
 export const AGENT_ENV = ['AGENT', 'AI_AGENT', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CODEX', 'CODEX_CLI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID',
   'CURSOR_AGENT', 'GEMINI_CLI', 'CLINE_ACTIVE', 'OPENCODE', 'OPENCODE_CLIENT', 'AMP_CURRENT_THREAD_ID', 'AUGMENT_AGENT', 'KIRO_AGENT_PATH', 'TRAE_AI_SHELL_ID'];
 
 // A server an agent restarted inherits that agent's shell, and hands it on to
 // everything it starts: a VS Code opened from the dashboard would open every
-// terminal as "an agent's shell", and none would become a tmux session. The
+// terminal as "an agent's shell", and Claude Code started there would think it
+// runs inside another. The
 // server is nobody's agent, so it drops the marks once, before any command runs.
 for (const name of AGENT_ENV) delete process.env[name];
 
@@ -150,7 +148,10 @@ export function ssh(host: string, script: string, options: RunCmdOptions = {}): 
  * read too, on `stderr` here.
  */
 export function spawnSsh(host: string, extra: string[], command: string | null, options: SpawnOptions = {}): ChildProcess & { stderrText: () => string } {
-  const child = spawn('ssh', [...SSH_OPTIONS, ...extra, '--', host, ...(command === null ? [] : [command])], { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
+  // The caller's options first: ssh keeps the FIRST value it is given for an option, so a link's
+  // `ControlPath=none` must come before SSH_OPTIONS' shared master, or its forwards go into that
+  // master and outlive the dashboard that asked for them.
+  const child = spawn('ssh', [...extra, ...SSH_OPTIONS, '--', host, ...(command === null ? [] : [command])], { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr!.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
   child.stdout!.once('data', () => heard(host, null));

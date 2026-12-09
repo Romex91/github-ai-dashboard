@@ -88,7 +88,7 @@ export function rowKey(item: DashItem): string {
 /** A row's status color: there are two, and only two. */
 export type StatusClass = 'good' | 'bad';
 
-/** A checkout whose status is red, and since when: the terminals page's "require action" list. */
+/** A checkout with a terminal open whose status is red, and since when: the terminals page's "require action" list. */
 export interface ActionRow {
   row: DashItem;
   since: number;
@@ -544,6 +544,12 @@ export interface Notice {
 export type ReadMark = { key: string } | { upTo: number };
 
 /** A step of a TODO that is finished. */
+/** The verbs a checklist is changed with — by an agent's `scripts/todo` and by the in-depth judge alike. */
+export const TODO_VERBS = ['add', 'done', 'rename', 'remove'] as const;
+export type TodoVerb = (typeof TODO_VERBS)[number];
+/** One change to a checklist. `to`: the new wording of a rename; the open item an add goes before ('' at the end); '' for done and remove. */
+export interface TodoChange { verb: TodoVerb; item: string; to: string }
+
 export interface DoneStep {
   title: string;
   /** When, in ms. */
@@ -655,7 +661,7 @@ export type ModelName = typeof MODELS[number];
  * updates read from a checkout's terminals, the terminal namer, the guess
  * behind a `bad` button, and the two that read a notification.
  */
-export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'checkoutStatus', 'terminalName', 'badRule', 'needsMe', 'reviewReason'] as const;
+export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'terminalName', 'badRule', 'needsMe', 'reviewReason'] as const;
 export type AiJob = typeof AI_JOBS[number];
 
 /** One model picker: which question, what the dialog calls it, and the model it is sent to now. */
@@ -761,6 +767,12 @@ export interface ArtifactRow {
   terminated: boolean;
 }
 
+/** A checkout's artifacts by the terminal they were attached from: each live terminal's under its tmux session id; those of terminals that ended, or attached outside tmux, apart. Newest first. */
+export interface TerminalArtifacts {
+  byTerminal: Record<string, ArtifactRow[]>;
+  ended: ArtifactRow[];
+}
+
 /** Whether the terminals of a checkout are being worked in: their screens changed within the last minute, or stood still. */
 export type TerminalActivityState = 'active' | 'frozen';
 
@@ -794,8 +806,6 @@ export interface TmuxSession {
   placeholder: boolean;
   /** The user typed its name: the AI leaves it alone until the user clears it. */
   typed: boolean;
-  /** A VS Code terminal holds it right now (tmux-picker.sh). Only the terminals page asks. */
-  vscode?: boolean;
 }
 
 /**
