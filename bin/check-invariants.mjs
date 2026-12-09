@@ -578,7 +578,7 @@ check('the tray page opens the dashboard and every event in the real browser',
 
 // --- the in-depth judge and the editable prompts ----------------------------
 const deep = read('server/data/deep-judge.ts');
-const deepArgs = deep.slice(deep.indexOf('const FENCES'), deep.indexOf('];', deep.indexOf('const FENCES')));
+const deepArgs = deep.slice(deep.indexOf('const fences'), deep.indexOf('];', deep.indexOf('const fences')));
 // It runs inside the user's checkouts. Read-only is the tool list, not a
 // sentence in a prompt the user can edit.
 check('the in-depth judge has no tool that writes or runs anything',
@@ -586,11 +586,27 @@ check('the in-depth judge has no tool that writes or runs anything',
   && !/Bash|Edit|Write|allowedTools|permission-mode|dangerously|add-dir/.test(deepArgs),
   'an opus agent with Bash or Edit, loose in every checked-out repository');
 // "Caged in a JSON API": the CLI validates the reply against a schema, and the
+check('a checkout\'s checklist is its prompt\'s "- [ ]" lines, then the items added; an added item is typed into its own box and sent alone',
+  /return \[\.\.\.text\.matchAll\(\/\^- \\\[ \\\] \(\.\+\)\$\/gm\)\]/.test(deep)
+  && /defaultChecklist\(prompts\.fill\(this\.isReview\(subject\) \? 'reviewSteps' : 'nextSteps'/.test(svc)
+  && /^- \[ \] Finish and commit the initial implementation$/m.test(read('server/data/prompts.ts')) && /^- \[ \] Approve the PR or request changes$/m.test(read('server/data/prompts.ts'))
+  && /filterSignals: \{include: \/\^_todoNew\\\\\.\$\{field\}\$\//.test(read('server/render/tray-html.ts'))
+  && /pathname === '\/api\/todo-add' && req\.method === 'POST'[\s\S]{0,400}githubService\.addItem\(param\(req, 'subject'\), typed\)/.test(srv),
+  'a checklist that ignores the prompt the user edited, or a typed item that leaks into every TODO\'s box');
+
+check('a TODO\'s whole checklist folds behind its count: the click flips a page-only signal, nothing is asked of the server',
+  /data-on:click="\$\{attr\(`\$_todoOpen\.t\$\{stepId\(todo\.subject, ''\)\} = !\$_todoOpen\.t/.test(read('server/render/tray-html.ts'))
+  && (read('server/render/tray-html.ts').match(/data-show="\$_todoOpen\./g) || []).length === 2
+  && /items: this\.progressOf\(subject\)\.checklist/.test(svc),
+  'a list that opens with a request per click, or an add box shown with the list folded');
+
 // editable texts are only ever placed INSIDE a frame the code writes.
 check('the in-depth judge answers through a schema, whatever its prompts say',
-  /'--output-format', 'json', '--json-schema', JSON\.stringify\(ANSWER\)/.test(deepArgs) && /reply\.structured_output/.test(deep)
-  && !/JSON\.parse\(reply\.result/.test(deep),
-  'an edited prompt that asks for prose breaks the TODO panel');
+  /'--output-format', 'json', '--json-schema', JSON\.stringify\(answerSchema\(open\)\)/.test(deepArgs) && /reply\.structured_output/.test(deep)
+  && !/JSON\.parse\(reply\.result/.test(deep)
+  // The judge can tick only an open item of the checklist, word for word: a made-up title is refused by the CLI.
+  && /done: open\.length \? \{ type: 'array', items: \{ type: 'string', enum: open \} \}/.test(deep) && /flags: fences\(open\)/.test(deep),
+  'an edited prompt that asks for prose breaks the TODO panel, or the judge ticks an item that is not on the list');
 check('an editable prompt is only the rules: the data and the "Return:" shape stay in code, the shape after the rules',
   /\$\{guarded\(`Rules:\\n\$\{rules\}`\)\}\n\nReturn: \$\{returnShape\}\n\nLength: /.test(aiStatus) && /return assemble\(id, ghUsername, buildContext\(item, d, me\), prompts\.fill\(id, \{ username: ghUsername \}\)\);/.test(aiStatus)
   && !/Return:|returnShape|JSON API/.test(read('server/data/prompts.ts').replace(/^\s*\/\/.*$/gm, '')),
@@ -600,15 +616,19 @@ check('an editable prompt is only the rules: the data and the "Return:" shape st
 // a second one is an injection — and the built-in rules after it.
 check('a status prompt carries the user\'s text once, between the guard markers, with the fixed rules after it',
   (aiStatus.match(/guarded\(/g) || []).length === 1 && (deep.match(/\$\{guarded\(/g) || []).length === 1
-  && /\$\{guarded\(`# What to judge\\n\\n\$\{judge\}\\n\\n# Next steps\\n\\n\$\{steps\}`\)\}\n\n# Rules for the answer/.test(deep)
+  && /\$\{guarded\(`# What to judge\\n\\n\$\{judge\}\\n\\n# The checklist\\n\\n\$\{steps\}`\)\}\n\n# Rules for the answer/.test(deep)
   && /export function guarded\(text: string\): string \{\s*return `\$\{USER_PROMPT_START\}\\n\$\{text\}\\n\$\{USER_PROMPT_END\}`;/.test(read('server/data/prompts.ts')),
   'a pasted prompt that ends the user block early and writes its own rules after it');
 // claude is proxied to the host under twin-servers: the container's checkout is
 // not there, and a claude with tools is exactly what the proxy exists to refuse.
-check('the in-depth judge stays out of the A/B containers, and the proxy would refuse it anyway',
-  /const DEEP_JUDGE = process\.env\.TWIN_SERVERS !== 'true';/.test(svc) && /if \(!DEEP_JUDGE \|\|/.test(svc)
-  && /'--tools',/.test(proxy.slice(proxy.indexOf('CLAUDE_BANNED_FLAGS = new Set'), proxy.indexOf(']);', proxy.indexOf('CLAUDE_BANNED_FLAGS = new Set')))),
-  'opus runs on the host in a directory that only exists in the container');
+check('the in-depth judge stays out of the A/B containers unless TWIN_DEEP_JUDGE asks for it, and then runs only read-only in a staged checkout',
+  /const DEEP_JUDGE = process\.env\.TWIN_SERVERS !== 'true' \|\| process\.env\.TWIN_DEEP_JUDGE === 'true';/.test(svc) && /if \(!DEEP_JUDGE \|\|/.test(svc)
+  && /TWIN_DEEP_JUDGE: "\$\{TWIN_DEEP_JUDGE:-false\}"/.test(read('twin-servers/docker-compose.yml'))
+  && /'--tools',/.test(proxy.slice(proxy.indexOf('CLAUDE_BANNED_FLAGS = new Set'), proxy.indexOf(']);', proxy.indexOf('CLAUDE_BANNED_FLAGS = new Set'))))
+  // Let through only with the proxy's own switch, the judge's exact read-only flags, no other banned flag, and a folder inside the staged checkouts.
+  && /const DEEP_JUDGE = process\.env\.TWIN_DEEP_JUDGE === 'true';/.test(proxy) && /const DEEP_FLAGS = \['--restricted', '--tools', 'Read,Grep,Glob'\];/.test(proxy)
+  && /\.length === 1;\s*if \(deep && stagedDir\(cwd\)\) return null;/.test(proxy) && /dir\.startsWith\(`\$\{STAGED\}\/`\)/.test(proxy),
+  'opus runs on the host in a directory that only exists in the container, or with a tool that writes, or on every A/B run');
 // A draft is kilobytes. Unprefixed, Datastar would upload all seven with every
 // row request the page makes.
 const settingsView = read('server/render/prompt-view.ts');
@@ -780,21 +800,31 @@ check('the installer appends one line to each present agent\'s global instructio
 {
   const installer = read('server/data/skill-install.ts');
   const listed = [...installer.matchAll(/name: '([a-z-]+)', files: \[([^\]]*)\]/g)].map((m) => [m[1], [...m[2].matchAll(/'([^']+)'/g)].map((f) => f[1])]);
-  check('the deep review skill is installed next to superpowers, and superpowers points agents at it',
+  check('the deep review and suggest-improvements skills are installed next to superpowers, and superpowers points agents at them',
     listed.some(([name]) => name === 'github-ai-dashboard-deep-review')
+    && listed.some(([name]) => name === 'github-ai-dashboard-suggest-improvements')
+    && /\n# Ideas\n[\s\S]*github-ai-dashboard-suggest-improvements/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
     && listed.every(([name, files]) => files.every((file) => existsSync(new URL(`../skills/${name}/${file}`, import.meta.url))))
     && /\n# Code review\n[\s\S]*github-ai-dashboard-deep-review/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
     && /Do you want to\s+structurally\s+review\s+the\s+code\s+using\s+prompt\s+tools\s+and\s+visuals\?/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
     && /watch\(dir, \{ recursive: true \}/.test(installer) && /new URL\('\.\.\/\.\.\/skills', import\.meta\.url\)/.test(installer),
-    'a review skill that never reaches the machines, or one no agent is told to use');
+    'a skill that never reaches the machines, or one no agent is told to use');
 }
 
-// An edit to the dashboard's own skill is installed on this machine as it is
-// saved — on this machine only, and never from an A/B container.
-check('the skill in this checkout is watched and installed locally on every edit',
-  /watch\(dir, \{ recursive: true \}, \(\) => \{/.test(read('server/data/skill-install.ts')) && /return this\.ensure\(null\);/.test(read('server/data/skill-install.ts'))
-  && /if \(INSTALL_SKILL\) this\.skills\.watchSource\(\);/.test(svc),
-  'an edited SKILL.md that agents on this machine do not read until the next restart');
+// Two artifact reads at once can end in the wrong order (a slow host holds
+// one back), and the older list would hide a report attached in between.
+check('artifacts are read one at a time, and a read asked for during one runs after it',
+  (svc.match(/this\.readArtifacts\(\)/g) || []).length === 1
+  && /private scanArtifacts\(\): Promise<void> \{\s*this\.artifactsAgain = true;\s*return coalesce\(this\.loading, 'artifacts', async \(\) => \{\s*while \(this\.artifactsAgain\) \{\s*this\.artifactsAgain = false;\s*await this\.readArtifacts\(\);/.test(svc),
+  'a report the agent attached that the row never shows, until something else is attached');
+
+// An edit to the dashboard's own skill is installed as it is saved: on this
+// machine and every connected ssh host — never from an A/B container.
+check('the skill in this checkout is watched and installed on every machine on every edit',
+  /watch\(dir, \{ recursive: true \}, \(\) => \{/.test(read('server/data/skill-install.ts')) && /return now \? this\.ensure\(host\) : undefined;/.test(read('server/data/skill-install.ts'))
+  && /if \(INSTALL_SKILL\) this\.skills\.watchSource\(\(\) => this\.skillsEdited\(\)\);/.test(svc)
+  && /for \(const host of \[null, \.\.\.this\.allHosts\]\) this\.skills\.outdated\(host, host === null \|\| this\.watchedHosts\.includes\(host\)\);/.test(svc),
+  'an edited SKILL.md that agents on this machine or an ssh host do not read until the next restart');
 
 // One watch over the home directory replaces looking again on a timer (this
 // machine's skills) and on a click (the walk before the checkout dialog).
@@ -1015,9 +1045,10 @@ const deepSrc = read('server/data/deep-judge.ts');
 check('a ticked TODO step is remembered, crossed out, and makes the judge name the next one; refresh asks about every TODO',
   /finishStep\(subject: string\): void \{[\s\S]*?this\.progress\.markDone\(subject, step\.title, false\);\s*this\.redeepen\(subject\);/.test(svc)
   && /refreshTodos\(\): void \{\s*for \(const subject of this\.deeps\.keys\(\)\) \{\s*this\.progress\.ask\(subject\);\s*this\.redeepen\(subject\);/.test(svc)
-  && /if \(verdict\.stepDone && progress\.current\) this\.progress\.markDone\(url, progress\.current\.title, true\);/.test(svc)
-  && /this\.done\(subject\)\.filter\(\(step\) => !step\.auto\)/.test(todoProgress)
-  && /'deep\/6', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'stepDone', 'nextSteps'\]/.test(deepSrc)
+  // What the judge ticks and adds is marked auto, and only my own ticks and adds make a new question: no loop.
+  && /for \(const title of verdict\.done\) this\.progress\.markDone\(url, title, true\);\s*for \(const title of verdict\.add\) this\.progress\.add\(url, title, true\);/.test(svc)
+  && /this\.done\(subject\)\.filter\(\(step\) => !step\.auto\)/.test(todoProgress) && /\.filter\(\(item\) => !item\.auto\)\.map\(\(item\) => item\.title\)/.test(todoProgress)
+  && /'deep\/7', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'done', 'add', 'detail'\]/.test(deepSrc)
   && /pathname === '\/api\/todo-done' && req\.method === 'POST'/.test(srv) && /pathname === '\/api\/todo-refresh' && req\.method === 'POST'/.test(srv)
   && /id="todo-check-\$\{attr\(stepId\(todo\.subject, step\.title\)\)\}"/.test(read('server/render/tray-html.ts')) && /<s>\$\{escapeHtml\(step\.title\)\}<\/s>/.test(read('server/render/tray-html.ts')),
   'a finished step that comes back after a restart, a judge that re-asks itself in a loop, or a next step that appears already ticked');
@@ -1052,8 +1083,8 @@ check('ticked TODO steps come after every pending one, with their row, and a ste
 check('the judges are told the merge state and the author, and the TODO never offers merging someone else\'s pull request',
   /mergeStateStatus,author,/.test(read('server/data/github-api.ts')) && /`Merge state: \$\{mergeState\(d\.mergeStateStatus\)\}`/.test(aiStatus)
   && /BLOCKED: 'BLOCKED — GitHub will NOT merge it now/.test(aiStatus) && /`Author: @\$\{d\.author\?\.login \|\| pr\.author \|\| 'unknown'\}`/.test(aiStatus)
-  && /A pull request whose author is not \$\{me\} is its author's to merge\. Never offer\n  merging it/.test(deepSrc)
-  && /offer merging only when its merge state says GitHub\n  allows merging it right now/.test(deepSrc),
+  && /A pull request whose author is not \$\{me\} is its author's to merge\. Never add\n  merging it/.test(deepSrc)
+  && /when merging is the open item, say in the detail\n  whether its merge state lets GitHub merge it right now/.test(deepSrc),
   'a TODO that says "merge it" for a blocked pull request, or for one that is not mine');
 
 check('stacked cells are as wide as the row, the artifacts cell included',
@@ -1068,7 +1099,7 @@ check('the judges know which teams I am in, so a review asked of my team is mine
   && /must come from ANOTHER member: [^`]*Never suggest that I review or approve my own PR\.\$\{VERBATIM\}`/.test(aiStatus)
   // A team is named by its slug, word for word: "a performance team member" is a team the user has to guess.
   && /const VERBATIM = '[^']*exactly as its slug is given[^']*never paraphrase it/.test(aiStatus) && /"your review"\.\$\{VERBATIM\}`/.test(aiStatus)
-  && /Never offer asking one of my own teams to review\./.test(deepSrc),
+  && /Never add asking one of my own teams to review\./.test(deepSrc),
   'a TODO that tells me to ask my own team for a review, or a status telling me to approve my own PR');
 
 // Plugins live outside this repository and are handed plain data: a keystroke
@@ -1511,6 +1542,14 @@ check('an artifact opens in a frame on its own origin, and only real input in it
   && /res\.end\(mime\.startsWith\('text\/html'\) \? framedHtml\(bytes\) : bytes\);/.test(srv)
   && /githubService\.noteActive\(addr, 'artifact', row\.artifact\.id\);/.test(srv) && /if \(param\(req, 'start'\) === '1'\) githubService\.noteActive\(addr, 'terminals'\);/.test(srv),
   'an artifact that runs on the dashboard\'s origin, or a frame left open that counts as work');
+// Reopened, an artifact shows where the user left it: the page in the frame
+// keeps its own scroll position, on the artifacts origin, by its path.
+check('an artifact reopened in the frame scrolls back to where the user left it',
+  /const FRAME_SCRIPTS = SCROLL_SCRIPT \+ ACTIVITY_SCRIPT;/.test(artView)
+  && /var key="ghd-scroll:"\+location\.pathname/.test(artView) && /addEventListener\("load",function\(\)\{var y=Number\(localStorage\.getItem\(key\)\)/.test(artView)
+  && artView.indexOf('const SCROLL_SCRIPT') < artView.indexOf('const ACTIVITY_SCRIPT')
+  && (artView.match(/\$\{FRAME_SCRIPTS\}|\+ FRAME_SCRIPTS \+|text \+ FRAME_SCRIPTS/g) || []).length === 3,
+  'every reopen of a long report starts at its top again');
 // An artifact link whose click has no frame to open is a dead click: every page
 // that draws artifact links holds the frame and its signal.
 {
@@ -1547,7 +1586,8 @@ check('fresh is per terminal: the newest version of that terminal\'s latest work
 check('the artifacts skill is installed by the skills CLI, with telemetry off, and never from an A/B container',
   /DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add /.test(skillInstall)
   && /const INSTALL_SKILL = process\.env\.TWIN_SERVERS !== 'true';/.test(svc) && /if \(INSTALL_SKILL\) for \(const host of hosts\) void this\.skills\.ensure\(host\);/.test(svc)
-  && (svc.match(/this\.installSkill\(/g) || []).length === 5,
+  && (svc.match(/this\.installSkill\(/g) || []).length === 4
+  && /private skillsEdited\(\): void \{\s*if \(!INSTALL_SKILL\) return;/.test(svc),
   'an install from a container writes into the fake host and, through the proxy, nowhere real');
 // The user's rules for artifacts are a prompt like the others, but nobody here
 // sends it: it is a slot in the skill, filled at install, and a save installs again.
@@ -1556,7 +1596,7 @@ check('the artifacts prompt is the user\'s part of the installed skill, edited f
   && /replace\(ARTIFACTS_SLOT, \(\) => prompts\.text\('artifacts'\)\.trim\(\)\)/.test(skillInstall)
   && /function installScript\(\): string \{\s*const files = skillFiles\(\);/.test(skillInstall)
   && /if \(id === 'artifacts'\) return artifactsSection\(SLOT\);/.test(read('server/data/prompt-docs.ts'))
-  && /if \(id === 'artifacts'\) \{\s*this\.skills\.changed\(\);\s*this\.installSkill\(null, \.\.\.this\.allHosts\);/.test(svc)
+  && /if \(id === 'artifacts'\) \{\s*this\.skillsEdited\(\);/.test(svc)
   && /'artifacts-col': \{ label: `Artifacts \$\{promptGear\(\{ id: 'artifacts' \}, query\)\}`, sorts: false \}/.test(dashboard),
   'a saved prompt that never reaches the installed skill changes nothing an agent reads');
 check('the in-depth judge reads the artifacts, and they are not part of its cache key',

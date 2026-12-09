@@ -23,7 +23,19 @@ import { markdown } from './markdown.ts';
  * this element; loading a version from the history patches it too.
  */
 export function promptPreview(id: string, text: string): string {
-  return `<div id="prompt-preview-${attr(id)}" class="prompt-preview" data-testid="prompt-preview">${markdown(text)}</div>`;
+  return `<div id="prompt-preview-${attr(id)}" class="prompt-preview" data-testid="prompt-preview"`
+    + ` data-on:scroll="${attr(scrollAlong('el.parentElement.previousElementSibling'))}">${markdown(text)}</div>`;
+}
+
+/**
+ * A `data-on:scroll` expression that scrolls `other` to the same share of its
+ * height as `el`: the textarea and its preview scroll together. Each sets the
+ * other only when it is off by more than a pixel, so the two settle instead of
+ * bouncing.
+ */
+function scrollAlong(other: string): string {
+  return `(${other}).scrollTop = Math.abs((${other}).scrollTop - ((${other}).scrollHeight - (${other}).clientHeight) * el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)) > 1`
+    + ` ? ((${other}).scrollHeight - (${other}).clientHeight) * el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight) : (${other}).scrollTop`;
 }
 
 /** The dialog as a page ships it: closed and empty, filled by the first click on a gear. */
@@ -127,6 +139,7 @@ export function promptDialog(doc: PromptDoc, at: PromptAt, query: string): strin
           + fixed(doc.before, 'before', paint)
           + `<div class="prompt-edit">`
             + `<textarea spellcheck="false" data-testid="prompt-text" data-bind="_prompt.${attr(doc.id)}"`
+              + ` data-on:scroll="${attr(scrollAlong('el.nextElementSibling.firstElementChild'))}"`
               + ` data-on:input__debounce.300ms="@post('${href('/api/prompt-preview', { id: doc.id }, query)}', ${attr(only)})">${escapeHtml(doc.versions.at(-1)!.text)}</textarea>`
             + `<div class="prompt-preview-box" title="The draft, as markdown renders it">${promptPreview(doc.id, doc.versions.at(-1)!.text)}</div>`
           + `</div>`

@@ -170,7 +170,7 @@ function viewPath(artifact: Artifact): string {
 /**
  * The page in the frame: an HTML artifact as it is, anything else (an image, a
  * text) on a small page of the artifacts server that shows it — either way a
- * page with the activity script in it (framedHtml), on the artifacts origin.
+ * page with the frame's scripts in it (framedHtml), on the artifacts origin.
  */
 function frameSrc(origin: string, checkout: string, artifact: Artifact): string {
   return artifactUrl(origin, checkout, artifact.id, /\.html?$/i.test(artifact.open) ? artifact.open : `${FRAME_DIR}/${artifact.open}`);
@@ -202,6 +202,17 @@ export function artifactFrame(row: ArtifactRow, origin: string, query: string): 
 export const FRAME_DIR = '__frame';
 
 /**
+ * Where the page in the frame was scrolled to, kept on the artifacts origin
+ * (localStorage, by the page's path: one artifact, one version) and scrolled
+ * back to once the page has loaded, images included: reopened, it shows the
+ * place the user left. Opened on its own (not in a frame), it does nothing.
+ * Written before ACTIVITY_SCRIPT, whose check reads that a scroll is no input.
+ */
+const SCROLL_SCRIPT = '<script>(function(){if(window.parent===window)return;var key="ghd-scroll:"+location.pathname,queued=false;'
+  + 'addEventListener("load",function(){var y=Number(localStorage.getItem(key))||0;if(y)scrollTo(0,y);});'
+  + 'addEventListener("scroll",function(){if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;localStorage.setItem(key,String(Math.round(scrollY)));});},{passive:true});})();</script>';
+
+/**
  * Sent to the dashboard page that holds the frame, at most every 30 s, on input
  * only a person makes: a pointer that moves or presses, the wheel, a key, a
  * touch. Not `scroll`, which a page can do by itself, and no timer: a screen
@@ -215,11 +226,14 @@ export const FRAME_DIR = '__frame';
 const ACTIVITY_SCRIPT = '<script>(function(){if(window.parent===window)return;var last=0;function ping(){var now=Date.now();if(now-last<30000)return;last=now;window.parent.postMessage({ghdActivity:true},"*");}'
   + '["pointermove","pointerdown","wheel","keydown","touchstart"].forEach(function(type){addEventListener(type,ping,{capture:true,passive:true});});})();</script>';
 
-/** An HTML artifact as the artifacts server sends it: with the activity script before its end. */
+/** What the artifacts server adds to every page it shows in the frame. */
+const FRAME_SCRIPTS = SCROLL_SCRIPT + ACTIVITY_SCRIPT;
+
+/** An HTML artifact as the artifacts server sends it: with the frame's scripts before its end. */
 export function framedHtml(page: Buffer): Buffer {
   const text = page.toString('utf8');
   const end = text.toLowerCase().lastIndexOf('</body>');
-  return Buffer.from(end < 0 ? text + ACTIVITY_SCRIPT : text.slice(0, end) + ACTIVITY_SCRIPT + text.slice(end));
+  return Buffer.from(end < 0 ? text + FRAME_SCRIPTS : text.slice(0, end) + FRAME_SCRIPTS + text.slice(end));
 }
 
 /** How the frame's page shows a non-HTML file, by its type: Markdown rendered, text as text, an image as an image, the rest (a PDF, a video) as the browser embeds it. */
@@ -242,7 +256,7 @@ export function framePage(file: string, src: string, text: string | null): strin
     + `.md{max-width:860px;margin:0 auto;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.md h1,.md h2,.md h3{line-height:1.25;margin:1.4em 0 .5em}.md h1,.md h2{border-bottom:1px solid #30363d;padding-bottom:.3em}`
     + `.md a{color:#58a6ff}.md code{font:13px ui-monospace,Menlo,monospace;background:#161b22;padding:.1em .3em;border-radius:4px}.md pre{background:#161b22;padding:12px;border-radius:6px;overflow:auto}.md pre code{padding:0}`
     + `.md table{border-collapse:collapse}.md th,.md td{border:1px solid #30363d;padding:4px 10px}.md blockquote{margin:0;padding:0 1em;color:#8b949e;border-left:3px solid #30363d}</style>`
-    + `</head><body>${shown}${ACTIVITY_SCRIPT}</body></html>`;
+    + `</head><body>${shown}${FRAME_SCRIPTS}</body></html>`;
 }
 
 export const ARTIFACT_CSS = `

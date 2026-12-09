@@ -28,9 +28,9 @@ import { judgeItem, promptIdFor } from './ai-status.ts';
 import { askJson, claudeVersion } from './claude.ts';
 import { Plugins, pluginPromptId, type HeldTab } from './plugins.ts';
 import { checkForUpdates, installUpdates } from './self-update.ts';
-import { deepData, deepJudge, deepKey, type DeepVerdict, type Progress } from './deep-judge.ts';
+import { deepData, deepJudge, deepKey, defaultChecklist, type DeepVerdict, type Progress } from './deep-judge.ts';
 import { promptDoc } from './prompt-docs.ts';
-import { isPluginPrompt } from './prompts.ts';
+import { isPluginPrompt, prompts } from './prompts.ts';
 import { guessRule, type BadOutput } from './bad-output.ts';
 import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
@@ -116,7 +116,8 @@ const SWEEP_WORKERS = 8;
  * container's checkout does not exist — so there it cannot run, and the host
  * proxy refuses a claude with tools besides.
  */
-const DEEP_JUDGE = process.env.TWIN_SERVERS !== 'true';
+// Off in the A/B containers, unless the experiment side was started with TWIN_DEEP_JUDGE=true (twin-servers/docker-compose.yml).
+const DEEP_JUDGE = process.env.TWIN_SERVERS !== 'true' || process.env.TWIN_DEEP_JUDGE === 'true';
 /**
  * The artifacts skill is installed on real machines only. An A/B container's
  * "ssh host" is a stand-in with no node, and its own home is a test fixture.
@@ -154,6 +155,8 @@ interface Deep {
   verdict: DeepVerdict | null;
   /** When that answer arrived: a page that is open asks for the statuses newer than the ones it shows. */
   landedAt: number;
+  /** The checklist item the answer's detail is about: once that one is ticked, the detail is stale and not shown. */
+  detailFor: string;
 }
 
 interface Lists {
@@ -282,11 +285,11 @@ interface Remote extends HostWalk {
 /** A host with nothing found on it: before its first walk, or after one that failed with `error`. */
 const emptyRemote = (host: string, error: string | null = null): Remote => ({ host, name: '', home: '', index: new Map(), error });
 
-/** The in-depth judge's words replace the haiku judge's on a verdict; everything else on it stays. */
-function applyDeep(ai: AiVerdict, deep: DeepVerdict): void {
+/** The in-depth judge's words replace the haiku judge's on a verdict, and the checklist items left are its steps; everything else on it stays. */
+function applyDeep(ai: AiVerdict, deep: DeepVerdict, steps: NextStep[]): void {
   ai.statusText = deep.statusText;
   ai.statusClass = deep.statusClass;
-  ai.nextSteps = deep.nextSteps.map((step) => ({ title: step.title, detail: step.detail }));
+  ai.nextSteps = steps;
 }
 
 /** When a checkout was last worked on, or undefined for none and for one with no commit. */
@@ -456,8 +459,8 @@ export class GithubService {
     for (const host of hosts) this.remotes.set(host, emptyRemote(host));
     for (const host of hosts) this.watchRemote(host);
     this.installSkill(null, ...hosts);
-    // From here on an edit to the skill in this checkout reaches this machine as it is saved.
-    if (INSTALL_SKILL) this.skills.watchSource();
+    // From here on an edit to the skill in this checkout reaches every machine as it is saved.
+    if (INSTALL_SKILL) this.skills.watchSource(() => this.skillsEdited());
     // And from here on this machine's skills and checkouts are followed as they
     // change, where the system can watch a home directory (see home-watch.ts) —
     // which leaves out the A/B containers: they are Linux.
@@ -868,6 +871,16 @@ export class GithubService {
   }
 
   /**
+   * The skills' text changed — a file under skills/ or the artifacts prompt:
+   * this machine and every connected host get it now, a host that is away when
+   * it connects again.
+   */
+  private skillsEdited(): void {
+    if (!INSTALL_SKILL) return;
+    for (const host of [null, ...this.allHosts]) this.skills.outdated(host, host === null || this.watchedHosts.includes(host));
+  }
+
+  /**
    * Put the artifacts skill on these machines (null is this one), in the
    * background: it is a download, and nothing on a page waits for it.
    */
@@ -1004,8 +1017,12 @@ export class GithubService {
    * Read what is attached to every checkout the walks found: one command on
    * this machine and one per connected host. A host that cannot answer is
    * reported and shows none, the same as a host whose walk failed.
+   *
+   * Never called but by scanArtifacts: two reads at once could end in the
+   * wrong order — one host's slow answer holds a read back — and the older
+   * list would replace the newer, hiding what was attached in between.
    */
-  private async scanArtifacts(): Promise<void> {
+  private async readArtifacts(): Promise<void> {
     const places = [{ host: null as string | null, index: this.clones }, ...this.walks(this.allHosts)];
     const found = await Promise.all(places.map(({ host, index }) => {
       const paths = [...index.values()].flat().map((clone) => parseCloneAddr(clone.path).path);
@@ -1033,15 +1050,20 @@ export class GithubService {
     this.artifacts = now;
   }
 
-  /** Read the artifacts again because something says they changed. One read at a time; a change during it is read after it. */
-  private rescanArtifacts(): void {
+  /** Read the artifacts again. One read at a time; a call during one is read after it, and its promise ends with that read. */
+  private scanArtifacts(): Promise<void> {
     this.artifactsAgain = true;
-    void coalesce(this.loading, 'artifacts', async () => {
+    return coalesce(this.loading, 'artifacts', async () => {
       while (this.artifactsAgain) {
         this.artifactsAgain = false;
-        await this.scanArtifacts();
+        await this.readArtifacts();
       }
-    }).catch(reportFailure);
+    });
+  }
+
+  /** scanArtifacts, for a watch that only says something changed. */
+  private rescanArtifacts(): void {
+    void this.scanArtifacts().catch(reportFailure);
   }
 
   /** The checkouts here and on `hosts` whose artifacts read differently since `since`: what an open page draws again. */
@@ -1612,17 +1634,17 @@ export class GithubService {
     const known = this.deeps.get(url);
     if (known?.key === key) {
       known.updatedAt = changedAt;
-      if (known.state === 'ready') applyDeep(ai, known.verdict!);
+      if (known.state === 'ready') applyDeep(ai, known.verdict!, this.stepsLeft(url));
       return;
     }
     const deep: Deep = {
       key, clone: clone.path, repo: item.repo, number: item.number, title: item.title || ai.branch || '(detached)', url: item.html_url, updatedAt: changedAt,
-      state: 'running', verdict: known?.verdict ?? null, landedAt: known?.landedAt ?? 0,
+      state: 'running', verdict: known?.verdict ?? null, landedAt: known?.landedAt ?? 0, detailFor: known?.detailFor ?? '',
     };
     this.deeps.set(url, deep);
     // Without a PR the haiku judge had nothing to say: the last in-depth answer stands until the new one, or the cell says one is coming.
     if (!item.html_url) {
-      if (deep.verdict) applyDeep(ai, deep.verdict);
+      if (deep.verdict) applyDeep(ai, deep.verdict, this.stepsLeft(url));
       else ai.statusText = 'no PR, opus is reading the checkout…';
     }
     const lane = this.deepTurn++ % DEEP_LANES;
@@ -1631,15 +1653,17 @@ export class GithubService {
       .then(() => deepJudge(key, ai, clone, this.username, progress, this.historyOf(clone.path), review, this.activityOf(clone.path)))
       .then(
         (verdict) => {
-          // The judge saw the step I was on carried out: it is ticked for me.
-          if (verdict.stepDone && progress.current) this.progress.markDone(url, progress.current.title, true);
+          // The items the judge saw carried out are ticked for me, and the ones it found missing join the list.
+          for (const title of verdict.done) this.progress.markDone(url, title, true);
+          for (const title of verdict.add) this.progress.add(url, title, true);
           deep.verdict = verdict;
+          deep.detailFor = this.stepsLeft(url)[0]?.title ?? '';
           deep.state = 'ready';
           deep.landedAt = Date.now();
           this.liveDone(url);
           // Superseded while it ran: the newer question's answer is the one to show.
           if (this.deeps.get(url) !== deep) return;
-          for (const row of this.rows.values()) if (deepSubject(row) === url && row.ai) { applyDeep(row.ai, verdict); this.restate(row); }
+          for (const row of this.rows.values()) if (deepSubject(row) === url && row.ai) { applyDeep(row.ai, verdict, this.stepsLeft(url)); this.restate(row); }
         },
         (err: Error) => {
           deep.state = 'failed';
@@ -1657,15 +1681,37 @@ export class GithubService {
     return false;
   }
 
-  /** The steps of a subject's newest answer that are not finished, the one to take now first. */
-  private stepsLeft(subject: string): NextStep[] {
-    const done = new Set(this.progress.done(subject).map((step) => step.title));
-    return (this.deeps.get(subject)?.verdict?.nextSteps ?? []).filter((step) => !done.has(step.title));
+  /**
+   * A subject's checklist: the items its prompt starts every checkout with
+   * (`reviewSteps` for a PR my review was asked for, `nextSteps` otherwise),
+   * then the ones added to it, by me or by the judge.
+   */
+  private checklist(subject: string): string[] {
+    const defaults = defaultChecklist(prompts.fill(this.isReview(subject) ? 'reviewSteps' : 'nextSteps', { username: this.username }));
+    return [...new Set([...defaults, ...this.progress.added(subject)])];
   }
 
-  /** Where I am on a subject's TODO, as the judge is told it. */
+  /** The checklist items not finished, the one to take now first: it carries the judge's detail, while that is about it. */
+  private stepsLeft(subject: string): NextStep[] {
+    const done = new Set(this.progress.done(subject).map((step) => step.title));
+    const deep = this.deeps.get(subject);
+    return this.checklist(subject).filter((title) => !done.has(title))
+      .map((title, at) => ({ title, detail: at === 0 && deep?.verdict && deep.detailFor === title ? deep.verdict.detail : '' }));
+  }
+
+  /** Where I am on a subject's checklist, as the judge is told it. */
   private progressOf(subject: string): Progress {
-    return { current: this.stepsLeft(subject)[0] ?? null, done: this.progress.done(subject).map((step) => step.title), stamp: this.progress.stamp(subject) };
+    const done = new Map(this.progress.done(subject).map((step) => [step.title, step.auto ? 'judge' as const : 'me' as const]));
+    return { checklist: this.checklist(subject).map((title) => ({ title, done: done.get(title) ?? null })), stamp: this.progress.stamp(subject) };
+  }
+
+  /** I added an item to a subject's checklist: it joins the end, and the judge is asked again, told about it. */
+  addItem(subject: string, title: string): void {
+    const item = title.trim();
+    if (!item) throw new Error('The new TODO item is empty.');
+    if (!this.deeps.has(subject)) throw new Error('That checkout has no checklist. Reload the page.');
+    this.progress.add(subject, item, false);
+    this.redeepen(subject);
   }
 
   /** News on the checkout at `addr`: the subject judged there is read again, when the live run is free. */
@@ -1865,8 +1911,9 @@ export class GithubService {
   /** A TODO the in-depth judge has steps for, drawn as its checkout. */
   private deepTodo(group: TodoGroup, subject: string, deep: Deep, row: DashItem): Todo {
     const steps = this.stepsLeft(subject);
+    const total = this.checklist(subject).length;
     return {
-      group, subject, url: deep.url, repo: deep.repo, title: deep.title,
+      group, subject, url: deep.url, repo: deep.repo, title: deep.title, checklist: { done: total - steps.length, total, items: this.progressOf(subject).checklist },
       // Nothing named yet and the judge at work: its first answer is what is missing.
       state: deep.state === 'running' && !steps.length ? 'loading' : deep.state,
       // Only the steps I ticked: one the judge found carried out is not mine to see.
@@ -2002,8 +2049,7 @@ export class GithubService {
     if (id === 'needsMe' || id === 'reviewReason') return;
     // No verdict was computed from this one either: it is part of the skill the agents read, so that is installed again.
     if (id === 'artifacts') {
-      this.skills.changed();
-      this.installSkill(null, ...this.allHosts);
+      this.skillsEdited();
       return;
     }
     const deep = id === 'deepJudge' || id === 'nextSteps' || id === 'reviewSteps';

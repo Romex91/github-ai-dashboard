@@ -1,7 +1,8 @@
 // What has been done on the TODO panel: per subject of the in-depth judge (a
-// PR, or a checkout without one), the steps that were finished — ticked by the
-// user, or found finished by the judge — and when the user last asked for the
-// subject to be looked at again.
+// PR, or a checkout without one), the checklist items that were finished —
+// ticked by the user, or found finished by the judge — the items added to the
+// default checklist — by the user, or by the judge — and when the user last
+// asked for the subject to be looked at again.
 //
 // Saved in data/todo-progress.json, so a restart does not bring back a step
 // that was ticked off, and does not ask opus again what was just asked.
@@ -11,9 +12,17 @@ import type { DoneStep } from '../../shared/types.ts';
 /** How many finished steps are remembered per subject: enough to tell the judge what not to offer again. */
 const KEPT = 12;
 
+/** An item added to a subject's checklist, after the default ones. */
+interface Added {
+  title: string;
+  /** True when the in-depth judge added it; false when the user did. */
+  auto: boolean;
+}
+
 interface Saved {
   done: Record<string, DoneStep[]>;
   asked: Record<string, number>;
+  added: Record<string, Added[]>;
 }
 
 export class TodoProgress {
@@ -22,7 +31,8 @@ export class TodoProgress {
 
   constructor(file: string) {
     this.file = file;
-    this.saved = readJson<Saved>(file, { done: {}, asked: {} });
+    // A file saved before checklists existed has no `added`.
+    this.saved = { done: {}, asked: {}, added: {}, ...readJson<Partial<Saved>>(file, {}) };
   }
 
   /** The steps finished for `subject`, the latest first. */
@@ -37,6 +47,18 @@ export class TodoProgress {
     writeJson(this.file, this.saved);
   }
 
+  /** The items added to `subject`'s checklist, in the order they were added. */
+  added(subject: string): string[] {
+    return (this.saved.added[subject] ?? []).map((item) => item.title);
+  }
+
+  /** `title` joins the end of `subject`'s checklist. `auto`: the judge added it; otherwise the user did. */
+  add(subject: string, title: string, auto: boolean): void {
+    if (this.added(subject).includes(title)) return;
+    this.saved.added[subject] = [...(this.saved.added[subject] ?? []), { title, auto }];
+    writeJson(this.file, this.saved);
+  }
+
   /** The user asked for `subject` to be looked at again, now. */
   ask(subject: string): void {
     this.saved.asked[subject] = Date.now();
@@ -44,19 +66,24 @@ export class TodoProgress {
   }
 
   /**
-   * What makes the next question to the judge a NEW one: the steps the user
-   * ticked, and the last time they asked. Not the steps the judge itself found
-   * finished — that was its answer, and asking again because of it would loop.
+   * What makes the next question to the judge a NEW one: the items the user
+   * ticked or added, and the last time they asked. Not what the judge itself
+   * ticked or added — that was its answer, and asking again because of it would loop.
    */
   stamp(subject: string): string {
-    return JSON.stringify([this.done(subject).filter((step) => !step.auto).map((step) => step.title), this.saved.asked[subject] ?? 0]);
+    return JSON.stringify([
+      this.done(subject).filter((step) => !step.auto).map((step) => step.title),
+      (this.saved.added[subject] ?? []).filter((item) => !item.auto).map((item) => item.title),
+      this.saved.asked[subject] ?? 0,
+    ]);
   }
 
   /** Forget subjects that are no longer judged. */
   keep(subjects: Set<string>): void {
-    const before = Object.keys(this.saved.done).length + Object.keys(this.saved.asked).length;
-    for (const key of Object.keys(this.saved.done)) if (!subjects.has(key)) delete this.saved.done[key];
-    for (const key of Object.keys(this.saved.asked)) if (!subjects.has(key)) delete this.saved.asked[key];
-    if (before !== Object.keys(this.saved.done).length + Object.keys(this.saved.asked).length) writeJson(this.file, this.saved);
+    const all = [this.saved.done, this.saved.asked, this.saved.added];
+    const count = () => all.reduce((sum, map) => sum + Object.keys(map).length, 0);
+    const before = count();
+    for (const map of all) for (const key of Object.keys(map)) if (!subjects.has(key)) delete map[key];
+    if (before !== count()) writeJson(this.file, this.saved);
   }
 }

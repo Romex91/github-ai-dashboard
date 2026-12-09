@@ -8,7 +8,9 @@ if ! lsof -iTCP:7799 -sTCP:LISTEN -t >/dev/null 2>&1; then
   twin-servers: no host cmd-proxy on :7799.
   The containers cannot run gh or claude without it, and every test will time out.
 
-      node twin-servers/host-cmd-proxy.mjs
+      TWIN_CMD_PROXY_HIT_DELAY_MS=1000 node twin-servers/host-cmd-proxy.mjs
+
+  The delay is for A/B runs; leave it out when you only look at a change.
 
   Start it, leave it running, then start the servers again.
 

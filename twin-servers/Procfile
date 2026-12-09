@@ -1,7 +1,9 @@
 # The host cmd-proxy is NOT started here — run it yourself and leave it running,
 # so its in-memory gh/claude cache survives server restarts:
 #
-#     node twin-servers/host-cmd-proxy.mjs
+#     TWIN_CMD_PROXY_HIT_DELAY_MS=1000 node twin-servers/host-cmd-proxy.mjs
+#
+# (the delay is for A/B runs: CLAUDE.md, "AB tests")
 #
 # proxy-check refuses to start without it, which takes the whole session down.
 proxy-check: sh twin-servers/require-proxy.sh

@@ -1013,6 +1013,15 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       githubService.finishStep(param(req, 'subject'));
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
+  } else if (pathname === '/api/todo-add' && req.method === 'POST') {
+    // An item typed under a TODO: it joins the end of that checkout's checklist, and the box is emptied.
+    handlePost(req, res, (data) => {
+      const field = param(req, 'field');
+      const typed = (data._todoNew as Record<string, unknown> | undefined)?.[field];
+      if (typeof typed !== 'string') throw new Error(`No TODO item in the request (field ${field}).`);
+      githubService.addItem(param(req, 'subject'), typed);
+      return sendPatches(req, res, (patch) => { signals(patch, { _todoNew: { [field]: '' } }); patch.patchElements(trayLive(trayView(req))); });
+    });
   } else if (pathname === '/api/todo-checkout' && req.method === 'POST') {
     // A review request's "checkout to": its branch goes into the free clone the TODO named, and the in-depth judge starts there.
     handlePost(req, res, async () => {

@@ -80,7 +80,7 @@ RUN sh /tmp/make-remote.sh /home/fake-dev && \
     mkdir -p /home/${NON_ROOT_USER}/.ssh && \
     printf 'Host fake-dev\n' > /home/${NON_ROOT_USER}/.ssh/config
 
-# The image's two node_modules entries. Installed BEFORE the source COPY so they
+# The image's node_modules. Installed BEFORE the source COPY so they
 # cache across app edits, and they land in the image's $APP_PATH/node_modules —
 # which Docker copies into the (empty) named app-volume on first `up`, and
 # twin-servers' auto-sync then preserves (it never touches node_modules).
@@ -91,16 +91,18 @@ RUN sh /tmp/make-remote.sh /home/fake-dev && \
 #     TWIN_SERVERS the server instruments its browser JS (see
 #     server/lib/coverage.ts) so `shaka-perf audit` can drain
 #     window.__coverage__.
-#   @starfederation/datastar-sdk  the app's ONLY runtime dependency. Every SSE
-#     frame the server sends goes through its ServerSentEventGenerator. Version
-#     pinned to the same major the vendored browser bundle speaks.
 #
-# Installed on BOTH sides even though only the experiment side imports the SDK:
-# control is pinned to a pre-SDK commit and simply never requires it, and one
+#   every package in package.json's "dependencies", read from a copy of it, so
+#     a new runtime package needs no edit here. One missing makes server.js run
+#     `npm ci --omit=dev` at start, which deletes the instrumenter (a dev
+#     package) and the server then dies on it (2026-12-08).
+#
+# Installed on BOTH sides even though control may not use all of them: one
 # Dockerfile serving both sides is worth more than an unused package.
+COPY --chown=${NON_ROOT_USER}:${NON_ROOT_USER} package.json /tmp/app-package.json
 RUN npm install --no-save --no-fund --no-audit \
       istanbul-lib-instrument@^6.0.0 \
-      @starfederation/datastar-sdk@1.0.0
+      $(node -e 'const d = require("/tmp/app-package.json").dependencies; console.log(Object.entries(d).map(([n, v]) => `${n}@${v}`).join(" "))')
 
 # node_modules is .dockerignored, so this COPY won't clobber the instrumenter
 # installed above.

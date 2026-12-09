@@ -18,6 +18,9 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 // Colour only when attached to a terminal, so a redirected log stays clean.
 const COLOR = process.stdout.isTTY;
@@ -136,14 +139,37 @@ function guardGh(args) {
   return null;
 }
 
-function guardClaude(args) {
-  const banned = args.find((a) => CLAUDE_BANNED_FLAGS.has(a.split('=')[0]));
-  return banned ? `\`claude ${banned}\` can act on its own` : null;
+// The in-depth judge (server/data/deep-judge.ts), let in only when this proxy
+// was started with TWIN_DEEP_JUDGE=true: opus reading one staged checkout,
+// with no tool but Read, Grep and Glob. It runs in the HOST copy of that
+// checkout (stage-checkouts.mjs), the folder the container mounts read-only.
+const DEEP_JUDGE = process.env.TWIN_DEEP_JUDGE === 'true';
+const STAGED = join(homedir(), '.cache', 'github-ai-dashboard-twin-checkouts');
+const DEEP_FLAGS = ['--restricted', '--tools', 'Read,Grep,Glob'];
+
+/** The host folder a container's working directory stands for: only one inside its staged checkouts, else null. */
+function stagedDir(cwd) {
+  const match = /^\/home\/[^/]+\/checkouts\/(.+)$/.exec(cwd || '');
+  if (!match) return null;
+  const dir = resolve(STAGED, match[1]);
+  return dir.startsWith(`${STAGED}/`) && existsSync(dir) ? dir : null;
+}
+
+/** `--tools ""` takes every tool away: it is the one use of a banned flag that makes claude do less. */
+const noTools = (args, at) => args[at] === '--tools' && args[at + 1] === '';
+
+function guardClaude(args, cwd) {
+  const banned = args.find((a, at) => CLAUDE_BANNED_FLAGS.has(a.split('=')[0]) && !noTools(args, at));
+  if (!banned) return null;
+  const deep = DEEP_JUDGE && DEEP_FLAGS.every((flag, at) => args[args.indexOf('--restricted') + at] === flag)
+    && args.filter((a) => CLAUDE_BANNED_FLAGS.has(a.split('=')[0])).length === 1;
+  if (deep && stagedDir(cwd)) return null;
+  return deep ? `the in-depth judge runs only in a staged checkout, not in ${cwd}` : `\`claude ${banned}\` can act on its own`;
 }
 
 // Returns a refusal reason, or null when the call may run.
-function refuse(bin, args) {
-  return bin === 'gh' ? guardGh(args) : guardClaude(args);
+function refuse(bin, args, cwd) {
+  return bin === 'gh' ? guardGh(args) : guardClaude(args, cwd);
 }
 
 // Cap concurrent `claude` children only. Without this, an A/B visreg run with
@@ -184,6 +210,11 @@ let childrenRunning = 0;
 let totalServed = 0;
 let dedupedCalls = 0;
 let cacheHits = 0;
+// How long a cache hit waits before it answers, in ms: none unless
+// TWIN_CMD_PROXY_HIT_DELAY_MS asks for it. A/B runs ask for 1000 (CLAUDE.md,
+// "AB tests"); without it a twin's first sweep, hundreds of cached calls,
+// settles in about a minute instead of four.
+const HIT_DELAY_MS = Number(process.env.TWIN_CMD_PROXY_HIT_DELAY_MS || 0);
 let refusedCalls = 0;
 
 // A completed call is cached whatever its exit code — success and failure get
@@ -226,7 +257,7 @@ function isConnectTimeout(result) {
     && /dial tcp [^\n]*(operation timed out|i\/o timeout)|TLS handshake timeout|read: connection reset by peer/.test(Buffer.from(result.stderr || '', 'base64').toString());
 }
 
-function runHost(bin, args, stdinB64) {
+function runHost(bin, args, stdinB64, cwd = undefined) {
   return new Promise((resolve) => {
     // Run the real binary with the host's own env so credentials/HOME resolve
     // correctly. Drop CLAUDECODE so a nested `claude` behaves like a normal CLI
@@ -242,7 +273,7 @@ function runHost(bin, args, stdinB64) {
     delete env.CLICOLOR_FORCE;
     delete env.GH_FORCE_TTY;
     delete env.FORCE_COLOR;
-    const child = spawn(bin, args || [], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(bin, args || [], { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     childrenRunning++;
     const out = [], err = [];
     let settled = false;
@@ -295,7 +326,7 @@ const server = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', async () => {
-    const { bin, args, stdin } = JSON.parse(body);
+    const { bin, args, stdin, cwd } = JSON.parse(body);
     if (!ALLOWED.has(bin)) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: `bin not allowed: ${bin}` }));
@@ -303,7 +334,9 @@ const server = http.createServer((req, res) => {
     }
     // The bomb. Checked before the cache so a refusal is loud every time, and
     // before any spawn so a write never actually happens.
-    const reason = refuse(bin, args);
+    const reason = refuse(bin, args, cwd);
+    // Only the in-depth judge runs in a folder of its own: the one its checkout is staged in.
+    const dir = bin === 'claude' && args.includes('--tools') ? stagedDir(cwd) : null;
     if (reason) {
       refusedCalls++;
       console.error(`${red(`REFUSED (${reason})`)}: ${bin} ${(args || []).join(' ')}`);
@@ -311,15 +344,15 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ error: `refused, this proxy is read-only: ${reason}` }));
       return;
     }
-    const key = cacheKey(bin, args, stdin);
+    const key = cacheKey(bin, dir ? [...args, `cwd=${dir}`] : args, stdin);
     let result;
     let source = 'ran';
     if (cache.has(key)) {
       cacheHits++;
       source = 'cached';
       result = cache.get(key);
-      // Deliberately delay cache hits by 1s before replying.
-      await new Promise((r) => setTimeout(r, 1000));
+      // Deliberately delay cache hits before replying (see HIT_DELAY_MS).
+      await new Promise((r) => setTimeout(r, HIT_DELAY_MS));
     } else if (pending.has(key)) {
       dedupedCalls++;
       source = 'deduped';
@@ -335,7 +368,7 @@ const server = http.createServer((req, res) => {
         // returns the slot, which must happen on the failure path too or the
         // concurrency cap leaks a permit.
         // eslint-disable-next-line no-restricted-syntax -- try/finally has no catch; nothing is swallowed
-        try { return await runHost(bin, args, stdin); }
+        try { return await runHost(bin, args, stdin, dir); }
         finally { if (gated) releaseClaudeSlot(); }
       })();
       pending.set(key, p);

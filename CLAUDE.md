@@ -141,11 +141,12 @@ That skill, `github-ai-dashboard-superpowers`, is the ONE place for everything a
 agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
 `<git dir>/ai-dashboard/cooperation.md`), the checkout's status line (`scripts/status`) and the VS Code terminal picker
 (`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
-add a skill for a new need; add a section. The one exception is
-`github-ai-dashboard-deep-review`, the user's way of reviewing code with
-an agent, which the user asked for as a skill of its own: superpowers' "Code
-review" section sends agents to it, and the installer puts both on every
-machine under one version. Five things share a contract across the
+add a skill for a new need; add a section. The two exceptions, each asked
+for by the user as a skill of its own: `github-ai-dashboard-deep-review`, the
+user's way of reviewing code with an agent (superpowers' "Code review" section
+sends agents to it), and `github-ai-dashboard-suggest-improvements`, the way an
+agent puts its own ideas to the user (superpowers' "Ideas" section). The
+installer puts all three on every machine under one version. Five things share a contract across the
 skill and the server, so change both sides together:
 
 - a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it);
@@ -321,8 +322,16 @@ How to write a test that isn't a false PASS: `../shakaperf/writing-good-ab-tests
 ### Start the host cmd-proxy yourself, once
 
 ```
-node twin-servers/host-cmd-proxy.mjs
+TWIN_CMD_PROXY_HIT_DELAY_MS=1000 node twin-servers/host-cmd-proxy.mjs
 ```
+
+`TWIN_CMD_PROXY_HIT_DELAY_MS=1000` holds every cache hit back one second
+before it answers. Ask for it for A/B runs. Without it a hit answers at once.
+That suits twins rebuilt only to look at a change (screenshots of a variant): a
+twin's first sweep after a rebuild makes hundreds of cached calls, which settle
+in about a minute instead of four. The cache lives in the proxy's memory, so
+restarting the proxy to change the delay also empties it: every call runs once
+more for real.
 
 ### NEVER restart the twin-servers app — rebuild instead
 

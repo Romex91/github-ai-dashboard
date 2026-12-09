@@ -577,8 +577,10 @@ export interface Todo {
   state: 'running' | 'ready' | 'failed' | 'loading' | 'none';
   /** A step done by hand — no AI names it: its title. Ticked, it is crossed out (in `done`). */
   manual?: string;
-  /** What is left to do, the step to take now first. Never a step that is in `done`. */
+  /** The checklist items left to do, the one to take now first. Never a step that is in `done`. */
   steps: NextStep[];
+  /** A checked-out TODO's checklist: how many of its items are ticked, of how many. Absent on one with no checkout. */
+  checklist?: { done: number; total: number; items: { title: string; done: 'me' | 'judge' | null }[] };
   /** The steps I ticked lately, the latest first: shown crossed out at the end of the TODO's group. Never one the judge found done. */
   done: DoneStep[];
   /** The row the TODO list draws under it: the checkout's own row when it is checked out (state is not `none`), the PR's or issue's row otherwise. */

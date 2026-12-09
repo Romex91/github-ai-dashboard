@@ -26,6 +26,9 @@ services:
       PERF_EXPERIMENT: "true"
       # One fixed machine name on both sides, not the random container hostname (machine-name.ts).
       GHD_MACHINE_NAME: "twin"
+      # Off unless `shaka-perf servers` is started with TWIN_DEEP_JUDGE=true (and the host
+      # proxy too): the in-depth judge then runs here, to show checklist TODOs.
+      TWIN_DEEP_JUDGE: "${TWIN_DEEP_JUDGE:-false}"
     volumes:
       - experiment_volume:/home/${USER}/app
       - ${HOME}/.cache/github-ai-dashboard-twin-checkouts:/home/${USER}/checkouts:ro

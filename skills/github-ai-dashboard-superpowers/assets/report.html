@@ -26,7 +26,8 @@
       shot { "src", "crop": { "top", "height" } }: headed by its side, and nothing else under it.
       Two shots: a pair, labels in the gap between them; each annotation
         { "label", "note", "y", "left": { "x", "y", "arrow_color", "note", "ring" }, "right": { ... } }
-      Three or four: in one row, at most one label above and one below; each
+      Three or four: in one row, at most two labels above and two below. One above and one
+        below are drawn per copy: a second label on a side draws the screenshots again; each
         { "at": "above"|"below", "label", "targets": [{ "shot", "x", "y", "arrow_color", "note" }] }
       Every x, y is in that screenshot's own pixels. Every note belongs to THAT shot. Every
       "arrow_color" is filled in from its side's color: the JSON need not carry one.
@@ -37,7 +38,15 @@
       "left" or "right" may be null: a new file has no old line to point at, a deleted file no new one.
       "renamedFrom" (optional): the file's path on the old side.
       A moved file with the same content has an empty "diff": it draws folded, and opens like any hidden lines.
+  A decision's code: { "type": "code", "title", "files": [{ "path", "versions", "texts": [the file in each option],
+        "annotations": [{ "label", "targets": [{ "side", "line", "note" }] }] }] }
+      One column per option, each diffed against the first; what all of them share is folded.
   { "type": "measure", "title", "how", "unit", "rows": [{ "label", "values": [one number per side] }] }
+  { "type": "texts", "title", "texts": [one text per side], "annotations": [...], "steps": as on shots }
+      Options that are words, side by side, each headed by its side. A line starting
+      "- " or "1. " is a list item.
+      Each annotation { "at": "above"|"below", "label", "targets": [{ "shot", "line", "note" }] }, as on
+      three or four screenshots: "shot" is the n-th text, and the line holding "line" is boxed and pointed at.
 -->
 <style>
   :root { --good: #1b7f3b; --bad: #c8102e; --ink: #14171a; --muted: #5b6470; --line: #d0d7de; --add: #e6ffec; --add-strong: #abf2bc; --del: #ffebe9; --del-strong: #ffc1ba; }
@@ -59,8 +68,14 @@
   .nav { position: sticky; top: 0; z-index: 3; display: flex; gap: 8px; align-items: center; padding: 8px 0; margin: 0 0 12px; background: #fff; border-bottom: 1px solid var(--line); overflow-x: auto; }
   .nav button { flex: 0 0 auto; padding: 5px 12px; font: 600 13px/1.2 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 16px; cursor: pointer; }
   .section { position: relative; margin: 0 0 28px; padding: 16px 8px; border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 56px; }
-  .section > h2 { margin: 0 0 12px; font-size: 21px; }
-  .section > button.copy { position: absolute; top: 14px; right: 12px; }
+  /* The title bar stays under the nav while its section scrolls by, with the section's Fold button. */
+  .section > h2 { position: sticky; top: var(--nav-h, 46px); z-index: 2; display: flex; align-items: center; gap: 12px; margin: -16px -8px 12px; padding: 10px 8px; font-size: 21px; background: #fff; border-bottom: 1px solid var(--line); border-radius: 12px 12px 0 0; }
+  .section > h2 > button.fold { margin-left: auto; flex: 0 0 auto; padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  .section > h2 > button.fold:hover { background: #f5f7f9; }
+  .section.folded { padding-bottom: 0; }
+  .section.folded > h2 { margin-bottom: 0; border-bottom: 0; border-radius: 12px; }
+  .section.folded > :not(h2) { display: none; }
+  .section > button.copy { position: absolute; top: 14px; right: 110px; z-index: 3; }
   .broken { padding: 10px 14px; margin: 0 0 12px; color: #fff; background: var(--bad); border-radius: 8px; font-weight: 600; }
   .good { color: var(--good); } .bad { color: var(--bad); }
   /* code */
@@ -82,7 +97,24 @@
   mark { color: inherit; border-radius: 2px; }
   table.diff td.gap { padding: 0; background: #fff; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
   table.diff td.aimed { box-shadow: inset 0 0 0 2px var(--aim); }
+  /* A decision's code: one column per option; a band above a change leaves room for its labels. */
+  table.diff.multi td.code { border-right: 1px solid var(--line); }
+  table.diff.multi tr.band td { height: 70px; background: #fff; }
+  .file > .opts { display: grid; background: #f6f8fa; border-bottom: 1px solid var(--line); font: 600 12px/1.4 system-ui, sans-serif; }
+  .file > .opts span { padding: 3px 12px; border-right: 1px solid var(--line); }
+  .file > .opts em { font-weight: 400; color: var(--muted); }
+  table.diff.multi td.ghost { text-decoration: line-through; text-decoration-color: #cf222e88; color: #57606a; }
+  /* Every label can be dragged up and down; its arrows follow. */
+  svg.overlay g.ann text, svg.overlay g.ann rect.box { pointer-events: all; cursor: grab; }
+  svg.overlay g.ann:hover rect.box { stroke: #0969da; stroke-width: 1.5; }
+  svg.overlay text.hint { font: 400 11px system-ui, sans-serif; fill: #8c959f; }
+  /* A note is dragged on its own, along or off its arrow. */
+  svg.overlay g.ann text.note { cursor: move; }
+  body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
   /* screenshots */
+  .hscroll { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+  /* A diff keeps room for its two sides and the labels between them: below that it scrolls. */
+  .hscroll > .file { min-width: 1100px; }
   .shotstage { position: relative; width: fit-content; }
   .shotstage .shotrow { display: flex; }
   .shotstage .band { height: 92px; }
@@ -98,6 +130,19 @@
   .repro h3 { margin: 0 0 6px; font-size: 17px; }
   .steps { margin: 0; padding-left: 24px; } .steps li { margin: 6px 0; }
   .outcomes { margin: 10px 0 0; padding: 0; list-style: none; } .outcomes li { margin: 4px 0; } .outcomes li.muted { color: var(--muted); }
+  /* texts: one column per side, headed by it, in its color */
+  .textrow { display: grid; gap: 12px; }
+  .textbox { border: 1px solid var(--line); border-top: 4px solid #8a939d; border-radius: 6px; padding: 8px 12px; min-width: 0; }
+  .textbox.good { border-top-color: var(--good); } .textbox.bad { border-top-color: var(--bad); }
+  /* The side's color is its border and its heading (sideHead), not every word under them. */
+  .textbox.good, .textbox.bad, .textbox.muted { color: var(--ink); }
+  .textbox .cap { font-weight: 700; margin-bottom: 4px; }
+  .textbox p { margin: 4px 0; } .textbox ul, .textbox ol { margin: 4px 0; padding-left: 22px; } .textbox li { margin: 2px 0; }
+  /* A marked line of a text: boxed in its side's color, an arrow from its label pointing at it. */
+  .tmark { display: block; border: 2px solid #8a939d; border-radius: 4px; padding: 2px 4px; margin: 2px -6px; }
+  .tmark.good { border-color: var(--good); } .tmark.bad { border-color: var(--bad); }
+  .textstage { position: relative; } .textstage .band { height: 120px; }
+  .same { margin: 18px 0 6px; padding-top: 10px; border-top: 1px dashed var(--line); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-size: 13px; }
   /* measure, image */
   .how { margin: 0 0 10px; color: var(--muted); }
   /* measure: one group per row, a vertical bar per side, in the side's color */
@@ -235,6 +280,35 @@
     host.append(svg);
     return svg;
   }
+  /**
+   * How far the user dragged each label, in x and y, by its annotation: every
+   * drawing adds it to the label's place, and a drag draws again.
+   */
+  const MOVED = new WeakMap();
+  const moved = (a) => MOVED.get(a) || { x: 0, y: 0 };
+  /** The "grab to move" line under a label: drawn before the notes, so they are placed clear of it too. */
+  const hintFor = (g, label) => { const b = label.getBBox(); return add(g, 'text', { class: 'hint', x: b.x + b.width / 2, y: b.y + b.height + 11, 'text-anchor': 'middle' }, '✥ grab to move'); };
+  function draggable(g, a, label, redraw) {
+    g.classList.add('ann');
+    const b = label.getBBox();
+    g.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const x0 = e.clientX, y0 = e.clientY, d0 = moved(a);
+      // The label, its hint included, stays inside its section's drawing: dragged out, nothing could grab it back.
+      const size = g.ownerSVGElement.getBoundingClientRect();
+      const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+      const move = (ev) => {
+        MOVED.set(a, {
+          x: d0.x + clamp(ev.clientX - x0, 4 - b.x, size.width - 4 - (b.x + b.width)),
+          y: d0.y + clamp(ev.clientY - y0, 4 - b.y, size.height - 18 - (b.y + b.height)),
+        });
+        redraw();
+      };
+      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
+      addEventListener('pointermove', move); addEventListener('pointerup', up);
+      document.body.classList.add('dragging');
+    });
+  }
   const add = (parent, tag, attrs, text) => {
     const e = document.createElementNS(NS, tag);
     for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -251,6 +325,51 @@
     if (side.ring) add(g, 'circle', { class: t, cx: to.x, cy: to.y, r: side.ring });
     return { t, ex: dx * k, ey: dy * k };
   }
+  /**
+   * Where a note sits: along its arrow from `from` (ex, ey: the arrow), at the
+   * first of `ks` where it overlaps no text already drawn in the svg (`taken`),
+   * else nudged a row up or down at the first; then as far along its arrow as the user dragged it.
+   * `key` is the note's side or target in the JSON, which every drawing keeps.
+   */
+  const NOTE_MOVED = new WeakMap();
+  const meets = (p, q) => p.x < q.x + q.width + 4 && q.x < p.x + p.width + 4 && p.y < q.y + q.height + 2 && q.y < p.y + p.height + 2;
+  function placeNote(g, key, t, from, ex, ey, ks, taken, redraw) {
+    const text = add(g, 'text', { class: `note ${t}` }, key.note);
+    const put = (x, y) => { text.setAttribute('x', x); text.setAttribute('y', y); return text.getBBox(); };
+    const spots = [...ks.map((k) => [from.x + ex * k, from.y + ey * k + 5]),
+      ...[-20, 20, -40, 40].map((dy) => [from.x + ex * ks[0], from.y + ey * ks[0] + 5 + dy])];
+    const [x, y] = spots.find(([sx, sy]) => !taken.some((r) => meets(put(sx, sy), r))) || spots[0];
+    // A dragged note slides along its arrow only: `k` is how far, as a share of the arrow, kept between its ends.
+    const len2 = ex * ex + ey * ey || 1;
+    const k = NOTE_MOVED.get(key) ?? 0;
+    const along = (dk) => Math.min(0.95 - ks[0], Math.max(0.1 - ks[0], dk));
+    // Where the user dragged it is theirs: the checks that refuse a report look at where the script put it.
+    if (k) text.classList.add('moved');
+    taken.push(put(x + ex * along(k), y + ey * along(k)));
+    if (redraw) {
+      text.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const x0 = e.clientX, y0 = e.clientY, k0 = NOTE_MOVED.get(key) ?? 0;
+        const move = (ev) => { NOTE_MOVED.set(key, along(k0 + ((ev.clientX - x0) * ex + (ev.clientY - y0) * ey) / len2)); redraw(); };
+        const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
+        addEventListener('pointermove', move); addEventListener('pointerup', up);
+        document.body.classList.add('dragging');
+      });
+    }
+    return text;
+  }
+  /** The svg's texts drawn so far, as boxes: what a new note keeps clear of. */
+  const TAKEN = new WeakMap();
+  const takenIn = (svg) => { if (!TAKEN.has(svg)) TAKEN.set(svg, []); return TAKEN.get(svg); };
+  /** The captions over the sides are page text, not the drawing's: a note keeps clear of their words too. */
+  function captionsTaken(stage, svg, size) {
+    for (const cap of stage.querySelectorAll('.cap')) {
+      const range = document.createRange();
+      range.selectNodeContents(cap);
+      const r = range.getBoundingClientRect();
+      takenIn(svg).push({ x: r.left - size.left, y: r.top - size.top, width: r.width, height: r.height });
+    }
+  }
   /** Each text gets a white box and moves to the top, so no arrow crosses it. */
   function boxed(g, texts) {
     for (const text of texts) {
@@ -261,29 +380,33 @@
     }
   }
   /** Labels in the gap between two sides, each with an arrow to each side: the code's and a pair's. */
-  function drawPairs(svg, cx, entries) {
+  function drawPairs(svg, mid, entries, redraw) {
     for (const a of entries) {
+      const d = moved(a.src), cx = mid + d.x;
+      a.y += d.y;
       const g = add(svg, 'g', {});
       const lines = a.label.split('\n');
       const label = add(g, 'text', { x: cx, y: a.y - 14 - (lines.length - 1) * 22 });
       lines.forEach((line, i) => add(label, 'tspan', { x: cx, dy: i ? 22 : 0 }, line));
       const sub = add(g, 'text', { class: 'sub', x: cx, y: a.y + 24 }, a.note);
+      const hint = redraw ? hintFor(g, label) : null;
       const notes = [];
-      for (const side of [a.left, a.right].filter(Boolean)) {
+      for (const name of ['left', 'right']) {
+        const side = a[name];
+        if (!side) continue;
         const { t, ex, ey } = arrow(g, { x: cx, y: a.y }, side, side);
-        if (side.note) notes.push([t, ex, ey, side.note]);
+        if (side.note) notes.push([t, ex, ey, a.src[name] || side]);
       }
       add(g, 'circle', { class: 'dot', cx, cy: a.y, r: 3.5 });
-      // Notes go last so neither arrow covers them, and slide toward their target until they clear the label.
-      const half = label.getBBox().width / 2, texts = [label, sub];
-      for (const [t, ex, ey, note] of notes) {
-        const text = add(g, 'text', { class: `note ${t}` }, note);
-        const k = Math.min(0.8, Math.max(0.5, (half + text.getBBox().width / 2 + 10) / Math.abs(ex || 1)));
-        text.setAttribute('x', cx + ex * k);
-        text.setAttribute('y', a.y + ey * k + 5);
-        texts.push(text);
+      // Notes go last so neither arrow covers them: along their arrow, clear of the label, its hint and every text before them.
+      const taken = takenIn(svg), texts = [label, sub, hint].filter(Boolean);
+      for (const text of texts) if (text.textContent) taken.push(text.getBBox());
+      for (const [t, ex, ey, key] of notes) {
+        const ks = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8];
+        texts.push(placeNote(g, key, t, { x: cx, y: a.y }, ex, ey, ks, taken, redraw));
       }
       boxed(g, texts);
+      if (redraw) draggable(g, a.src, label, redraw);
     }
   }
   /** A pair's annotation, or a code annotation: a label and both sides, each with a note. A code annotation (`oneSide`) may point at one side only. */
@@ -474,7 +597,7 @@
     if (!anns.length) return;
     const bx = box.getBoundingClientRect();
     const entries = anns.map((a) => {
-      const entry = { ...a };
+      const entry = { ...a, src: a };
       for (const side of ['left', 'right'].filter((x) => a[x])) {
         const from = Number(a[side].line), to = a[side].to == null ? from : Number(a[side].to);
         const first = table.querySelector(`td[data-${side}="${from}"]`).getBoundingClientRect();
@@ -505,11 +628,11 @@
       const r = e[side]?.range;
       if (r) add(svg, 'rect', { class: `range ${TONE[e[side].arrow_color]}`, x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2, rx: 2 });
     }
-    drawPairs(svg, gap.left - bx.left + gap.width / 2, entries);
+    drawPairs(svg, gap.left - bx.left + gap.width / 2, entries, box.draw);
     // A label or a note that leaves the gap covers the code: refused, like a word over its limit.
     const [from, to] = [gap.left - bx.left + 2, gap.right - bx.left - 2];
     for (const text of svg.querySelectorAll('g > text')) {
-      if (!text.textContent) continue;
+      if (!text.textContent || text.classList.contains('moved')) continue;
       const b = text.getBBox();
       if (b.x < from || b.x + b.width > to) throw new Error(text.classList.contains('note')
         ? `the note "${text.textContent}" runs onto the code: make it or its label shorter`
@@ -517,8 +640,163 @@
     }
   }
 
+  // ---- a decision's code: one column per option, each diffed against the first
+  /**
+   * Rows of the options side by side. Every option is diffed against the
+   * first (lineDiff); a stretch any option changes is a region, drawn with each
+   * option's own lines; the lines all of them share are folded between regions
+   * like a pair's, "show more" opening them.
+   */
+  function optionsBox(f) {
+    const n = SIDES.length;
+    if ((f.texts || []).length !== n) throw new Error(`${f.path}: ${(f.texts || []).length} versions, and the report has ${n} options: one per option`);
+    const T = f.texts.map((t) => (t === '' ? [] : t.replace(/\n$/, '').split('\n')));
+    const A = T[0], N = A.length;
+    // For each option: which line of it each line of A became (null: removed), and which A lines or slots it changed.
+    const lineHit = new Array(N + 2).fill(false), slotHit = new Array(N + 2).fill(false);
+    const maps = T.map((X, i) => {
+      const map = new Array(N + 2).fill(null);
+      if (i === 0) { for (let k = 1; k <= N; k++) map[k] = k; map[N + 1] = N + 1; return map; }
+      let last = 0;
+      for (const l of lineDiff(A, X, 1, N, 1, X.length)) {
+        if (l.t === ' ') { map[l.o] = l.n; last = l.o; }
+        else if (l.t === '-') { lineHit[l.o] = true; last = l.o; }
+        else slotHit[last + 1] = true;
+      }
+      map[N + 1] = X.length + 1;
+      return map;
+    });
+    const hit = (k) => slotHit[k] || (k <= N && lineHit[k]);
+    // Rows: { cells: [one per option: { line, s, kind } or null] }; regions and the shared stretches between them.
+    const rows = [], gaps = [];
+    const shared = (k) => ({ cells: T.map((X, i) => ({ line: maps[i][k], s: A[k - 1], kind: ' ' })) });
+    let k = 1;
+    // Shared lines a note points at: shown with three lines around each, the rest of their stretch still folded.
+    const noted = new Set();
+    for (const a of f.annotations || []) for (const t of a.targets) for (let x = 1; x <= N; x++) if (maps[t.side][x] === t.line) noted.add(x);
+    const fold = (from, to, after, before) => {
+      if (to < from) return;
+      const list = []; for (let x = from; x <= to; x++) list.push(shared(x));
+      gaps.push({ rows: list, after, before, top: after ? 3 : 0, bottom: before ? 3 : 0 });
+      rows.push({ gap: gaps.length - 1 });
+    };
+    const stretch = (from, to, after, before) => {
+      let at = from;
+      for (let x = from; x <= to; x++) {
+        if (!noted.has(x)) continue;
+        const lo = Math.max(at, x - 3), hi = Math.min(to, x + 3);
+        fold(at, lo - 1, after || at > from, true);
+        for (let y = lo; y <= hi; y++) rows.push(shared(y));
+        at = hi + 1; x = hi;
+      }
+      fold(at, to, after || at > from, before);
+    };
+    let prev = 0;
+    while (k <= N + 1) {
+      if (!hit(k)) { k++; continue; }
+      const s0 = k;
+      while (k <= N + 1 && hit(k)) k++;
+      const e = Math.min(k - 1, N);
+      stretch(prev + 1, s0 - 1, prev > 0, true);
+      // A is today's file, drawn plain. Every other option shows its own change to it: its new
+      // lines green, and A's lines it drops as struck-out ghosts, so red is always where the removing happens.
+      const cols = T.map((X, i) => {
+        const from = s0 - 1 === 0 ? 1 : maps[i][s0 - 1] + 1;
+        const to = (maps[i][e + 1] ?? X.length + 1) - 1;
+        if (i === 0) { const out = []; for (let x = s0; x <= e; x++) out.push({ line: x, s: A[x - 1], kind: ' ' }); return out; }
+        const out = lineDiff(A.slice(s0 - 1, e), X.slice(from - 1, to), 1, e - s0 + 1, 1, to - from + 1)
+          .map((l) => (l.t === '-' ? { line: '', s: A[s0 + l.o - 2], kind: '-' } : { line: from + l.n - 1, s: X[from + l.n - 2], kind: l.t }));
+        // A run of ghosts right before a run of new lines is a line rewritten: its changed words are marked on both.
+        for (let r = 0; r < out.length;) {
+          let m = r; while (m < out.length && out[m].kind === '-') m++;
+          let q = m; while (q < out.length && out[q].kind === '+') q++;
+          for (let k = 0; k < Math.min(m - r, q - m); k++) [out[r + k].html, out[m + k].html] = marked(out[r + k].s, out[m + k].s);
+          r = Math.max(q, r + 1);
+        }
+        return out;
+      });
+      const height = Math.max(...cols.map((c) => c.length));
+      for (let r = 0; r < height; r++) rows.push({ cells: cols.map((c) => c[r] || null) });
+      prev = e;
+    }
+    stretch(prev + 1, N, prev > 0, false);
+    (f.annotations || []).forEach((a, i) => {
+      limit(`annotation ${i + 1} on ${f.path}`, a.label.replace(/\n/g, ' '), 15);
+      for (const t of a.targets) {
+        if (!(t.side >= 0 && t.side < n)) throw new Error(`annotation ${i + 1} on ${f.path} names option ${t.side + 1}; there are ${n}`);
+        limit(`annotation ${i + 1}'s note`, t.note, 4);
+        t.arrow_color = SIDES[t.side].color;
+      }
+    });
+
+    const box = el('div', 'file');
+    box.append(el('div', 'path', esc(f.path)));
+    const head = el('div', 'opts', SIDES.map((x, i) => `<span>${sideHead(x)}${i ? ' <em>· its change to A</em>' : ' <em>· the file today</em>'}</span>`).join(''));
+    head.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+    box.append(head);
+    const table = el('table', 'diff multi');
+    const cell = (c, i) => {
+      if (!c) return '<td class="n empty"></td><td class="code empty"></td>';
+      if (c.kind === '-') return `<td class="n">−</td><td class="code del ghost">${c.html ?? esc(c.s)}</td>`;
+      return `<td class="n">${c.line}</td><td class="code ${c.kind === '+' ? 'add' : ''}" data-col="${i}" data-line="${c.line}">${c.html ?? esc(c.s)}</td>`;
+    };
+    const line = (r) => `<tr>${r.cells.map(cell).join('')}</tr>`;
+    const fill = () => {
+      // A band above the first row each label points into, for the label to sit in.
+      const html = [];
+      const banded = new Set();
+      const bandFor = (r) => (f.annotations || []).filter((a) => !banded.has(a) && a.targets.some((t) => r.cells?.[t.side]?.line === t.line));
+      const push = (r) => {
+        for (const a of bandFor(r)) { banded.add(a); html.push(`<tr class="band" data-band="${f.annotations.indexOf(a)}"><td colspan="${n * 2}"></td></tr>`); }
+        html.push(line(r));
+      };
+      for (const r of rows) {
+        if (r.gap == null) { push(r); continue; }
+        const g = gaps[r.gap], size = g.rows.length;
+        if (g.top + g.bottom >= size) { g.rows.forEach(push); continue; }
+        g.rows.slice(0, g.top).forEach(push);
+        const left = size - g.top - g.bottom;
+        html.push(`<tr class="more"><td colspan="${n * 2}">${left > 20 ? `<button data-gap="${r.gap}">Show 20 more</button>` : ''}<button data-gap="${r.gap}" data-all="1">Show all ${left} hidden lines</button></td></tr>`);
+        g.rows.slice(size - g.bottom).forEach(push);
+      }
+      table.innerHTML = `<colgroup>${SIDES.map(() => '<col style="width:44px"><col>').join('')}</colgroup>${html.join('')}`;
+    };
+    fill();
+    table.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-gap]');
+      if (!b) return;
+      const g = gaps[b.dataset.gap];
+      if (b.dataset.all) g.top = g.rows.length; else { if (g.after) g.top += g.before ? 10 : 20; if (g.before) g.bottom += g.after ? 10 : 20; }
+      fill(); box.draw();
+    });
+    box.append(table);
+    // Each label sits in its band, centered over the table, an arrow to each of its lines; dragged, it moves up or down.
+    box.draw = () => {
+      for (const c of box.querySelectorAll('.aimed')) c.classList.remove('aimed');
+      const bx = box.getBoundingClientRect();
+      const svg = overlay(box, bx.width, bx.height);
+      const tb = table.getBoundingClientRect();
+      const anns = (f.annotations || []).map((a, i) => {
+        const band = table.querySelector(`tr.band[data-band="${i}"]`).getBoundingClientRect();
+        return { at: 'above', label: a.label, src: a, y: band.top - bx.top + band.height / 2 - 6, targets: a.targets };
+      });
+      bands(svg, tb, bx, anns, (t) => {
+        const c = table.querySelector(`td[data-col="${t.side}"][data-line="${t.line}"]`);
+        c.classList.add('aimed');
+        c.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[t.arrow_color]);
+        const r = c.getBoundingClientRect();
+        return { x: r.left - bx.left + Math.min(60, r.width / 2), y: r.top - bx.top };
+      }, 0.5, box.draw);
+    };
+    return box;
+  }
+
   // ---- screenshots: a pair, a triage, a quartet; their reproduction steps under them
   const SHOT = { 2: { gap: 240, max: 480 }, 3: { gap: 28, max: 420 }, 4: { gap: 24, max: 340 } };
+  /** The narrowest a screenshot is drawn, in pixels: a screen of the app stays readable, and a wide row scrolls. */
+  const READABLE = 480;
+  /** A box that scrolls sideways when what it holds is wider than the page: the marks drawn over it move with it. */
+  const scroller = (inner) => { const box = el('div', 'hscroll'); box.append(inner); return box; };
   function shots(s) {
     const n = s.shots?.length;
     if (!SHOT[n]) throw new Error(`a shots section takes 2, 3 or 4 screenshots, this one has ${n ?? 0}`);
@@ -527,7 +805,7 @@
       anns.forEach((a, i) => checkEntry(`annotation ${i + 1}`, a, ['x', 'y']));
     } else {
       const at = anns.map((a) => a.at);
-      if (anns.length > 2 || at.some((x) => x !== 'above' && x !== 'below') || new Set(at).size !== at.length) throw new Error(`${n} screenshots take at most two labels: one "above" and one "below"`);
+      if (at.some((x) => x !== 'above' && x !== 'below') || ['above', 'below'].some((p) => at.filter((x) => x === p).length > 2)) throw new Error(`${n} screenshots take at most two labels above and two below`);
       anns.forEach((a, i) => {
         limit(`label ${i + 1}`, a.label.replace(/\n/g, ' '), 15);
         (a.targets || []).forEach((t, j) => {
@@ -560,7 +838,9 @@
   }
   function layShots(stage, frames, anns, n) {
     const room = stage.closest('.section').clientWidth - 40;
-    const w = Math.max(160, Math.min(SHOT[n].max, Math.floor((room - SHOT[n].gap * (n - 1)) / n)));
+    // Never narrower than READABLE (or the screenshot itself): past that the row scrolls sideways.
+    const readable = Math.min(READABLE, ...frames.map((f) => f.img.naturalWidth));
+    const w = Math.max(readable, Math.min(SHOT[n].max, Math.floor((room - SHOT[n].gap * (n - 1)) / n)));
     for (const f of frames) {
       const k = w / f.img.naturalWidth, crop = f.shot.crop || {};
       f.k = k; f.top = crop.top || 0;
@@ -569,38 +849,72 @@
       f.img.style.top = `${-f.top * k}px`;
       f.frame.style.height = `${(crop.height ?? f.img.naturalHeight - f.top) * k}px`;
     }
+    stage.style.paddingBottom = '';
     const size = stage.getBoundingClientRect();
-    const svg = overlay(stage, size.width, size.height);
     const at = (f, p) => { const r = f.frame.getBoundingClientRect(); return { ...p, x: r.left - size.left + p.x * f.k, y: r.top - size.top + (p.y - f.top) * f.k }; };
     if (n === 2) {
       const [L, Rt] = frames;
       const lr = L.frame.getBoundingClientRect(), rr = Rt.frame.getBoundingClientRect();
       const entries = anns.map((a) => {
         const left = at(L, a.left), right = at(Rt, a.right);
-        return { ...a, left, right, y: a.y != null ? at(L, { x: 0, y: a.y }).y : (left.y + right.y) / 2 };
+        return { ...a, src: a, left, right, y: a.y != null ? at(L, { x: 0, y: a.y }).y : (left.y + right.y) / 2 };
       }).sort((p, q) => p.y - q.y);
       for (let i = 1; i < entries.length; i++) entries[i].y = Math.max(entries[i].y, entries[i - 1].y + 70);
-      drawPairs(svg, (lr.right + rr.left) / 2 - size.left, entries);
+      // Labels pushed below the screenshots get room under them, like a diff's: never under the steps that follow.
+      const floor = Math.max(0, ...entries.map((e) => e.y + moved(e.src).y + (e.note ? 30 : 16) + 12));
+      const height = Math.max(size.height, floor);
+      if (height > size.height) stage.style.paddingBottom = `${height - size.height}px`;
+      const svg = overlay(stage, size.width, height);
+      captionsTaken(stage, svg, size);
+      drawPairs(svg, (lr.right + rr.left) / 2 - size.left, entries, stage.draw);
       return;
     }
-    // Three or four: one label above the row, one below, an arrow to each target.
-    const rowBox = stage.querySelector('.shotrow').getBoundingClientRect();
+    const svg = overlay(stage, size.width, size.height);
+    captionsTaken(stage, svg, size);
+    // Three or four: one label above the row, one below (copies() splits the rest), an arrow to each target.
+    bands(svg, stage.querySelector('.shotrow').getBoundingClientRect(), size, anns, (t) => at(frames[t.shot], t), 0.6, stage.draw);
+  }
+  /**
+   * The labels of three or four sides: one above the row, one below it; an
+   * arrow from each to each of its targets, its note along it. `point` says
+   * where a target is, inside the stage.
+   */
+  /**
+   * Three or four sides take one label above and one below; more arrows than
+   * that are a crowd. A section with two labels on a side is drawn again for
+   * them, under a "Same image" hint: the n-th label above and the n-th below
+   * share the n-th drawing. A pair keeps all its marks in its gap.
+   */
+  function copies(s) {
+    const anns = s.annotations || [];
+    if ((s.shots || s.texts).length === 2 && s.type === 'shots') return [s];
+    const above = anns.filter((a) => a.at === 'above'), below = anns.filter((a) => a.at === 'below');
+    const n = Math.max(1, above.length, below.length);
+    return Array.from({ length: n }, (_, k) => ({ ...s, annotations: [above[k], below[k]].filter(Boolean) }));
+  }
+  function bands(svg, rowBox, size, anns, point, noteAt = 0.6, redraw) {
     for (const a of anns) {
       const g = add(svg, 'g', {});
-      const cx = rowBox.left - size.left + rowBox.width / 2;
-      const ly = a.at === 'above' ? 34 : size.height - 46;
+      const d = moved(a.src || a);
+      const cx = rowBox.left - size.left + rowBox.width / 2 + d.x;
+      const ly = (a.y ?? (a.at === 'above' ? 34 : size.height - 46)) + d.y;
       const from = { x: cx, y: a.at === 'above' ? ly + 14 : ly - 22 };
       const texts = [];
       const lines = a.label.split('\n');
       const label = add(g, 'text', { x: cx, y: ly - (lines.length - 1) * 20 + 6 });
       lines.forEach((line, i) => add(label, 'tspan', { x: cx, dy: i ? 20 : 0 }, line));
       texts.push(label);
+      if (redraw) texts.push(hintFor(g, label));
+      const taken = takenIn(svg);
+      for (const text of texts) taken.push(text.getBBox());
       for (const target of a.targets || []) {
-        const to = at(frames[target.shot], target);
+        const to = point(target);
         const { t, ex, ey } = arrow(g, from, to, target);
-        if (target.note) texts.push(add(g, 'text', { class: `note ${t}`, x: from.x + ex * 0.6, y: from.y + ey * 0.6 + 5 }, target.note));
+        const ks = [noteAt, noteAt + 0.05, noteAt + 0.1, noteAt - 0.05, noteAt + 0.15, noteAt - 0.1, noteAt + 0.2];
+        if (target.note) texts.push(placeNote(g, target, t, from, ex, ey, ks, taken, redraw));
       }
       boxed(g, texts);
+      if (redraw) draggable(g, a.src || a, label, redraw);
     }
   }
   /** Under the screenshots: how to get to what they show. */
@@ -633,6 +947,59 @@
   }
 
   /** One group per row, one vertical bar per side in the side's color, left to right like every other comparison. */
+  /** One column per side, headed by it: the words each option or side says. Lines in a row starting "- " or "1. " are a list. */
+  function texts(s) {
+    if ((s.texts || []).length !== SIDES.length) throw new Error(`${(s.texts || []).length} texts, and the report has ${SIDES.length} sides: one text per side`);
+    const anns = s.annotations || [];
+    if (['above', 'below'].some((p) => anns.filter((a) => a.at === p).length > 2)) throw new Error('texts take at most two labels above and two below');
+    const stage = el('div', 'textstage');
+    if (anns.some((a) => a.at === 'above')) stage.append(el('div', 'band'));
+    const row = el('div', 'textrow');
+    row.style.gridTemplateColumns = `repeat(${SIDES.length}, minmax(0, 1fr))`;
+    stage.append(row);
+    if (anns.some((a) => a.at === 'below')) stage.append(el('div', 'band'));
+    const targets = anns.flatMap((a) => a.targets);
+    s.texts.forEach((text, i) => {
+      const box = el('div', `textbox ${TONE[SIDES[i].color]}`);
+      box.append(el('div', 'cap', sideHead(SIDES[i])));
+      let html = '', list = '';
+      const close = () => { if (list) { html += `</${list}>`; list = ''; } };
+      // A line an arrow points at is boxed, and named by the targets that point at it.
+      const marked = (line, inner) => {
+        const on = targets.map((t, k) => (t.shot === i && line.includes(t.line) ? k : -1)).filter((k) => k >= 0);
+        return on.length ? `<span class="tmark ${TONE[SIDES[i].color]}" data-targets="${on.join(' ')}">${inner}</span>` : inner;
+      };
+      for (const line of text.split('\n')) {
+        const item = /^(- |\d+\. )(.*)$/.exec(line.trim());
+        if (item) {
+          const kind = item[1] === '- ' ? 'ul' : 'ol';
+          if (list !== kind) { close(); html += `<${kind}>`; list = kind; }
+          html += `<li>${marked(line, rich(item[2]))}</li>`;
+        } else { close(); if (line.trim()) html += `<p>${marked(line, rich(line.trim()))}</p>`; }
+      }
+      close();
+      box.insertAdjacentHTML('beforeend', html);
+      row.append(box);
+    });
+    targets.forEach((t, k) => {
+      if (!stage.querySelector(`.tmark[data-targets~="${k}"]`)) throw new Error(`no line of text ${t.shot + 1} holds "${t.line}"`);
+      t.arrow_color = SIDES[t.shot].color;
+    });
+    stage.draw = () => {
+      const size = stage.getBoundingClientRect();
+      const svg = overlay(stage, size.width, size.height);
+      captionsTaken(stage, svg, size);
+      // An arrow from above ends on the line's top edge, one from below on its bottom edge, a little in from the left.
+      bands(svg, row.getBoundingClientRect(), size, anns, (t) => {
+        const r = stage.querySelector(`.tmark[data-targets~="${targets.indexOf(t)}"]`).getBoundingClientRect();
+        const a = anns.find((x) => x.targets.includes(t));
+        return { x: r.left - size.left + Math.min(40, r.width / 2), y: (a.at === 'above' ? r.top : r.bottom) - size.top };
+        // A note near its label, in the band, clear of the texts' headings: crossing arrows are fine, covered words are not.
+      }, 0.3, stage.draw);
+    };
+    return stage;
+  }
+
   function measure(s) {
     if (!s.how) throw new Error('a measure section needs "how": a number nobody can reproduce is not a measurement');
     limit('how it was measured', s.how, 25);
@@ -668,26 +1035,52 @@
   (R.sections || []).forEach((s, i) => {
     const card = el('section', 'section');
     card.id = s.id || `s${i + 1}`;
-    card.append(el('h2', '', rich(s.title || s.type)));
+    const head = el('h2', '', rich(s.title || s.type));
+    const fold = el('button', 'fold', '▴ Fold');
+    fold.type = 'button';
+    fold.onclick = () => setFolded(card, !card.classList.contains('folded'));
+    head.append(fold);
+    card.append(head);
     try {
-      if (s.type === 'code') for (const f of s.files || []) { const box = fileBox(f); drawn.push(box); card.append(box); }
+      // A diff or a row of screenshots wider than the page scrolls sideways instead of shrinking past reading.
+      if (s.type === 'code') for (const f of s.files || []) { const box = f.texts ? optionsBox(f) : fileBox(f); drawn.push(box); card.append(scroller(box)); }
       else if (s.type === 'shots') {
-        const stage = shots(s); drawn.push(stage); card.append(stage);
+        copies(s).forEach((one, k) => {
+          if (k) card.append(el('div', 'same', 'Same image, more marks'));
+          const stage = shots(one); drawn.push(stage); card.append(scroller(stage));
+          const copy = el('button', 'copy copy-image', 'Copy image'); copy.stage = stage; card.append(copy);
+        });
         if (s.steps) card.append(repro(s));
-        const copy = el('button', 'copy copy-image', 'Copy image'); copy.stage = stage; card.append(copy);
       }
       else if (s.type === 'measure') card.append(measure(s));
+      else if (s.type === 'texts') {
+        copies(s).forEach((one, k) => {
+          if (k) card.append(el('div', 'same', 'Same texts, more marks'));
+          const stage = texts(one); drawn.push(stage); card.append(stage);
+        });
+        if (s.steps) card.append(repro(s));
+      }
       else throw new Error(`unknown section type "${s.type}"`);
     } catch (err) { fail(card, err); }
     holder.append(card);
     const b = el('button', '', esc(s.title || s.type));
-    b.onclick = () => card.scrollIntoView({ behavior: 'smooth' });
+    b.onclick = () => { setFolded(card, false); card.scrollIntoView({ behavior: 'smooth' }); };
     nav.append(b);
   });
   if (R.kind !== 'decision' && (R.sections || []).some((s) => s.type === 'shots') && !(R.sections || []).some((s) => s.steps)) {
     fail(holder, new Error('screenshots and no reproduction steps: add them to the screenshots they lead to (`report steps --report <name> --section <id> --step … --outcomes …`)'));
   }
-  const drawAll = () => { for (const box of drawn) { try { box.draw(); } catch (err) { fail(box, err); } } };
+  // A folded section is drawn when it opens: hidden, its boxes measure nothing.
+  const drawAll = () => { for (const box of drawn) { if (box.closest('.section.folded')) continue; try { box.draw(); } catch (err) { fail(box, err); } } };
+  /** Fold or open a section. Folded while its title bar was stuck, the page goes back to that bar, so the next section follows it. */
+  function setFolded(card, folded) {
+    if (card.classList.contains('folded') === folded) return;
+    card.classList.toggle('folded', folded);
+    card.querySelector(':scope > h2 > button.fold').textContent = folded ? '▾ Unfold' : '▴ Fold';
+    if (folded && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
+    if (!folded) for (const box of drawn) if (card.contains(box)) { try { box.draw(); } catch (err) { fail(box, err); } }
+  }
+  document.documentElement.style.setProperty('--nav-h', `${nav.offsetHeight}px`);
   requestAnimationFrame(drawAll);
   let lastWidth = innerWidth;
   addEventListener('resize', () => { if (innerWidth !== lastWidth) { lastWidth = innerWidth; drawAll(); } });
@@ -708,6 +1101,7 @@
           out.push(s.steps.outcomes.map((o, i) => `- **${SIDES[i].name}:** ${o}${SIDES[i].color === 'green' ? ' ✓' : SIDES[i].color === 'red' ? ' ✗' : ''}`).join('\n'));
         }
       } else if (s.type === 'code') out.push(s.files.map((f) => `- \`${f.path}\``).join('\n'));
+      else if (s.type === 'texts') out.push(s.texts.map((t, i) => `**${SIDES[i].name}**\n\n${t}`).join('\n\n'));
       else if (s.type === 'measure') out.push(`Measured: ${s.how}`, s.rows.map((r) => `- ${r.label}: ${r.values.map((v, i) => `${SIDES[i].name} ${v}${s.unit ? ` ${s.unit}` : ''}${i ? `, ${delta(v, r.values[0], s.unit)}` : ''}`).join('; ')}`).join('\n'));
     }
     return out.join('\n\n') + '\n';

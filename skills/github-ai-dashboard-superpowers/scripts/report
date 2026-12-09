@@ -74,6 +74,13 @@ CODE
          has no old side: give only the --new-… flags (a deleted file: only --old-…).
          A hunk no note points into is left out of the page (it is not this decision), and
          report coverage counts it as explained nowhere until another report notes it.
+  report code --report pick-x --file src/a.ts --option-version worktree --option-version file:/tmp/b/a.ts …
+         a decision: the file in each option, one --option-version per option in their order (worktree,
+         index, a commit, or file:<path> for an option you built and saved as a file). One column per
+         option, each diffed against the first, what they share folded
+  report note --report pick-x --section s1 --file src/a.ts --label "Who goes first"
+         --target-option 1 --target-line-containing "…" --target-note "…"   (once per option it points at)
+         [--target-match 2]   the same flags on a change: option 1 is the old side, 2 the new one
   report move --report r --old-path app/old/Dir --new-path app/new/Dir [--old-version HEAD] [--new-version worktree]
          [--add-to-section s4] [--title "Moved files"]
          files or a whole folder moved: each goes into a code section, diffed against its old path
@@ -88,13 +95,23 @@ CODE
   report hide --report r --section s1 --file f --all-but-rows-near-notes [--rows-around-notes 3]
          a big file: draw only what the decision is about; the page says how many lines are hidden
 
+TEXT
+  report texts --report pick-todo --title "The checklist" --text 'Run deep review\\nRun QA' --text '…'
+         options (or two sides) that are words, not screens: a list, a wording, a prompt.
+         One --text per side, in their order, drawn side by side in the sides' colors.
+         \\n starts a new line; a line starting "- " or "1. " is a list item
+  report mark --report pick-todo --section s1 --label "First step" --position above    on texts
+         --target-screenshot 1 --target-line-containing "Run deep review" --target-note "review first"
+         like three or four screenshots, with a line of the n-th text in place of x and y
+
 NUMBERS
   report measure --report r --title "Page load" --how "shaka-perf compare, 10 runs" --unit ms
          --row-label "Dashboard" --values "1200, 950"     once per row: one number per side, in order,
          drawn as one bar per side in the side's color
 
 FINISH
-  report show --report r          the outline, and every rule the report still breaks
+  report show --report r          the outline, and every problem attach would refuse it for:
+         the rules it breaks, then the red boxes and console errors of its page in headless Chrome
   report attach --report r --artifact-title "Fixed: token refresh raced the logout"
          builds it and loads it in headless Chrome first; a report that breaks a rule
          or draws a red box is not attached, and every problem is printed
@@ -135,13 +152,14 @@ const FLAGS = {
   pair: { one: ['report', 'title', 'left-image', 'right-image', 'crop-top', 'crop-height'] },
   screenshots: { one: ['report', 'title', 'crop-top', 'crop-height'], many: ['image'] },
   console: { one: ['report', 'title', 'command', 'left-output-file', 'right-output-file'] },
-  mark: { one: ['report', 'section', 'label', 'position', 'left-x', 'left-y', 'left-note', 'right-x', 'right-y', 'right-note', 'ring-radius'], many: ['target-screenshot', 'target-x', 'target-y', 'target-note'] },
+  mark: { one: ['report', 'section', 'label', 'position', 'left-x', 'left-y', 'left-note', 'right-x', 'right-y', 'right-note', 'ring-radius'], many: ['target-screenshot', 'target-option', 'target-x', 'target-y', 'target-note', 'target-line-containing'] },
   steps: { one: ['report', 'section', 'outcomes'], many: ['step'] },
-  code: { one: ['report', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'] },
-  note: { one: ['report', 'section', 'file', 'label', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note'] },
+  code: { one: ['report', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'], many: ['option-version'] },
+  note: { one: ['report', 'section', 'file', 'label', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note'], many: ['target-option', 'target-line-containing', 'target-note', 'target-match'] },
   align: { one: ['report', 'section', 'file', 'algorithm'], many: ['keep-paired-line-containing'] },
   hide: { one: ['report', 'section', 'file', 'from-line-containing', 'to-line-containing', 'rows-around-notes'], bool: ['all-but-rows-near-notes'] },
   measure: { one: ['report', 'title', 'how', 'unit'], many: ['row-label', 'values'] },
+  texts: { one: ['report', 'title'], many: ['text'] },
   move: { one: ['report', 'old-path', 'new-path', 'old-version', 'new-version', 'title', 'add-to-section'] },
   remove: { one: ['report', 'part'], bool: ['whole-report'] },
   show: { one: ['report'] },
@@ -168,7 +186,7 @@ function parse(command, argv) {
     }
     (flags[name] ||= []).push(value);
   }
-  return { one: (name) => flags[name]?.[0], all: (name) => flags[name] || [], has: (name) => Boolean(flags[name]) };
+  return { one: (name) => flags[name]?.[0], all: (name) => flags[name] || [], has: (name) => Boolean(flags[name]), set: (name, v) => { flags[name] = [v]; } };
 }
 /**
  * Flags repeated once per item (a row, an arrow, a screenshot): the nth of each
@@ -210,7 +228,7 @@ function drawn(what, s, max) {
 const need = (what, s) => (s === undefined || s === '' ? refuse(`${what} is missing`) : s);
 const TITLE_MAX = { change: 8, decision: 25 };
 const KINDS = ['change', 'decision'];
-const ALLOWED = { change: ['shots', 'code', 'measure'], decision: ['shots', 'measure'] };
+const ALLOWED = { change: ['shots', 'texts', 'code', 'measure'], decision: ['shots', 'texts', 'code', 'measure'] };
 const COLORS = ['green', 'red', 'grey'];
 const color = (what, c) => (COLORS.includes(c) ? c : refuse(`${what} is green, red or grey, not "${c ?? ''}"`));
 
@@ -277,15 +295,20 @@ function outline(slug, r) {
   }
   for (const s of r.sections) {
     out.push(`  ${s.id}  ${s.type}  ${s.title || ''}`);
+    if (s.type === 'texts') (s.annotations || []).forEach((a, i) => out.push(`      ${s.id}.m${i + 1}  ${a.at}: ${a.label.replace(/\n/g, ' ')}`));
     if (s.type === 'shots') {
       s.shots.forEach((shot, i) => out.push(`      screenshot ${i + 1}: ${sideNames(r)[i] ?? '(no such side)'}`));
       (s.annotations || []).forEach((a, i) => out.push(`      ${s.id}.m${i + 1}  ${a.at ? `${a.at}: ` : ''}${a.label.replace(/\n/g, ' ')}`));
       out.push(s.steps ? `      ${s.id}.steps  ${s.steps.steps.length} reproduction steps` : '      (no reproduction steps: report steps)');
     }
+    if (s.type === 'texts' && s.steps) {
+      out.push(`      ${s.id}.steps  ${s.steps.steps.length} reproduction steps`);
+    }
     if (s.type === 'code') s.files.forEach((f, i) => {
-      out.push(`      ${s.id}.f${i + 1}  ${f.oldPath ? `${f.oldPath} → ` : ''}${f.path} (${f.from}..${f.to})`);
+      out.push(`      ${s.id}.f${i + 1}  ${f.oldPath ? `${f.oldPath} → ` : ''}${f.path} (${f.versions ? f.versions.join(' | ') : `${f.from}..${f.to}`})`);
       if (f.align?.algorithm || f.align?.anchors?.length) out.push(`        aligned: ${[f.align.algorithm, ...f.align.anchors.map((x) => `kept paired "${x}"`)].filter(Boolean).join(', ')}`);
       f.notes.forEach((nt, j) => out.push(`      ${s.id}.f${i + 1}.n${j + 1}  ${nt.label.replace(/\n/g, ' ')}`));
+      if (f.versions) return;
       (f.hides || []).forEach((h, j) => out.push(`      ${s.id}.f${i + 1}.h${j + 1}  hidden: ${h.context != null ? `all but ${h.context} rows around the notes` : `"${h.from}" … "${h.to}"`}`));
     });
   }
@@ -294,6 +317,11 @@ function outline(slug, r) {
 
 // ---- code: the diff comes from git, a note finds its line by text
 function side(path, where) {
+  // A version that is not in git: an option built and saved as a file of its own (a decision's --option-version file:<path>).
+  if (where.startsWith('file:')) {
+    const file = resolve(where.slice(5));
+    return existsSync(file) ? readFileSync(file, 'utf8') : refuse(`${path}: no file ${file} for "${where}"`);
+  }
   if (where === 'worktree') return existsSync(join(TOP, path)) ? readFileSync(join(TOP, path), 'utf8') : '';
   if (where !== 'index' && spawnSync('git', ['rev-parse', '--verify', '--quiet', `${where}^{commit}`], { cwd: TOP }).status !== 0) refuse(`${path}: "${where}" is not a commit, nor "worktree" or "index"`);
   const ref = where === 'index' ? `:${path}` : `${where}:${path}`;
@@ -421,6 +449,29 @@ function cut(shown, hidden) {
 /** The old and the new text of a code file: a renamed file's old side is read from its old path. */
 const texts = (f) => [side(f.oldPath || f.path, f.from), side(f.path, f.to)];
 
+/**
+ * A decision's file as the page draws it: its text in each option, in order,
+ * and each note's targets on their lines. The page diffs every option against
+ * the first and folds what all of them share.
+ */
+function optionsFile(f) {
+  const texts = f.versions.map((v) => side(f.path, v));
+  if (texts.every((t) => t === texts[0])) refuse(`${f.path}: the same in every option (${f.versions.join(', ')}): nothing to compare`);
+  const annotations = f.notes.map((nt) => ({
+    label: nt.label,
+    targets: nt.targets.map((t) => {
+      const lines = texts[t.side].split('\n');
+      const at = lines.flatMap((l, i) => (l.includes(t.at) ? [i + 1] : []));
+      const what = `${f.path} note "${nt.label.replace(/\n/g, ' ')}", option ${t.side + 1}`;
+      if (!at.length) refuse(`${what}: no line holds "${t.at}"`);
+      if (t.match === undefined && at.length > 1) refuse(`${what}: "${t.at}" is on ${at.length} lines (${at.join(', ')}): give a longer piece, or --target-match <n> counted from the top`);
+      const line = at[(t.match ?? 1) - 1] ?? refuse(`${what}: --target-match ${t.match}, and "${t.at}" is on ${at.length} lines`);
+      return { side: t.side, line, note: t.note };
+    }),
+  }));
+  return { path: f.path, versions: f.versions, texts, annotations };
+}
+
 /** One file as the page draws it: git's diff, each note on its line, hidden rows out, the rest "Not this decision". */
 function codeFile(f) {
   f.hides ||= [];
@@ -477,6 +528,7 @@ function built(slug, r) {
   return {
     ...r,
     sections: r.sections.map((s) => {
+      if (s.type === 'code' && r.kind === 'decision') return { ...s, files: s.files.map(optionsFile) };
       if (s.type === 'code') return { ...s, files: s.files.map((f) => { const { cover: _, ...page } = codeFile(f); return page; }) };
       if (s.type === 'shots') return { ...s, shots: s.shots.map(({ image, ...shot }) => ({ ...shot, src: inline(slug, image) })) };
       return s;
@@ -529,14 +581,18 @@ function rules(r) {
     if (r.options.length < 2) out.push(`a decision needs at least two options: report option --report ${r.slug} --letter A --name "…" --summary "…"`);
     if (!r.recommendation) out.push(`no recommendation: report set --report ${r.slug} --recommendation "which and why"`);
   }
-  if (!r.sections.length) out.push('no sections: add screenshots (pair, screenshots, console), code or a measure');
+  if (!r.sections.length) out.push('no sections: add screenshots (pair, screenshots, console), texts, code or a measure');
   for (const s of r.sections) {
     const n = sideNames(r).length;
+    if (s.type === 'texts' && s.texts.length !== n) out.push(`${s.id} has ${s.texts.length} texts and the report ${n} sides (${sideNames(r).join(', ')}): remove it (report remove --report ${r.slug} --part ${s.id}) and add one --text per side`);
     if (s.type === 'shots' && s.shots.length !== n) out.push(`${s.id} has ${s.shots.length} screenshots and the report ${n} sides (${sideNames(r).join(', ')}): remove it (report remove --report ${r.slug} --part ${s.id}) and add one screenshot per side`);
     if (s.type === 'shots' && !s.steps && r.kind !== 'decision') out.push(`${s.id} has screenshots and no reproduction steps: report steps --report ${r.slug} --section ${s.id} --step "…" --outcomes "${sideNames(r).map((x) => `what ${x} shows`).join(', ')}"`);
-    if (s.type === 'shots' && s.steps && s.steps.outcomes.length !== n) out.push(`${s.id}'s steps have ${s.steps.outcomes.length} outcomes and the report ${n} sides: report steps again with one outcome per side`);
-    if (s.type === 'shots' && s.shots.length === 2 && !(s.annotations || []).length) out.push(`${s.id}: no mark on the screenshots: report mark --report ${r.slug} --section ${s.id} --label "what differs" --left-x … --left-y … --left-color red --left-note "…" --right-x … --right-y … --right-color green --right-note "…"`);
-    if (s.type === 'code') s.files.forEach((f, i) => { if (!f.notes.length && codeFile(f).total.hunks) out.push(`${s.id}.f${i + 1} ${f.path}: no note, so none of its lines is shown: report note --report ${r.slug} --section ${s.id} --file ${f.path} --label "…" --old-line-containing "…" --new-line-containing "…" …, or report remove --report ${r.slug} --part ${s.id}.f${i + 1}`); });
+    if (s.steps && s.steps.outcomes.length !== n) out.push(`${s.id}'s steps have ${s.steps.outcomes.length} outcomes and the report ${n} sides: report steps again with one outcome per side`);
+    // Every difference is pointed at: an unmarked set of screenshots or texts leaves the user to spot it.
+    if (s.type === 'shots' && !(s.annotations || []).length) out.push(`${s.id}: no mark on the screenshots: ${s.shots.length === 2 ? `report mark --report ${r.slug} --section ${s.id} --label "what differs" --left-x … --left-y … --left-note "…" --right-x … --right-y … --right-note "…"` : `report mark --report ${r.slug} --section ${s.id} --label "what differs" --position above --target-screenshot 1 --target-x … --target-y … --target-note "…" (once per screenshot)`}`);
+    if (s.type === 'texts' && !(s.annotations || []).length) out.push(`${s.id}: no mark on the texts: report mark --report ${r.slug} --section ${s.id} --label "what differs" --position above --target-screenshot 1 --target-line-containing "…" --target-note "…" (once per text it shows on)`);
+    if (s.type === 'code' && r.kind === 'decision') s.files.forEach((f, i) => { if (!f.notes.length) out.push(`${s.id}.f${i + 1} ${f.path}: no note: report note --report ${r.slug} --section ${s.id} --file ${f.path} --label "what differs" --target-option 1 --target-line-containing "…" --target-note "…" (once per option it shows on)`); });
+    if (s.type === 'code' && r.kind !== 'decision') s.files.forEach((f, i) => { if (!f.notes.length && codeFile(f).total.hunks) out.push(`${s.id}.f${i + 1} ${f.path}: no note, so none of its lines is shown: report note --report ${r.slug} --section ${s.id} --file ${f.path} --label "…" --old-line-containing "…" --new-line-containing "…" …, or report remove --report ${r.slug} --part ${s.id}.f${i + 1}`); });
   }
   return out;
 }
@@ -630,9 +686,30 @@ const COMMANDS = {
     return made;
   },
   mark(a, r, slug) {
-    const s = section(r, a.one('section'), 'shots');
+    const s = section(r, a.one('section'));
+    if (s.type !== 'shots' && s.type !== 'texts') refuse(`${s.id} is a ${s.type} section: marks go on screenshots or texts`);
     s.annotations ||= [];
     const label = drawn('--label', need('--label', a.one('label')), 15);
+    if (s.type === 'texts') {
+      // The same marks as on three or four screenshots, with a line of the text in place of x and y.
+      if (['left-x', 'right-x', 'ring-radius', 'target-x', 'target-y'].some((f) => a.has(f))) refuse(`${s.id} is a texts section: its marks take --position and --target-screenshot, --target-line-containing, --target-note (a line of the text in place of x and y)`);
+      const at = a.one('position');
+      if (!['above', 'below'].includes(at)) refuse(`--position is above or below: where the label sits, over or under the texts`);
+      if (s.annotations.filter((x) => x.at === at).length >= 2) refuse(`${s.id} has two labels ${at} already, the most it takes: remove one first (report remove --report ${slug} --part ${s.id}.m…), or put it ${at === 'above' ? 'below' : 'above'}`);
+      // --target-option, as on code; --target-screenshot is the same number, the n-th text.
+      const key = a.has('target-option') ? 'target-option' : 'target-screenshot';
+      const targets = groups(a, [key, 'target-line-containing', 'target-note']).map((t, i) => {
+        const shot = number(`--${key} ${i + 1}`, t[key]) - 1;
+        if (!Number.isInteger(shot) || shot < 0 || shot >= s.texts.length) refuse(`arrow ${i + 1}: --target-screenshot is 1 to ${s.texts.length} (the n-th text), not ${t['target-screenshot']}`);
+        const lines = s.texts[shot].split('\n').filter((x) => x.includes(t['target-line-containing']));
+        if (lines.length !== 1) refuse(`arrow ${i + 1}: "${t['target-line-containing']}" is on ${lines.length} lines of text ${shot + 1}; give a piece of text on exactly one line`);
+        return { shot, line: t['target-line-containing'], note: drawn(`--target-note ${i + 1}`, t['target-note'], 4) };
+      });
+      if (!targets.length) refuse('a label needs at least one arrow: --target-screenshot, --target-line-containing, --target-note');
+      s.annotations.push({ at, label, targets });
+      return;
+    }
+    if (a.has('target-line-containing') || a.has('target-option')) refuse(`${s.id} is a screenshots section: --target-option and --target-line-containing are for texts and code; a screenshot takes --target-screenshot, --target-x and --target-y`);
     if (s.shots.length === 2) {
       if (a.has('position') || a.has('target-screenshot')) refuse(`${s.id} is a pair: its marks take --left-… and --right-…, not --position or --target-…`);
       const left = point('--left', a.one('left-x'), a.one('left-y'), a.one('left-note'));
@@ -645,7 +722,7 @@ const COMMANDS = {
     if (['left-x', 'right-x', 'ring-radius'].some((f) => a.has(f))) refuse(`${s.id} has ${s.shots.length} screenshots: its marks take --position and --target-…, not --left-… or --right-…`);
     const at = a.one('position');
     if (!['above', 'below'].includes(at)) refuse(`--position is above or below: where the label sits, over or under the ${s.shots.length} screenshots`);
-    if (s.annotations.some((x) => x.at === at)) refuse(`${s.id} has a label ${at} already: remove it first (report remove --report ${slug} --part ${s.id}.m…)`);
+    if (s.annotations.filter((x) => x.at === at).length >= 2) refuse(`${s.id} has two labels ${at} already, the most it takes: remove one first (report remove --report ${slug} --part ${s.id}.m…), or put it ${at === 'above' ? 'below' : 'above'}`);
     const targets = groups(a, ['target-screenshot', 'target-x', 'target-y', 'target-note']).map((t, i) => {
       const shot = number(`--target-screenshot ${i + 1}`, t['target-screenshot']) - 1;
       if (!Number.isInteger(shot) || shot < 0 || shot >= s.shots.length) refuse(`arrow ${i + 1}: --target-screenshot is 1 to ${s.shots.length}, not ${t['target-screenshot']}`);
@@ -657,7 +734,8 @@ const COMMANDS = {
     s.annotations.push({ at, label, targets });
   },
   steps(a, r) {
-    const s = section(r, a.one('section'), 'shots');
+    const s = section(r, a.one('section'));
+    if (s.type !== 'shots' && s.type !== 'texts') refuse(`${s.id} is a ${s.type} section: steps go under screenshots or texts`);
     const steps = a.all('step').map((x, i) => limit(`--step ${i + 1}`, x, 25));
     if (!steps.length) refuse('give the steps, one --step each: what to open, what to click, what to type');
     const names = sideNames(r);
@@ -669,6 +747,17 @@ const COMMANDS = {
   },
   code(a, r) {
     const path = need('--file', a.one('file')).replace(/^\.\//, '');
+    if (r.kind === 'decision') {
+      // One version of the file per option, in their order: each option's column, diffed against the first.
+      if (['old-version', 'new-version', 'old-file', 'algorithm'].some((x) => a.has(x))) refuse('a decision\'s code takes one --option-version per option, not --old-…/--new-…');
+      const versions = a.all('option-version');
+      if (versions.length !== r.options.length) refuse(`give one --option-version per option, in their order (${sideNames(r).join(', ')}): worktree, index, a commit, or file:<path> for an option you saved as a file; got ${versions.length}`);
+      const f = { path, versions, notes: [] };
+      optionsFile(f);
+      if (a.has('add-to-section')) { section(r, a.one('add-to-section'), 'code').files.push(f); return; }
+      return addSection(r, { type: 'code', title: a.one('title') || 'The code', files: [f] });
+    }
+    if (a.has('option-version')) refuse('--option-version is for a decision; a change takes --old-version and --new-version');
     const algorithm = a.one('algorithm');
     if (algorithm && !ALGORITHMS.includes(algorithm)) refuse(`--algorithm is ${ALGORITHMS.join(', ')}`);
     const f = { path, from: a.one('old-version') || 'HEAD', to: a.one('new-version') || 'worktree', notes: [], hides: [], align: { algorithm, anchors: [] } };
@@ -702,6 +791,30 @@ const COMMANDS = {
 
   note(a, r) {
     const f = codeOf(a, r);
+    if (r.kind === 'decision') {
+      if (['old', 'new'].some((w) => ['line-containing', 'note'].some((x) => a.has(`${w}-${x}`)))) refuse('a decision\'s code takes --target-option, --target-line-containing and --target-note, once per option the note points at');
+      const targets = groups(a, ['target-option', 'target-line-containing', 'target-note'], ['target-match']).map((t, i) => {
+        const side = number(`--target-option ${i + 1}`, t['target-option']) - 1;
+        if (!Number.isInteger(side) || side < 0 || side >= f.versions.length) refuse(`target ${i + 1}: --target-option is 1 to ${f.versions.length}, not ${t['target-option']}`);
+        const match = t['target-match'] === undefined ? undefined : number(`--target-match ${i + 1}`, t['target-match']);
+        return { side, at: t['target-line-containing'], match, note: drawn(`--target-note ${i + 1}`, t['target-note'], 4) };
+      });
+      if (!targets.length) refuse('a note needs at least one target: --target-option, --target-line-containing, --target-note');
+      const nt = { label: drawn('--label', need('--label', a.one('label')), 15), targets };
+      const resolved = optionsFile({ ...f, notes: [nt] }).annotations[0];
+      f.notes.push(nt);
+      say(`${f.path}: "${nt.label}" ${resolved.targets.map((t) => `${sideNames(r)[t.side].split(':')[0]} line ${t.line}`).join(', ')}`);
+      return;
+    }
+    // The same flags as a decision's: option 1 is the old side, option 2 the new one.
+    if (a.has('target-option')) {
+      for (const t of groups(a, ['target-option', 'target-line-containing', 'target-note'], ['target-match'])) {
+        const which = { 1: 'old', 2: 'new' }[t['target-option']] || refuse(`--target-option is 1 (the old side) or 2 (the new side), not ${t['target-option']}`);
+        if (a.has(`${which}-line-containing`)) refuse(`the ${which} side is given twice: by --target-option ${t['target-option']} and by --${which}-line-containing`);
+        a.set(`${which}-line-containing`, t['target-line-containing']); a.set(`${which}-note`, t['target-note']);
+        if (t['target-match'] !== undefined) a.set(`${which}-match`, t['target-match']);
+      }
+    }
     const sideOf = (which) => {
       const flags = ['line-containing', 'last-line-containing', 'match', 'note'].map((x) => `${which}-${x}`);
       if (!flags.some((x) => a.has(x))) return null;
@@ -744,6 +857,15 @@ const COMMANDS = {
     f.hides.push(h);
     say(`${f.path}: ${d.hiddenRows} rows hidden, ${d.cover.hiddenChanged} of them changed lines; ${d.diff.split(/^@@ /m).length - 1} hunks shown`);
     if (d.cover.hiddenChanged) say('Hidden changes are explained nowhere until another report shows them with a note: report coverage lists every such line.');
+  },
+  /** One text per side, side by side: what to compare when the options are words. */
+  texts(a, r) {
+    const n = sideNames(r).length;
+    // `\n` typed in a shell argument is a new line too: a real one is awkward to quote.
+    const texts = a.all('text').map((t) => t.replace(/\\n/g, '\n').trim());
+    if (texts.length !== n) refuse(`the report has ${n} sides (${sideNames(r).join(', ') || 'no options yet'}): give one --text per side, in that order; got ${texts.length}`);
+    texts.forEach((t, i) => { if (!t) refuse(`--text ${i + 1} is empty`); limit(`--text ${i + 1}`, t, 120); });
+    return addSection(r, { type: 'texts', title: need('--title', a.one('title')), texts });
   },
   measure(a, r) {
     const names = sideNames(r);
@@ -834,7 +956,7 @@ function changedPaths(from, to) {
  */
 function coverage(from, to) {
   const byPath = new Map(), renamed = new Map(), other = [];
-  for (const r of allReports()) for (const s of r.sections) if (s.type === 'code') s.files.forEach((f, i) => {
+  for (const r of allReports()) for (const s of r.sections) if (s.type === 'code' && r.kind !== 'decision') s.files.forEach((f, i) => {
     if (f.from !== from || f.to !== to) { other.push(`${r.slug} ${s.id}.f${i + 1} ${f.path} (${f.from}..${f.to})`); return; }
     if (f.oldPath) renamed.set(f.path, f.oldPath);
     const { cover } = codeFile(f);
@@ -885,7 +1007,7 @@ function filesAt(path, where) {
 }
 const span = (list) => (list.length ? (list.length === 1 ? `${list[0]}` : `${list[0]}–${list.at(-1)}`) : '');
 function coverageBase(a) {
-  const pairs = new Set(allReports().flatMap((r) => r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files.map((f) => `${f.from}\t${f.to}`))));
+  const pairs = new Set(allReports().filter((r) => r.kind !== 'decision').flatMap((r) => r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files.map((f) => `${f.from}\t${f.to}`))));
   if (a.has('old-version')) return [a.one('old-version'), a.one('new-version') || 'worktree'];
   if (pairs.size !== 1) refuse(`the reports diff ${pairs.size ? `${pairs.size} different ways (${[...pairs].map((x) => x.replace('\t', '..')).join(', ')})` : 'nothing yet'}: say which change is under review with --old-version <base> [--new-version worktree|index|<commit>]`);
   return [...pairs][0].split('\t');
@@ -929,8 +1051,10 @@ async function main() {
   const r = load(slug);
   if (command === 'show') {
     say(outline(slug, r));
+    // The same checks as attach, so a report built ahead is ready: its attach succeeds at once.
     const found = rules(r);
-    say(found.length ? `\nstill to do:\n${found.map((p) => `  - ${p}`).join('\n')}` : '\nnothing missing; report attach checks the page too');
+    if (!found.length) found.push(...redBoxes(build(slug, r).out));
+    say(found.length ? `\nstill to do:\n${found.map((p) => `  - ${p}`).join('\n')}` : '\nready: report attach will take it as it is');
     return;
   }
   if (command === 'attach') {
@@ -947,7 +1071,8 @@ async function main() {
     const added = spawnSync('sh', [join(HERE, 'artifact'), 'add', out, title, `${slug}.html`], { stdio: 'inherit' });
     if (added.status !== 0) process.exit(added.status ?? 1);
     // Only when the reports agree on the change under review; otherwise `report coverage --old-version` says it.
-    const pairs = new Set(r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files.map((f) => `${f.from}\t${f.to}`)));
+    // A decision's code compares options, not a change: no coverage.
+    const pairs = new Set(r.kind === 'decision' ? [] : r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files.map((f) => `${f.from}\t${f.to}`)));
     if (pairs.size === 1) printCoverage(...[...pairs][0].split('\t'), true);
     return;
   }

@@ -12,7 +12,8 @@ The user watches their pull requests and checkouts on the GitHub AI Dashboard. E
 3. **Artifacts** — how your work shows up on the dashboard.
 4. **Decisions** — how you ask the user to choose between options.
 5. **Code review** — how the user reviews code with you: diff by diff.
-6. **What the dashboard does to the checkout** — so nothing it does surprises you.
+6. **Ideas** — how you put your own ideas to the user.
+7. **What the dashboard does to the checkout** — so nothing it does surprises you.
 
 The scripts are in this skill's directory and run from anywhere inside the checkout.
 
@@ -20,7 +21,7 @@ The scripts are in this skill's directory and run from anywhere inside the check
 
 You may be working alongside other agents in the same checkout: same files, same ports, same typechecks, same live servers. You coordinate through ONE append-only log that belongs to the checkout.
 
-Naturally, the first thing to do when you were asked to change something is to introduce yourself. And you have to check what other agents are doing before editing files running builds or starting servers. Do not add file monitors or pulse checks unless asked, but be diligent and regularly check agent notices. When you start processes, log the pids.
+Naturally, the first thing to do when you were asked to change something is to introduce yourself. Before you edit files, log your plan in one short line: what you will change, and in which files. Read what the others are doing at the moments listed under "Read it now and then", never on a schedule. Log the PID of every process you start.
 
 ```sh
 # say what you are about to do, or what you just did
@@ -156,18 +157,26 @@ $R steps --report login-race --section s1 --step "Sign in" --step "Wait for the 
 $R attach --report login-race --artifact-title "Fixed: token refresh raced the logout"
 ```
 
+### Report rules
+
+Every report follows these, wherever it is built: here, in a deep review, for an idea.
+
 - **A change report shows only the difference between its two sides.** Why it changed, what is not done or not verified, and the choice you ask about go in your terminal message, never in the report.
 - **Each side has one color**, set once: `--left-side-color` and `--right-side-color` on `report new` (green right, red wrong, grey neither; default left red, right green). Its name, its arrows, its outcome and its measurement bars all take it; no mark, note or outcome has a color of its own. A fix is red then green; a regression you found is green then red.
 - **Name the two sides once**, with `--left-side` and `--right-side` on `report new` (default Before and After). They head every pair and every code diff of the report. A side may link somewhere (`--left-side-url`: its pull request or commit) and carry text the user copies with a click: put it in backticks, ``--left-side 'master `a1b2c3d`'``.
 - **Text in backticks is copied with a click**, wherever the report draws text: side names, steps (``--step 'Start it: `npm start`'``), outcomes, summaries, titles. Use it for what the user will paste: a branch, a commit, a command. In a shell, quote such text in single quotes: inside double quotes the shell runs what is between backticks. Marks and notes are drawn on the picture, where nothing can be copied, so they refuse backticks.
-- **Never illustrate an idea; present the real change with real evidence.** Build it first, then show what it does: its diff, screenshots of it running, its real output, its measured numbers. No sketch, no mock, no "it would look like this". An option you have not built is not ready to be shown.
+- **Never illustrate an idea; present the real change with real evidence.** Build it first, then show what it does: its diff, screenshots of it running, its real output, its measured numbers. No sketch, no mock, no "it would look like this". An option you have not built is not ready to be shown. A diff is git's, of the real files; a before/after is the real app, page or output. A made-up sample only when the change is to a template or a tool itself, and the report says so.
 - **Never screenshot code.** A change in code is shown as its diff, with `report code` and `report note`, in the same report as the real screenshots of what that code draws or prints. A screenshot is only of the running result: a page, a terminal's output. Never of a diff, an editor or code, and never a mock made to look like a result.
 - **One screenshot per side.** A change or a review has two sides, so its screenshots are pairs (`report pair`, `report console`) and nothing else. A decision has one side per option (two to four), and each screenshots section has one screenshot per option, in order.
-- **A pair says everything with its marks.** It has no captions and no verdicts: each `report mark` points at the difference, its label names it, and its `--left-note`/`--right-note` say what the screenshot on THAT side shows there, never what changed or what the other side shows. Every visible difference gets a mark; a pair without one is refused.
-- **Reproduction steps go with the screenshots they lead to** (`report steps --report <name> --section <id>`), drawn under them as "Reproduction steps". `--outcomes` says what each side shows after the last step, comma-separated, one per side in order; a wrong count is refused. Each is drawn in its side's color. A change with screenshots and no steps is refused. A step is what the user does in the app (open a page, click, wait, close the lid) and what they see; never "run this script", and never a command they would not type themselves. A script you wrote may make a screenshot or a console output as evidence, but the steps lead the user to the bug in the app. A bug you cannot lead the user to that way is not shown yet: reproduce it in the app first, or report it as unconfirmed and do not ask the user to approve its fix as a bug fix.
+- **Capture the "before" first**, ahead of your change, or from the base commit. Then the "after": same page or command, same viewport, same scroll, on every side.
+- **Viewport:** mobile (390 px wide) when the change shows there; it takes less space. A desktop-only change may use desktop shots. An element below the fold: a taller viewport instead of scrolling; `--crop-top` and `--crop-height` show only the part that matters. **Never crop a screenshot sideways**: every screenshot keeps the full width of its viewport, so the page around the difference stays in it. A row wider than the report scrolls sideways there.
+- **Not a web page** (a command, a test run): `report console` runs nothing itself; run the same command on each side, save each output, and give it the files.
+- **Every comparison says everything with its marks.** A pair, a triage (three options) or a quartet (four), of screenshots or of texts, has no captions and no verdicts: each `report mark` points at a difference, its label names it, and each note says what THAT side shows there, never what changed or what another side shows. Every difference gets a mark, on every side it shows on; a section without one is refused. The user should never have to spot a difference by eye. Put an arrow's point on the element's edge that faces the label, so it does not cross the element, at x and y measured from the page you screenshot (`getBoundingClientRect()`), never guessed: an arrow that points at empty space shows nothing; `--ring-radius` only for a large element (a block, a popup, a section). The label says the difference in a few words ("Focus jumps to top"), not just the element's name; a note is two to four words about its own side ("stays", "jumps up").
+- **Reproduction steps go with the screenshots they lead to** (`report steps --report <name> --section <id>`), drawn under them as "Reproduction steps". `--outcomes` says what each side shows after the last step, comma-separated, one per side in order; a wrong count is refused. Each is drawn in its side's color. A change with screenshots and no steps is refused. Steps any developer can follow from a fresh start. A step is what the user does in the app (open a page, click, wait, close the lid) and what they see; never "run this script", and never a command they would not type themselves. A script you wrote may make a screenshot or a console output as evidence, but the steps lead the user to the bug in the app. A bug you cannot lead the user to that way is not shown yet: reproduce it in the app first, or report it as unconfirmed and do not ask the user to approve its fix as a bug fix.
 - **`attach` is the only way it reaches the dashboard.** It builds the page and loads it in headless Chrome first: a rule the report breaks, a red box or a console error is a problem. Any problem, and nothing is attached: it prints each one with what to change. Fix them with the same calls (`report remove --report <name> --part <id>` takes a piece back), and `attach` again. `report show` lists the rules still broken.
 - It exits 2 when it cannot check (no Chrome): that is not a clean report; say so to the user.
 - **`measure` draws numbers; it measures nothing.** The page speed of a web app comes from shaka-perf compare, never from page loads you timed yourself: put its numbers in `measure`, with the shaka-perf command in `--how`. Numbers shaka-perf does not produce (`gh` calls, bundle size, command times) you may measure yourself; `--how` says how.
+- **Measure rather than draw.** A number in a report comes from something you ran, and the report says how. A picture comes from a tool (a screenshot, a profile, `dot` for a call graph). Draw by hand only when nothing can be measured and the drawing shows what words cannot. Actual console output is way more valuable than AI-generated output. If you want to draw a diagram to demonstrate something, consider creating a throw-away instrumentation script. Running a fine-tuned instrumentation one time per variant and screenshotting the output is way more valuable and insightful than drawing something fake! You are a scientist, not a bullshitter.
 - **A report with code explains every change it shows.** Each changed line belongs to a hunk one of your notes points into; the rest of a file can be hidden (`report hide`) when it is another report's. After `attach`, a report with code prints how many changed lines no report explains yet: `report coverage` lists them, and none may be left when you say the work is done.
 
 **The file is served from where it lies.** `add` keeps a copy and a link to the file's folder; the user's link opens the file in that folder. So:
@@ -205,14 +214,16 @@ These are the user's own rules for artifacts. Follow them.
 
 # Decisions
 
-When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds.
+When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds. **Every question you ask with your prompt tool is such a choice and gets its report**, no exceptions: a review's scope, a work mode, "want a deep review?" too.
 
 1. **Show the options first, as a decision report.** A subagent builds it with `scripts/report` (`--kind decision`) and attaches it with `report attach --report <name> --artifact-title "Decide: <the question in a few words>"`. A subagent runs inside your terminal, so the report names the terminal the question waits in.
-2. **Ask with your prompt tool** (in Claude Code: AskUserQuestion), from this same terminal, never only in prose. One option per choice in the report, with the same letters and names. Put your recommended option first.
-3. **Mind the user's time.** Look at when the user last wrote to you:
-   - **Within the last minute:** they are watching. Start the subagent in the background and ask at once, adding to the question "(decision report generating: Decide: …)".
-   - **Longer ago:** they are away. Wait for the report, then ask, so it is ready when they come back.
-4. **Make the row red** while you wait: `status ask <name> "Decide: <question> — answer in terminal <tmux session name>"`. The session name is `tmux display -p '#S'`. `status set` once they answered.
+2. **Ask with your prompt tool** (in Claude Code: AskUserQuestion), from this same terminal, never only in prose. One option per choice in the report, with the same letters and names. The option that changes nothing comes first: "Approve" in a review, "Keep current behavior" for an idea of your own. In any other question, your recommended option comes first. Mark "(Recommended)" where it sits, never on "Approve": your change is already what you stand by.
+3. **Show, then ask.** Ask only once the report is on the dashboard, never about one still being built. While it builds, say in one line what you are about to ask, so a watching user knows what is coming.
+4. **Make the row red** while you wait: `status ask <name> "Decide: <question> — answer in terminal <tmux session name>"`. The session name is `tmux display -p '#S'`. `status set` once they decided.
+5. **An answer that changes an option is a new round, not the decision.** "A, but …", a reworded item, a question back: put their change into the options, attach the report again under the same name (it becomes a new version), and ask again, the changed option first. Start the work only when they pick an option as it stands. Wordings — prompts, lists, messages, names — take several rounds as a rule: expect them.
+6. **Confusion means the report is bad.** When the user says they do not understand a choice, or seems confused in general, never explain it again in a wall of text. Rethink the report instead, creatively: add a section that demonstrates the effect of each option, real examples of it happening, reproduction steps that lead the user to it. Then attach it again and ask again with your prompt tool. A choice you first asked in plain text gets its report now.
+7. **Rush to the next round.** While the user is still answering reports, do only what the next report needs: the change itself and the screenshots, output or numbers that show it. Postpone the optional work (new tests, linters, typechecks, full test suites, cleanups, docs) and keep a list of it. The user reviews every report first; do the list after the last one is approved, and tell them when it is done.
+8. **Write each option for whoever acts on it.** A list of steps for a person says what the person does ("Walk through the reports"), not what an agent produces ("Attach a report"). Name only skills the person has: the dashboard's own, or ones you saw installed.
 
 ### The decision report
 
@@ -232,7 +243,10 @@ $R attach --report pick-layout --artifact-title "Decide: settings layout"
 ```
 
 - **No "before" and "after".** The options are the sides: the n-th screenshot is the n-th option, titled "A: <the option's name>". Give each option a name of a few words. At most four options.
-- Two options: `pair`, any number of marks. Three or four: `screenshots`, one `--image` per option, at most two labels, one `--position above` the screenshots and one `--position below`, each with its arrows (`--target-…`).
+- Two options: `pair`, any number of marks. Three or four: `screenshots`, one `--image` per option, at most two labels `--position above` the screenshots and two `--position below`, each with its arrows (`--target-…`). One label above and one below are drawn per copy: a second label on a side draws the same screenshots again under a "Same image" hint, so no copy is a crowd of arrows.
+- **Options that are changes to files** (code, a skill, a config): `$R code --report <name> --file <path> --option-version worktree --option-version file:<B's copy> …`, one version per option in their order. Each option gets a column with its path, line numbers and folds, diffed against the first. Point at lines with `$R note --report <name> --section s1 --file <path> --label "…" --target-option 2 --target-line-containing "…" --target-note "…"`, the three `--target-…` flags once per option. The same flags work on a change's code: option 1 is the old side, 2 the new one.
+- **Every label can be dragged** on the page, any direction, its arrows following: place labels where they read best by default, the user moves the rest.
+- **Words that show on a screen are a screen**: a title, a label, a button's text, a message the app shows is built into the app and screenshot where it shows. Words in a file no screen shows (a prompt, a rule in a skill) are a change to that file: `$R code` above, its options diffed side by side. **Words in no file and on no screen** (a commit message, a reply to a reviewer): `$R texts --report <name> --title "…" --text '…'`, one `--text` per option, in their order, drawn side by side like the screenshots. `\n` starts a new line; a line starting `- ` or `1. ` is a list item. Mark them like three or four screenshots, with a line of the text in place of x and y: `$R mark --report <name> --section s1 --label "…" --position above --target-screenshot 2 --target-line-containing "…" --target-note "…"`, the three `--target-…` flags once per option it shows on; the same limits and copies as screenshots. Never skip the report because there is nothing to screenshot.
 - One screenshots section per aspect of the decision: two `screenshots` sections showing different places the options differ are better than one crowded one.
 - Steps say how to see each option yourself; `--outcomes` says what each option shows, one per option in order. Each option has its color (`report option --color`, default grey), used for everything on its side. Say what you could not verify in your question.
 - Same page, same viewport, same scroll for every option.
@@ -258,6 +272,13 @@ Pick the mode from how the user engages, and switch when it changes:
 - **Long-task-refactoring**: a big request in one message, long gaps between answers, "I'll be back", the row's question left unanswered.
 
 When the signals disagree and the mode matters now, ask with the prompt tool which one they want. Do not ask often: once per stretch of work, and again only if the way they answer changes.
+
+# Ideas
+
+Your own ideas reach the user through the **github-ai-dashboard-suggest-improvements** skill: each one proven in a report that shows two or three implementations next to "Keep current behavior", and asked one question at a time. Load it and follow it when:
+
+- the user asks something general about the project or a PR: "what can be improved", "analyze the code base";
+- the user asks you to implement something without settling its details: build the plainest reading, and every choice beyond it is an idea you ask about, not one you make.
 
 # What the dashboard does to the checkout
 

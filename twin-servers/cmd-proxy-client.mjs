@@ -22,7 +22,8 @@ const chunks = [];
 process.stdin.on('data', (c) => chunks.push(c));
 process.stdin.on('end', () => {
   const stdinB64 = Buffer.concat(chunks).toString('base64');
-  const payload = JSON.stringify({ bin, args, stdin: stdinB64 });
+  // The directory it runs in: the in-depth judge reads a checkout, and the host runs it in that checkout's staged copy.
+  const payload = JSON.stringify({ bin, args, stdin: stdinB64, cwd: process.cwd() });
   const req = http.request(
     { host: HOST, port: PORT, path: '/run', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } },
     (res) => {

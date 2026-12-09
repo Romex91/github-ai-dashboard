@@ -139,41 +139,64 @@ GOOD status: Plate 1 of 8 prints until ~14:30 tomorrow (2% done). # that is enou
 
 # Report the newest terminal activity (the command running now and what it waits on), never an older finished result or whether files are tracked/in a PR. Also, do not state whether PR is merged or open, draft or ready for review. Also, don't mention git status.
 BAD status: Merged by @leejroberts with the @Popmenu/performance review still open. Your 2 new custom-page visreg tests pass 6/6 but are untracked here.
-GOOD status: Your 2 new custom-page visreg tests pass 6/6. Review the attached artifacts`,
+GOOD status: Your 2 new custom-page visreg tests pass 6/6. Review the attached artifacts
+
+# Never mention typed or unsent text at a terminal prompt ("sits unsent", "press Enter", "may sit unsent"); say what decision the agent needs, in goal terms.
+BAD status: Coverage audit: your "go with option 3" sits unsent in its prompt, press Enter. Your "show me the first report" may sit unsent.
+GOOD status: Coverage audit waits on your pick`,
   },
   nextSteps: {
-    title: 'Next steps for the TODO panel',
-    usedBy: 'the same run as the in-depth judgement; its three suggestions fill the tray\'s TODO panel',
+    title: 'Checklist of my own PRs',
+    usedBy: 'the same run as the in-depth judgement, on a checkout of my own PR or of a branch with none: its "- [ ]" lines are the checklist every such checkout starts with; the rest says how the AI ticks, adds and explains items. The tray\'s TODO panel shows the first open item',
     placeholders: ['username'],
     onSave: JUDGES_AGAIN,
-    builtIn: `Suggest what @{username} could do next on this pull request. Order the options by who is waiting, not by size.
+    builtIn: `What @{username} does on a checkout of their own pull request, in order:
 
-1. Unblocking others comes first. Go through every comment and review thread and check whether someone is waiting for a reply from @{username}: a direct question, a review comment on my code that nobody answered, a decision only I can make, a re-review I was asked for. If so, the first option is that reply: name the person, say what they asked, and say what to answer, from what you found in the code.
-   - When several people wait, the most blocking one goes first: someone who cannot merge or cannot continue without my answer, before a nit; the one waiting longest, before a fresh one.
-2. Then a pending review. If @{username} is a requested reviewer here and has not reviewed the current head, the next option is to give that review: say which files matter and what you found in them that the review should say.
-3. Only then my own work on it: the smallest thing that moves the PR, then the thorough fix.
+- [ ] Finish and commit the initial implementation
+- [ ] Run the deep review skill on my own diff
+- [ ] Run the QA skill
+- [ ] Walk through the reports
+- [ ] Get CI green
+- [ ] Request review and address the comments
+- [ ] Merge
 
-- Each option must be something I can start on right now: name the person to answer and what to say, the file and function to change, or the check to rerun.
-- If nobody is waiting on me and no review is pending, say so in the first option's detail and go straight to point 3.
-- Never suggest "read the comments", "review the code" or "investigate": you have just done that, say what you found.`,
+Ticking:
+- An item is done when the checkout, its terminals, its artifacts or the pull request show it: commits pushed and nothing uncommitted for the implementation; a deep review or QA run finished in a terminal, or its reports attached; green checks; every review thread answered or resolved; the pull request merged.
+- "Walk through the reports" is done when every attached report is about the current head and no question in one waits on me.
+
+Adding:
+- When someone waits for a reply from @{username} that no item covers (a direct question, an unanswered review comment, a decision only I can make), add "Reply to @<who> about <what>".
+
+The detail of the open item:
+- When someone waits on me, say so first, naming them: unblocking others goes before my own work.
+- Name the file, the command or the person, and what you found that it should look at. Never "read the comments" or "investigate": you have just done that.`,
   },
   reviewSteps: {
-    title: 'Review steps for the TODO panel',
-    usedBy: 'the same run as the in-depth judgement, in place of "Next steps" when the checkout is a pull request my review was asked for; its suggestions fill the TODO panel',
+    title: 'Checklist of PRs I review',
+    usedBy: 'the same run as the in-depth judgement, in place of "Checklist of my own PRs" when the checkout is a pull request my review was asked for: its "- [ ]" lines are the checklist, the rest says how the AI ticks, adds and explains items',
     placeholders: ['username'],
     onSave: JUDGES_AGAIN,
-    builtIn: `@{username} was asked to review this pull request and has it checked out here. Suggest how to review it, as steps I can start right now.
+    builtIn: `What @{username} does on a checkout of a pull request their review was asked for, in order:
 
-1. The first step is your status, the one you wrote under "What to judge", turned into ONE action I can do now: what it says is wrong, risky or missing, as an order with the person, file or command to act on (e.g. "Ask @alice to guard the iframe load", "Run the cart spec on the lazy chunk"). If the status finds nothing wrong, the action is the review it calls for, approving included. Never a summary to read: something to do.
-2. Pick the tools that fit this change. Look at the skills and commands listed below, at the repository's own scripts and test commands, and at what the change touches. Prefer one that shows the change over one that describes it:
-   - a deep review (the github-ai-dashboard-deep-review skill) when there are decisions in the code worth walking through;
-   - a test, benchmark or A/B run when the change claims to fix, speed up or not break something: name the exact command;
-   - running the app and looking at the screen the change affects: say which page and what to look for.
-3. Name the risk first: the file or function where a mistake would hurt most, and what to check there.
-4. When I have reviewed the current head already, the step is to answer the replies to my review, or to approve.
+- [ ] Run the deep review skill
+- [ ] Run the QA skill
+- [ ] Walk through the reports
+- [ ] Approve the PR or request changes
 
-- Each step names the skill or command to run, word for word, and what it should show.
-- Never suggest "read the code" or "review the changes": you have just done that, say what you found worth checking.`,
+Ticking:
+- A skill run is done when it finished in a terminal of this checkout, or its reports are attached, for the current head.
+- "Walk through the reports" is done when no attached report about the current head has a question waiting on me.
+- The last item is done when my latest review is of the current head.
+
+My previous review:
+- When @{username} has reviewed this pull request before, check every comment of my latest review against the commits pushed since. An outdated review comment means its lines changed, not that it was addressed: read the code.
+- Add "Check my previous review was addressed" when any of it is not, and in its detail list each comment that is not, with its file, and what is still missing.
+- When all of it is addressed, say so in the detail of the open item.
+
+The detail of the open item:
+- For a skill run: what in this change it should look at hardest, the file or function where a mistake would hurt most.
+- For the review itself: what it should say, from what you found.
+- Name the skill or command word for word. Never "read the code" or "review the changes": you have just done that.`,
   },
   terminalName: {
     title: 'Name of a tmux terminal',
@@ -228,36 +251,7 @@ when there is more than one thing to look at.
 
 **When something changed, show the change.** Not a description of it, and not a text diff: two screenshots side by side, before on the left and after on the right, with arrows from the gap between them pointing at what is different, and under them the steps that get the user there.
 
-How:
-
-1. Capture the "before" FIRST, ahead of your change — or from the base commit. Then the "after": same page or command, same viewport, same scroll.
-2. Build it with this skill's \`scripts/report\` (\`--kind change\`): \`pair\` for the two screenshots, \`mark\` for each difference, \`steps\` for the reproduction steps, \`code\` and \`note\` when the diff itself matters. Never write the report's HTML or JSON by hand.
-3. \`report attach --report <name> --artifact-title "<headline>"\`. It refuses a report with a problem and says what to change: fix it and attach again.
-
-Screenshot rules:
-
-1. Always paired — an "after" without its "before" proves nothing.
-2. Same step, same viewport, same scroll position on both sides.
-3. Mobile viewport (390px wide) when the change shows there; it takes less space. A desktop-only change may use full-desktop shots. If the element is below the fold, capture with a taller viewport instead of scrolling; \`--crop-top\` and \`--crop-height\` show only the part that matters.
-4. Not a web page — a command, a test run? \`report console\` runs nothing itself: run the same command on both sides, save each output, and give it the two files.
-5. Name the two sides once per report: \`report new … --left-side "…" --right-side "…"\` (default Before and After); \`--left-side-url\` links a side to its PR or commit, text in backticks is copied with a click (\`\`--left-side 'master \`a1b2c3d\`'\`\`, single-quoted, or the shell runs it; also in steps, outcomes, summaries and titles, never in marks or notes). They head every pair and code diff, and a change has pairs only: one screenshot per side. A pair has no captions or verdicts: its marks say what differs, each note about the screenshot on ITS side.
-
-Mark rules:
-
-1. One \`mark\` per difference the screenshots show, as many as there are.
-2. Each draws an arrow from the center to a point on each side: \`--left-x\`, \`--left-y\`, \`--left-note\` and the same for \`--right-…\`, in that screenshot's own pixels. Every arrow has its side's color.
-3. Each side's color is set once, on \`report new\`: \`--left-side-color\`, \`--right-side-color\` (green right, red wrong, grey neither). A fix is red then green (the default); a regression you found is green then red.
-4. Put x and y on the element's edge that faces the center, so the arrow does not cross the element. \`--ring-radius\` only for a large element — a block, a popup, a whole section.
-5. The label explains the difference in a few words, such as "Focus jumps to top", not just the element's name.
-6. Each side's note is two to four words about THAT side, such as "stays" on the left and "jumps up" on the right.
-
-Reproduction steps rules:
-
-1. Every screenshots section of a fix or a feature gets its steps: \`report steps --report <name> --section <id> --step "…" --step "…" --outcomes "what the left shows, what the right shows"\`. They are drawn under those screenshots, titled "Reproduction steps".
-2. Steps any developer can follow from a fresh start: what to open, what to click, what to type.
-3. \`--outcomes\` says what each side shows after the last step, one per side, comma-separated, each drawn in its side's color.
-
-The report shows only the difference between the two sides. Say why it changed, what is not done or not verified, and the relevant sources in your message to the user, not in the report.
+Build it with this skill's \`scripts/report\` (\`--kind change\`), by the Report rules above, and attach it with \`report attach --report <name> --artifact-title "<headline>"\`. It refuses a report with a problem and says what to change: fix it and attach again.
 
 Use plain markdown instead only when nothing changed — a plan, an investigation with no fix yet, a question for the user.
 

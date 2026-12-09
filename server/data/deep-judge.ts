@@ -3,8 +3,9 @@
 //
 // The haiku judge (ai-status.ts) sees a digest of the PR. This one also sees
 // the code — every file of the checkout, on this machine or on an ssh host —
-// and answers two things: where the PR really stands, and three concrete
-// options for what to do next (the tray's TODO panel).
+// and answers two things: where the PR really stands, and how far down its
+// checklist I am (the tray's TODO panel): the items it sees carried out, the
+// items the list lacks, and what exactly to do for the first one still open.
 //
 // Two fences, both in the command line and neither in the prompt:
 // - READ-ONLY: `--restricted --tools Read,Grep,Glob`. There is no tool that
@@ -22,61 +23,66 @@ import { models } from './models.ts';
 import { terminalLogs } from './tmux.ts';
 import { runIn } from '../lib/helpers.ts';
 import { artifactsForJudge } from './artifacts.ts';
-import { parseCloneAddr, type AiVerdict, type Clone, type DashItem, type NextStep } from '../../shared/types.ts';
+import { parseCloneAddr, type AiVerdict, type Clone, type DashItem } from '../../shared/types.ts';
 
 /** An opus run that reads a repository takes minutes, not seconds. */
 const DEEP_TIMEOUT = 10 * 60 * 1000;
-const STEPS = 3;
+/** How many items one answer may add to a checklist. */
+const ADDS = 2;
 
-const ANSWER = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['statusText', 'statusClass', 'stepDone', 'nextSteps'],
-  properties: {
-    statusText: { type: 'string' },
-    stepDone: { type: 'boolean' },
-    statusClass: { type: 'string', enum: ['good', 'warning', 'bad'] },
-    nextSteps: {
-      type: 'array',
-      minItems: STEPS,
-      maxItems: STEPS,
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['title', 'detail'],
-        properties: { title: { type: 'string' }, detail: { type: 'string' } },
-      },
+/**
+ * The answer's shape for a checklist whose open items are `open`: "done" can
+ * only name one of them, word for word, so a ticked item is always a real one.
+ */
+function answerSchema(open: string[]) {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['statusText', 'statusClass', 'done', 'add', 'detail'],
+    properties: {
+      statusText: { type: 'string' },
+      statusClass: { type: 'string', enum: ['good', 'warning', 'bad'] },
+      done: open.length ? { type: 'array', items: { type: 'string', enum: open } } : { type: 'array', maxItems: 0, items: { type: 'string' } },
+      add: { type: 'array', maxItems: ADDS, items: { type: 'string' } },
+      detail: { type: 'string' },
     },
-  },
-};
+  };
+}
 
 /** How the opus answer is held to its shape — said in the dialog, because unlike the haiku prompts' "You are a JSON API" it is nowhere in the prompt. */
-export const DEEP_FORMAT = `The answer's shape is not in this prompt. The claude CLI is run with the JSON schema below and rejects any other reply.\n\n${JSON.stringify(ANSWER, null, 2)}`;
+export const DEEP_FORMAT = `The answer's shape is not in this prompt. The claude CLI is run with the JSON schema below and rejects any other reply. "done" takes only the checklist's open items, word for word.\n\n${JSON.stringify(answerSchema(['‹an open item of the checklist›']), null, 2)}`;
 
-const FENCES = [
+const fences = (open: string[]) => [
   '--restricted', '--tools', 'Read,Grep,Glob',
   '--no-session-persistence',
-  '--output-format', 'json', '--json-schema', JSON.stringify(ANSWER),
+  '--output-format', 'json', '--json-schema', JSON.stringify(answerSchema(open)),
 ];
 
 /** What the in-depth judge said about one PR. */
 export interface DeepVerdict {
   statusText: string;
   statusClass: string;
-  /** The step I was on (Progress.current) shows as carried out. False when there was none. */
-  stepDone: boolean;
-  nextSteps: NextStep[];
+  /** The open checklist items it saw carried out. */
+  done: string[];
+  /** Items the checklist lacks, to join its end. */
+  add: string[];
+  /** What exactly to do for the first item still open after `done`. */
+  detail: string;
   /** When opus gave this answer, in ms — not when it was read back from the cache: a status an agent wrote since is newer than it. */
   at: number;
 }
 
-/** Where I am on a subject's TODO: what the judge is told so it neither repeats a step nor misses that one was finished. */
+/** One item of a subject's checklist, and who ticked it: me, the judge, or nobody yet. */
+export interface ChecklistItem {
+  title: string;
+  done: 'me' | 'judge' | null;
+}
+
+/** Where I am on a subject's checklist: what the judge is told so it neither ticks an item twice nor misses that one was finished. */
 export interface Progress {
-  /** The step the TODO panel is showing now, or null before the first answer. */
-  current: NextStep | null;
-  /** Titles of the steps already finished, the latest first. */
-  done: string[];
-  /** TodoProgress.stamp(): changes when I tick a step or ask again. */
+  /** The default items, then the added ones, in order. */
+  checklist: ChecklistItem[];
+  /** TodoProgress.stamp(): changes when I tick or add an item, or ask again. */
   stamp: string;
 }
 
@@ -97,7 +103,7 @@ export interface Progress {
 export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone, stamp: string, review: boolean): string {
   return createHash('md5').update(JSON.stringify([
     // The number is the fixed wording's: raise it when assemble() changes what is asked, or old answers stay.
-    'deep/6', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
+    'deep/7', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
     clone.path, clone.localHead, clone.dirty,
     prompts.text('deepJudge'), prompts.text('nextSteps'),
     // A PR my review was asked for gets the review steps instead; any other keeps the key it had.
@@ -119,8 +125,7 @@ interface Parts {
   terminals: string;
   artifacts: string;
   pr: string;
-  current: string;
-  done: string;
+  checklist: string;
   /** The skills and commands on the checkout's machine; '' when the steps are not review steps. */
   skills: string;
   /** My GitHub login, with its @. */
@@ -132,47 +137,46 @@ interface Parts {
  * sit in ONE guarded block — its end marker says it appears once — and the
  * fixed rules for the answer come after them, so the built-in word is the last.
  */
-function assemble({ subject, where, judge, steps, checkout, terminals, artifacts, pr, current, done, skills, me }: Parts): string {
+function assemble({ subject, where, judge, steps, checkout, terminals, artifacts, pr, checklist, skills, me }: Parts): string {
   return `You are inside a checkout of ${subject}${where}
 You can read any file in it. You cannot change anything and cannot run commands.
 
-${guarded(`# What to judge\n\n${judge}\n\n# Next steps\n\n${steps}`)}
+${guarded(`# What to judge\n\n${judge}\n\n# The checklist\n\n${steps}`)}
 
 # Rules for the answer
 
 The status: at most ${limits.of('deepJudge')} characters, a hard limit: an answer over it is thrown away,
 never cut. What matters most first.
 
-Give exactly ${STEPS} options, the one to start on right now first.
-A title is all I read on my TODO list: an order of at most 8 words that starts
-with a verb and names the thing to touch. Everything else goes in the detail,
-which is at most ${limits.of('deepJudge')} characters too.
+# My checklist
+
+What I, a person, do on this pull request, in order: [x] is done, [ ] is still
+open. Its first open item is all my TODO list shows.
+
+${checklist}
+
+- "done": every open item that the checkout, its terminals, its artifacts and
+  the pull request show was carried out, word for word as it stands above.
+  Never one you are unsure of: I tick it myself then.
+- "add": at most ${ADDS} items this pull request needs and the list lacks, each an
+  order to me of at most 8 words that starts with a verb. Most of the time,
+  none. Never one the list already has, in any wording.
+- "detail": what exactly I do now for the first item still open once yours are
+  ticked: the file, the person, the command, and what you found that it should
+  look at. At most ${limits.of('deepJudge')} characters. With no item open, say what is left, if anything.
 
 About merging. I am ${me}; the pull request below names its author and its
 merge state.
-- A pull request whose author is not ${me} is its author's to merge. Never offer
-  merging it, in any wording, and never offer anything whose point is to get it
+- A pull request whose author is not ${me} is its author's to merge. Never add
+  merging it, in any wording, and never anything whose point is to get it
   merged by me.
-- My own pull request: offer merging only when its merge state says GitHub
-  allows merging it right now. When it says it will NOT, the option is whatever
-  that state says is missing, not the merge.
+- My own pull request: when merging is the open item, say in the detail
+  whether its merge state lets GitHub merge it right now, and when it will
+  NOT, what that state says is missing.
 
 About reviews. The pull request below names the teams I am in. A review that
-one of my teams is asked for, or must give as a code owner, is mine to give:
-the option is to give that review, saying what you found that it should say.
-Never offer asking one of my own teams to review.
-
-The step I am on now:
-
-${current}
-
-Say in stepDone whether the checkout, its terminals and the pull request show
-that this step has been carried out. With no step, say false. A step that is
-done is not offered again.
-
-Steps I have already finished, the latest first. Do not offer them again:
-
-${done}
+one of my teams is asked for, or must give as a code owner, is mine to give.
+Never add asking one of my own teams to review.
 
 # The checkout
 
@@ -226,7 +230,18 @@ and the next steps lead there. If it is a default branch or a detached HEAD
 with nothing of mine in it, say so in a few words and keep the steps small.`;
 
 /** What the opus judge is sent about one checkout, around the two editable texts. */
-export interface DeepData { subject: string; where: string; checkout: string; terminals: string; artifacts: string; pr: string; current: string; done: string; skills: string }
+export interface DeepData { subject: string; where: string; checkout: string; terminals: string; artifacts: string; pr: string; checklist: string; skills: string }
+
+/** The checklist a prompt text starts every checkout with: its `- [ ] item` lines, in order. */
+export function defaultChecklist(text: string): string[] {
+  return [...text.matchAll(/^- \[ \] (.+)$/gm)].map((match) => match[1]!.trim());
+}
+
+/** The checklist as the judge reads it: one line per item, ticked or not, and by whom. */
+function checklistText(items: ChecklistItem[]): string {
+  if (!items.length) return '(empty)';
+  return items.map((item) => `- [${item.done ? 'x' : ' '}] ${item.title}${item.done === 'me' ? ' (I ticked it)' : item.done === 'judge' ? ' (you found it done)' : ''}`).join('\n');
+}
 
 /** Which editable text asks for the steps: the review steps for a PR my review was asked for. */
 export type StepsId = 'nextSteps' | 'reviewSteps';
@@ -259,10 +274,7 @@ export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, 
 
 Statuses shown for this checkout before, oldest first (a name other than "dashboard" is an agent working there):
 ${history || '(none)'}`;
-  const todo = {
-    current: progress.current ? `${progress.current.title}\n${progress.current.detail}` : '(none yet)',
-    done: progress.done.length ? progress.done.map((title) => `- ${title}`).join('\n') : '(none)',
-  };
+  const todo = { checklist: checklistText(progress.checklist) };
   // No pull request: the haiku judge was shown nothing, so the checkout is the whole subject.
   if (!ai.prContext) {
     return {
@@ -321,36 +333,36 @@ const PLACEHOLDERS: DeepData = {
   terminals: '‹how long the terminals have been printing and when I last looked at them, then the last lines of every tmux terminal open in the checkout›',
   artifacts: '‹the fresh artifacts attached to the checkout›',
   pr: '‹the pull request, as the haiku judge was shown it›',
-  current: '‹the step the TODO panel shows for this checkout now›',
-  done: '‹the steps already finished there›',
+  checklist: '‹the checklist of this checkout: the default items, then the added ones, each ticked or not, and by whom›',
   skills: '‹the Claude Code skills and commands on the checkout\'s machine and in its repository, each with its description›',
 };
 
 /** Ask opus, from inside `clone`. Answers from the cache when this exact question was asked before. */
 export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean, activity: string): Promise<DeepVerdict> {
   const cached = readCacheEntry(key);
-  if (cached?.nextSteps) return { statusText: cached.statusText, statusClass: cached.statusClass, stepDone: cached.stepDone ?? false, nextSteps: cached.nextSteps, at: Date.parse(cached.timestamp ?? '') || 0 };
+  if (cached?.checklist) return { statusText: cached.statusText, statusClass: cached.statusClass, ...cached.checklist, at: Date.parse(cached.timestamp ?? '') || 0 };
+  const open = progress.checklist.filter((item) => !item.done).map((item) => item.title);
   const prompt = assemble({
     judge: prompts.fill('deepJudge', { username }), steps: prompts.fill(review ? 'reviewSteps' : 'nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history, review, activity),
   });
   const limit = limits.of('deepJudge');
   const answer = await askWithin(prompt, async (asked) => {
     const raw = await askClaude({
-      model: models.of('deepJudge'), prompt: asked, checkout: clone.path, flags: FENCES, timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}`,
+      model: models.of('deepJudge'), prompt: asked, checkout: clone.path, flags: fences(open), timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}`,
     });
     const reply = JSON.parse(raw);
     const found = reply.structured_output as DeepVerdict | undefined;
-    // The CLI validates against ANSWER. This is for the reply that has no answer at all.
-    if (reply.is_error || !found || found.nextSteps?.length !== STEPS) {
+    // The CLI validates against answerSchema(). This is for the reply that has no answer at all.
+    if (reply.is_error || !found || !Array.isArray(found.done)) {
       throw new Error(`in-depth judge gave no usable answer in ${clone.path}: ${String(reply.result ?? raw).slice(0, 500)}`);
     }
     return found;
   }, (found) => overLimit([
     ['statusText', found.statusText],
-    ...found.nextSteps.flatMap((step, n): [string, string][] => [[`nextSteps[${n}].title`, step.title], [`nextSteps[${n}].detail`, step.detail]]),
+    ['detail', found.detail],
+    ...found.add.map((title, n): [string, string] => [`add[${n}]`, title]),
   ], limit), `in-depth judgement in ${clone.path}`);
-  const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, stepDone: answer.stepDone === true, nextSteps: answer.nextSteps, at: Date.now() };
-  const { at, ...kept } = verdict;
-  writeCacheEntry(key, { ...kept, timestamp: new Date(at).toISOString() });
+  const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, done: answer.done, add: answer.add, detail: answer.detail, at: Date.now() };
+  writeCacheEntry(key, { statusText: verdict.statusText, statusClass: verdict.statusClass, checklist: { done: verdict.done, add: verdict.add, detail: verdict.detail }, timestamp: new Date(verdict.at).toISOString() });
   return verdict;
 }

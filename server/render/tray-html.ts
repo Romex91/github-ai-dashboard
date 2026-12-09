@@ -287,6 +287,40 @@ function doneItem(todo: Todo, view: TrayView): string {
   );
 }
 
+/** Every item of a checked-out TODO's checklist but the open one drawn as its head: ticked ones crossed out (the AI's marked), open ones with a box of their own. Folded behind the count until it is clicked. */
+function checklistRows(todo: Todo, view: TrayView, head: string): string {
+  if (!todo.checklist) return '';
+  const shown = ` data-show="$_todoOpen.t${stepId(todo.subject, '')}" style="display:none"`;
+  return todo.checklist.items.filter((item) => item.title !== head).map((item) => (
+    `<tr class="todo-step todo-item"${shown} data-testid="todo-item">`
+      + `<td colspan="6">`
+        + (item.done
+          ? `<input type="checkbox" checked disabled/> <s>${escapeHtml(item.title)}</s>${item.done === 'judge' ? ' <span class="todo-by" title="The AI saw it done">AI</span>' : ''}`
+          : `<input type="checkbox" class="todo-check" data-testid="todo-item-check" title="Done" data-on:change="@post('${href('/api/todo-manual-done', { subject: todo.subject, title: item.title }, view.query)}')"/> ${escapeHtml(item.title)}`)
+      + `</td>`
+    + `</tr>`
+  )).join('');
+}
+
+/**
+ * A box under a checked-out TODO's step: an item typed there and Enter joins
+ * the end of its checklist. Each box has a signal of its own, and only that one
+ * is sent, so typing in one TODO never shows in another.
+ */
+function addItem(todo: Todo, view: TrayView): string {
+  if (!todo.checklist) return '';
+  const field = `t${stepId(todo.subject, '')}`;
+  const post = `@post('${href('/api/todo-add', { subject: todo.subject, field }, view.query)}', {filterSignals: {include: /^_todoNew\\.${field}$/, exclude: /^$/}})`;
+  return (
+    `<tr class="todo-step todo-add-row" data-show="$_todoOpen.${field}" style="display:none">`
+      + `<td colspan="6">`
+        + `<input class="todo-add" data-testid="todo-add" placeholder="+ add a TODO item, Enter" data-bind="_todoNew.${field}"`
+        + ` data-on:keydown="${attr(`evt.key === 'Enter' && ${post}`)}"/>`
+      + `</td>`
+    + `</tr>`
+  );
+}
+
 /** A TODO that still has a box for me: the box, then its row. What I already ticked is in doneItem. */
 function todoItem(todo: Todo, view: TrayView): string {
   if (!pending(todo)) return '';
@@ -306,11 +340,14 @@ function todoItem(todo: Todo, view: TrayView): string {
             + ` data-on:change="@post('${href('/api/todo-done', { subject: todo.subject }, view.query)}')"/> `
             + (todo.url ? `<a class="todo-head" data-testid="todo-step" href="${escapeHtml(todo.url)}" target="_blank" rel="noopener" title="${escapeHtml(step.detail)}">${escapeHtml(step.title)}</a>` : `<span class="todo-head" data-testid="todo-step" title="${escapeHtml(step.detail)}">${escapeHtml(step.title)}</span>`)
             // A review request's steps come from the review prompt (the in-depth judge picks it for the same PRs).
+            + (todo.checklist ? ` <button class="todo-count todo-toggle" data-testid="todo-count" title="Show the whole checklist" data-signals="${attr(`{_todoOpen: {t${stepId(todo.subject, '')}: false}}`)}" data-on:click="${attr(`$_todoOpen.t${stepId(todo.subject, '')} = !$_todoOpen.t${stepId(todo.subject, '')}`)}">${todo.checklist.done}/${todo.checklist.total} ▾</button>` : '')
             + promptGear(todo.url ? { id: stepsPrompt, url: todo.url } : { id: stepsPrompt, key: ctx.key }, view.query)
             + (todo.state === 'running' ? `<span class="todo-state" data-testid="todo-running">checking this again…</span>` : '')
             + (todo.state === 'failed' ? `<span class="todo-state failed" data-ghd-error title="Click to copy">in-depth judgement failed — see dev console</span>` : '')
           + `</td>`
         + `</tr>`))
+      + (step ? checklistRows(todo, view, step.title) : '')
+      + addItem(todo, view)
       + todoRow(todo, view)
   );
 }
@@ -618,6 +655,12 @@ export const TRAY_CSS = `
         table.feed tr.notice-why td { min-width: 0; }
         #todos tr[data-testid="checkout-row"], table.feed tr:not(.notice-why) { padding: 2px 0 8px; }
         .todo-head { color: inherit; text-decoration: none; font-weight: 600; }
+        .todo-item td { padding-left: 22px !important; color: #c9d1d9; }
+        .todo-item s { color: #8b949e; }
+        .todo-by { font-size: 11px; color: #8b949e; border: 1px solid #30363d; border-radius: 3px; padding: 0 3px; }
+        .todo-toggle { background: transparent; border: 1px solid #30363d; border-radius: 4px; cursor: pointer; padding: 0 5px; }
+        .todo-count { color: #8b949e; font-size: 12px; margin-left: 4px; }
+        .todo-add { margin-left: 22px; width: 60%; background: transparent; border: 1px dashed #30363d; border-radius: 4px; color: inherit; padding: 2px 6px; font: inherit; font-size: 12px; }
         .todo-head.loading { color: #8b949e; font-style: italic; font-weight: 400; }
         .todo-head:hover { text-decoration: underline; }
         #todos .title-col, table.feed .title-col { color: #8b949e; }

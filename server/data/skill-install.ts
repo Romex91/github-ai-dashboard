@@ -2,8 +2,9 @@
 // host the dashboard is connected to: github-ai-dashboard-superpowers, so the
 // agents working in its checkouts know how to attach artifacts and keep the
 // cooperation log, and so a terminal opened in VS Code lands in the checkout's
-// tmux session; and github-ai-dashboard-deep-review, the way the user
-// reviews code with them.
+// tmux session; github-ai-dashboard-deep-review, the way the user
+// reviews code with them; and github-ai-dashboard-suggest-improvements, the
+// way agents put their own ideas to the user.
 //
 // The installing is Vercel's `skills` CLI (`npx skills add`): it knows where
 // each agent keeps its skills. This module only gets the skill's files onto the
@@ -11,9 +12,9 @@
 // file, and a machine that already has this one is left alone.
 //
 // While the dashboard runs it also watches skills/ in its own checkout: an edit
-// to the skill there is installed on THIS machine as it is saved, so whoever
-// works on the skill tries the new text in the next agent session, without a
-// restart. The ssh hosts get it the usual way, at the next start or connect.
+// to the skill there is installed as it is saved, on this machine and on every
+// ssh host connected now, so every agent reads the new text in its next
+// session, without a restart. A host that is away gets it when it connects.
 import { createHash } from 'node:crypto';
 import { readFileSync, watch } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,7 @@ const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
     commands: ['scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status'],
   },
   { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
+  { name: 'github-ai-dashboard-suggest-improvements', files: ['SKILL.md'], commands: [] },
 ];
 /**
  * What these skills were called before: superpowers before it grew past
@@ -117,6 +119,7 @@ function skillFiles(): { skill: string; name: string; bytes: Buffer }[] {
  * the shell is not interactive (roman-cc's `.bashrc`). The interactive shell
  * only names the path, with no terminal and the tmux picker off; the install
  * runs in a login shell with npx's folder first on the PATH, so its node is found too.
+ * An npx that does not run (left behind without its node) counts as none.
  */
 function installScript(): string {
   const files = skillFiles();
@@ -142,9 +145,12 @@ function installScript(): string {
     // Every skill has this version, or every skill is installed again.
     `${SKILLS.map(({ name }) => `[ "$(cat "$HOME/.claude/skills/${name}/VERSION" 2>/dev/null)" = ${version} ]`).join(' && ')} && exit 0`,
     ...OLD_NAMES.map((name) => `rm -rf "$HOME/.claude/skills/${name}"`),
+    // An npx that runs as the install runs it — in a login shell, its folder first on the PATH: one a package
+    // manager left behind without its node is passed over; a version manager's shim, which needs the login PATH, is not.
+    'runs() { [ -x "$1" ] && "${SHELL:-sh}" -lc \'PATH="$(dirname "$0"):$PATH" "$0" --version\' "$1" </dev/null >/dev/null 2>&1; }',
     'npx=$("${SHELL:-sh}" -lc \'command -v npx\' </dev/null 2>/dev/null || true)',
-    '[ -x "$npx" ] || npx=$(GHD_TMUX_PICKER_DISABLE=1 "${SHELL:-sh}" -ic \'command -v npx\' </dev/null 2>/dev/null | tail -n 1 || true)',
-    '[ -x "$npx" ] || { echo "no npx on $(hostname): install node, or put npx on the PATH of a login or an interactive shell" >&2; exit 127; }',
+    'runs "$npx" || npx=$(GHD_TMUX_PICKER_DISABLE=1 "${SHELL:-sh}" -ic \'command -v npx\' </dev/null 2>/dev/null | tail -n 1 || true)',
+    'runs "$npx" || { echo "no npx that runs on $(hostname): install node, or put npx and its node on the PATH of a login or an interactive shell" >&2; exit 127; }',
     'GHD_NPX_DIR=$(dirname "$npx"); export GHD_NPX_DIR',
     ...SKILLS.flatMap(({ name: skill, commands }) => [
       `rm -rf ${stage(skill)}`,
@@ -185,27 +191,32 @@ export class SkillInstaller {
   }
 
   /**
-   * Install the skills on this machine again whenever one of their files in
-   * this checkout is edited. Each edit waits for the install before it — two at once
-   * would write the same staging folder — and a save that changes nothing ends
-   * at the VERSION check, like any other install.
+   * Call `edited` whenever one of the skills' files in this checkout is
+   * edited: a burst of saves is one call, once they settle.
    */
-  watchSource(): void {
+  watchSource(edited: () => void): void {
     let settle: NodeJS.Timeout | undefined;
     const dir = fileURLToPath(new URL('../../skills', import.meta.url));
     watch(dir, { recursive: true }, () => {
       clearTimeout(settle);
-      settle = setTimeout(() => {
-        const before = this.runs.get(null) ?? Promise.resolve();
-        const next = before.then(() => { if (this.runs.get(null) === next) this.runs.delete(null); return this.ensure(null); });
-        this.runs.set(null, next);
-      }, EDIT_SETTLE_MS);
+      settle = setTimeout(edited, EDIT_SETTLE_MS);
     }).on('error', (err) => console.error('dashboard skill: the watch on its source files stopped —', err.message));
   }
 
-  /** The skill's text changed (the artifacts prompt was saved): every machine is asked again the next time. */
-  changed(): void {
-    this.runs.clear();
+  /**
+   * The skills' text changed: what `host` was given is old. With `now`, it is
+   * installed again at once; without (a host that is away), the next ensure
+   * installs it. Either waits for the install running there — two at once
+   * would write the same staging folder — and a save that changes nothing ends
+   * at the VERSION check, like any other install.
+   */
+  outdated(host: string | null, now: boolean): void {
+    const before = this.runs.get(host) ?? Promise.resolve();
+    const next: Promise<void> = before.then(() => {
+      if (this.runs.get(host) === next) this.runs.delete(host);
+      return now ? this.ensure(host) : undefined;
+    });
+    this.runs.set(host, next);
   }
 
   /** Why the last install on `host` failed, or null. */
