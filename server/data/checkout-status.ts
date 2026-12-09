@@ -1,23 +1,24 @@
-// The status line of a checkout, as written INTO the checkout.
+// The status line of a checkout, as the agents there write it.
 //
-// `<git dir>/ai-dashboard/status.md` holds one status per line. Two kinds of
-// writer: the agents working there (`scripts/status` of the
-// github-ai-dashboard-superpowers skill — the line's format is a contract with
-// it) and the dashboard itself, as "dashboard", when the terminals moved and
-// there is something new to say (updateStatus below).
+// `status.md` in the dashboard's folder for the checkout (checkout-dir.ts)
+// holds one status per line, written by the
+// agents working there (`scripts/status` of the github-ai-dashboard-superpowers
+// skill — the line's format is a contract with it).
 //
 // The newest line is what the checkout's row shows, until a newer in-depth
-// judgement lands. The older ones are the history the next writer is shown, so
-// a status is corrected and not reinvented.
+// judgement lands. The lines are the history the judge is shown, so a status
+// is corrected and not reinvented.
+//
+// Next to it, the checkout's TODO list (`scripts/todo` of the same skill):
+// todo-changes.md, the changes agents ask for, taken in here; and todo.md, the
+// list as it stands, written here for `todo show`.
 import { runIn, shOn, shq } from '../lib/helpers.ts';
-import { askClaude, askWithin, overLimit } from './claude.ts';
-import { limits } from './limits.ts';
-import { models } from './models.ts';
-import { parseCloneAddr } from '../../shared/types.ts';
+import { DIR, dirOf } from './checkout-dir.ts';
+import { TODO_VERBS, type TodoChange, type TodoVerb } from '../../shared/types.ts';
 
 /** How many statuses of a checkout are read: the one shown, and the history a writer sees. */
 const HISTORY = 8;
-/** New terminal lines an update is shown, in characters, shared among the terminals (tmux.ts newLines): an agent that printed a thousand is summed up by its last ones. */
+/** How much of the terminals' new lines is read to learn whether there is news (tmux.ts newLines), in characters. */
 export const NEW_LINES_SHOWN = 6000;
 
 /** One line of status.md. */
@@ -34,8 +35,8 @@ export interface StatusLine {
 /** A status is one line of status.md: no line breaks or tabs in it. */
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
-/** Where a checkout's git directory is without asking git — one process per checkout, every round, is what that would cost. A worktree's `.git` is a file, and git is asked. */
-const GIT_DIR = 'g="$p/.git"; [ -d "$g" ] || g=$(git -C "$p" rev-parse --absolute-git-dir 2>/dev/null)';
+/** In a loop over checkouts' top folders in `$p`: `d`, the dashboard's folder of each, or skip it when it is gone. */
+const EACH = `${dirOf('"$p"')} || continue`;
 
 /**
  * The last statuses of each of `paths` — checkouts on one machine — oldest
@@ -45,7 +46,7 @@ const GIT_DIR = 'g="$p/.git"; [ -d "$g" ] || g=$(git -C "$p" rev-parse --absolut
 export async function statusLines(host: string | null, paths: string[]): Promise<Map<string, StatusLine[]>> {
   const found = new Map<string, StatusLine[]>();
   if (!paths.length) return found;
-  const script = `for p in ${paths.map(shq).join(' ')}; do ${GIT_DIR}; [ -f "$g/ai-dashboard/status.md" ] && tail -n ${HISTORY} "$g/ai-dashboard/status.md" | sed "s|^|$p\t|"; done; true`;
+  const script = `for p in ${paths.map(shq).join(' ')}; do ${EACH}; [ -f "$d/status.md" ] && tail -n ${HISTORY} "$d/status.md" | sed "s|^|$p\t|"; done; true`;
   const reason = `statuses${host ? ` on ${host}` : ''}`;
   for (const line of (await shOn(host, script, { reason, display: reason })).split('\n')) {
     const [path = '', at = '', kind = '', by = '', ...text] = line.split('\t');
@@ -55,94 +56,35 @@ export async function statusLines(host: string | null, paths: string[]): Promise
   return found;
 }
 
-/** Add the dashboard's own status to the checkout at `addr`, and hand back the line as it will be read. */
-export async function writeStatus(addr: string, ask: boolean, text: string): Promise<StatusLine> {
-  const line: StatusLine = { at: Date.now(), ask, by: 'dashboard', text: oneLine(text) };
-  const script = `d="$(git rev-parse --absolute-git-dir)/ai-dashboard" && mkdir -p "$d" && printf '%s\\t%s\\tdashboard\\t%s\\n' "$(date +%s)" ${ask ? 'ask' : 'set'} ${shq(line.text)} >> "$d/status.md"`;
-  const reason = `write the status of ${addr}`;
-  await runIn(addr, 'sh', ['-c', script], { reason, display: reason });
-  return line;
-}
-
-const ANSWER = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['statusText', 'needsMe'],
-  properties: { statusText: { type: 'string' }, needsMe: { type: 'boolean' } },
-};
-
-const ago = (ms: number): string => {
-  const minutes = Math.max(0, Math.round(ms / 60000));
-  return minutes < 90 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
-};
-
-/** What an update is about: one checkout, what its row says now, and what is new. */
-export interface StatusQuestion {
-  addr: string;
-  /** The pull request, or the branch when there is none: one line. */
-  subject: string;
-  /** What the row shows now. */
-  current: string;
-  history: StatusLine[];
-  /** The lines the terminals printed since they were last read (tmux.ts newLines). */
-  newLines: string;
-  /** Whether the terminals are still printing. */
-  working: boolean;
-}
+/** A change an agent asked for, and its name. */
+export interface AskedChange extends TodoChange { by: string }
 
 /**
- * Ask whether the status of a checkout still holds after what its terminals
- * just printed. A SMALL question on purpose — no tools, no repository, only
- * the statuses so far and the new lines — because it is asked every few
- * minutes for as long as an agent works. The in-depth judge, which reads the
- * code, is asked when the pull request or the commit moves, as before.
- *
- * The answer is the current status, word for word, when nothing worth saying
- * changed: then nothing is written and the row stays as it is.
+ * The checklist changes the agents in `paths` — checkouts on one machine —
+ * asked for since the last look, by path, in the order asked. Each file is
+ * moved aside, read and deleted in one command per machine, so a change is
+ * taken in once; one written meanwhile waits for the next look. One that
+ * cannot be taken (a folder it may not write to) is said in the console.
  */
-export async function updateStatus({ addr, subject, current, history, newLines, working }: StatusQuestion): Promise<{ statusText: string; needsMe: boolean }> {
-  const now = Date.now();
-  const past = history.map((line) => `- ${ago(now - line.at)}, ${line.by}${line.ask ? ' (needs me)' : ''}: ${line.text}`).join('\n');
-  const { path } = parseCloneAddr(addr);
-  // The same cell as the in-depth judge's status, so the same limit: its prompt's setting.
-  const limit = limits.of('deepJudge');
-  const prompt = `You keep one status line on my dashboard, for the checkout ${path}.
-It is about: ${subject}
+export async function takeTodoChanges(host: string | null, paths: string[]): Promise<Map<string, AskedChange[]>> {
+  const found = new Map<string, AskedChange[]>();
+  if (!paths.length) return found;
+  const script = `for p in ${paths.map(shq).join(' ')}; do ${EACH}; f="$d/todo-changes.md"; [ -f "$f" ] || continue; mv "$f" "$f.taking" && sed "s|^|$p\t|" "$f.taking" && rm -f "$f.taking" || printf '!\t%s\n' "$p"; done`;
+  const reason = `TODO changes${host ? ` on ${host}` : ''}`;
+  for (const line of (await shOn(host, script, { reason, display: reason })).split('\n')) {
+    const [path = '', , verb = '', by = '', item = '', to = ''] = line.split('\t');
+    // A file that could not be moved aside, read and deleted: its changes wait, and the user hears why.
+    if (path === '!') { console.error(`TODO changes in ${line.split('\t')[1]}${host ? ` on ${host}` : ''}: todo-changes.md could not be taken in`); continue; }
+    if (!(TODO_VERBS as readonly string[]).includes(verb) || !item) continue;
+    found.set(path, [...found.get(path) ?? [], { verb: verb as TodoVerb, item: oneLine(item), to: oneLine(to), by }]);
+  }
+  return found;
+}
 
-The status shown now:
-
-${current}
-
-Statuses written for this checkout before, oldest first. A name other than
-"dashboard" is an agent working there, speaking for itself:
-
-${past || '(none)'}
-
-What its tmux terminals printed since the last look, newest last. They are
-${working ? 'still printing' : 'standing still now'}:
-
-${newLines}
-
-Write the status. Be conservative:
-- If the new lines add nothing I need to know, answer with the status shown
-  now, character for character. Routine progress is nothing.
-- An agent's own status stands until the terminals show it is no longer true.
-- Change it when the work reached a result, failed, or changed direction, and
-  above all when a terminal is waiting for me: a question, a permission prompt,
-  a choice to make. Then say what it waits for first, and set needsMe.
-- A status you write is at most ${limit} characters, a hard limit: an answer
-  over it is thrown away, never cut. Plain words, no list of commands or files.
-`;
-  const answer = await askWithin(prompt, async (asked) => {
-    const raw = await askClaude({
-      model: models.of('checkoutStatus'), prompt: asked, reason: `status of ${addr}`,
-      flags: ['--restricted', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(ANSWER)],
-    });
-    const reply = JSON.parse(raw);
-    const found = reply.structured_output as { statusText?: string; needsMe?: boolean } | undefined;
-    if (reply.is_error || !found?.statusText) throw new Error(`no usable status for ${addr}: ${String(reply.result ?? raw).slice(0, 300)}`);
-    return found as { statusText: string; needsMe?: boolean };
-  // The status shown now, kept word for word, is not new text: an agent's own may be longer than the limit.
-  }, (found) => (found.statusText === current ? [] : overLimit([['statusText', found.statusText]], limit)), `status of ${addr}`);
-  return { statusText: oneLine(answer.statusText), needsMe: answer.needsMe === true };
+/** Write the checklist of the checkout at `addr` into it, for `todo show`: one `- [ ]` or `- [x]` line per item. */
+export async function writeTodoList(addr: string, items: { title: string; done: boolean }[]): Promise<void> {
+  const text = items.map((item) => `- [${item.done ? 'x' : ' '}] ${item.title}\n`).join('');
+  const script = `${DIR} && mkdir -p "$d" && printf %s "$1" > "$d/todo.md.new" && mv "$d/todo.md.new" "$d/todo.md"`;
+  const reason = `write the TODO list of ${addr}`;
+  await runIn(addr, 'sh', ['-c', script, 'sh', text], { reason, display: reason });
 }

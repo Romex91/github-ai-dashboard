@@ -25,6 +25,7 @@
 import { existsSync, readdirSync, realpathSync, watch } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, sep } from 'node:path';
+import { ALL_DIRS } from './checkout-dir.ts';
 import { SKIP_HOME_DIRS } from './repo-scan.ts';
 
 /** An editor saves in several writes, and a clone creates thousands of files: wait for them to stop. */
@@ -67,10 +68,12 @@ function isCheckoutChange(parts: string[]): boolean {
   return !parts.slice(0, git).some((part) => part.startsWith('.') || SKIP_HOME_DIRS.has(part));
 }
 
-/** Is this inside a checkout's artifact store — `<checkout>/.git/ai-dashboard/artifacts`, where `scripts/artifact` of the skill writes? */
+/** The checkouts' folders (checkout-dir.ts), from the home directory, split. */
+const CHECKOUT_DIRS = ALL_DIRS.split('/');
+
+/** Is this inside a checkout's artifact store — `artifacts/` of its folder (checkout-dir.ts), where `scripts/artifact` of the skill writes? */
 function isArtifactChange(parts: string[]): boolean {
-  const git = parts.indexOf('.git');
-  return git >= 1 && parts[git + 1] === 'ai-dashboard' && parts[git + 2] === 'artifacts';
+  return CHECKOUT_DIRS.every((part, at) => parts[at] === part) && parts[CHECKOUT_DIRS.length + 1] === 'artifacts';
 }
 
 /** Run `act` once the calls have stopped for `ms`. */
@@ -103,8 +106,8 @@ export function watchHome(onSkills: () => void, onRepos: (dirs: string[]) => voi
   watch(home, { recursive: true }, (_event, file) => {
     if (!file) return;
     if (roots.some((root) => file === root || file.startsWith(root + sep))) skills();
-    else if (!file.includes('.git')) return;
     else if (isArtifactChange(file.split(sep))) artifacts();
+    else if (!file.includes('.git')) return;
     else if (isCheckoutChange(file.split(sep))) repos(join(home, ...file.split(sep).slice(0, file.split(sep).indexOf('.git'))));
   }).on('error', (err) => console.error('home watch: it stopped, so skills and checkouts are no longer followed as they change —', err.message));
   return true;

@@ -6,13 +6,11 @@
 // describes one stretch of work, and that is over when the checkout's last
 // terminal closes or another branch is checked out there.
 //
-// Next to it are the statuses of that stretch (`status set`, checkout-status.ts)
-// and what the VS Code picker keeps (which terminal holds which
-// session); they go with it, for the same reason.
+// Next to it are the statuses of that stretch (`status set`, checkout-status.ts);
+// they go with it, for the same reason.
 import { runIn } from '../lib/helpers.ts';
-
-const DIR = 'd="$(git rev-parse --absolute-git-dir)/ai-dashboard"';
-const SCRIPT = `${DIR} && rm -rf "$d/cooperation.md" "$d/status.md" "$d/vscode-terminals"`;
+import { DIR } from './checkout-dir.ts';
+const SCRIPT = `${DIR} && rm -f "$d/cooperation.md" "$d/status.md"`;
 
 /** Whether the checkout at `addr` has a cooperation log with something in it: then a branch change asks first. */
 export async function held(addr: string): Promise<boolean> {

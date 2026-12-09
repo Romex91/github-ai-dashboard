@@ -32,6 +32,7 @@
 // the connection ends, and it is tried again every RETRY_MS until stop().
 import type { ChildProcess } from 'node:child_process';
 import { spawnSsh } from '../lib/helpers.ts';
+import { ALL_DIRS } from './checkout-dir.ts';
 import { hostFindGits } from './repo-scan.ts';
 import { PEER_PORT } from './peer.ts';
 import { LOAD_SNIPPET, parseLoad } from './host-load.ts';
@@ -57,7 +58,7 @@ while :; do
   if [ $((round % ${FIND_EVERY})) -eq 0 ]; then gits=$(${hostFindGits()}); fi
   repos=$(printf '%s\\n' "$gits" | while IFS= read -r g; do [ -n "$g" ] && printf '%s\\t%s %s\\n' "$g" "$(cat "$g/HEAD" 2>/dev/null)" "$(stat -c %Y "$g/index" 2>/dev/null || stat -f %m "$g/index" 2>/dev/null)"; done)
   if [ "$skills" != "$skills_were" ]; then [ -z "$skills_were" ] || echo skills; skills_were=$skills; fi
-  arts=$(printf '%s\\n' "$gits" | while IFS= read -r g; do ls "$g/ai-dashboard/artifacts" 2>/dev/null; done | cksum)
+  arts=$(ls ${ALL_DIRS}/*/artifacts 2>/dev/null | cksum)
   if [ "$repos" != "$repos_were" ]; then
     # Which of them: a line in one listing and not in the other is a checkout that came, went or moved.
     [ "$round" -eq 0 ] || { printf '%s\\n' "$repos_were"; printf '\\036\\n'; printf '%s\\n' "$repos"; } | awk -F '\\t' '

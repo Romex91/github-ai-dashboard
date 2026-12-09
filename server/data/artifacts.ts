@@ -3,25 +3,27 @@
 // The writer is not this server. It is `scripts/artifact` of the
 // github-ai-dashboard-superpowers skill (skills/), run by an agent inside the checkout — on
 // this machine or on an ssh host that cannot reach the dashboard at all. So the
-// store is plain files in the checkout's own git directory, and this module
-// only reads them, through runIn() like every other command in a clone:
+// store is plain files in the dashboard's folder for the checkout, on the
+// checkout's machine (checkout-dir.ts), and this module only reads them,
+// through runIn() like every other command in a clone:
 //
-//   <git dir>/ai-dashboard/artifacts/<id>/
+//   <the checkout's folder>/artifacts/<id>/
 //     meta              title, file, open, source, created, commit, branch, seen, terminal, terminal_id — key=value lines
 //     hidden            the user pressed "hide" on it (hide() below): it is listed no more
 //     file/<name>       a copy of the artifact, as it was when attached
 //     dir               a link to the folder it was attached from (not for piped input)
 //     status            `git status --short` when it was attached
 import { runIn } from '../lib/helpers.ts';
+import { DIR } from './checkout-dir.ts';
 import { cloneAddr, type Artifact, type ArtifactKind, type ArtifactRow } from '../../shared/types.ts';
 
-const STORE = '"$(git rev-parse --absolute-git-dir)/ai-dashboard/artifacts"';
+/** Sets `s` to the artifact store of the checkout the shell is in; stops the script outside one. */
+const STORE = `${DIR} || { echo "not a checkout: $PWD" >&2; exit 1; }; s="$d/artifacts"`;
 /** Between two artifacts in the listing, and between two checkouts: bytes no title, file name or path holds. */
 const RECORD = '\x1e';
 const CHECKOUT = '\x1d';
 /** Prints the artifacts of the checkout the shell is in. Prints nothing when there are none, or it is no checkout. */
-const LIST = `d=${STORE}
-[ -d "$d" ] && for m in "$d"/*/meta; do
+const LIST = `${DIR} && [ -d "$d/artifacts" ] && for m in "$d/artifacts"/*/meta; do
   [ -f "$m" ] || continue
   a=\${m%/meta}
   f=$(sed -n 's/^file=//p' "$m")
@@ -160,7 +162,7 @@ function isFresh(artifact: Artifact, all: Artifact[]): boolean {
 /** The user pressed "hide" on an artifact: it is listed no more. Its files stay, like every artifact's, until the stretch of work ends. */
 export async function hide(addr: string, id: string): Promise<void> {
   assertId(id);
-  await sh(addr, `d=${STORE}/"$1"
+  await sh(addr, `${STORE}; d="$s/$1"
 [ -d "$d" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
 : > "$d/hidden"`, [id], `hide artifact ${id}`);
 }
@@ -168,7 +170,7 @@ export async function hide(addr: string, id: string): Promise<void> {
 /** One file of an artifact's directory, whole. base64 on the way, because a command's output is text. */
 async function bytesOf(addr: string, id: string, path: string): Promise<Buffer> {
   assertId(id);
-  return Buffer.from(await sh(addr, `f=${STORE}/"$1"
+  return Buffer.from(await sh(addr, `${STORE}; f="$s/$1"
 [ -f "$f" ] || { echo "no such file in the artifact: $1" >&2; exit 1; }
 [ "$(wc -c < "$f")" -le ${MAX_BYTES} ] || { echo "larger than ${MAX_BYTES} bytes; open it in the checkout instead: $1" >&2; exit 1; }
 base64 < "$f"`, [`${id}/${path}`], `read artifact ${id}`), 'base64');
@@ -203,13 +205,8 @@ function htmlText(html: string): string {
 
 /** How many artifacts the checkout has, every version counted: what a branch change would delete. */
 export async function count(addr: string): Promise<number> {
-  const out = await sh(addr, `d=${STORE}; [ -d "$d" ] && ls "$d" | wc -l || echo 0`, [], `count the artifacts of ${addr}`);
+  const out = await sh(addr, `${STORE}; [ -d "$s" ] && ls "$s" | wc -l || echo 0`, [], `count the artifacts of ${addr}`);
   return Number(out.trim());
-}
-
-/** Delete every artifact of the checkout: another branch is being checked out, and they describe the one that is leaving. */
-export async function clear(addr: string): Promise<void> {
-  await sh(addr, `rm -rf ${STORE}`, [], `clear the artifacts of ${addr}`);
 }
 
 /**

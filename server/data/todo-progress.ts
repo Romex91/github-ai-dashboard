@@ -15,8 +15,10 @@ const KEPT = 12;
 /** An item added to a subject's checklist, after the default ones. */
 interface Added {
   title: string;
-  /** True when the in-depth judge added it; false when the user did. */
+  /** True when an AI added it — the in-depth judge or an agent; false when the user did. */
   auto: boolean;
+  /** The item it goes before, as titled when it was added; '' or none: at the end. */
+  before?: string;
 }
 
 interface Saved {
@@ -27,6 +29,8 @@ interface Saved {
   renamed: Record<string, Record<string, string>>;
   /** Items taken off a subject's checklist, default ones included. */
   removed: Record<string, string[]>;
+  /** The renames (`rename:<title it came with>`) and removals (`remove:<title>`) the judge made: its own answer, so not what makes it ask again. */
+  judged: Record<string, string[]>;
 }
 
 export class TodoProgress {
@@ -36,7 +40,7 @@ export class TodoProgress {
   constructor(file: string) {
     this.file = file;
     // A file saved before checklists existed has no `added`, nor `removed`.
-    this.saved = { done: {}, asked: {}, added: {}, removed: {}, renamed: {}, ...readJson<Partial<Saved>>(file, {}) };
+    this.saved = { done: {}, asked: {}, added: {}, removed: {}, renamed: {}, judged: {}, ...readJson<Partial<Saved>>(file, {}) };
   }
 
   /** The steps finished for `subject`, the latest first. */
@@ -61,15 +65,20 @@ export class TodoProgress {
     return (this.saved.added[subject] ?? []).map((item) => item.title);
   }
 
-  /** `title` joins the end of `subject`'s checklist. `auto`: the judge added it; otherwise the user did. */
-  add(subject: string, title: string, auto: boolean): void {
+  /** The item `title` was added before, if any: '' when it joined the end. */
+  before(subject: string, title: string): string {
+    return (this.saved.added[subject] ?? []).find((item) => item.title === title)?.before ?? '';
+  }
+
+  /** `title` joins `subject`'s checklist, before the item `before` ('': at the end). `auto`: an AI added it, the judge or an agent; otherwise the user did. */
+  add(subject: string, title: string, auto: boolean, before = ''): void {
     // The judge never brings back an item I took off; I may, and then it is no longer taken off.
     if (this.removed(subject).includes(title)) {
       if (auto) return;
       this.saved.removed[subject] = this.removed(subject).filter((each) => each !== title);
     }
     if (this.added(subject).includes(title)) { writeJson(this.file, this.saved); return; }
-    this.saved.added[subject] = [...(this.saved.added[subject] ?? []), { title, auto }];
+    this.saved.added[subject] = [...(this.saved.added[subject] ?? []), { title, auto, ...(before && { before }) }];
     writeJson(this.file, this.saved);
   }
 
@@ -79,11 +88,18 @@ export class TodoProgress {
   }
 
   /** The item now titled `from` on `subject`'s checklist is titled `to`: a second rename follows the first. */
-  rename(subject: string, from: string, to: string): void {
+  rename(subject: string, from: string, to: string, auto = false): void {
     const map = this.renamed(subject);
     const origin = Object.keys(map).find((key) => map[key] === from) ?? from;
     this.saved.renamed[subject] = { ...map, [origin]: to };
+    this.judge(subject, `rename:${origin}`, auto);
     writeJson(this.file, this.saved);
+  }
+
+  /** Note whether the judge made the change `key`: a later change by someone else makes it theirs. */
+  private judge(subject: string, key: string, auto: boolean): void {
+    const rest = (this.saved.judged[subject] ?? []).filter((each) => each !== key);
+    this.saved.judged[subject] = auto ? [...rest, key] : rest;
   }
 
   /** The items taken off `subject`'s checklist. */
@@ -92,8 +108,9 @@ export class TodoProgress {
   }
 
   /** `title` is taken off `subject`'s checklist, for good. */
-  remove(subject: string, title: string): void {
+  remove(subject: string, title: string, auto = false): void {
     this.saved.removed[subject] = [...this.removed(subject), title];
+    this.judge(subject, `remove:${title}`, auto);
     writeJson(this.file, this.saved);
   }
 
@@ -112,15 +129,30 @@ export class TodoProgress {
     return JSON.stringify([
       this.done(subject).filter((step) => !step.auto).map((step) => step.title),
       (this.saved.added[subject] ?? []).filter((item) => !item.auto).map((item) => item.title),
-      this.removed(subject),
-      this.renamed(subject),
+      this.removed(subject).filter((title) => !this.judgedIt(subject, `remove:${title}`)),
+      Object.entries(this.renamed(subject)).filter(([origin]) => !this.judgedIt(subject, `rename:${origin}`)),
       this.saved.asked[subject] ?? 0,
     ]);
   }
 
+  private judgedIt(subject: string, key: string): boolean {
+    return (this.saved.judged[subject] ?? []).includes(key);
+  }
+
+  /** Every kind of change, by subject. */
+  private maps(): Record<string, unknown>[] {
+    return [this.saved.done, this.saved.asked, this.saved.added, this.saved.removed, this.saved.renamed, this.saved.judged];
+  }
+
+  /** Forget everything about one subject: its checklist starts again from the default items. */
+  forget(subject: string): void {
+    for (const map of this.maps()) delete map[subject];
+    writeJson(this.file, this.saved);
+  }
+
   /** Forget subjects that are no longer judged. */
   keep(subjects: Set<string>): void {
-    const all = [this.saved.done, this.saved.asked, this.saved.added, this.saved.removed, this.saved.renamed];
+    const all = this.maps();
     const count = () => all.reduce((sum, map) => sum + Object.keys(map).length, 0);
     const before = count();
     for (const map of all) for (const key of Object.keys(map)) if (!subjects.has(key)) delete map[key];
