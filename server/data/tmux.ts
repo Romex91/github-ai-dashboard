@@ -184,9 +184,10 @@ export async function withSessions(host: string | null, paths: string[]): Promis
  * With it, from the same look, who is in each checkout's terminals, when the user last typed in one,
  * and the line the cursor is on in that one (typedLine).
  */
-export async function screens(host: string | null, paths: string[]): Promise<{ shown: Map<string, string>; present: Map<string, Present[]>; typed: Map<string, number>; line: Map<string, string> }> {
+export async function screens(host: string | null, paths: string[]): Promise<{ shown: Map<string, string>; present: Map<string, Present[]>; typed: Map<string, number>; line: Map<string, string>; screen: Map<string, string> }> {
   const all = await panes(host);
   const shown = new Map<string, string>();
+  const screen = new Map<string, string>();
   const present = new Map<string, Present[]>();
   const typed = new Map<string, number>();
   const line = new Map<string, string>();
@@ -199,17 +200,24 @@ export async function screens(host: string | null, paths: string[]): Promise<{ s
     // One tmux call per checkout, whatever the number of its terminals: their screens, then the cursor's line of the one typed in last.
     const last = mine.reduce((a, b) => (b.typed > a.typed ? b : a));
     const capture = [
-      ...mine.flatMap((pane, n) => [...(n ? [';'] : []), 'capture-pane', '-p', '-t', pane.pane]),
+      // The one typed in last between two marks: its screen alone is what the user answered (screen).
+      ...mine.flatMap((pane, n) => [...(n ? [';'] : []), ...(pane === last ? ['display-message', '-p', SCREEN_MARK, ';'] : []), 'capture-pane', '-p', '-t', pane.pane, ...(pane === last ? [';', 'display-message', '-p', SCREEN_MARK] : [])]),
       ';', 'display-message', '-p', '-t', last.pane, LINE_MARK,
       ';', 'capture-pane', '-p', '-t', last.pane, '-S', String(last.cursorY), '-E', String(last.cursorY),
     ];
     const out = await tmux(host, capture, `watch the terminals of ${path}`);
     const mark = out.lastIndexOf(`${LINE_MARK}\n`);
-    shown.set(path, out.slice(0, mark));
+    const [before = '', typedIn = '', after = ''] = out.slice(0, mark).split(`${SCREEN_MARK}\n`);
+    // The marks are not on any screen: what is compared look to look is the screens alone, as before.
+    shown.set(path, before + typedIn + after);
+    screen.set(path, typedIn);
     line.set(path, typedLine(out.slice(mark + LINE_MARK.length + 1)));
   }
-  return { shown, present, typed, line };
+  return { shown, present, typed, line, screen };
 }
+
+/** Before and after the screen of the terminal typed in last, in the same tmux call's output: a line no screen shows. */
+const SCREEN_MARK = '@@ghs-typed-screen-2c9e@@';
 
 /** Between a look's screens and the line the user typed on, in the output of the one tmux call: a line no screen shows. */
 const LINE_MARK = '@@ghs-typed-line-7f3a@@';

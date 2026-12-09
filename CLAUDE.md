@@ -213,8 +213,10 @@ Code that is not this project's lives outside it, as a plugin: a folder in
 `server/data/plugins.ts` loads them at start; none under TWIN_SERVERS.
 
 - A plugin gets plain data: an `active` event (the user typed in a checkout's
-  terminal, opened its terminals dialog, or opened or used one of its
-  artifacts in the frame), a checkout's context (statuses, cooperation log),
+  terminal — with that terminal's screen —, opened its terminals dialog, or
+  opened or used one of its artifacts in the frame), a `happened` event for
+  what changed without the user (an artifact attached, a status written, a
+  terminal ended), a checkout's context (statuses, cooperation log),
   `askJson`, `run`. It gives plain data back: `setChip` for a checkout's row.
   It never sees a page, a signal or a patch, and none of its code runs while a
   page is drawn.

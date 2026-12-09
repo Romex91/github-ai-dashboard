@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ActiveEvent, Plugin, PluginApi, PluginChip, PluginOutput, PluginTab } from '../../shared/plugin.ts';
+import type { ActiveEvent, Plugin, PluginApi, PluginChip, PluginOutput, PluginTab, SystemEvent } from '../../shared/plugin.ts';
 import type { PluginPromptId } from '../../shared/types.ts';
 import { guarded, prompts, registerPluginPrompt } from './prompts.ts';
 
@@ -90,6 +90,10 @@ export class Plugins {
   /** The user is at work on a checkout (see ActiveEvent). */
   active(event: ActiveEvent): void {
     for (const plugin of this.loaded) if (plugin.active) reported(plugin, 'active', () => plugin.active!(event));
+  }
+
+  happened(event: SystemEvent): void {
+    for (const plugin of this.loaded) if (plugin.happened) reported(plugin, 'happened', () => plugin.happened!(event));
   }
 
   /** When a tab last appeared, changed or went away. */

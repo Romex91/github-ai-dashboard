@@ -44,6 +44,7 @@ import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { count as countArtifacts, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
+import type { SystemEvent } from '../../shared/plugin.ts';
 import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
@@ -1062,7 +1063,9 @@ export class GithubService {
     // A newly attached artifact is news for the TODO — not the first read, which finds every artifact there was.
     if (this.artifactsRead) {
       const known = new Set(this.artifacts.map(({ addr, artifact }) => `${addr} ${artifact.id}`));
-      for (const addr of new Set(now.filter(({ addr, artifact }) => !known.has(`${addr} ${artifact.id}`)).map(({ addr }) => addr))) this.followLive(addr);
+      const attached = now.filter(({ addr, artifact }) => !known.has(`${addr} ${artifact.id}`));
+      for (const addr of new Set(attached.map(({ addr }) => addr))) this.followLive(addr);
+      for (const { addr, artifact } of attached) this.happened(addr, { kind: 'attached', artifact: { id: artifact.id, title: artifact.title }, terminal: artifact.terminal });
     }
     this.artifactsRead = true;
     this.artifacts = now;
@@ -1147,7 +1150,7 @@ export class GithubService {
           await Promise.all(paths.map((path) => this.notePresent(cloneAddr(host, path), looked.present.get(path) ?? [])));
           for (const [repo, clones] of index) for (const clone of clones) {
             const { path } = parseCloneAddr(clone.path);
-            this.noteTyped(host, repo, clone, looked.typed.get(path) ?? 0, looked.line.get(path) ?? '');
+            this.noteTyped(host, repo, clone, looked.typed.get(path) ?? 0, looked.line.get(path) ?? '', looked.screen.get(path) ?? '');
           }
         }
         // The same round reads what the agents there say of their own work: with or without a terminal.
@@ -1175,6 +1178,7 @@ export class GithubService {
     if (heads(was) !== heads(now)) this.artifactsAt.set(addr, Date.now());
     const gone = (was ?? []).filter((terminal) => !now.some((still) => still.id === terminal.id));
     if (gone.length) await leftTheRoom(addr, gone.map((terminal) => terminal.name));
+    for (const terminal of gone) this.happened(addr, { kind: 'terminal-ended', terminal: terminal.session });
   }
 
   /**
@@ -1183,11 +1187,11 @@ export class GithubService {
    * The first look at a checkout only learns: a keystroke from before the
    * dashboard started is not news.
    */
-  private noteTyped(host: string | null, repo: string, clone: Clone, at: number, line: string): void {
+  private noteTyped(host: string | null, repo: string, clone: Clone, at: number, line: string, screen: string): void {
     const was = this.typedAt.get(clone.path);
     this.typedAt.set(clone.path, at);
     if (at > (this.lookedAt.get(clone.path) ?? 0)) this.lookedAt.set(clone.path, at);
-    if (was !== undefined && at > was) this.plugins.active({ kind: 'typing', checkout: clone.path, host, repo, branch: clone.currentBranch, at, ...(line ? { line } : {}) });
+    if (was !== undefined && at > was) this.plugins.active({ kind: 'typing', checkout: clone.path, host, repo, branch: clone.currentBranch, at, ...(line ? { line } : {}), ...(screen.trim() ? { screen } : {}) });
     if (was !== undefined && at > was) this.noteAnswer(clone.path, at);
   }
 
@@ -1226,11 +1230,9 @@ export class GithubService {
    * A checkout the walks do not know (it went away meanwhile) is no event.
    */
   noteActive(checkout: string, kind: 'terminals' | 'artifact', artifactId?: string): void {
-    const { host } = parseCloneAddr(checkout);
-    const index = host ? this.remotes.get(host)?.index : this.clones;
-    const [repo, clone] = [...(index ?? new Map<string, Clone[]>())].flatMap(([name, clones]) => clones.map((each) => [name, each] as const))
-      .find(([, each]) => each.path === checkout) ?? [];
-    if (!repo || !clone) return;
+    const place = this.whereIs(checkout);
+    if (!place) return;
+    const { host, repo, clone } = place;
     const found = artifactId === undefined ? undefined : this.artifacts.find((row) => row.addr === checkout && row.artifact.id === artifactId);
     if (artifactId !== undefined && !found) throw new Error(`No artifact ${artifactId} in ${checkout}. Reload the page.`);
     if (kind === 'terminals') this.lookedAt.set(checkout, Date.now());
@@ -1238,6 +1240,21 @@ export class GithubService {
       kind, checkout, host, repo, branch: clone.currentBranch, at: Date.now(),
       ...(found && { artifact: { id: found.artifact.id, title: found.artifact.title } }),
     });
+  }
+
+  /** The checkout at `addr` as the walks know it: its machine, repo and clone. Undefined for one they do not (it went away meanwhile). */
+  private whereIs(addr: string): { host: string | null; repo: string; clone: Clone } | undefined {
+    const { host } = parseCloneAddr(addr);
+    const index = host ? this.remotes.get(host)?.index : this.clones;
+    const [repo, clone] = [...(index ?? new Map<string, Clone[]>())].flatMap(([name, clones]) => clones.map((each) => [name, each] as const))
+      .find(([, each]) => each.path === addr) ?? [];
+    return repo && clone ? { host, repo, clone } : undefined;
+  }
+
+  /** Something happened in the checkout at `addr` without the user: told to the plugins. A checkout the walks do not know is no event. */
+  private happened(addr: string, what: Pick<SystemEvent, 'kind' | 'artifact' | 'status' | 'terminal'>): void {
+    const place = this.whereIs(addr);
+    if (place) this.plugins.happened({ ...what, checkout: addr, host: place.host, repo: place.repo, branch: place.clone.currentBranch, at: Date.now() });
   }
 
   /** The statuses of the checkout at `addr`, as just read or just written. A new newest one goes on its rows. */
@@ -1248,6 +1265,7 @@ export class GithubService {
     this.restatedAt.set(addr, Date.now());
     // News, not the first read of a status written before this process started.
     if (was) this.followLive(addr);
+    if (was) this.happened(addr, { kind: 'status', status: { at: now.at, by: now.by, text: now.text, ask: now.ask } });
     for (const row of this.rows.values()) if (row.ai && this.cloneFor(row, row.ai)?.path === addr) this.restate(row);
   }
 

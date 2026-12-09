@@ -28,6 +28,11 @@ export interface ActiveEvent {
    * to an agent, as far as it got. Absent when the line was empty (after Enter).
    */
   line?: string;
+  /**
+   * `typing` only: the screen of the terminal typed in, at the same look — what
+   * the program or agent there showed the user as they started to answer it.
+   */
+  screen?: string;
   /** `artifact` only: which one. */
   artifact?: { id: string; title: string };
   /** The checkout, as a clone address: a path here, `ssh://host/path` on a connected host. */
@@ -39,6 +44,28 @@ export interface ActiveEvent {
   /** Its current branch; null when it is on none. */
   branch: string | null;
   /** When, in ms. For `typing` the keystroke, by that machine's clock, seen up to one terminal look later; otherwise this server's now. */
+  at: number;
+}
+
+/**
+ * Something that happened in a checkout without the user: never their activity.
+ * - `attached`: an agent attached an artifact;
+ * - `status`: an agent (or the dashboard) wrote the checkout's status;
+ * - `terminal-ended`: one of its tmux terminals ended.
+ */
+export interface SystemEvent {
+  kind: 'attached' | 'status' | 'terminal-ended';
+  /** `attached` only: which one. */
+  artifact?: { id: string; title: string };
+  /** `status` only: what was said. */
+  status?: StatusEntry;
+  /** `attached` and `terminal-ended`: the terminal's name. */
+  terminal?: string;
+  checkout: string;
+  host: string | null;
+  repo: string;
+  branch: string | null;
+  /** When it was noticed, in ms: this server's now. */
   at: number;
 }
 
@@ -194,4 +221,5 @@ export interface Plugin {
   prompts?: PluginPrompt[];
   start?(api: PluginApi): void | Promise<void>;
   active?(event: ActiveEvent): void | Promise<void>;
+  happened?(event: SystemEvent): void | Promise<void>;
 }
