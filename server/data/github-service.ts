@@ -1688,7 +1688,8 @@ export class GithubService {
   private checklist(subject: string): string[] {
     const defaults = defaultChecklist(prompts.fill(this.isReview(subject) ? 'reviewSteps' : 'nextSteps', { username: this.username }));
     const removed = new Set(this.progress.removed(subject));
-    return [...new Set([...defaults, ...this.progress.added(subject)])].filter((title) => !removed.has(title));
+    const renamed = this.progress.renamed(subject);
+    return [...new Set([...defaults, ...this.progress.added(subject)].map((title) => renamed[title] ?? title))].filter((title) => !removed.has(title));
   }
 
   /** The checklist items not finished, the one to take now first: it carries the judge's detail, while that is about it. */
@@ -1703,6 +1704,16 @@ export class GithubService {
   private progressOf(subject: string): Progress {
     const done = new Map(this.progress.done(subject).map((step) => [step.title, step.auto ? 'judge' as const : 'me' as const]));
     return { checklist: this.checklist(subject).map((title) => ({ title, done: done.get(title) ?? null })), stamp: this.progress.stamp(subject) };
+  }
+
+  /** I renamed an item of a subject's checklist in place: the list keeps its order, and the judge is asked again. */
+  renameItem(subject: string, from: string, to: string): void {
+    const title = to.trim();
+    if (!title) throw new Error('The TODO item is empty.');
+    const list = this.checklist(subject);
+    if (!list.includes(from)) throw new Error(`"${from}" is not on that checklist. Reload the page.`);
+    this.progress.rename(subject, from, title);
+    this.redeepen(subject);
   }
 
   /** I took an item off a subject's checklist: it is gone from it, and the judge is asked again. */
@@ -1920,7 +1931,7 @@ export class GithubService {
     const steps = this.stepsLeft(subject);
     const total = this.checklist(subject).length;
     return {
-      group, subject, url: deep.url, repo: deep.repo, title: deep.title, checklist: { done: total - steps.length, total, items: this.progressOf(subject).checklist },
+      group, subject, url: deep.url, repo: deep.repo, title: deep.title, checklist: { done: total - steps.length, total, items: this.progressOf(subject).checklist.map((item) => ({ ...item, added: this.progress.addedBy(subject, item.title) })) },
       // Nothing named yet and the judge at work: its first answer is what is missing.
       state: deep.state === 'running' && !steps.length ? 'loading' : deep.state,
       // Only the steps I ticked: one the judge found carried out is not mine to see.

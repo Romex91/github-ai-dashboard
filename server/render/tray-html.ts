@@ -291,16 +291,29 @@ function doneItem(todo: Todo, view: TrayView): string {
 function checklistRows(todo: Todo, view: TrayView, head: string): string {
   if (!todo.checklist) return '';
   const shown = ` data-show="$_todoOpen.t${stepId(todo.subject, '')}" style="display:none"`;
-  return todo.checklist.items.filter((item) => item.title !== head).map((item) => (
+  return todo.checklist.items.filter((item) => item.title !== head).map((item, index) => (
     `<tr class="todo-step todo-item"${shown} data-testid="todo-item">`
       + `<td colspan="6">`
         + (item.done
-          ? `<input type="checkbox" checked disabled/> <s>${escapeHtml(item.title)}</s>${item.done === 'judge' ? ' <span class="todo-by" title="The AI saw it done">AI</span>' : ''}`
-          : `<input type="checkbox" class="todo-check" data-testid="todo-item-check" title="Done" data-on:change="@post('${href('/api/todo-manual-done', { subject: todo.subject, title: item.title }, view.query)}')"/> ${escapeHtml(item.title)}`)
+          ? `<input type="checkbox" checked disabled/> <s>${escapeHtml(item.title)}</s>${item.done === 'judge' ? ' <span class="todo-by" title="The AI saw it done">marked done by AI</span>' : ''}`
+          : `<input type="checkbox" class="todo-check" data-testid="todo-item-check" title="Done" data-on:change="@post('${href('/api/todo-manual-done', { subject: todo.subject, title: item.title }, view.query)}')"/> ` + renameable(todo, view, item.title, index))
         + ` <button class="todo-remove" data-testid="todo-remove" title="Take it off this checklist" data-on:click="@post('${href('/api/todo-remove', { subject: todo.subject, title: item.title }, view.query)}')">×</button>`
+        + (item.added === 'judge' ? ' <span class="todo-by" title="The AI added it: the default checklist lacked it">added by AI</span>' : '')
       + `</td>`
     + `</tr>`
   )).join('');
+}
+
+/** An open item's text: a click turns it into a box, Enter renames it on this PR's list only. */
+function renameable(todo: Todo, view: TrayView, title: string, index: number): string {
+  const field = `t${stepId(todo.subject, '')}i${index}`;
+  const post = `@post('${href('/api/todo-rename', { subject: todo.subject, from: title, field }, view.query)}', {filterSignals: {include: /^_todoName\\.${field}$/, exclude: /^$/}})`;
+  return (
+    `<span data-signals="${attr(JSON.stringify({ _todoRen: { [field]: false }, _todoName: { [field]: title } }))}"></span>`
+    + `<span class="todo-rename" data-testid="todo-rename" title="Click to rename" data-show="${attr(`!$_todoRen.${field}`)}" data-on:click="${attr(`$_todoRen.${field} = true`)}">${escapeHtml(title)}</span>`
+    + `<input class="todo-rename-box" data-testid="todo-rename-box" data-show="${attr(`$_todoRen.${field}`)}" style="display:none" data-bind="_todoName.${field}"`
+    + ` data-on:keydown="${attr(`evt.key === 'Enter' ? ${post} : evt.key === 'Escape' && ($_todoRen.${field} = false)`)}"/>`
+  );
 }
 
 /**
@@ -341,7 +354,7 @@ function todoItem(todo: Todo, view: TrayView): string {
             + ` data-on:change="@post('${href('/api/todo-done', { subject: todo.subject }, view.query)}')"/> `
             + (todo.url ? `<a class="todo-head" data-testid="todo-step" href="${escapeHtml(todo.url)}" target="_blank" rel="noopener" title="${escapeHtml(step.detail)}">${escapeHtml(step.title)}</a>` : `<span class="todo-head" data-testid="todo-step" title="${escapeHtml(step.detail)}">${escapeHtml(step.title)}</span>`)
             // A review request's steps come from the review prompt (the in-depth judge picks it for the same PRs).
-            + (todo.checklist ? ` <button class="todo-count todo-toggle" data-testid="todo-count" title="Show the whole checklist" data-signals="${attr(`{_todoOpen: {t${stepId(todo.subject, '')}: false}}`)}" data-on:click="${attr(`$_todoOpen.t${stepId(todo.subject, '')} = !$_todoOpen.t${stepId(todo.subject, '')}`)}">${todo.checklist.done}/${todo.checklist.total} ▾</button>` : '')
+            + (todo.checklist ? ` <button class="todo-count todo-toggle" data-testid="todo-count" title="Show the whole checklist" data-signals="${attr(`{_todoOpen: {t${stepId(todo.subject, '')}: false}}`)}" data-on:click="${attr(`$_todoOpen.t${stepId(todo.subject, '')} = !$_todoOpen.t${stepId(todo.subject, '')}`)}">${todo.checklist.done} of ${todo.checklist.total} done ▾</button>` : '')
             + promptGear(todo.url ? { id: stepsPrompt, url: todo.url } : { id: stepsPrompt, key: ctx.key }, view.query)
             + (todo.state === 'running' ? `<span class="todo-state" data-testid="todo-running">checking this again…</span>` : '')
             + (todo.state === 'failed' ? `<span class="todo-state failed" data-ghd-error title="Click to copy">in-depth judgement failed — see dev console</span>` : '')
@@ -659,6 +672,9 @@ export const TRAY_CSS = `
         .todo-item s { color: #8b949e; }
         .todo-by { font-size: 11px; color: #8b949e; border: 1px solid #30363d; border-radius: 3px; padding: 0 3px; }
         .todo-toggle { background: transparent; border: 1px solid #30363d; border-radius: 4px; cursor: pointer; padding: 0 5px; }
+        .todo-rename { cursor: text; }
+        .todo-rename:hover { text-decoration: underline dotted #8b949e; }
+        .todo-rename-box { width: 50%; background: transparent; border: 1px solid #58a6ff; border-radius: 4px; color: inherit; font: inherit; padding: 1px 4px; }
         .todo-remove { background: none; border: none; color: #8b949e; cursor: pointer; font-size: 13px; padding: 0 4px; visibility: hidden; }
         tr.todo-item:hover .todo-remove { visibility: visible; }
         .todo-remove:hover { color: #f85149; }

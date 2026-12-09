@@ -23,6 +23,8 @@ interface Saved {
   done: Record<string, DoneStep[]>;
   asked: Record<string, number>;
   added: Record<string, Added[]>;
+  /** Items I renamed on a subject's checklist: the title it came with (a default or an added one), and the title I gave it. */
+  renamed: Record<string, Record<string, string>>;
   /** Items taken off a subject's checklist, default ones included. */
   removed: Record<string, string[]>;
 }
@@ -34,7 +36,7 @@ export class TodoProgress {
   constructor(file: string) {
     this.file = file;
     // A file saved before checklists existed has no `added`, nor `removed`.
-    this.saved = { done: {}, asked: {}, added: {}, removed: {}, ...readJson<Partial<Saved>>(file, {}) };
+    this.saved = { done: {}, asked: {}, added: {}, removed: {}, renamed: {}, ...readJson<Partial<Saved>>(file, {}) };
   }
 
   /** The steps finished for `subject`, the latest first. */
@@ -50,6 +52,11 @@ export class TodoProgress {
   }
 
   /** The items added to `subject`'s checklist, in the order they were added. */
+  addedBy(subject: string, title: string): 'me' | 'judge' | null {
+    const item = (this.saved.added[subject] ?? []).find((each) => each.title === title);
+    return item ? (item.auto ? 'judge' : 'me') : null;
+  }
+
   added(subject: string): string[] {
     return (this.saved.added[subject] ?? []).map((item) => item.title);
   }
@@ -63,6 +70,19 @@ export class TodoProgress {
     }
     if (this.added(subject).includes(title)) { writeJson(this.file, this.saved); return; }
     this.saved.added[subject] = [...(this.saved.added[subject] ?? []), { title, auto }];
+    writeJson(this.file, this.saved);
+  }
+
+  /** What I renamed on `subject`'s checklist: the title an item came with, to the title it has now. */
+  renamed(subject: string): Record<string, string> {
+    return this.saved.renamed[subject] ?? {};
+  }
+
+  /** The item now titled `from` on `subject`'s checklist is titled `to`: a second rename follows the first. */
+  rename(subject: string, from: string, to: string): void {
+    const map = this.renamed(subject);
+    const origin = Object.keys(map).find((key) => map[key] === from) ?? from;
+    this.saved.renamed[subject] = { ...map, [origin]: to };
     writeJson(this.file, this.saved);
   }
 
@@ -93,13 +113,14 @@ export class TodoProgress {
       this.done(subject).filter((step) => !step.auto).map((step) => step.title),
       (this.saved.added[subject] ?? []).filter((item) => !item.auto).map((item) => item.title),
       this.removed(subject),
+      this.renamed(subject),
       this.saved.asked[subject] ?? 0,
     ]);
   }
 
   /** Forget subjects that are no longer judged. */
   keep(subjects: Set<string>): void {
-    const all = [this.saved.done, this.saved.asked, this.saved.added, this.saved.removed];
+    const all = [this.saved.done, this.saved.asked, this.saved.added, this.saved.removed, this.saved.renamed];
     const count = () => all.reduce((sum, map) => sum + Object.keys(map).length, 0);
     const before = count();
     for (const map of all) for (const key of Object.keys(map)) if (!subjects.has(key)) delete map[key];

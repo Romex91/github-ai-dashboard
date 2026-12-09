@@ -1006,6 +1006,15 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       githubService.removeItem(param(req, 'subject'), param(req, 'title'));
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
+  } else if (pathname === '/api/todo-rename' && req.method === 'POST') {
+    // An item's text, clicked and changed in place.
+    handlePost(req, res, (data) => {
+      const field = param(req, 'field');
+      const typed = (data._todoName as Record<string, unknown> | undefined)?.[field];
+      if (typeof typed !== 'string') throw new Error(`No TODO item in the request (field ${field}).`);
+      githubService.renameItem(param(req, 'subject'), param(req, 'from'), typed);
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+    });
   } else if (pathname === '/api/todo-add' && req.method === 'POST') {
     // An item typed under a TODO: it joins the end of that checkout's checklist, and the box is emptied.
     handlePost(req, res, (data) => {

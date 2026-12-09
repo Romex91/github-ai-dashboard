@@ -148,7 +148,7 @@ Skip it entirely and report the agent's running work and its progress. Whenever 
 - GOOD status: Theme diffs in 7 of 22 CSS migration reports, 15 still running; nav-footer-list-items gets attached and re-asked next.`,
   },
   nextSteps: {
-    title: 'Checklist of my own PRs',
+    title: 'TODO list: my PRs',
     usedBy: 'the same run as the in-depth judgement, on a checkout of my own PR or of a branch with none: its "- [ ]" lines are the checklist every such checkout starts with; the rest says how the AI ticks, adds and explains items. The tray\'s TODO panel shows the first open item',
     placeholders: ['username'],
     onSave: JUDGES_AGAIN,
@@ -174,7 +174,7 @@ The detail of the open item:
 - Name the file, the command or the person, and what you found that it should look at. Never "read the comments" or "investigate": you have just done that.`,
   },
   reviewSteps: {
-    title: 'Checklist of PRs I review',
+    title: 'TODO list: PRs I review',
     usedBy: 'the same run as the in-depth judgement, in place of "Checklist of my own PRs" when the checkout is a pull request my review was asked for: its "- [ ]" lines are the checklist, the rest says how the AI ticks, adds and explains items',
     placeholders: ['username'],
     onSave: JUDGES_AGAIN,

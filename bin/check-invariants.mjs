@@ -601,9 +601,14 @@ check('a status is green or red, never a third color: green is "no action needed
   && !/^- warning:/m.test(read('server/data/prompts.ts')) && !/status-warning/.test(read('server/render/row-render.ts')),
   'a yellow the AI is told about again, or a page that colors one');
 
+check('a renamed checklist item is a rename on top of the defaults and adds, so the × and the add box keep working, and the rename sends only its own box',
+  /\.map\(\(title\) => renamed\[title\] \?\? title\)/.test(svc)
+  && /filterSignals: \{include: \/\^_todoName\\\\\.\$\{field\}\$\/, exclude: \/\^\$\/\}/.test(read('server/render/tray-html.ts')),
+  'a renamed list frozen as a copy that × and the add box no longer change, or a rename that uploads every TODO\'s signals');
+
 check('an item taken off a checklist stays off: the judge cannot add it back, and keep() forgets it with its subject',
   /if \(this\.removed\(subject\)\.includes\(title\)\) \{\s*if \(auto\) return;/.test(read('server/data/todo-progress.ts'))
-  && /this\.saved\.added, this\.saved\.removed\]/.test(read('server/data/todo-progress.ts'))
+  && /this\.saved\.added, this\.saved\.removed, this\.saved\.renamed\]/.test(read('server/data/todo-progress.ts'))
   && /\.filter\(\(title\) => !removed\.has\(title\)\)/.test(svc),
   'a removed item the judge re-adds on its next run, or a removed list that outlives its PR');
 

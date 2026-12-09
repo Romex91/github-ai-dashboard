@@ -584,7 +584,7 @@ export interface Todo {
   /** The checklist items left to do, the one to take now first. Never a step that is in `done`. */
   steps: NextStep[];
   /** A checked-out TODO's checklist: how many of its items are ticked, of how many. Absent on one with no checkout. */
-  checklist?: { done: number; total: number; items: { title: string; done: 'me' | 'judge' | null }[] };
+  checklist?: { done: number; total: number; items: { title: string; done: 'me' | 'judge' | null; added: 'me' | 'judge' | null }[] };
   /** The steps I ticked lately, the latest first: shown crossed out at the end of the TODO's group. Never one the judge found done. */
   done: DoneStep[];
   /** The row the TODO list draws under it: the checkout's own row when it is checked out (state is not `none`), the PR's or issue's row otherwise. */
