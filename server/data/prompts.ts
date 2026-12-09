@@ -200,14 +200,15 @@ The detail of the open item:
   },
   terminalName: {
     title: 'Name of a tmux terminal',
-    usedBy: 'names a terminal opened from a row\'s tmux button, from what is on its screen',
+    usedBy: 'names a terminal opened from a row\'s tmux button, from what is on its screen, and again each time its checkout\'s status is updated',
     placeholders: [],
     onSave: 'Saving changes how the next terminal is named.',
     builtIn: `Name this terminal session after what is being done in it, so I can tell it from its neighbours at a glance.
 
 - Say the task, not the tool: "fix-flaky-login-spec", not "running-rspec".
 - If an AI agent is working in it, name what the agent was asked to do.
-- If nothing has happened yet, call it "idle-shell".`,
+- If nothing has happened yet, call it "idle-shell".
+- If it has a name already, answer with that name, word for word, while it still says what is being done there. Change it only when the work in it is now something else.`,
   },
   needsMe: {
     title: 'Does a notification need me',

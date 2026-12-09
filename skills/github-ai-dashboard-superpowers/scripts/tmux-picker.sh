@@ -22,6 +22,13 @@
 # When a VS Code terminal in a checkout does NOT become a tmux session, it says
 # why in one grey line: a terminal that silently stays a plain shell looks
 # exactly like a picker that was never installed.
+#
+# `code` works inside the sessions too. A shell in tmux was not started by VS
+# Code, so it lacks the window's socket (VSCODE_IPC_HOOK_CLI) and the `code`
+# that talks to it — over ssh, the bare `code` refuses: "only available inside
+# a Visual Studio Code terminal". Each VS Code terminal that attaches leaves
+# both in its session's environment, and `code` in a tmux shell reads them when
+# it runs: shells opened before the attach get them as well.
 
 # Variables AI coding agents set in their shells. A tmux client there would hang the agent.
 # Succeeds in an agent's shell, and leaves the variable that says so in $_ghd_var.
@@ -114,6 +121,11 @@ _ghd_picker() {
   # NARROWER of the two, so either can be made narrower and the other follows.
   # The dashboard sets the same when it attaches (tmux.ts).
   _ghd_tmux set-option -w -t "$_ghd_session" window-size smallest
+  # This VS Code window, for `code` in the session's shells (_ghd_code).
+  _ghd_cli=$(command -v code 2>/dev/null)
+  if [ -n "${VSCODE_IPC_HOOK_CLI:-}" ] && [ -n "$_ghd_cli" ]; then
+    _ghd_tmux set-environment -t "$_ghd_session" VSCODE_IPC_HOOK_CLI "$VSCODE_IPC_HOOK_CLI" \; set-environment -t "$_ghd_session" GHD_VSCODE_CLI "$_ghd_cli"
+  fi
   # The terminal IS the session from here on: when tmux ends — the session
   # exited, or you detached — the terminal closes. If tmux could not attach,
   # this stays an ordinary shell.
@@ -122,11 +134,33 @@ _ghd_picker() {
   _ghd_picker_says "tmux could not attach to $_ghd_session (its message is above)"
 }
 
+# `code` in a tmux shell: through the VS Code window that last attached a
+# terminal to this session, if its socket is still there; else, over ssh, the
+# newest VS Code server's window (a session the dashboard opened, a window
+# reloaded since); else the plain `code`, which says what it says.
+_ghd_code() {
+  _ghd_ipc=$(_ghd_tmux show-environment VSCODE_IPC_HOOK_CLI 2>/dev/null | sed -n 's/^VSCODE_IPC_HOOK_CLI=//p')
+  _ghd_cli=$(_ghd_tmux show-environment GHD_VSCODE_CLI 2>/dev/null | sed -n 's/^GHD_VSCODE_CLI=//p')
+  if ! [ -S "$_ghd_ipc" ] || ! [ -x "$_ghd_cli" ]; then
+    # Looked up by sh: in zsh a pattern that matches nothing is an error, and on a Mac nothing matches.
+    _ghd_ipc=$(sh -c 'ls -t "$1"/vscode-ipc-*.sock 2>/dev/null | head -n 1' _ "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}")
+    _ghd_cli=$(sh -c 'ls -t "$HOME"/.vscode-server/cli/servers/*/server/bin/remote-cli/code "$HOME"/.vscode-server/bin/*/bin/remote-cli/code 2>/dev/null | head -n 1')
+  fi
+  if [ -S "$_ghd_ipc" ] && [ -x "$_ghd_cli" ]; then
+    VSCODE_IPC_HOOK_CLI="$_ghd_ipc" "$_ghd_cli" "$@"
+  else
+    command code "$@"
+  fi
+}
+
 case $- in
   *i*)
     if [ -t 0 ] && [ -t 1 ] && [ -z "${TMUX:-}" ] && [ "${TERM_PROGRAM:-}" = vscode ] &&
       [ -z "${VSCODE_RESOLVING_ENVIRONMENT:-}" ] && [ -z "${GHD_TMUX_PICKER_DISABLE:-}" ]; then
       _ghd_picker
+    fi
+    if [ -n "${TMUX:-}" ] && [ -z "${GHD_TMUX_PICKER_DISABLE:-}" ]; then
+      code() { _ghd_code "$@"; }
     fi
     ;;
 esac

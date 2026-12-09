@@ -351,14 +351,14 @@ export function newest(lines: string[], chars: number): string {
   return kept.length ? kept.join('\n') : (lines.at(-1) ?? '').slice(-chars);
 }
 
-/** The whole naming prompt: the fixed frame around the editable `instructions` and what the terminal shows. */
-function namePrompt(instructions: string, screen: string): string {
-  return `${instructions}\n\nAnswer with the name alone: 2 to 4 lowercase words joined by "-".\n\n# The terminal\n\n${screen}\n`;
+/** The whole naming prompt: the fixed frame around the editable `instructions`, the name the AI gave it before (none: a first name) and what the terminal shows. */
+function namePrompt(instructions: string, screen: string, current: string | null): string {
+  return `${instructions}\n\nAnswer with the name alone: 2 to 4 lowercase words joined by "-".\n\n# Its name now\n\n${current ?? '(none yet)'}\n\n# The terminal\n\n${screen}\n`;
 }
 
 /** The naming prompt as it is sent, with `slot` where its editable text goes — around `screen`, or a line saying what stands there. */
-export function nameFrame(slot: string, screen?: string): string {
-  return namePrompt(slot, screen ?? '‹the last lines on the terminal\'s screen›');
+export function nameFrame(slot: string, screen?: string, current?: string | null): string {
+  return namePrompt(slot, screen ?? '‹the last lines on the terminal\'s screen›', current === undefined ? '‹the name the AI gave it before, if any›' : current);
 }
 
 /** What one terminal shows right now, as the naming prompt carries it. */
@@ -374,14 +374,17 @@ export async function screenOf(addr: string, id: string): Promise<string> {
 export async function nameSession(addr: string, id: string): Promise<void> {
   const { host } = parseCloneAddr(addr);
   const session = await requireSession(addr, id);
+  // The AI's own earlier name, which the prompt keeps while it fits: not a placeholder, nor a name the user typed and took off.
+  const current = session.placeholder || session.typed ? null : session.name;
   const raw = await askClaude({
     model: models.of('terminalName'),
-    prompt: namePrompt(prompts.text('terminalName'), await screenOf(addr, id)),
+    prompt: namePrompt(prompts.text('terminalName'), await screenOf(addr, id), current),
     reason: `name terminal ${session.name}`,
   });
   // tmux itself refuses "." and ":" in a session name.
   const wanted = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   if (!wanted) throw new Error(`claude gave no usable name for terminal ${session.name}: ${raw.slice(0, 200)}`);
+  if (wanted === session.name && !session.placeholder && !session.typed) return;
   const name = await freeName(host, session, wanted);
   await tmux(host, ['rename-session', '-t', session.id, name, ';', 'set-option', '-t', session.id, '@ghs_autoname', '0'], `rename terminal to ${name}`);
 }
@@ -411,6 +414,21 @@ async function freeName(host: string | null, session: TmuxSession, wanted: strin
   let name = wanted;
   for (let n = 2; taken.has(name); n++) name = `${wanted}-${n}`;
   return name;
+}
+
+/**
+ * Name again every terminal of the checkout the AI names: one with its
+ * placeholder and something on it, and one the AI named before, which keeps
+ * that name while it still fits (the prompt says so). A name the user typed
+ * stays.
+ */
+export async function renameAutoNamed(addr: string): Promise<void> {
+  const { host } = parseCloneAddr(addr);
+  for (const session of await sessions(addr)) {
+    if (session.typed) continue;
+    if (session.placeholder && (await log(host, session)).split('\n').length < NAMEABLE_LINES) continue;
+    await nameSession(addr, session.id);
+  }
 }
 
 /** Name every terminal of the checkout that still carries its placeholder and has something on it. True when any name changed. */

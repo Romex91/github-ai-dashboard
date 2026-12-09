@@ -34,7 +34,7 @@ import { isPluginPrompt, prompts } from './prompts.ts';
 import { guessRule, type BadOutput } from './bad-output.ts';
 import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
-import { createSession, inVscode, installCommand, killAll, newLines, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
+import { createSession, inVscode, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
 import { NEW_LINES_SHOWN, statusLines, updateStatus, writeStatus, type StatusLine } from './checkout-status.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines } from './cooperation.ts';
@@ -1337,6 +1337,8 @@ export class GithubService {
     void (async () => {
       const lines = await newLines(addr, NEW_LINES_SHOWN);
       if (!lines) return;
+      // The same news may rename its terminals: the AI's names follow the work, and keep while they fit.
+      void renameAutoNamed(addr).catch((err: Error) => console.error(`terminal names of ${addr}:`, err.message));
       const current = row.ai!.statusText;
       const answer = await updateStatus({
         addr, current, newLines: lines, history: this.statuses.get(addr) ?? [], working: this.activity.state(addr) === 'active',

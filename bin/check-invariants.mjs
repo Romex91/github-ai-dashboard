@@ -811,6 +811,15 @@ check('the installer appends one line to each present agent\'s global instructio
     'a skill that never reaches the machines, or one no agent is told to use');
 }
 
+// The AI names a terminal again as its work changes, keeping the old name
+// while it fits; a name the user typed is theirs and is never replaced.
+check('terminals the AI named are named again on status updates, with their old name offered; typed names stay',
+  /if \(session\.typed\) continue;/.test(read('server/data/tmux.ts'))
+  && /const current = session\.placeholder \|\| session\.typed \? null : session\.name;/.test(read('server/data/tmux.ts'))
+  && /# Its name now/.test(read('server/data/tmux.ts'))
+  && /void renameAutoNamed\(addr\)\.catch/.test(svc),
+  'a terminal named after its first task forever, or a name the user typed replaced by the AI');
+
 // Two artifact reads at once can end in the wrong order (a slow host holds
 // one back), and the older list would hide a report attached in between.
 check('artifacts are read one at a time, and a read asked for during one runs after it',
