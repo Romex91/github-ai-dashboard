@@ -227,6 +227,15 @@ When the next step is the user's choice between options — two designs, two fix
 7. **Rush to the next round.** While the user is still answering reports, do only what the next report needs: the change itself and the screenshots, output or numbers that show it. Postpone the optional work (new tests, linters, typechecks, full test suites, cleanups, docs) and keep a list of it. The user reviews every report first; do the list after the last one is approved, and tell them when it is done.
 8. **Write each option for whoever acts on it.** A list of steps for a person says what the person does ("Walk through the reports"), not what an agent produces ("Attach a report"). Name only skills the person has: the dashboard's own, or ones you saw installed.
 
+Good and bad, from real turns:
+
+- Bad: asked "how does the AI keep track of the progress?", you print a paragraph of how it works in the terminal.
+  Good: you show it: a report of the screens where that tracking shows, each marked, then one question about what to change.
+- Bad: an answer brings a new request ("B, and also a button to edit the list"), and you ask about it with ASCII previews and a paragraph in the question.
+  Good: you build each way of doing it, attach a decision report of their screenshots, and ask one short question that starts with the report's file name.
+- Bad: a question whose text explains the options, so the user reads instead of looks.
+  Good: one line of question; everything else is in the report, on screenshots.
+
 ### The decision report
 
 ```sh
