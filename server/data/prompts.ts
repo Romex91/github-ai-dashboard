@@ -143,7 +143,14 @@ GOOD status: Your 2 new custom-page visreg tests pass 6/6. Review the attached a
 
 # Never mention typed or unsent text at a terminal prompt ("sits unsent", "press Enter", "may sit unsent"); say what decision the agent needs, in goal terms.
 BAD status: Coverage audit: your "go with option 3" sits unsent in its prompt, press Enter. Your "show me the first report" may sit unsent.
-GOOD status: Coverage audit waits on your pick`,
+GOOD status: Coverage audit waits on your pick
+
+# Text at a terminal's ❯ prompt is my own next order, never a status.
+Skip it entirely and report the agent's running work and its progress. Whenever you suggest to interact with unfinished prompt thew user will be frustrated. For some reason you are ignoring all the previous GOOD/BAD examples for this one. Seriously, don't. Never ever ever say PRESS ENTER. Each time you do it a puppy dies.
+
+- BAD status: Your message "check which env vars the rake tasks need" is typed but unsent; press Enter. All 18 pending reports were regenerated…
+
+- GOOD status: Theme diffs in 7 of 22 CSS migration reports, 15 still running; nav-footer-list-items gets attached and re-asked next.`,
   },
   nextSteps: {
     title: 'Checklist of my own PRs',

@@ -903,21 +903,3 @@ export interface SkillDecision {
   picks?: HunkPick[][];
 }
 
-/**
- * Two dashboards that see each other, as peer-role.ts decides: whether they
- * pair, and which is the main host (it runs every command; the other shows
- * its dashboard).
- */
-export type Pairing =
-  /** Different versions: each stays on its own, and says which to update. */
-  | { kind: 'versions'; other: string; mine: string; theirs: string }
-  /** Nobody chose yet: ask. `choices` can reach the other over ssh, the recommended one first. */
-  | { kind: 'ask'; other: string; choices: string[] }
-  /** The user said "Not now" for this pair. */
-  | { kind: 'declined'; other: string }
-  /** The chosen main host is a third machine: these two each pair with it, not with each other. */
-  | { kind: 'elsewhere'; other: string; main: string }
-  /** The chosen main cannot run commands on the other (it has not connected it). */
-  | { kind: 'unreachable'; other: string; main: string }
-  /** One main, one display. */
-  | { kind: 'paired'; other: string; main: string; display: string };

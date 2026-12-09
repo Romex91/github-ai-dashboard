@@ -594,6 +594,12 @@ check('a checkout\'s checklist is its prompt\'s "- [ ]" lines, then the items ad
   && /pathname === '\/api\/todo-add' && req\.method === 'POST'[\s\S]{0,400}githubService\.addItem\(param\(req, 'subject'\), typed\)/.test(srv),
   'a checklist that ignores the prompt the user edited, or a typed item that leaks into every TODO\'s box');
 
+check('an item taken off a checklist stays off: the judge cannot add it back, and keep() forgets it with its subject',
+  /if \(this\.removed\(subject\)\.includes\(title\)\) \{\s*if \(auto\) return;/.test(read('server/data/todo-progress.ts'))
+  && /this\.saved\.added, this\.saved\.removed\]/.test(read('server/data/todo-progress.ts'))
+  && /\.filter\(\(title\) => !removed\.has\(title\)\)/.test(svc),
+  'a removed item the judge re-adds on its next run, or a removed list that outlives its PR');
+
 check('a TODO\'s whole checklist folds behind its count: the click flips a page-only signal, nothing is asked of the server',
   /data-on:click="\$\{attr\(`\$_todoOpen\.t\$\{stepId\(todo\.subject, ''\)\} = !\$_todoOpen\.t/.test(read('server/render/tray-html.ts'))
   && (read('server/render/tray-html.ts').match(/data-show="\$_todoOpen\./g) || []).length === 2
@@ -1167,7 +1173,7 @@ check('an open tray page is patched as its lists change, and reloads when the se
 // A patch resets every attribute it carries, and a tab's class and a pane's
 // display are the page's own state.
 check('the tray stream patches the lists and the counts, never a tab or a pane',
-  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{hiddenCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}\$\{hiddenCheckoutsSetting\(view\)\}\$\{peerBox\(view\.peer\)\}\$\{peerSetting\(view\.peer\)\}`;/.test(trayHtml)
+  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{hiddenCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}\$\{hiddenCheckoutsSetting\(view\)\}\$\{peerSetting\(view\.peer\)\}`;/.test(trayHtml)
     // The hidden list's fold sits OUTSIDE the patched list: the list is patched, the fold's open state is the page's.
     && /<div data-show="\$_hiddenOpen" style="display:none">\$\{hiddenCheckoutsSetting\(view\)\}<\/div>/.test(trayHtml),
   'the open pane snaps back to the default every two seconds');
@@ -1669,31 +1675,19 @@ const notSettings = SYNCED_FILES.filter((name) => /cache|unimportant|auto-unarch
 check('only settings are synced to the gist: no cache, no AI verdicts, nothing machine-specific',
   SYNCED_FILES.length >= 4 && notSettings.length === 0 && !/readdirSync/.test(settingsSync),
   `not a setting, but on the upload list: ${notSettings.join(', ')}`);
-// One rule for the gist and for a paired dashboard: per file, the newer side
-// wins, and what is newer here is handed back to be sent.
-{
-  const { SettingsSync } = await import('../server/data/settings-sync.ts');
-  const { mkdtempSync, writeFileSync, readFileSync: readText, rmSync, utimesSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'ghd-merge-'));
-  writeFileSync(join(dir, 'period.json'), '{"period":"7d"}');
-  writeFileSync(join(dir, 'todo-order.json'), '{"order":["a"]}');
-  utimesSync(join(dir, 'period.json'), new Date(1000_000), new Date(1000_000));
-  const sync = new SettingsSync(dir);
-  const back = sync.merge({ 'period.json': { at: 2000_000, content: { period: '30d' } }, 'todo-order.json': { at: 1, content: { order: ['old'] } } }, 'a test');
-  const pulled = JSON.parse(readText(join(dir, 'period.json'), 'utf8')).period === '30d';
-  const kept = JSON.parse(readText(join(dir, 'todo-order.json'), 'utf8')).order[0] === 'a';
-  const again = Object.keys(sync.merge({ 'period.json': { at: 2000_000, content: { period: '30d' } } }, 'a test'));
-  rmSync(dir, { recursive: true });
-  check('settings merge one way for the gist and a paired dashboard: the newer file wins, the older side gets it back',
-    pulled && kept && Object.keys(back).join() === 'todo-order.json' && again.join() === 'todo-order.json'
-    && /const newer = this\.merge\(remote\.files, 'the gist'\);/.test(settingsSync)
-    && ['hidden-checkouts.json', 'todo-order.json', 'main-host.json'].every((name) => SYNCED_FILES.includes(name)),
-    'a setting changed on one machine that the other overwrites with an older copy');
-}
+// The main host is the ONLY machine with settings: it pushes, nothing is
+// merged, no file time decides anything. A machine that becomes the main takes
+// every setting from the gist as it is, and the gist names the main host.
+check('settings have one writer, the main host: pushed up, never merged; a new main takes the gist whole',
+  !/merge\(|mtimeMs|statSync/.test(settingsSync)
+    && /if \(doc\.main && doc\.main !== this\.me\) return doc\.main;/.test(settingsSync)
+    && /if \(doc\.files\[name\]\) writeText\(path, JSON\.stringify\(doc\.files\[name\]\.content\)\);\n\s*else rmSync\(path, \{ force: true \}\);/.test(settingsSync)
+    && /await this\.save\(state, \{ \.\.\.doc, version: 1, main: this\.me \}\);/.test(settingsSync)
+    && ['hidden-checkouts.json', 'todo-order.json'].every((name) => SYNCED_FILES.includes(name)) && !SYNCED_FILES.includes('main-host.json'),
+  'two machines each keeping settings and trading them by file time: a clock a few minutes off loses an edit');
 check('the settings gist is secret, and an A/B container never syncs',
-  /public: false/.test(settingsSync) && /const settingsSync = new SettingsSync\(DATA_DIR\);/.test(srv) && /if \(!TWIN_SERVERS && !mainLink\) settingsSync\.start\(\);/.test(srv),
+  /public: false/.test(settingsSync) && /const settingsSync = new SettingsSync\(DATA_DIR, githubService\.machine\);/.test(srv)
+    && /if \(mainLink\) mainLink\.start\(\);\nelse if \(TWIN_SERVERS\) startWork\(\);\nelse \{/.test(srv),
   'a container syncing would write test fixtures into the real account\'s settings through the gh proxy');
 
 // --- dragged column widths -------------------------------------------------
@@ -1818,56 +1812,38 @@ check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidde
 }
 
 // --- two dashboards, one main host -----------------------------------------------
-// The rule is one pure function both sides run on the same inputs, so they agree.
+// Two roles and nothing else: the settings gist names the main host, which
+// reads that before it does any work; every other dashboard is its display.
+// A display on another version than its main's shows nothing of the main's.
 {
-  const { pairing, roleOf, pairKey } = await import('../server/data/peer-role.ts');
-  const side = (name, connects, startedAt = 1, version = '1.0.5') => ({ name, version, startedAt, connects, files: {} });
-  const none = { main: null, declined: [] };
-  const mac = side('mac', ['lf'], 5), lf = side('lf', ['mac'], 2);
-  const askBoth = pairing(mac, lf, none);
-  const askOne = pairing(side('mac', ['lf']), side('lf', []), none);
-  const tie = pairing(side('b', ['a'], 3), side('a', ['b'], 3), none);
-  const chosen = pairing(mac, lf, { main: 'mac', declined: [] });
-  const fromLf = pairing(lf, mac, { main: 'mac', declined: [] });
-  const cannot = pairing(side('mac', []), side('lf', ['mac']), { main: 'mac', declined: [] });
-  const versions = pairing(mac, side('lf', ['mac'], 2, '1.0.6'), { main: 'mac', declined: [] });
-  const declined = pairing(mac, lf, { main: null, declined: [pairKey('lf', 'mac')] });
-  const elsewhere = pairing(mac, lf, { main: 'third', declined: [] });
-  // Nothing is asked before the two swapped settings: an answer given on the other machine may not be here yet.
   const { Peering } = await import('../server/data/peer.ts');
-  const { SettingsSync: Sync } = await import('../server/data/settings-sync.ts');
-  const { mkdtempSync: tmp, rmSync: rm } = await import('node:fs');
-  const { tmpdir: tdir } = await import('node:os');
-  const { join: pjoin } = await import('node:path');
-  const dirs = [tmp(pjoin(tdir(), 'ghd-peer-')), tmp(pjoin(tdir(), 'ghd-peer-'))];
-  const [pa, pb] = dirs.map((dir, i) => new Peering(dir, new Sync(dir), () => ({ name: ['mac', 'lf'][i], version: '1', startedAt: i, port: 7777, connects: i ? [] : ['lf'] })));
-  pa.seen('lf-alias', JSON.stringify(pb.info()));
-  const before = pa.state();
-  pb.hello({ info: pa.info(), files: {} }, () => null);
-  const asked = pb.state()?.kind;
-  rm(dirs[0], { recursive: true }); rm(dirs[1], { recursive: true });
+  const { existsSync: exists } = await import('node:fs');
+  const peering = new Peering(() => ({ name: 'mac', version: '1', port: 7777, main: 'mac', connects: ['lf'] }));
+  peering.seen('lf-alias', JSON.stringify({ name: 'lf', version: '1', port: 7777, main: 'mac', connects: [] }));
+  const seen = peering.list().map(({ info, alias }) => `${info.name}@${alias}`).join();
+  peering.seen('lf-alias', null);
+  const peer = read('server/data/peer.ts');
   const hostWatch = read('server/data/host-watch.ts');
-  check('two dashboards that see each other ask once who is main, then agree from either side; other versions never pair',
-    askBoth.kind === 'ask' && askBoth.choices.join() === 'lf,mac' && askOne.kind === 'ask' && askOne.choices.join() === 'mac' && tie.choices.join() === 'a,b'
-    && chosen.kind === 'paired' && chosen.main === 'mac' && roleOf('mac', chosen) === 'main' && roleOf('lf', fromLf) === 'display'
-    && cannot.kind === 'unreachable' && versions.kind === 'versions' && declined.kind === 'declined' && roleOf('mac', declined) === 'alone'
-    && elsewhere.kind === 'elsewhere' && before === null && asked === 'ask'
-    // Found through the watch already open to the host, by a GET only; settings change hands by SettingsSync.merge alone.
-    && /peer=\$\(curl -sf -m 2 http:\/\/localhost:\$\{PEER_PORT\}\/api\/peer /.test(hostWatch) && !/curl[^\n]*-X POST/.test(hostWatch)
-    && /this\.settings\.merge\(from\.files, from\.info\.name\)/.test(read('server/data/peer.ts'))
-    && /from\.info\.version === mine\.version \?/.test(read('server/data/peer.ts'))
-    && /'main-host\.json'/.test(read('server/data/settings-sync.ts')),
-    'two mains judging the same rows twice, a dialog that asks again on every page load, or two versions trading settings files they read differently');
+  check('one main host, named by the settings gist and read before any work; a display on another version waits for its update',
+    seen === 'lf@lf-alias' && peering.list().length === 0
+    && !exists(new URL('../server/data/peer-role.ts', import.meta.url)) && !/settings|hello|merge/i.test(peer.replace(/^\/\/.*$/gm, ''))
+    && !/\/api\/main-host|\/api\/peer\/hello/.test(srv)
+    && /const main = await settingsSync\.round\(\)[^\n]*\n\s*if \(main === githubService\.machine\) \{ startWork\(\); settingsSync\.start\(becomeDisplayOf\); \}\n\s*else becomeDisplayOf\(main\);/.test(srv)
+    && /if \(!mainLink!\.status\(\)\.up \|\| otherMainVersion\(\)\) \{ mainIsDown\(req, res\); return; \}/.test(srv)
+    && /await settingsSync\.takeOver\(\);\n\s*peerLinks\.clear\(\);/.test(srv)
+    // Found through the watch already open to the host, by a GET only.
+    && /peer=\$\(curl -sf -m 2 http:\/\/localhost:\$\{PEER_PORT\}\/api\/peer /.test(hostWatch) && !/curl[^\n]*-X POST/.test(hostWatch),
+    'two mains judging the same rows twice, each with its own code\'s prompts, or a display showing a page whose scripts are another version\'s');
 }
 
 // A display runs nothing of its own: no sweep, no gist, no gh. Every request
 // but what is about its own machine goes to the main, and a role change is a
 // restart, so no timer of the old role outlives it.
 check('a display starts no work, sends every route but its own few to the main, and changes role only by a restart',
-  /if \(mainLink\) mainLink\.start\(\);\nelse githubService\.start\(/.test(srv) && /if \(!TWIN_SERVERS && !mainLink\) settingsSync\.start\(\);/.test(srv)
+  /if \(mainLink\) mainLink\.start\(\);\nelse if \(TWIN_SERVERS\) startWork\(\);/.test(srv)
   && /if \(mainLink && !DISPLAY_LOCAL\.has\(pathname\) && !pathname\.startsWith\('\/public\/'\)\) \{\n\s*toMain\(req, res, mainLink\.dashboardPort\);/.test(srv)
   && /if \(mainLink\) \{ toMain\(req, res, mainLink\.artifactsPort\); return; \}/.test(srv)
-  && /const DISPLAY_LOCAL = new Set\(\['\/api\/peer', '\/api\/peer\/hello', '\/api\/display-live', '\/api\/display\/become-main', '\/api\/open-vscode', '\/api\/tray-window'\]\);/.test(srv)
+  && /const DISPLAY_LOCAL = new Set\(\['\/api\/peer', '\/api\/display-live', '\/api\/display\/become-main', '\/api\/display\/install-update', '\/api\/open-vscode', '\/api\/tray-window'\]\);/.test(srv)
   // The display's ports listen on loopback only: the network still reaches nothing but /tv.
   && (read('server/data/peer-link.ts').match(/'-[LR]', `127\.0\.0\.1:\$\{/g) || []).length === 4
   && /setTimeout\(\(\) => process\.exit\(0\), 300\)/.test(srv.slice(srv.indexOf('function restartAs'))),
@@ -1885,16 +1861,6 @@ check('a display starts no work, sends every route but its own few to the main, 
       && /mainLink\.onDown = \(\) => \{ for \(const upstream of atMain\) upstream\.destroy\(/.test(srv) && /atMain\.add\(upstream\);/.test(srv),
     'a display that takes a sleeping main\'s sshd for the main, and hangs every page until TCP gives up');
 }
-// The other dashboard hears of a new version through the hello even when the
-// two no longer pair: a display whose main was updated must stop being one.
-{
-  const peer = read('server/data/peer.ts');
-  check('a hello goes across versions too, but settings merge only on the same version',
-    !/if \(info\.version !== mine\.version\) return;/.test(peer) && /if \(answer\.info\.version === this\.me\(\)\.version\) \{\n\s*this\.settings\.merge\(/.test(peer)
-      && /from\.info\.version === mine\.version \? this\.settings\.merge\(/.test(peer),
-    'a display whose main updated keeps waiting on it as "unreachable", and cannot update itself');
-}
-
 // --- the TV page: four parts, looked at only, and its link in Settings ---------
 {
   const tv = read('server/render/tv-html.ts');

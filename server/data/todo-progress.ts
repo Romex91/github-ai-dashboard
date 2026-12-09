@@ -23,6 +23,8 @@ interface Saved {
   done: Record<string, DoneStep[]>;
   asked: Record<string, number>;
   added: Record<string, Added[]>;
+  /** Items taken off a subject's checklist, default ones included. */
+  removed: Record<string, string[]>;
 }
 
 export class TodoProgress {
@@ -31,8 +33,8 @@ export class TodoProgress {
 
   constructor(file: string) {
     this.file = file;
-    // A file saved before checklists existed has no `added`.
-    this.saved = { done: {}, asked: {}, added: {}, ...readJson<Partial<Saved>>(file, {}) };
+    // A file saved before checklists existed has no `added`, nor `removed`.
+    this.saved = { done: {}, asked: {}, added: {}, removed: {}, ...readJson<Partial<Saved>>(file, {}) };
   }
 
   /** The steps finished for `subject`, the latest first. */
@@ -54,8 +56,24 @@ export class TodoProgress {
 
   /** `title` joins the end of `subject`'s checklist. `auto`: the judge added it; otherwise the user did. */
   add(subject: string, title: string, auto: boolean): void {
-    if (this.added(subject).includes(title)) return;
+    // The judge never brings back an item I took off; I may, and then it is no longer taken off.
+    if (this.removed(subject).includes(title)) {
+      if (auto) return;
+      this.saved.removed[subject] = this.removed(subject).filter((each) => each !== title);
+    }
+    if (this.added(subject).includes(title)) { writeJson(this.file, this.saved); return; }
     this.saved.added[subject] = [...(this.saved.added[subject] ?? []), { title, auto }];
+    writeJson(this.file, this.saved);
+  }
+
+  /** The items taken off `subject`'s checklist. */
+  removed(subject: string): string[] {
+    return this.saved.removed[subject] ?? [];
+  }
+
+  /** `title` is taken off `subject`'s checklist, for good. */
+  remove(subject: string, title: string): void {
+    this.saved.removed[subject] = [...this.removed(subject), title];
     writeJson(this.file, this.saved);
   }
 
@@ -74,13 +92,14 @@ export class TodoProgress {
     return JSON.stringify([
       this.done(subject).filter((step) => !step.auto).map((step) => step.title),
       (this.saved.added[subject] ?? []).filter((item) => !item.auto).map((item) => item.title),
+      this.removed(subject),
       this.saved.asked[subject] ?? 0,
     ]);
   }
 
   /** Forget subjects that are no longer judged. */
   keep(subjects: Set<string>): void {
-    const all = [this.saved.done, this.saved.asked, this.saved.added];
+    const all = [this.saved.done, this.saved.asked, this.saved.added, this.saved.removed];
     const count = () => all.reduce((sum, map) => sum + Object.keys(map).length, 0);
     const before = count();
     for (const map of all) for (const key of Object.keys(map)) if (!subjects.has(key)) delete map[key];

@@ -1,5 +1,4 @@
 import { escapeHtml, todayStr } from '../lib/helpers.ts';
-import { peerBox, type PeerView } from './peer-view.ts';
 import type { ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
@@ -66,8 +65,6 @@ export interface PageView {
   query: string;
   /** The tabs the plugins hold: none without plugins, and none under TWIN_SERVERS. */
   pluginTabs: PluginTabView[];
-  /** The other dashboard, if one is seen: the "choose the main host" dialog, or why the two cannot pair. */
-  peer: PeerView;
 }
 
 /** Render the whole page. */
@@ -156,7 +153,7 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, peer }: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs }: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // The machines the page names: their colours, and the load line of the hosts dialog and the checkout dialogs.
   const pageHosts = { hosts: sshHosts, loads: hostLoads };
@@ -428,7 +425,6 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             attribute above is already in the DOM. Vendored rather than CDN-loaded:
             the A/B containers have no guaranteed egress, and it is the only file
             besides error-banner.ts that the browser loads at all. */
-        + peerBox(peer)
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
         /* Defines the tmux-term element the terminals dialog is made of. Small:
             it fetches xterm.js itself, the first time a terminal is shown. */

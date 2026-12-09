@@ -13,15 +13,16 @@
 // The display's ssh also runs a small script on the main that says every few
 // seconds whether the main's dashboard answers (`up` / `down`), and prints its
 // `/api/peer` when that changes, as the host watch does: that is how a display
-// learns a setting changed, and that its main went away, without asking on a
-// timer of its own. Without its own ssh, the display asks the same question
-// itself, every round, through the main's link: nothing else can tell it.
+// learns its main went away, and which version the main runs, without asking
+// on a timer of its own. Without its own ssh, the display asks the same
+// question itself, every round, through the main's link: nothing else can tell it.
 import type { ChildProcess } from 'node:child_process';
 import { get } from 'node:http';
 import { join } from 'node:path';
 import { rmSync } from 'node:fs';
 import { spawnSsh } from '../lib/helpers.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
+import type { PeerInfo } from './peer.ts';
 
 /** This machine as a display: which machine is its main, how it reaches it, and the main's ports. Per machine: never synced. */
 export interface PeerLink {
@@ -44,8 +45,8 @@ export class PeerLinkStore {
 const backoff = (attempt: number): number => Math.min(30_000, 5_000 * 2 ** Math.max(0, attempt - 1));
 const ROUND_SECONDS = 3;
 
-/** What the display knows about its link: up, or how long and how many times it has tried. */
-export interface LinkState { up: boolean; attempts: number; downSince: number | null }
+/** What the display knows about its link: up, or how long and how many times it has tried; and the main's version once it said. */
+export interface LinkState { up: boolean; attempts: number; downSince: number | null; version: string | null }
 
 /**
  * The display's side. With an alias it holds the ssh (`-L`) and starts it
@@ -55,19 +56,22 @@ export interface LinkState { up: boolean; attempts: number; downSince: number | 
 export class MainLink {
   private child: ChildProcess | null = null;
   private retry: NodeJS.Timeout | undefined;
-  private state: LinkState = { up: false, attempts: 0, downSince: Date.now() };
+  private state: LinkState = { up: false, attempts: 0, downSince: Date.now(), version: null };
   /** With its own ssh the script says `down` every round; a try is counted on the same backoff as the other way. */
   private countAt = 0;
   private readonly link: PeerLink;
   private readonly myPort: number;
-  private readonly onInfo: (json: string | null) => void;
   /** Run when the main stops answering: requests still waiting on it are cut, so their pages show the waiting page. */
   onDown: () => void = () => undefined;
 
-  constructor(link: PeerLink, myPort: number, onInfo: (json: string | null) => void) {
+  constructor(link: PeerLink, myPort: number) {
     this.link = link;
     this.myPort = myPort;
-    this.onInfo = onInfo;
+  }
+
+  /** The main's `/api/peer`, or nothing: its version is what a display checks against its own. */
+  private said(json: string): void {
+    if (json) this.state.version = (JSON.parse(json) as PeerInfo).version;
   }
 
   get dashboardPort(): number { return this.myPort + 2; }
@@ -87,7 +91,7 @@ export class MainLink {
   private down(): void {
     if (this.state.up) {
       console.error(`main host ${this.link.main}: unreachable — trying again`);
-      this.state = { up: false, attempts: 0, downSince: Date.now() };
+      this.state = { up: false, attempts: 0, downSince: Date.now(), version: this.state.version };
       this.countAt = 0;
       this.onDown();
     }
@@ -95,7 +99,7 @@ export class MainLink {
 
   private up(): void {
     if (!this.state.up) console.log(`main host ${this.link.main}: connected`);
-    this.state = { up: true, attempts: 0, downSince: null };
+    this.state = { up: true, attempts: 0, downSince: null, version: this.state.version };
   }
 
   private schedule(): void {
@@ -111,9 +115,12 @@ export class MainLink {
       // asked every round while it answers, on the backoff while it does not. A timer, because there is nothing to watch.
       const next = () => { if (this.state.up) { clearTimeout(this.retry); this.retry = setTimeout(() => this.attempt(), ROUND_SECONDS * 1000); } else this.schedule(); };
       const ask = get({ host: '127.0.0.1', port: this.dashboardPort, path: '/api/peer', timeout: 3000 }, (answer) => {
-        answer.resume();
-        if (answer.statusCode === 200) this.up(); else this.down();
-        next();
+        let body = '';
+        answer.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+        answer.on('end', () => {
+          if (answer.statusCode === 200) { this.said(body); this.up(); } else this.down();
+          next();
+        });
       });
       ask.on('timeout', () => ask.destroy());
       ask.on('error', () => { this.down(); next(); });
@@ -142,7 +149,7 @@ export class MainLink {
           this.down();
           if (Date.now() >= this.countAt) { this.state.attempts += 1; this.countAt = Date.now() + backoff(this.state.attempts); }
         }
-        else if (line.startsWith('peer')) this.onInfo(line.slice('peer '.length) || null);
+        else if (line.startsWith('peer')) this.said(line.slice('peer '.length));
       }
     });
     ssh.on('error', (err) => console.error(`main host ${this.link.main}: could not start ssh —`, err.message));
@@ -150,7 +157,6 @@ export class MainLink {
       if (this.child !== ssh) return;
       this.child = null;
       this.down();
-      this.onInfo(null);
       this.schedule();
     });
     ssh.stdin!.on('error', () => undefined);

@@ -7,7 +7,7 @@
 // A page like any other: the same two scripts as the dashboard, every
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
-import { peerBox, peerSetting, type PeerView } from './peer-view.ts';
+import { peerSetting, type PeerView } from './peer-view.ts';
 import { escapeHtml } from '../lib/helpers.ts';
 import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnLayouts, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
@@ -36,7 +36,7 @@ export interface TrayView {
   /** This machine's name, as every dashboard names it, and the dashboard's version. */
   machine: string;
   version: string;
-  /** The other dashboard, if one is seen: the dialog, and the Settings section that picks the main host. */
+  /** Which machine is the main host, for the Settings section. */
   peer: PeerView;
   /** Every artifact attached to a checkout: a TODO shows its checkout's. */
   artifacts: ArtifactRow[];
@@ -297,6 +297,7 @@ function checklistRows(todo: Todo, view: TrayView, head: string): string {
         + (item.done
           ? `<input type="checkbox" checked disabled/> <s>${escapeHtml(item.title)}</s>${item.done === 'judge' ? ' <span class="todo-by" title="The AI saw it done">AI</span>' : ''}`
           : `<input type="checkbox" class="todo-check" data-testid="todo-item-check" title="Done" data-on:change="@post('${href('/api/todo-manual-done', { subject: todo.subject, title: item.title }, view.query)}')"/> ${escapeHtml(item.title)}`)
+        + ` <button class="todo-remove" data-testid="todo-remove" title="Take it off this checklist" data-on:click="@post('${href('/api/todo-remove', { subject: todo.subject, title: item.title }, view.query)}')">×</button>`
       + `</td>`
     + `</tr>`
   )).join('');
@@ -485,7 +486,7 @@ const unimportantCount = (view: TrayView): string => `<span id="unimportant-coun
  * data-class / data-show state the page owns, which a patch would reset.
  */
 export function trayLive(view: TrayView): string {
-  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${hiddenCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}${hiddenCheckoutsSetting(view)}${peerBox(view.peer)}${peerSetting(view.peer)}`;
+  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${hiddenCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}${hiddenCheckoutsSetting(view)}${peerSetting(view.peer)}`;
 }
 
 const PANES = ['feed', 'todo', 'settings'];
@@ -578,7 +579,6 @@ export function buildTrayHtml(view: TrayView): string {
         /* What a row's checkout button opens, as on the dashboard. */
         + dialogHost()
         + checkoutDialogHost()
-        + peerBox(view.peer)
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
         /* Defines the tmux-term element the terminals dialog is made of, as on the dashboard. */
         + `<script defer src="/public/terminal.ts"></script>`
@@ -659,6 +659,9 @@ export const TRAY_CSS = `
         .todo-item s { color: #8b949e; }
         .todo-by { font-size: 11px; color: #8b949e; border: 1px solid #30363d; border-radius: 3px; padding: 0 3px; }
         .todo-toggle { background: transparent; border: 1px solid #30363d; border-radius: 4px; cursor: pointer; padding: 0 5px; }
+        .todo-remove { background: none; border: none; color: #8b949e; cursor: pointer; font-size: 13px; padding: 0 4px; visibility: hidden; }
+        tr.todo-item:hover .todo-remove { visibility: visible; }
+        .todo-remove:hover { color: #f85149; }
         .todo-count { color: #8b949e; font-size: 12px; margin-left: 4px; }
         .todo-add { margin-left: 22px; width: 60%; background: transparent; border: 1px dashed #30363d; border-radius: 4px; color: inherit; padding: 2px 6px; font: inherit; font-size: 12px; }
         .todo-head.loading { color: #8b949e; font-style: italic; font-weight: 400; }

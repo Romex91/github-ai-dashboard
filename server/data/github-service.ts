@@ -411,8 +411,6 @@ export class GithubService {
   vscode = false;
   /** The dashboard on a watched host answered differently (host-watch.ts `peer`): the controller hands it to peer.ts. */
   onPeer: (host: string, json: string | null) => void = () => undefined;
-  /** A host was walked: what this machine reaches may have changed (peer.ts tells the other dashboard). */
-  onWalked: () => void = () => undefined;
   /** This machine's name, as every dashboard names it (machine-name.ts). Known once init() is done. */
   machine = '';
   private ghVersion = 'unknown';
@@ -433,9 +431,6 @@ export class GithubService {
     if (WATCH_HOSTS) watchLocalLoad((load) => this.loads.set(null, load));
     this.vscode = await hasVsCode();
     console.log(`VS Code ${this.vscode ? 'found' : 'not found'}`);
-    // Not awaited: a broken gh must render as an error on the page, not refuse the port.
-    void runCmd('gh', ['--version']).then((v) => { this.ghVersion = v.match(/\d+\.\d+\.\d+/)?.[0] || v.trim(); });
-    void claudeVersion().then((version) => { this.claudeVersion = version; });
   }
 
   /**
@@ -446,6 +441,9 @@ export class GithubService {
   async start(period: PeriodValue, hosts: string[], ignored: readonly string[]): Promise<void> {
     // Before the first walk, here and on the hosts: an ignored checkout is never read, not even once.
     ignoreCheckouts(ignored);
+    // Only the main host runs gh and claude, so only it asks their versions. Not awaited: a broken gh must render as an error on the page, not refuse the port.
+    void runCmd('gh', ['--version']).then((v) => { this.ghVersion = v.match(/\d+\.\d+\.\d+/)?.[0] || v.trim(); });
+    void claudeVersion().then((version) => { this.claudeVersion = version; });
     const tick = () => this.refreshAll().then(() => this.sweep()).catch(reportFailure);
     void this.plugins.load({
       context: async (checkout) => ({ statuses: this.statuses.get(checkout) ?? [], log: await logLines(checkout) }),
@@ -698,7 +696,6 @@ export class GithubService {
         this.remotes.set(host, twin
           ? emptyRemote(host, `${host} is named "${found.name}", the same as ${twin}. Rename one (System Settings › General › Sharing on a Mac, hostnamectl elsewhere).`)
           : { ...found, error: null });
-        this.onWalked();
       },
       (err: Error) => {
         console.error(`ssh host ${host}: walk failed —`, err.message);
@@ -1690,7 +1687,8 @@ export class GithubService {
    */
   private checklist(subject: string): string[] {
     const defaults = defaultChecklist(prompts.fill(this.isReview(subject) ? 'reviewSteps' : 'nextSteps', { username: this.username }));
-    return [...new Set([...defaults, ...this.progress.added(subject)])];
+    const removed = new Set(this.progress.removed(subject));
+    return [...new Set([...defaults, ...this.progress.added(subject)])].filter((title) => !removed.has(title));
   }
 
   /** The checklist items not finished, the one to take now first: it carries the judge's detail, while that is about it. */
@@ -1705,6 +1703,13 @@ export class GithubService {
   private progressOf(subject: string): Progress {
     const done = new Map(this.progress.done(subject).map((step) => [step.title, step.auto ? 'judge' as const : 'me' as const]));
     return { checklist: this.checklist(subject).map((title) => ({ title, done: done.get(title) ?? null })), stamp: this.progress.stamp(subject) };
+  }
+
+  /** I took an item off a subject's checklist: it is gone from it, and the judge is asked again. */
+  removeItem(subject: string, title: string): void {
+    if (!this.checklist(subject).includes(title)) throw new Error(`"${title}" is not on that checklist. Reload the page.`);
+    this.progress.remove(subject, title);
+    this.redeepen(subject);
   }
 
   /** I added an item to a subject's checklist: it joins the end, and the judge is asked again, told about it. */

@@ -669,13 +669,13 @@ const COMMANDS = {
   pair(a, r, slug) {
     twoSided(r, 'report pair');
     const images = ['left', 'right'].map((s) => need(`--${s}-image`, a.one(`${s}-image`)));
-    return shotsSection(a, r, images.map((x) => ({ image: keepImage(slug, x) })));
+    return shotsSection(a, r, images.map((x) => ({ image: keepImage(slug, x) })), slug);
   },
   screenshots(a, r, slug) {
     const n = sideNames(r).length, images = a.all('image');
     if (n === 2) refuse(`this report has two sides (${sideNames(r).join(', ')}): its screenshots are pairs, report pair --left-image … --right-image …`);
     if (images.length !== n) refuse(`the report has ${n} sides (${sideNames(r).join(', ')}): give one --image per side, in that order; got ${images.length}`);
-    return shotsSection(a, r, images.map((x) => ({ image: keepImage(slug, x) })));
+    return shotsSection(a, r, images.map((x) => ({ image: keepImage(slug, x) })), slug);
   },
   console(a, r, slug) {
     twoSided(r, 'report console');
@@ -927,10 +927,21 @@ function setSides(a, r) {
   const pr = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/.exec(r.sides[1].url || '');
   r.pr = pr ? { url: pr[0], repo: pr[1], sha: git(['rev-parse', 'HEAD']).trim() } : null;
 }
-/** One screenshot per side, in the sides' order: each is headed by its side, and says what it shows through its marks. */
-function shotsSection(a, r, items) {
+/** The fewest pixels a screenshot of an app shows from top to bottom: a narrow strip hides where on the page the difference is. */
+const MIN_SHOT_HEIGHT = 700;
+/**
+ * One screenshot per side, in the sides' order: each is headed by its side, and says what it shows through its marks.
+ * `slug` is given for a screenshot of an app, which must show at least MIN_SHOT_HEIGHT pixels; a console's drawn output is as tall as its text.
+ */
+function shotsSection(a, r, items, slug) {
   const hasCrop = a.has('crop-top') || a.has('crop-height');
   const crop = hasCrop && { top: number('--crop-top', a.one('crop-top')), height: number('--crop-height', a.one('crop-height')) };
+  if (slug) for (const [i, x] of items.entries()) {
+    const size = pngSize(slug, x.image);
+    if (!size) continue;
+    const shown = crop ? Math.min(crop.height, size.h - crop.top) : size.h;
+    if (shown < MIN_SHOT_HEIGHT) refuse(`screenshot ${i + 1} shows ${shown} px from top to bottom; a screenshot shows at least ${MIN_SHOT_HEIGHT}: take it with a viewport at least ${MIN_SHOT_HEIGHT} px tall, and never cut it narrower (${crop ? '--crop-height' : 'a cropped file'})`);
+  }
   const shots = items.map((x) => ({ image: x.image, ...(crop ? { crop } : {}) }));
   return addSection(r, { type: 'shots', title: need('--title', a.one('title')), shots, annotations: [] });
 }
@@ -1070,6 +1081,10 @@ async function main() {
     // Named after the report: every report's file is report.html, and one name in a terminal is one artifact's versions.
     const added = spawnSync('sh', [join(HERE, 'artifact'), 'add', out, title, `${slug}.html`], { stdio: 'inherit' });
     if (added.status !== 0) process.exit(added.status ?? 1);
+    // Chrome sees red boxes; it cannot see an arrow that ends on nothing. Only a look at the drawn page can.
+    if (r.sections.some((s) => (s.type === 'shots' || s.type === 'texts') && (s.annotations || []).length)) {
+      say(`\nBefore you ask about it, LOOK at the drawn page: screenshot ${out} in a browser, every section, and check each arrow ends on the element its label names, on every side. One that points at empty space or at another element: measure it again (getBoundingClientRect() on the page you screenshot), fix it with report remove + report mark, and attach again.`);
+    }
     // Only when the reports agree on the change under review; otherwise `report coverage --old-version` says it.
     // A decision's code compares options, not a change: no coverage.
     const pairs = new Set(r.kind === 'decision' ? [] : r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files.map((f) => `${f.from}\t${f.to}`)));

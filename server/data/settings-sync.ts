@@ -1,23 +1,20 @@
 // The dashboard's settings, kept in a secret gist of the active `gh` account,
-// so that a second machine running the dashboard shows the same thing: what is
+// so that whichever machine is the main host shows the same thing: what is
 // archived, what was marked important, the period, which events the feed
 // shows, the edited prompts.
 //
+// The gist also names the main host: the ONE machine that runs gh, git and
+// claude, and the only one with settings. It pushes every change of a setting
+// up; nothing is ever merged. A display keeps no settings of its own and never
+// reads the gist (peer-link.ts). When a machine becomes the main host, it takes
+// every setting from the gist as it is (takeOver) and names itself there; the
+// old main reads that at its next round and becomes a display.
+//
 // SETTINGS ONLY. Nothing that can be worked out again goes up: not the AI
 // cache, not the AI's "unimportant" verdicts, not the event feed — and nothing
-// that is about THIS machine, like its ssh hosts. See
-// SYNCED_FILES; bin/check-invariants.mjs holds the list to that.
-//
-// It works on the FILES under data/, from outside: the code that reads and
-// writes a setting does not know this exists. Every SYNC_MS the files are
-// compared with the gist, one file at a time, and the NEWER side wins — a file
-// edited here goes up, a file edited elsewhere comes down. "Newer" is the time
-// the file was last changed, on whichever machine changed it.
-//
-// Whole files, so two machines changing the SAME file within one interval
-// lose the older change. One person at one machine at a time does not do that.
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+// that is about THIS machine, like its ssh hosts. See SYNCED_FILES;
+// bin/check-invariants.mjs holds the list to that.
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCmd } from '../lib/helpers.ts';
 import { readJson, writeJson, writeText } from '../lib/json-file.ts';
@@ -40,8 +37,6 @@ export const SYNCED_FILES = [
   'plugin-periods.json',
   'skills-ignored.json',
   'terminal-keys.json',
-  // Which of two paired dashboards is the main host (peer-role.ts).
-  'main-host.json',
   ...PROMPT_IDS.map((id) => `prompts/${id}.json`),
 ];
 
@@ -50,31 +45,22 @@ const GIST_FILE = 'github-ai-dashboard-settings.json';
 const GIST_DESCRIPTION = 'github-ai-dashboard settings (written by the dashboard; edit there, not here)';
 const SYNC_MS = 30_000;
 
-/** One setting file, in the gist or from a paired dashboard: its parsed content and when it was last changed, in ms. */
-export interface RemoteFile { at: number; content: unknown }
-interface RemoteDoc { version: 1; files: Record<string, RemoteFile> }
+/** One setting file in the gist. `at` is kept only so the document keeps the shape older dashboards read. */
+interface RemoteFile { at: number; content: unknown }
+/** The gist's document: the main host, and every setting as the main host last saved it. */
+interface RemoteDoc { version: 1; main?: string; files: Record<string, RemoteFile> }
 
-/** What this machine remembers between syncs: per file, the content it last agreed on with the gist. */
-interface LocalState {
-  /** Whose gist `gistId` is. Another `gh` account means another gist. */
-  login: string;
-  gistId: string;
-  files: Record<string, { hash: string; at: number }>;
-}
-
-const hash = (text: string) => createHash('sha1').update(text).digest('hex');
+/** Which gist is this machine's, between rounds. */
+interface LocalState { login: string; gistId: string }
 
 export class SettingsSync {
   private readonly dir: string;
-  private running: Promise<void> | null = null;
+  private readonly me: string;
+  private running: Promise<string> | null = null;
 
-  constructor(dir: string) { this.dir = dir; }
+  constructor(dir: string, me: string) { this.dir = dir; this.me = me; }
 
   private get stateFile(): string { return join(this.dir, 'settings-sync.json'); }
-
-  private state(): LocalState {
-    return readJson(this.stateFile, { login: '', gistId: '', files: {} });
-  }
 
   /** The gist's id for the active account, or '' when it has none yet. */
   private async findGist(): Promise<string> {
@@ -87,7 +73,7 @@ export class SettingsSync {
     const file = JSON.parse(await runCmd('gh', ['api', `gists/${gistId}`, '--jq', `.files["${GIST_FILE}"]`], { reason: 'read the settings gist' }));
     if (!file) throw new Error(`settings gist ${gistId} has no ${GIST_FILE}`);
     // The API cuts a file off at 1 MB. Settings are a few KB; anything near the
-    // limit is a bug, and half a document must not be merged.
+    // limit is a bug, and half a document must not be taken.
     if (file.truncated) throw new Error(`settings gist ${gistId} is too large to read`);
     return JSON.parse(file.content);
   }
@@ -98,80 +84,79 @@ export class SettingsSync {
     return (await runCmd('gh', [...args, '--input', '-', '--jq', '.id'], { stdin: body, reason: 'write the settings gist' })).trim();
   }
 
-  /** One round, coalesced: pull what is newer in the gist, push what is newer here. */
-  sync(): Promise<void> {
-    this.running ??= this.round().finally(() => { this.running = null; });
-    return this.running;
+  /** The gist of the active account and its document (empty when there is none yet). */
+  private async remote(): Promise<{ state: LocalState; doc: RemoteDoc }> {
+    const login = (await runCmd('gh', ['api', 'user', '--jq', '.login'], { reason: 'whose settings gist' })).trim();
+    const known = readJson<LocalState>(this.stateFile, { login: '', gistId: '' });
+    const gistId = known.login === login && known.gistId ? known.gistId : await this.findGist();
+    const doc: RemoteDoc = gistId ? await this.readGist(gistId) : { version: 1, files: {} };
+    return { state: { login, gistId }, doc };
   }
 
-  private async round(): Promise<void> {
-    const login = (await runCmd('gh', ['api', 'user', '--jq', '.login'], { reason: 'whose settings gist' })).trim();
-    const known = this.state();
-    const gistId = known.login === login && known.gistId ? known.gistId : await this.findGist();
-    const remote: RemoteDoc = gistId ? await this.readGist(gistId) : { version: 1, files: {} };
-    const newer = this.merge(remote.files, 'the gist');
-    // The state is read again: merge() wrote it.
-    const state = { ...this.state(), login, gistId };
-    if (Object.keys(newer).length) {
-      state.gistId = await this.writeGist(gistId, { version: 1, files: { ...remote.files, ...newer } });
-      console.log(`settings: saved to gist ${state.gistId}`);
-    }
+  private async save(state: LocalState, doc: RemoteDoc): Promise<void> {
+    state.gistId = await this.writeGist(state.gistId, doc);
     writeJson(this.stateFile, state, 1);
   }
 
-  /**
-   * Every setting file here, with when it last changed. A file that still
-   * hashes to what was last agreed on keeps that agreement's time — only an
-   * edit made on this machine gets this machine's clock.
-   */
-  files(): Record<string, RemoteFile> {
-    const state = this.state();
-    const out: Record<string, RemoteFile> = {};
+  /** Every setting file here, parsed. */
+  private files(): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
     for (const name of SYNCED_FILES) {
       const path = join(this.dir, name);
-      if (!existsSync(path)) continue;
-      const text = readFileSync(path, 'utf8');
-      const agreed = state.files[name];
-      out[name] = { at: agreed?.hash === hash(text) ? agreed.at : Math.round(statSync(path).mtimeMs), content: JSON.parse(text) };
+      if (existsSync(path)) out[name] = JSON.parse(readFileSync(path, 'utf8'));
     }
     return out;
   }
 
   /**
-   * THE rule, for the gist and for a paired dashboard alike: per file, the
-   * newer side wins. What `incoming` has newer is written here; what is newer
-   * here (or missing there) is returned, for the caller to send back.
-   * Synchronous, so two merges never interleave.
+   * One round of the main host, coalesced: the machine the gist names as the
+   * main host, and, when that is this one, every setting changed here pushed
+   * up. A gist that names nobody yet is claimed.
    */
-  merge(incoming: Record<string, RemoteFile>, from: string): Record<string, RemoteFile> {
-    const state = this.state();
-    const here = this.files();
-    const newer: Record<string, RemoteFile> = {};
-    let pulledPrompt = false;
-    for (const name of SYNCED_FILES) {
-      const mine = here[name];
-      const there = incoming[name];
-      if (there && (!mine || there.at > mine.at)) {
-        const text = JSON.stringify(there.content);
-        writeText(join(this.dir, name), text);
-        state.files[name] = { hash: hash(text), at: there.at };
-        pulledPrompt ||= name.startsWith('prompts/');
-        console.log(`settings: ${name} updated from ${from}`);
-      } else if (mine) {
-        state.files[name] = { hash: hash(readFileSync(join(this.dir, name), 'utf8')), at: mine.at };
-        if (!there || mine.at > there.at) newer[name] = mine;
-      }
-    }
-    // The prompt store keeps what it read in memory.
-    if (pulledPrompt) prompts.forget();
-    writeJson(this.stateFile, state, 1);
-    return newer;
+  round(): Promise<string> {
+    this.running ??= this.push().finally(() => { this.running = null; });
+    return this.running;
   }
 
-  /** Sync now, then every SYNC_MS. A round that fails is reported and the next one tries again. */
-  start(): void {
-    const tick = () => this.sync().then(undefined, (err: Error) => { console.error('settings sync failed —', err.message); });
-    void tick();
-    setInterval(tick, SYNC_MS).unref();
+  private async push(): Promise<string> {
+    const { state, doc } = await this.remote();
+    if (doc.main && doc.main !== this.me) return doc.main;
+    const files = { ...doc.files };
+    let changed = doc.main !== this.me;
+    for (const [name, content] of Object.entries(this.files())) {
+      if (JSON.stringify(doc.files[name]?.content) === JSON.stringify(content)) continue;
+      files[name] = { at: Date.now(), content };
+      changed = true;
+    }
+    if (changed) {
+      await this.save(state, { version: 1, main: this.me, files });
+      console.log(`settings: saved to gist ${state.gistId}`);
+    }
+    return this.me;
+  }
+
+  /**
+   * This machine becomes the main host: every setting as the gist has it
+   * (one the gist lacks is removed here, so nothing of this machine's own is
+   * left), and the gist names this machine.
+   */
+  async takeOver(): Promise<void> {
+    const { state, doc } = await this.remote();
+    for (const name of SYNCED_FILES) {
+      const path = join(this.dir, name);
+      if (doc.files[name]) writeText(path, JSON.stringify(doc.files[name].content));
+      else rmSync(path, { force: true });
+    }
+    // The prompt store keeps what it read in memory.
+    prompts.forget();
+    await this.save(state, { ...doc, version: 1, main: this.me });
+    console.log(`settings: ${this.me} took over as the main host`);
+  }
+
+  /** A round every SYNC_MS; `displaced` hears of a gist that names another main host. A round that fails is reported. */
+  start(displaced: (main: string) => void): void {
+    setInterval(() => {
+      this.round().then((main) => { if (main !== this.me) displaced(main); }, (err: Error) => { console.error('settings sync failed —', err.message); });
+    }, SYNC_MS).unref();
   }
 }

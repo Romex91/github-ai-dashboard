@@ -31,9 +31,9 @@ import { pluginPanel, type PluginTabView } from './render/plugin-tab-view.ts';
 import { buildTvHtml, tvLive, type TvView } from './render/tv-html.ts';
 import { lanAddresses, lanName } from './data/lan-address.ts';
 import { VERSION } from './data/self-update.ts';
-import { Peering, type Hello } from './data/peer.ts';
+import { PEER_PORT, Peering } from './data/peer.ts';
 import { MainLink, PeerLinkStore, holdReverse, type PeerLink } from './data/peer-link.ts';
-import { mainDown, mainDownPage, peerBox, type PeerView } from './render/peer-view.ts';
+import { mainDown, mainDownPage, otherVersion, otherVersionPage, type PeerView } from './render/peer-view.ts';
 import { cloneAddr, parseCheckoutId, type DashItem, type ModelPick, type RowKind, type HunkPick, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
@@ -175,48 +175,44 @@ const requestQuery = (req: http.IncomingMessage) => pageQuery(testRunId(req));
 process.on('unhandledRejection', (reason) => console.error('Unhandled rejection:', reason));
 
 await githubService.init();
-const settingsSync = new SettingsSync(DATA_DIR);
-const STARTED_AT = Date.now();
+const settingsSync = new SettingsSync(DATA_DIR, githubService.machine);
 /**
- * The other dashboard, when an ssh host runs one: whether the two pair, and
- * which is the main host (peer.ts, peer-role.ts). Under TWIN_SERVERS no host
- * is watched, so none is ever seen.
+ * The other dashboards this machine's ssh hosts run, as their host watch reads
+ * them (peer.ts). Under TWIN_SERVERS no host is watched, so none is ever seen.
  */
-const peering = new Peering(DATA_DIR, settingsSync, () => ({
-  name: githubService.machine, version: VERSION, startedAt: STARTED_AT, port: Number(PORT),
+const peering = new Peering(() => ({
+  name: githubService.machine, version: VERSION, port: Number(PORT), main: DISPLAY ? DISPLAY.main : githubService.machine,
   // A display runs no walk: what it can reach is its main, when it holds the link itself.
   connects: DISPLAY ? (DISPLAY.alias ? [DISPLAY.main] : []) : githubService.connectedNames(),
 }));
 githubService.onPeer = (host, json) => peering.seen(host, json);
-githubService.onWalked = () => peering.poke();
 /**
  * The machine whose screen a request is drawn for: this one, or the display
  * whose proxy passed it on (toMain sets the header). "This machine" on a page
  * means that one.
  */
 const viewerOf = (req: http.IncomingMessage): string => (req.headers['x-ghd-viewer'] as string | undefined) ?? githubService.machine;
-/** The pairing as the viewer's machine sees it: the same rule, from its side. */
-const peerView = (req: http.IncomingMessage): PeerView => {
-  const me = viewerOf(req);
-  const state = peering.state();
-  // The other of a display is this machine, the main.
-  return { me, version: VERSION, state: state && me !== githubService.machine ? { ...state, other: githubService.machine } : state, query: requestQuery(req) };
-};
+/** The main host, as the viewer's machine is told: this machine draws every page, so it is the main. */
+const peerView = (req: http.IncomingMessage): PeerView => ({
+  me: viewerOf(req), main: githubService.machine, query: requestQuery(req),
+  displays: peering.list().filter(({ info }) => info.main === githubService.machine).map(({ info }) => info.name),
+});
 
 /**
- * This machine as a display (peer-link.ts), decided at start: it was paired as
- * one, and the synced choice still names that main. Then it runs no work at
- * all, and every request but DISPLAY_LOCAL goes to the main through the link.
+ * This machine as a display (peer-link.ts), decided at start by its link file:
+ * written when the settings gist named another machine the main host, removed
+ * when this one became it. A display runs no work at all, keeps no settings,
+ * and every request but DISPLAY_LOCAL goes to the main through the link.
  * A role change is a restart (pm2 starts the server again), as an update is.
  */
 const peerLinks = new PeerLinkStore(DATA_DIR);
-const DISPLAY: PeerLink | null = (() => {
-  const link = TWIN_SERVERS ? null : peerLinks.read();
-  if (link && peering.setting().main === link.main && link.main !== githubService.machine) return link;
-  if (link) peerLinks.clear();
-  return null;
-})();
-const mainLink = DISPLAY ? new MainLink(DISPLAY, Number(PORT), (json) => peering.seen(DISPLAY.alias!, json)) : null;
+const DISPLAY: PeerLink | null = TWIN_SERVERS ? null : peerLinks.read();
+const mainLink = DISPLAY ? new MainLink(DISPLAY, Number(PORT)) : null;
+/** The main's version, when the display knows it and it is not this machine's: then the display shows nothing of the main's. */
+const otherMainVersion = (): string | null => {
+  const version = mainLink?.status().version ?? null;
+  return version && version !== VERSION ? version : null;
+};
 /** Requests passed to the main and not finished: cut when it stops answering, or a sleeping main holds them forever. */
 const atMain = new Set<http.ClientRequest>();
 if (mainLink) mainLink.onDown = () => { for (const upstream of atMain) upstream.destroy(new Error(`main host ${DISPLAY!.main} stopped answering`)); };
@@ -227,29 +223,21 @@ function restartAs(why: string): void {
   console.log(`restarting: ${why}`);
   setTimeout(() => process.exit(0), 300).unref();
 }
-/** The main's link onto a display that cannot reach it (holdReverse), while there is one. */
-let reverse: { alias: string; stop: () => void } | null = null;
-const stopReverse = () => { reverse?.stop(); reverse = null; };
-/** After anything that may change the pairing: become a display, stop being one, or hold the display's link. */
+/** The settings gist names another machine the main host: this one becomes its display. */
+function becomeDisplayOf(main: string): void {
+  peerLinks.write({ main, alias: peering.aliasOf(main), port: peering.other(main)?.port ?? Number(PEER_PORT) });
+  restartAs(`${main} is the main host: this machine becomes its display`);
+}
+/** The main's links onto its displays that cannot reach it themselves (holdReverse), by alias. */
+const reverses = new Map<string, () => void>();
+/** The host watch said something new about another dashboard: hold the link of each display of this machine that has no way here. */
 peering.onChange = () => {
-  if (TWIN_SERVERS) return;
-  const state = peering.state();
-  if (DISPLAY) {
-    // Only the choice moving, or a version apart, ends it: a main that just restarted says it reaches
-    // nobody until its first walk, which is not a reason to start doing the work here.
-    if (peering.setting().main !== DISPLAY.main || state?.kind === 'versions') { peerLinks.clear(); restartAs(`no longer ${DISPLAY.main}'s display`); }
-    return;
-  }
-  if (state?.kind !== 'paired') { stopReverse(); return; }
-  const other = peering.other(state.other)!;
-  if (state.display === githubService.machine) {
-    peerLinks.write({ main: state.main, alias: peering.aliasOf(state.main), port: other.port });
-    restartAs(`${state.main} is the main host: this machine becomes its display`);
-    return;
-  }
-  const alias = peering.aliasOf(state.display);
-  if (other.connects.includes(githubService.machine) || !alias) { stopReverse(); return; }
-  if (reverse?.alias !== alias) { stopReverse(); reverse = { alias, stop: holdReverse(alias, other.port, Number(PORT)) }; }
+  if (TWIN_SERVERS || DISPLAY) return;
+  const need = new Map(peering.list()
+    .filter(({ info }) => info.main === githubService.machine && !info.connects.includes(githubService.machine))
+    .map(({ info, alias }) => [alias, info.port]));
+  for (const [alias, stop] of reverses) if (!need.has(alias)) { stop(); reverses.delete(alias); }
+  for (const [alias, port] of need) if (!reverses.has(alias)) reverses.set(alias, holdReverse(alias, port, Number(PORT)));
 };
 /** This machine's name on the local network, once: the TV page's link in Settings. */
 const LAN_NAME = await lanName();
@@ -412,7 +400,7 @@ function fromThisMachine(req: http.IncomingMessage): boolean {
  * machine — the pairing, the waiting page, VS Code here, the tray window's
  * size here. (`/public/` too: the same files on both, by the same version.)
  */
-const DISPLAY_LOCAL = new Set(['/api/peer', '/api/peer/hello', '/api/display-live', '/api/display/become-main', '/api/open-vscode', '/api/tray-window']);
+const DISPLAY_LOCAL = new Set(['/api/peer', '/api/display-live', '/api/display/become-main', '/api/display/install-update', '/api/open-vscode', '/api/tray-window']);
 
 /**
  * Hand a display's request to its main, through the link (peer-link.ts), and
@@ -421,7 +409,7 @@ const DISPLAY_LOCAL = new Set(['/api/peer', '/api/peer/hello', '/api/display-liv
  * artifacts origin is made from) all work as they do there.
  */
 function toMain(req: http.IncomingMessage, res: http.ServerResponse, port: number): void {
-  if (!mainLink!.status().up) { mainIsDown(req, res); return; }
+  if (!mainLink!.status().up || otherMainVersion()) { mainIsDown(req, res); return; }
   let closed = false;
   const headers = { ...req.headers, 'x-ghd-viewer': githubService.machine, 'x-ghd-artifacts-port': String(ARTIFACTS_PORT) };
   const upstream = http.request({ host: '127.0.0.1', port, method: req.method, path: req.url, headers }, (answer) => {
@@ -442,17 +430,21 @@ function toMain(req: http.IncomingMessage, res: http.ServerResponse, port: numbe
   req.pipe(upstream);
 }
 
-/** The main does not answer: a page gets the waiting page, a page's request a reload (which reaches it), anything else a 502. */
+/** The main does not answer, or runs another version: a page gets the waiting or update page, a page's request a reload (which reaches it), anything else a 502. */
 function mainIsDown(req: http.IncomingMessage, res: http.ServerResponse): void {
   const link = mainLink!.status();
+  const theirs = otherMainVersion();
   if (req.headers.accept?.includes('text/html')) {
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(mainDownPage({ main: DISPLAY!.main, ...link, query: requestQuery(req), title: 'GitHub AI Dashboard' }));
+    const title = 'GitHub AI Dashboard';
+    res.end(theirs
+      ? otherVersionPage({ main: DISPLAY!.main, mine: VERSION, theirs, query: requestQuery(req), title })
+      : mainDownPage({ main: DISPLAY!.main, ...link, query: requestQuery(req), title }));
   } else if (req.headers['datastar-request']) {
     void sendPatches(req, res, (patch) => signals(patch, { _reload: true }));
   } else {
     res.writeHead(502, { 'Content-Type': 'text/plain' });
-    res.end(`Main host ${DISPLAY!.main} unreachable.`);
+    res.end(theirs ? `Main host ${DISPLAY!.main} runs dashboard ${theirs}, this machine ${VERSION}: update this machine.` : `Main host ${DISPLAY!.main} unreachable.`);
   }
 }
 
@@ -592,7 +584,6 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     vscode: githubService.vscode,
     query: requestQuery(req),
     pluginTabs: pluginTabsFor(req),
-    peer: peerView(req),
   });
   if (COVERAGE) assertNoInlineScripts(html);
   return html;
@@ -759,12 +750,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sentWidths = '';
       const layoutsAtStart = JSON.stringify(columnLayoutFor(req).all());
       let sentHidden = JSON.stringify(hiddenFor(req).list());
-      let sentPeer = peerBox(peerView(req));
       while (open) {
-        // The other dashboard appeared, asks who is the main host, or its version moved.
-        const peer = peerBox(peerView(req));
-        if (peer !== sentPeer) patch.patchElements(peer);
-        sentPeer = peer;
         const hosts = hostsOf(req);
         // Column widths dragged on another page, or come down from the settings gist.
         const widths = columnWidthStyle(columnWidthsFor(req).all());
@@ -825,20 +811,38 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sent = '';
       while (open) {
         const link = mainLink.status();
-        if (link.up) { signals(patch, { _reload: true }); return; }
-        const html = mainDown({ main: DISPLAY!.main, ...link, query: requestQuery(req) });
+        const theirs = otherMainVersion();
+        if (link.up && !theirs) { signals(patch, { _reload: true }); return; }
+        const html = theirs
+          ? otherVersion({ main: DISPLAY!.main, mine: VERSION, theirs, query: requestQuery(req) })
+          : mainDown({ main: DISPLAY!.main, ...link, query: requestQuery(req) });
         if (html !== sent) patch.patchElements(html);
         sent = html;
         await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
       }
     });
   } else if (pathname === '/api/display/become-main' && req.method === 'POST') {
-    // A display whose main is gone does the work itself: now, or (forever) as the chosen main host.
-    handlePost(req, res, () => {
+    // A display becomes the main host: every setting from the gist, the gist names it, and it does the work.
+    // The old main, if it still answers, is told to read the gist now rather than at its next round.
+    handlePost(req, res, async () => {
       if (!DISPLAY) throw new Error('This machine is the main host already.');
-      if (param(req, 'forever') === 'true') peering.choose(githubService.machine);
+      await settingsSync.takeOver();
       peerLinks.clear();
-      restartAs('the user made this machine do the work itself');
+      restartAs('the user made this machine the main host');
+      if (mainLink!.status().up) await fetch(`http://127.0.0.1:${mainLink!.dashboardPort}/api/peer/recheck`, { method: 'POST' });
+      return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/display/install-update' && req.method === 'POST') {
+    // A display on another version than its main's: its own update, the one thing it runs.
+    handlePost(req, res, async () => {
+      await githubService.installUpdate();
+      return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/peer/recheck' && req.method === 'POST') {
+    // A display just became the main host: read the gist now, and step down.
+    handlePost(req, res, async () => {
+      const main = await settingsSync.round();
+      if (main !== githubService.machine) becomeDisplayOf(main);
       return sendPatches(req, res);
     });
   } else if (pathname === '/api/peer/checkout-id' && req.method === 'GET') {
@@ -849,23 +853,6 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // The dashboard on another machine asking about this one: its host watch, run here over ssh, so from this machine.
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(peering.info()));
-  } else if (pathname === '/api/peer/hello' && req.method === 'POST') {
-    // The other dashboard, over its ssh link to this machine: who it is and its settings; the newer of ours go back.
-    handleRaw(req, res, async () => {
-      const from = JSON.parse((await bodyOf(req)).toString('utf8')) as Hello;
-      const answer = peering.hello(from, (name) => githubService.aliasOfMachine(name));
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(answer));
-    });
-  } else if ((pathname === '/api/main-host' || pathname === '/api/main-host/decline' || pathname === '/api/main-host/ask-again') && req.method === 'POST') {
-    // The "choose the main host" dialog, or Settings: written to main-host.json, which the other dashboard gets at once.
-    handlePost(req, res, () => {
-      if (pathname === '/api/main-host') peering.choose(param(req, 'main'));
-      else if (pathname === '/api/main-host/decline') peering.decline(param(req, 'other'));
-      else peering.askAgain();
-      // The tray's Settings follow on its own stream; every page has the box.
-      return sendPatches(req, res, (patch) => { patch.patchElements(peerBox(peerView(req))); });
-    });
   } else if (pathname === '/api/notifications' && req.method === 'GET') {
     // The tray app's poll (tray/main.mjs): the unread notifications that
     // happened since it started. JSON and not a patch, because the reader is not a page.
@@ -1011,6 +998,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // The checkbox on a TODO: its step is finished. The list is redrawn with the next one.
     handlePost(req, res, () => {
       githubService.finishStep(param(req, 'subject'));
+      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+    });
+  } else if (pathname === '/api/todo-remove' && req.method === 'POST') {
+    // The × on a checklist item: it is taken off that checkout's checklist, default items too.
+    handlePost(req, res, () => {
+      githubService.removeItem(param(req, 'subject'), param(req, 'title'));
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
     });
   } else if (pathname === '/api/todo-add' && req.method === 'POST') {
@@ -1544,10 +1537,16 @@ http.createServer((req, res) => {
 // caught here so it reaches the unhandledRejection handler, which logs the
 // whole reason where a local `.catch` logged only `err.message`.
 // A display does no work of its own: its main does it all (peer-link.ts).
+// Anything else asks the settings gist who the main host is BEFORE it does any
+// work, so a main that comes back after another took over never judges a row
+// twice; a gist that names nobody is claimed. Never in an A/B container: its
+// data/ is a test fixture, and its `gh` is a caching proxy to the host's real account.
+const startWork = () => githubService.start(new Triage(DATA_DIR).period(), new SshHosts(DATA_DIR).connected(), new IgnoredCheckouts(DATA_DIR).pieces());
 if (mainLink) mainLink.start();
-else githubService.start(new Triage(DATA_DIR).period(), new SshHosts(DATA_DIR).connected(), new IgnoredCheckouts(DATA_DIR).pieces());
-
-// Settings follow the gh account to its other machines — see settings-sync.ts.
-// Never in an A/B container: its data/ is a test fixture, and its `gh` is a
-// caching proxy to the host's real account.
-if (!TWIN_SERVERS && !mainLink) settingsSync.start();
+else if (TWIN_SERVERS) startWork();
+else {
+  // Without the gist (no network, gh signed out) this machine works as the main host, and says why.
+  const main = await settingsSync.round().catch((err: Error) => { console.error('settings gist unreadable, working as the main host —', err.message); return githubService.machine; });
+  if (main === githubService.machine) { startWork(); settingsSync.start(becomeDisplayOf); }
+  else becomeDisplayOf(main);
+}
