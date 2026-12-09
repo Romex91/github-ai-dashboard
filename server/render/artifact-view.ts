@@ -10,7 +10,7 @@
 // - another port is another origin, so nothing it runs is part of this page.
 import { escapeHtml } from '../lib/helpers.ts';
 import { markdown } from './markdown.ts';
-import { parseCheckoutId, type Artifact, type ArtifactRow, type DashItem } from '../../shared/types.ts';
+import { parseCheckoutId, type Artifact, type ArtifactRow, type DashItem, type TerminalArtifacts } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, href, promptGear, rowSlot, toHomePath, type RowCtx } from './row-render.ts';
 
 const MIME: Record<string, string> = {
@@ -111,26 +111,52 @@ function line(origin: string, query: string, { checkout, artifact }: ArtifactRow
  * a checkout may be on it twice, and its whole list is drawn again anyway.
  */
 export function artifactsCell(rows: ArtifactRow[], origin: string, query: string, addr?: string): string {
-  const groups = new Map<string, ArtifactRow[]>();
-  for (const row of rows) groups.set(row.artifact.terminalId, [...(groups.get(row.artifact.terminalId) ?? []), row]);
-  // The gear closes the last fresh artifact of the cell: the rules the agents attached by.
-  const lastFresh = rows.filter((row) => row.fresh).pop();
   return (
     `<td class="artifacts-col" data-testid="artifacts"${attrs((addr === undefined ? {} : { id: `artifacts-${rowSlot(addr)}` }))}>`
-      + [...groups.values()].map((group) => {
-        const older = group.filter((row) => !row.fresh);
-        const { group: name, terminated } = group[0]!;
-        return `<div class="art-group" data-testid="art-group">`
-            + `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ' <span class="art-ended">(terminated)</span>' : ''}</div>`
-            + group.filter((row) => row.fresh).map((row) => line(origin, query, row, row === lastFresh && promptGear({ id: 'artifacts' }, query))).join('')
-            + (older.length > 0 ? (`<details class="art-older" data-testid="artifacts-older">`
-                + `<summary data-testid="artifacts-older-toggle">older artifacts (${older.length})</summary>`
-                + older.map((row) => line(origin, query, row)).join('')
-              + `</details>`) : '')
-          + `</div>`;
-      }).join('')
+      + artifactGroups(rows, origin, query)
     + `</td>`
   );
+}
+
+/** `rows` in one group per terminal, each headed by its name: the Artifacts cell, and the ended terminals' block of a terminals page. */
+function artifactGroups(rows: ArtifactRow[], origin: string, query: string): string {
+  const groups = new Map<string, ArtifactRow[]>();
+  for (const row of rows) groups.set(row.artifact.terminalId, [...(groups.get(row.artifact.terminalId) ?? []), row]);
+  // The gear closes the last fresh artifact: the rules the agents attached by.
+  const lastFresh = rows.filter((row) => row.fresh).pop();
+  return [...groups.values()].map((group) => {
+    const { group: name, terminated } = group[0]!;
+    return `<div class="art-group" data-testid="art-group">`
+        + `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ' <span class="art-ended">(terminated)</span>' : ''}</div>`
+        + artifactLines(group, origin, query, lastFresh)
+      + `</div>`;
+  }).join('');
+}
+
+/** One terminal's artifacts: the fresh ones as links, then the rest folded under "older artifacts". */
+function artifactLines(rows: ArtifactRow[], origin: string, query: string, lastFresh = rows.filter((row) => row.fresh).pop()): string {
+  const older = rows.filter((row) => !row.fresh);
+  return rows.filter((row) => row.fresh).map((row) => line(origin, query, row, row === lastFresh && promptGear({ id: 'artifacts' }, query))).join('')
+    + (older.length > 0 ? (`<details class="art-older" data-testid="artifacts-older">`
+        + `<summary data-testid="artifacts-older-toggle">older artifacts (${older.length})</summary>`
+        + older.map((row) => line(origin, query, row)).join('')
+      + `</details>`) : '');
+}
+
+/**
+ * A terminals page's artifacts, by the element each is drawn in: under each
+ * terminal's card (`term-arts-<session>`) the artifacts it attached, and after
+ * the cards (`term-arts-ended`) those of terminals that ended, by terminal.
+ * Drawn with the page and handed again by its row's stream as they change.
+ */
+export function terminalArtifactBlocks({ byTerminal, ended }: TerminalArtifacts, origin: string, query: string): Record<string, string> {
+  const blocks: Record<string, string> = {};
+  for (const [session, rows] of Object.entries(byTerminal)) {
+    const id = `term-arts-${session.replace(/\W/g, '')}`;
+    blocks[id] = `<div class="term-arts" id="${id}" data-testid="term-arts">${artifactLines(rows, origin, query)}</div>`;
+  }
+  blocks['term-arts-ended'] = `<div class="term-arts-ended" id="term-arts-ended" data-testid="term-arts-ended">${artifactGroups(ended, origin, query)}</div>`;
+  return blocks;
 }
 
 /**

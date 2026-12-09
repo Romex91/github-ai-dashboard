@@ -16,7 +16,7 @@ import type { ModelName, PromptPart } from './types.ts';
 
 /**
  * The user is at work on a checkout:
- * - `typing`: typed in one of its tmux terminals (a dashboard terminal, or a VS Code one the picker attached);
+ * - `typing`: typed in one of its tmux terminals;
  * - `terminals`: opened its terminals dialog — once, when it opens; an open dialog says nothing more (the user may be away);
  * - `artifact`: opened one of its artifacts in the dashboard's frame, or scrolled, clicked or typed in it there — at most every 30 s.
  */

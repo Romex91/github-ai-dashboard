@@ -10,9 +10,9 @@
 // not draw: `<tmux-term>` is a custom element (public/terminal.ts) that opens
 // the stream named in its attributes and hands the bytes to xterm.js.
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type ActionRow, type ArtifactRow, type ColumnLayouts, type DashItem, type TerminalList, type TmuxSession } from '../../shared/types.ts';
-import { attr, attrs, closeCross, ctxFor, href, inlineActions, jsString, promptGear, rowSlot } from './row-render.ts';
-import { checkoutWithArtifacts } from './artifact-view.ts';
+import { parseCloneAddr, rowKey, type ActionRow, type ColumnLayouts, type DashItem, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
+import { attr, attrs, checkoutRow, closeCross, ctxFor, href, inlineActions, jsString, promptGear, rowSlot } from './row-render.ts';
+import { terminalArtifactBlocks } from './artifact-view.ts';
 
 /**
  * Close the dialog AND drop its terminals. Hiding alone would leave every
@@ -50,8 +50,8 @@ export interface TerminalDialog {
   checkout: DashItem | null;
   /** repo short name → the colour the dashboard gives it. */
   repoColors: Record<string, string>;
-  /** Every artifact, and the artifacts server their links lead to. */
-  artifacts: ArtifactRow[];
+  /** The checkout's artifacts, by the terminal they came from, and the artifacts server their links lead to. */
+  terminalArtifacts: TerminalArtifacts;
   artifactsOrigin: string;
   /** The checkouts whose status is red, the latest first: the button in the head and its list. */
   attention: ActionRow[];
@@ -70,7 +70,15 @@ export interface TerminalDialog {
 /** `$3` → `3`: tmux's session id as something an element id can hold. */
 const domId = (session: TmuxSession): string => session.id.replace(/\W/g, '');
 
-function card(addr: string, session: TmuxSession, query: string, historyKeys: boolean): string {
+/** `$3` → `t3`: tmux's session id as a key of the `_termNames` signal. */
+const nameKey = (id: string): string => `t${id.replace(/\W/g, '')}`;
+
+/** Every terminal's name, by session id, as the `_termNames` signal the titles show: sent by the row's stream as names change. */
+export function terminalNameSignals(names: Record<string, string>): string {
+  return JSON.stringify({ _termNames: Object.fromEntries(Object.entries(names).map(([id, name]) => [nameKey(id), name])) });
+}
+
+function card(addr: string, session: TmuxSession, query: string, historyKeys: boolean, artifacts: string): string {
   const at = { clonePath: addr, id: session.id };
   // data-ignore-morph: xterm.js builds its own DOM inside the element, and a
   // later patch of the dialog (a new terminal, a rename) must leave it alone.
@@ -80,8 +88,9 @@ function card(addr: string, session: TmuxSession, query: string, historyKeys: bo
         // The name, or — after its ✎ — a field for a new one: Enter applies it, Escape or leaving the field gives up.
         // A name the user typed has no AI behind it, so no gear and no bad: a red cross gives the AI the naming back.
         + `<span class="term-label" data-show="${attr(`$_termRenaming !== '${domId(session)}'`)}">`
-          + `<span class="term-name" data-testid="term-name">${escapeHtml(session.name)}</span>`
-          + `<span class="term-edit" data-testid="term-rename" role="button" title="Type a name for this terminal" data-on:click="${attr(`$_termName = ${jsString(session.name)}; $_termRenaming = '${domId(session)}'; setTimeout(() => document.getElementById('term-name-input-${domId(session)}').select())`)}">✎</span>`
+          // The name is the row stream's (terminalNameSignals): the same one the artifacts are grouped under.
+          + `<span class="term-name" data-testid="term-name" data-signals="${attr(`{_termNames: {${nameKey(session.id)}: ${jsString(session.name)}}}`)}" data-text="$_termNames.${nameKey(session.id)}">${escapeHtml(session.name)}</span>`
+          + `<span class="term-edit" data-testid="term-rename" role="button" title="Type a name for this terminal" data-on:click="${attr(`$_termName = $_termNames.${nameKey(session.id)}; $_termRenaming = '${domId(session)}'; setTimeout(() => document.getElementById('term-name-input-${domId(session)}').select())`)}">✎</span>`
           + (session.typed
             ? `<span class="term-untype" data-testid="term-untype" role="button" title="clear and use AI generated name" data-on:click="@post('${href('/api/terminals/autoname', at, query)}')">×</span>`
             : promptGear({ id: 'terminalName', clonePath: addr, session: session.id }, query))
@@ -90,13 +99,14 @@ function card(addr: string, session: TmuxSession, query: string, historyKeys: bo
           + ` data-show="${attr(`$_termRenaming === '${domId(session)}'`)}" data-bind:_term-name`
           + ` data-on:keydown="${attr(`evt.key === 'Enter' ? (@post('${href('/api/terminals/rename', at, query)}', {filterSignals: {include: /^_termName$/, exclude: /^$/}}), $_termRenaming = '') : evt.key === 'Escape' ? $_termRenaming = '' : null`)}"`
           + ` data-on:blur="$_termRenaming = ''">`
-        + (session.vscode ? `<span class="chip term-vscode" data-testid="term-vscode" title="A VS Code terminal shows this session too. Both are as wide as the narrower one.">open in VS Code</span>` : '')
         + `<span class="inline-action term-kill" data-testid="term-kill" title="End this terminal and everything running in it" data-on:click="@post('${href('/api/terminals/kill', at, query)}')">terminate</span>`
       + `</div>`
       + `<tmux-term id="tmux-term-${domId(session)}" data-ignore-morph`
         + ` stream="${href('/api/terminals/stream', { clonePath: addr }, query)}" session="${attr(session.id)}"`
         + ` input="${href('/api/terminals/input', {}, query)}"${historyKeys ? ' history-keys' : ''}`
         + ` resize="${href('/api/terminals/resize', {}, query)}"><div class="term-note" data-testid="term-note">Loading...</div></tmux-term>`
+      // What this terminal attached, under it.
+      + artifacts
     + `</div>`
   );
 }
@@ -107,16 +117,12 @@ export function terminalDialogClosed(): string {
 }
 
 /**
- * Back to the page the link was followed from — the dashboard, or the tray —
- * as it was left. A page opened by itself (a new tab, a bookmark) has nothing
- * to go back to, and goes to the dashboard. Not Escape, and no cross: an
- * agent at work in a terminal is not one key away from being left.
+ * A plain link to the dashboard. Going back is the browser's own button.
+ * Not Escape, and no cross: an agent at work in a terminal is not one key
+ * away from being left.
  */
-function backButton(query: string): string {
-  return (
-    `<a class="term-back" data-testid="term-back" href="${href('/', {}, query)}"`
-      + ` data-on:click="history.length > 1 && (evt.preventDefault(), history.back())">← Back</a>`
-  );
+function dashboardButton(query: string): string {
+  return `<a class="term-back" data-testid="term-back" href="${href('/', {}, query)}">← Open Dashboard</a>`;
 }
 
 /**
@@ -158,20 +164,22 @@ function lostWork(sessions: number, artifacts: number, log: boolean): string {
  * another branch ends them, and the user gets to look at what they are doing
  * before agreeing.
  */
-export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, artifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention }: TerminalDialog): string {
+export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention }: TerminalDialog): string {
   const { sessions, install } = list;
+  const blocks = terminalArtifactBlocks(terminalArtifacts, artifactsOrigin, query);
+  const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? `<div class="term-arts" id="term-arts-${domId(session)}" data-testid="term-arts"></div>`;
   const head = confirm
     ? `<span class="term-path term-question" data-testid="term-question">Are you sure you want to ${confirm.checkoutRow ? 'change branch to' : 'checkout'} ${escapeHtml(confirm.branch)}?`
         + ` It ends ${escapeHtml(lostWork(sessions.length, confirm.artifacts, confirm.log))}.</span>`
         + closeCross('term-close', CLOSE)
-    : backButton(query)
+    : dashboardButton(query)
         + `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(shown)}</span>`
         + attentionView(attention, query, vscode);
   // Bottom right, where the eye lands after the terminals: a new terminal, or the yes to the question. The VS Code button is the row's.
   const actions = confirm ? confirmButton(addr, confirm, query)
     : install ? '' : `<span class="inline-action" data-testid="term-new" data-on:click="@post('${href('/api/terminals/new', { clonePath: addr }, query)}')">+ new terminal</span>`;
   const body = install ? installHint(addr, install)
-    : sessions.length ? sessions.map((session) => card(addr, session, query, historyKeys)).join('')
+    : sessions.length ? sessions.map((session) => card(addr, session, query, historyKeys, blockOf(session))).join('')
       : `<p class="term-empty" data-testid="term-empty">No terminals in this checkout.</p>`;
   // A terminal that exits asks for the list again. Not under the question: the
   // answer would be the ordinary dialog, and the question would be gone.
@@ -186,6 +194,8 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
       + `<div id="term-list" class="term-list" data-testid="term-list" style="--terms: ${Math.max(sessions.length, 1)}" data-signals="{_termRenaming: '', _termName: ''}">`
         + body
       + `</div>`
+      // What the terminals that ended attached.
+      + blocks['term-arts-ended']
       + `<div class="term-foot" data-testid="term-foot">`
         // A fixed height, so a long status or a pile of artifacts never pushes the
         // terminals up, and every cell scrolls on its own. Its top edge drags
@@ -194,7 +204,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         // signal: a redraw of the dialog (a terminal ends, one is added) keeps it.
         + `<div class="term-row-box" data-testid="term-row-box" data-signals__ifmissing="{_termRowH: 100}" data-style:height="$_termRowH + 'px'">`
           + `<div class="term-row-grip" data-testid="term-row-grip" title="Drag to resize the row" data-on:pointerdown="${attr(ROW_DRAG)}"></div>`
-          + terminalRow(addr, { checkout, repoColors, artifacts, artifactsOrigin, query, vscode, columnLayouts })
+          + terminalRow(addr, { checkout, repoColors, query, vscode, columnLayouts })
         + `</div>`
         + `<span class="term-actions">${actions}</span>`
       + `</div>`
@@ -211,17 +221,18 @@ const ROW_DRAG = 'evt.preventDefault(); const y0 = evt.clientY, h0 = $_termRowH;
 
 /**
  * The checkout's row at the foot of its dialog: the same drawing as on the
- * Checkouts tab (checkoutWithArtifacts), chips, buttons and artifacts. Under
+ * Checkouts tab, chips and buttons, without its Artifacts column: each
+ * terminal's artifacts are under its card (terminalArtifactBlocks). Under
  * a slot of its own: the tab or a TODO may hold the very same row on this page,
  * and a page holds an id once. Its stream (`/api/terminals/row`) hands it again whole.
  */
-export function terminalRow(addr: string, { checkout, repoColors, artifacts, artifactsOrigin, query, vscode, columnLayouts }: Pick<TerminalDialog, 'checkout' | 'repoColors' | 'artifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts'>): string {
+export function terminalRow(addr: string, { checkout, repoColors, query, vscode, columnLayouts }: Pick<TerminalDialog, 'checkout' | 'repoColors' | 'query' | 'vscode' | 'columnLayouts'>): string {
   const id = `term-row-${rowSlot(`terminals\0${addr}`)}`;
   // No row yet: after a restart the checkouts are still being walked. The row's stream hands the real one over this, by id.
   if (!checkout) return `<table class="term-row term-row-loading" id="${id}" data-testid="term-row-loading"><tbody><tr><td>Loading...</td></tr></tbody></table>`;
   const ctx = { ...ctxFor(checkout, query, vscode, columnLayouts, 'terminals'), i: rowSlot(`terminals\0${rowKey(checkout)}`) };
   const color = repoColors[checkout.repo.split('/').pop() ?? checkout.repo] || '#8b949e';
-  return `<table class="term-row cw-view" id="${id}" data-testid="term-row"><tbody>${checkoutWithArtifacts(checkout, ctx, color, artifacts, artifactsOrigin)}</tbody></table>`;
+  return `<table class="term-row cw-view" id="${id}" data-testid="term-row"><tbody>${checkoutRow(checkout, ctx, color)}</tbody></table>`;
 }
 
 /** The yes to the question, at the bottom right: below the terminals it ends, where the eye lands after reading them. */
@@ -277,7 +288,7 @@ export function terminalRetry(attempt: number, reason: string, waitMs: number): 
  * One event on a dialog's terminal stream. Every frame names its terminal (a
  * tmux session id, which has no space in it), because one stream carries them all.
  */
-export function terminalFrame(event: 'sid' | 'out' | 'exit' | 'fail' | 'note', session: string, data: string): string {
+export function terminalFrame(event: 'sid' | 'out' | 'size' | 'exit' | 'fail' | 'note', session: string, data: string): string {
   return `event: ${event}\ndata: ${session} ${data.replace(/\s+/g, ' ')}\n\n`;
 }
 
@@ -331,7 +342,6 @@ export const TERMINAL_CSS = `
         .term-path { flex:1;color:#8b949e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
         .term-list { flex:1;min-height:0;display:flex;gap:8px;overflow-x:auto; }
         .term-card { flex:0 0 auto;width:max(600px, calc(100% / var(--terms, 1) - 8px));min-width:300px;resize:horizontal;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117; }
-        .term-vscode { color:#8b949e;background:#21262d;margin:0; }
         .term-title { display:flex;align-items:center;gap:6px;padding:4px 8px;background:#161b22;border-bottom:1px solid #30363d; }
         .term-label { display:flex;align-items:center;gap:6px;min-width:0;margin-right:auto; }
         .term-name-input { flex:1;min-width:0;margin-right:auto;font:inherit;color:#e6edf3;background:#0d1117;border:1px solid #58a6ff;border-radius:3px;padding:1px 4px; }
@@ -381,6 +391,9 @@ export const TERMINAL_CSS = `
         .term-install-cmd { display:inline-block;margin-top:6px;padding:6px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;cursor:pointer; }
         .term-install-cmd.copied { border-color:#3fb950; }
         tmux-term { display:block;flex:1;min-height:0;padding:4px;overflow:hidden;position:relative; }
+        .term-arts { flex:0 0 auto;max-height:30%;overflow-y:auto;padding:4px 8px;border-top:1px solid #30363d;font-size:12px; }
+        .term-arts:empty, .term-arts-ended:empty { display:none; }
+        .term-arts-ended { flex:0 0 auto;max-height:20%;overflow-y:auto;padding:4px 8px;margin-top:8px;border:1px solid #30363d;border-radius:6px;font-size:12px; }
         /* Over the terminal until its screen comes (terminal.ts hides it): Loading..., or why it is still empty and when it tries again.
            Clicks go through to the terminal, but not on an error: that one copies itself (error-banner.ts). */
         .term-note { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;text-align:center;background:#0d1117;color:#8b949e;pointer-events:none; }

@@ -14,9 +14,9 @@ export async function hasVsCode(): Promise<boolean> {
  * The environment VS Code is started with: this server's, minus what says "you
  * are inside tmux" or "you are an AI agent's shell". The server is often
  * restarted from an agent's terminal, which is a tmux session, and VS Code
- * hands its environment on to every terminal it opens: there the tmux picker
- * (tmux-picker.sh) sees $TMUX or $CLAUDECODE and leaves the terminal a plain
- * shell. The agent names are the picker's own list, plus Claude Code's family.
+ * hands its environment on to every terminal it opens: each would believe it
+ * runs inside tmux, or inside an agent. The agent names are AGENT_ENV's, plus
+ * Claude Code's family.
  */
 const AGENT_VARS = ['AGENT', 'AI_AGENT', 'CLAUDECODE', 'CODEX', 'CODEX_CLI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CURSOR_AGENT',
   'GEMINI_CLI', 'CLINE_ACTIVE', 'OPENCODE', 'OPENCODE_CLIENT', 'AMP_CURRENT_THREAD_ID', 'AUGMENT_AGENT', 'KIRO_AGENT_PATH', 'TRAE_AI_SHELL_ID'];
@@ -51,6 +51,17 @@ export async function desktopEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.Process
     throw new Error('No desktop to open VS Code on: neither this server nor the user\'s session (systemctl --user show-environment) has DISPLAY or WAYLAND_DISPLAY. Log in to this machine\'s desktop first.');
   }
   return session;
+}
+
+/**
+ * macOS: puts VS Code in front. A `code` that finds VS Code running hands it the
+ * folder and exits, and VS Code focuses that folder's window — but macOS lets no
+ * app started in the background (this server) bring another app forward, so the
+ * window stays behind whatever was in front. LaunchServices may: `open -a`.
+ */
+export async function bringVsCodeForward(): Promise<void> {
+  if (process.platform !== 'darwin') return;
+  await runCmd('open', ['-a', 'Visual Studio Code'], { reason: 'VS Code to the front' });
 }
 
 /** The `code` arguments that open the clone at `addr` — a path here, or a folder on an ssh host. */

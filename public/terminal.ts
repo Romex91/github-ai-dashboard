@@ -9,7 +9,9 @@
 // and draws everything around them (server/render/terminal-view.ts); this
 // element takes three URLs and its tmux session from its attributes and moves bytes:
 //   stream  — an event stream: `sid` (this hold's id), `out` (base64 bytes to
-//             draw), `note` (markup for the element's `.term-note`: connecting,
+//             draw), `size` (`<cols> <rows>` of the tmux pane, which the
+//             terminal is drawn at: the window is as small as its smallest
+//             client, VS Code's say, and its programs draw for that), `note` (markup for the element's `.term-note`: connecting,
 //             or why it is still empty and when the server tries again),
 //             `exit` (the terminal ended), `fail` (it is not there),
 //             each `<session> <data>`. The terminals with the same `stream`
@@ -18,7 +20,7 @@
 //             used them all — every keystroke then waited for a free one forever.
 //   session — which tmux session this element shows
 //   input   — POST what was typed, with ?sid=
-//   resize  — POST ?sid=&cols=&rows=&hidden= when the element changes size, or
+//   resize  — POST ?sid=&cols=&rows=&hidden= the ELEMENT's size, when it changes, or
 //             the page is hidden or shown: a hidden page must not keep the
 //             session as small as itself (tmux.ts, `resize`)
 // A terminal that ends says so with a bubbling `term-exit` event, which the
@@ -54,7 +56,7 @@ function loadXterm(): Promise<void> {
 /** What a stream's frames are handed to: one terminal's element. */
 interface Member {
   size(): { cols: number; rows: number };
-  on(event: 'sid' | 'out' | 'note' | 'exit' | 'fail', data: string): void;
+  on(event: 'sid' | 'out' | 'size' | 'note' | 'exit' | 'fail', data: string): void;
   /** The stream to the dashboard dropped; the browser is opening it again. */
   lost(): void;
 }
@@ -91,7 +93,7 @@ class Hub {
       target.searchParams.set('cols', String(cols));
       target.searchParams.set('rows', String(rows));
       const source = new EventSource(target.href);
-      for (const event of ['sid', 'out', 'note', 'exit', 'fail'] as const) {
+      for (const event of ['sid', 'out', 'size', 'note', 'exit', 'fail'] as const) {
         source.addEventListener(event, (frame) => {
           const data = (frame as MessageEvent).data as string;
           const space = data.indexOf(' ');
@@ -156,7 +158,6 @@ class TmuxTerm extends HTMLElement {
       });
     }
     term.open(this);
-    fit.fit();
     // The up-and-down wheel belongs to the terminal while the pointer is on it.
     // xterm scrolls its own lines; at the top or the bottom it lets the event
     // through, and the page behind the dialog scrolled instead. A sideways swipe
@@ -190,21 +191,48 @@ class TmuxTerm extends HTMLElement {
       sent = done.then(undefined, () => undefined);
     };
 
-    const sendSize = (): void => post('resize', { cols: term.cols, rows: term.rows, hidden: document.hidden ? 1 : 0 });
+    // Two sizes. The element's (`box`) is what this page asks tmux for. The
+    // pane's (`pane`, from the stream) is what the terminal is drawn at: with a
+    // VS Code terminal on the same session the window can be smaller than the
+    // box, and a program drawing for the smaller size into the larger one lands
+    // askew — lines doubled, text left behind.
+    let pane: { cols: number; rows: number } | null = null;
+    let told = '';
+    const box = (): { cols: number; rows: number } => {
+      const fits = fit.proposeDimensions() as { cols: number; rows: number } | undefined;
+      return fits && fits.cols > 0 && fits.rows > 0 ? { cols: fits.cols, rows: fits.rows } : { cols: term.cols, rows: term.rows };
+    };
+    const sendSize = (): void => post('resize', { ...box(), hidden: document.hidden ? 1 : 0 });
+    const layout = (): void => {
+      const mine = box();
+      if (`${mine.cols}x${mine.rows}` !== told) {
+        told = `${mine.cols}x${mine.rows}`;
+        sendSize();
+      }
+      const want = pane ?? mine;
+      if (term.cols !== want.cols || term.rows !== want.rows) term.resize(want.cols, want.rows);
+    };
+    layout();
 
     const session = this.getAttribute('session')!;
     const streamUrl = this.getAttribute('stream')!;
     const hub = hubs.get(streamUrl) ?? new Hub(streamUrl);
     hubs.set(streamUrl, hub);
     hub.join(session, {
-      size: () => ({ cols: term.cols, rows: term.rows }),
+      size: box,
       on: (event, data) => {
         if (event === 'sid') {
           // Also after a reconnect, which is a new hold: start from a clean
           // screen and say how large this terminal is now.
           sid = data;
+          pane = null;
+          told = '';
           term.reset();
-          sendSize();
+          layout();
+        } else if (event === 'size') {
+          const [cols = 0, rows = 0] = data.split(' ').map(Number);
+          pane = { cols, rows };
+          layout();
         } else if (event === 'out') {
           note.hidden = true;
           term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)));
@@ -236,9 +264,8 @@ class TmuxTerm extends HTMLElement {
     });
 
     term.onData((data: string) => post('input', {}, data));
-    term.onResize(sendSize);
     document.addEventListener('visibilitychange', sendSize);
-    const observer = new ResizeObserver(() => fit.fit());
+    const observer = new ResizeObserver(layout);
     observer.observe(this);
     term.focus();
 

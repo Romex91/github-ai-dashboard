@@ -1,8 +1,7 @@
 // tmux, for the terminals page and for the in-depth judge.
 //
 // A terminal here is a tmux SESSION that belongs to a checkout. A session
-// tagged `@ghs_checkout` — one this file created, or the VS Code picker
-// (skills/…/scripts/tmux-picker.sh) — belongs to the checkout its tag names and
+// tagged `@ghs_checkout` — one this file created — belongs to the checkout its tag names and
 // to no other, wherever its shell has `cd`-ed since. An untagged one, started by
 // hand, belongs to the checkout its active pane sits in. They live in the user's ordinary tmux server, on this
 // machine or on the checkout's ssh host, and outlive the dashboard.
@@ -15,7 +14,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { runCmd, runIn, shOn, shq, spawnSsh, ssh } from '../lib/helpers.ts';
+import { runCmd, shOn, shq, spawnSsh, ssh } from '../lib/helpers.ts';
 import { askClaude } from './claude.ts';
 import { models } from './models.ts';
 import { prompts } from './prompts.ts';
@@ -170,18 +169,6 @@ export async function sessions(addr: string): Promise<TmuxSession[]> {
     .sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
 }
 
-/**
- * The sessions of the checkout at `addr` that a VS Code terminal holds right
- * now. tmux-picker.sh writes the session each VS Code terminal took into
- * `<git dir>/ai-dashboard/vscode-terminals/<its shell's pid>`; a file whose
- * shell is gone is a terminal that was closed.
- */
-export async function inVscode(addr: string): Promise<Set<string>> {
-  const reason = `which terminals of ${addr} are open in VS Code`;
-  const script = 'd="$(git rev-parse --absolute-git-dir)/ai-dashboard/vscode-terminals"; for f in "$d"/*; do [ -f "$f" ] && kill -0 "${f##*/}" 2>/dev/null && cat "$f"; done; true';
-  return new Set((await runIn(addr, 'sh', ['-c', script], { reason, display: reason })).split('\n').map((line) => line.trim()).filter(Boolean));
-}
-
 /** Of `paths` — checkouts on one machine — the ones that have a terminal right now. One command, whatever their number. */
 export async function withSessions(host: string | null, paths: string[]): Promise<string[]> {
   const all = await panes(host);
@@ -274,10 +261,15 @@ export async function createSession(addr: string): Promise<void> {
   // (terminal.integrated.tabs.title: ${sequence}). A pane nothing titled
   // carries the host name; the session's name says more. mouse: the wheel scrolls tmux's history; without it a VS Code
   // terminal turns the wheel into arrow keys. Per session, so the user's other
-  // tmux sessions keep theirs. tmux-picker.sh sets the same on its sessions.
+  // tmux sessions keep theirs.
+  // copy-command: with the mouse on, tmux takes a drag and copies into its own
+  // buffer, and Terminal.app ignores the OSC 52 that would pass it on. On this
+  // Mac, pbcopy puts it on the clipboard. A server option, so only when the
+  // user set none; never on an ssh host, where pbcopy fills that machine's.
+  const clipboard = host === null && process.platform === 'darwin' ? [';', 'if-shell', '-F', '#{==:#{copy-command},}', 'set-option -s copy-command pbcopy'] : [];
   await tmux(host, ['set-option', '-t', id, '@ghs_checkout', path, ';', 'set-option', '-t', id, '@ghs_autoname', '1',
     ';', 'set-option', '-t', id, 'set-titles', 'on', ';', 'set-option', '-t', id, 'set-titles-string', '#{?#{==:#{pane_title},#{host}},#S,#T}',
-    ';', 'set-option', '-t', id, 'mouse', 'on'], 'tag the terminal with its checkout');
+    ';', 'set-option', '-t', id, 'mouse', 'on', ...clipboard], 'tag the terminal with its checkout');
 }
 
 export async function killSession(addr: string, id: string): Promise<void> {
@@ -385,6 +377,8 @@ export async function nameSession(addr: string, id: string): Promise<void> {
   const wanted = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   if (!wanted) throw new Error(`claude gave no usable name for terminal ${session.name}: ${raw.slice(0, 200)}`);
   if (wanted === session.name && !session.placeholder && !session.typed) return;
+  // Naming takes seconds: a terminal ended meanwhile (its × pressed) has nothing left to name.
+  if (!(await sessions(addr)).some((entry) => entry.id === id)) return;
   const name = await freeName(host, session, wanted);
   await tmux(host, ['rename-session', '-t', session.id, name, ';', 'set-option', '-t', session.id, '@ghs_autoname', '0'], `rename terminal to ${name}`);
 }
@@ -480,6 +474,7 @@ class Attached {
   /** The second this page last typed, as last told to tmux. */
   private typedAt = 0;
   private readonly onData: (bytes: Buffer) => void;
+  private readonly onSize: (cols: number, rows: number) => void;
   private readonly onEnd: (reason: string, failed: boolean) => void;
 
   constructor(
@@ -488,9 +483,11 @@ class Attached {
     cols: number,
     rows: number,
     onData: (bytes: Buffer) => void,
+    onSize: (cols: number, rows: number) => void,
     onEnd: (reason: string, failed: boolean) => void,
   ) {
     this.onData = onData;
+    this.onSize = onSize;
     this.onEnd = onEnd;
     this.pane = session.pane;
     const command = [...tmuxCommand(host), '-C', 'attach-session', '-t', session.id];
@@ -506,18 +503,35 @@ class Attached {
 
     // The attach itself answers first, with an empty block.
     this.replies.push(() => {});
-    // A session shown here and in a VS Code terminal at once is as wide as the
-    // NARROWER of the two: each can be made narrower or wider, and the other
-    // follows down to it. tmux-picker.sh sets the same when VS Code attaches.
+    // A session shown here and attached in a terminal app at once is as wide as
+    // the NARROWER of the two: each can be made narrower or wider, and the other
+    // follows down to it.
     this.command(`set-option -w -t ${session.id} window-size smallest`);
     this.command(`refresh-client -C ${size(cols, rows)}`);
-    // The screen as it stands, then the cursor: a shell sitting at its prompt
-    // prints nothing more, so without these the page would show an empty box.
-    // With the lines that already scrolled off it (`-S`): they become the page's
-    // scrollback, so the wheel has something to scroll. The screen itself is the
-    // last rows of what comes back, and ends up where the page's screen is.
+    this.prime();
+  }
+
+  /**
+   * The pane's size, then the screen as it stands, then the cursor: a shell
+   * sitting at its prompt prints nothing more, so without these the page would
+   * show an empty box. With the lines that already scrolled off it (`-S`): they
+   * become the page's scrollback, so the wheel has something to scroll. The
+   * screen itself is the last rows of what comes back.
+   *
+   * Again on every layout change: the window is as small as its smallest
+   * client (VS Code's, say), and a program draws for THAT size. The page draws
+   * its terminal at the pane's size, from a fresh copy of the screen — what it
+   * held was drawn for the old size, and the new drawing would land on it askew.
+   */
+  private prime(): void {
+    this.primed = false;
+    this.command(`display-message -p -t ${this.pane} '#{pane_width} #{pane_height}'`, (lines) => {
+      const [cols = 0, rows = 0] = (lines[0] ?? '').split(' ').map(Number);
+      if (cols && rows) this.onSize(cols, rows);
+    });
+    // Home, clear the screen and the scrollback: the copy replaces all of it.
     this.command(`capture-pane -p -e -S -${SCROLLBACK_LINES} -t ${this.pane}`, (lines) => {
-      this.onData(Buffer.from(`\x1b[2J\x1b[H${lines.join('\r\n')}`));
+      this.onData(Buffer.from(`\x1b[H\x1b[2J\x1b[3J${lines.join('\r\n')}`));
     });
     this.command(`display-message -p -t ${this.pane} '#{cursor_x} #{cursor_y}'`, (lines) => {
       const [x = 0, y = 0] = (lines[0] ?? '').split(' ').map(Number);
@@ -554,6 +568,9 @@ class Attached {
       this.block = [];
     } else if (text.startsWith(`%output ${this.pane} `)) {
       if (this.primed) this.onData(unescape(line.subarray(`%output ${this.pane} `.length)));
+    } else if (text.startsWith('%layout-change ')) {
+      // Another client resized the window, or this one did: the page follows (prime).
+      this.prime();
     } else if (text.startsWith('%exit')) {
       // The session is gone — its shell exited, or it was killed. Not a failure.
       this.end(text.slice('%exit'.length).trim() || 'the terminal exited', false);
@@ -564,6 +581,7 @@ class Attached {
     if (this.ended) return;
     this.ended = true;
     attached.delete(this.sid);
+    checkouts.delete(this.sid);
     this.onEnd(reason, failed);
   }
 
@@ -601,6 +619,7 @@ class Attached {
   close(): void {
     this.ended = true;
     attached.delete(this.sid);
+    checkouts.delete(this.sid);
     this.child.stdin!.end();
     this.child.kill();
   }
@@ -608,6 +627,8 @@ class Attached {
 
 /** Every live hold, by the id its page was given. The id is the only thing that lets a request type. */
 const attached = new Map<string, Attached>();
+/** The checkout (clone address) of each live hold, by the same id. */
+const checkouts = new Map<string, string>();
 
 /** What a kept terminal tells its page, in the order it happens. */
 export interface KeptTerminal {
@@ -617,6 +638,8 @@ export interface KeptTerminal {
   sid(sid: string): void;
   /** What to draw: first the screen as it stands, then everything printed after. */
   data(bytes: Buffer): void;
+  /** The pane's size, which the page draws its terminal at: first on attach, then after every change. */
+  size(cols: number, rows: number): void;
   /** The attach failed or dropped, and is made again after `waitMs`. */
   failed(attempt: number, reason: string, waitMs: number): void;
   /** Over for good: the terminal exited (`gone` false) or is not there (`gone` true). Called once. */
@@ -652,12 +675,13 @@ export function keepAttached(addr: string, id: string, cols: number, rows: numbe
     on.connecting(attempt, lastReason);
     requireSession(addr, id).then((session) => {
       if (closed) return;
-      hold = new Attached(parseCloneAddr(addr).host, session, cols, rows, (bytes) => { attempt = 0; on.data(bytes); }, (reason, failed) => {
+      hold = new Attached(parseCloneAddr(addr).host, session, cols, rows, (bytes) => { attempt = 0; on.data(bytes); }, (cols, rows) => on.size(cols, rows), (reason, failed) => {
         hold = null;
         if (failed) again(reason);
         else { closed = true; on.end(reason, false); }
       });
       attached.set(hold.sid, hold);
+      checkouts.set(hold.sid, addr);
       on.sid(hold.sid);
     }, (err: Error & { said?: string }) => {
       if (closed) return;
@@ -680,4 +704,6 @@ function held(sid: string): Attached {
 }
 
 export const typeInto = (sid: string, data: Buffer): void => held(sid).write(data);
+/** The checkout a page's terminal belongs to. */
+export const checkoutOfTerminal = (sid: string): string => { held(sid); return checkouts.get(sid)!; };
 export const resize = (sid: string, cols: number, rows: number, hidden: boolean): void => held(sid).resize(cols, rows, hidden);

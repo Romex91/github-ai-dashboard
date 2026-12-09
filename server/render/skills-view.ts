@@ -58,6 +58,17 @@ export function skillDialogHost(): string {
   );
 }
 
+/** The dialog while a host's skills are looked at for the first time: nothing from an earlier scan is ready. */
+export function skillDialogLooking(host: string): string {
+  return (
+    `<div id="skill-dialog-body">`
+      + closeCross('skill-close', '$_skillOpen = false', { corner: true })
+      + `<div class="dlg-title" data-testid="skill-title">Skills and ${GLOBAL_INSTRUCTIONS} that differ between ${HERE} and ${name(host)}</div>`
+      + `<div class="dlg-subtitle" data-testid="skill-summary">Looking at both machines…</div>`
+    + `</div>`
+  );
+}
+
 /** One row of the side-by-side diff: what the older version has on the left, what the newest has on the right. */
 interface DiffRow {
   left?: { n: number; html: string; changed: boolean };
