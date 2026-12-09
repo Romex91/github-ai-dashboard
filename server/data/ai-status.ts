@@ -231,12 +231,18 @@ export function promptIdFor(item: DashItem): 'prStatus' | 'prCorrespondence' | '
   return correspondence ? 'prCorrespondence' : 'prStatus';
 }
 
+/** Green or red, nothing else: green is "no action needed from me now", red "it needs my action". */
+function statusClassOf(value: unknown, what: string): 'good' | 'bad' {
+  if (value === 'good' || value === 'bad') return value;
+  throw new Error(`${what}: the AI answered statusClass ${JSON.stringify(value)}, not "good" or "bad".`);
+}
+
 /** The whole haiku prompt: the fixed frame, around the row's data and the editable `rules`. */
 function assemble(id: PromptId, username: string, context: string, rules: string): string {
   const isIssue = id === 'issueStatus' || id === 'issueCorrespondence';
   const returnShape = id === 'prCorrespondence' || id === 'issueCorrespondence'
-    ? '{"statusText":"<description>","statusClass":"<good|warning|bad>","autoArchive":<true|false>,"correspondence":[{"author":"<username>","text":"<comment summary>","url":"<comment URL>"}]}'
-    : `{"statusText":"<10-20 word description>","statusClass":"<good|warning|bad>"${isIssue ? '' : ',"ciUrl":"<failing CI URL or null>"'}}`;
+    ? '{"statusText":"<description>","statusClass":"<good|bad>","autoArchive":<true|false>,"correspondence":[{"author":"<username>","text":"<comment summary>","url":"<comment URL>"}]}'
+    : `{"statusText":"<10-20 word description>","statusClass":"<good|bad>"${isIssue ? '' : ',"ciUrl":"<failing CI URL or null>"'}}`;
 
   const correspondence = id === 'prCorrespondence' || id === 'issueCorrespondence';
   const limit = limits.of(id as StatusPrompt);
@@ -334,7 +340,7 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     if (!item._checkoutNoPrLookup) divergeStatus = await checkoutDivergence(item);
     if (item._checkoutNoPrLookup || !await discoverPr(item)) {
       return {
-        statusText: 'no PR', statusClass: 'warning', correspondence: null, autoArchive: false, lastCommentAt: null, commentStamps: [], happenings: [],
+        statusText: 'no PR', statusClass: 'good', correspondence: null, autoArchive: false, lastCommentAt: null, commentStamps: [], happenings: [],
         branch: item._checkoutBranch ?? '', headRefOid: null, failing: [], ci: 'none', nextSteps: null, divergeStatus, prContext: '',
         updatedAt: item.updated_at, days: item.days, at,
       };
@@ -395,7 +401,7 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     ], limit), `${item.repo}#${item.number}`);
     entry = {
       statusText: parsed.statusText || 'Unknown',
-      statusClass: parsed.statusClass || 'warning',
+      statusClass: statusClassOf(parsed.statusClass, `${item.repo}#${item.number}`),
       correspondence: parsed.correspondence || null,
       autoArchive: parsed.autoArchive === true,
       timestamp: new Date().toISOString(),

@@ -594,6 +594,13 @@ check('a checkout\'s checklist is its prompt\'s "- [ ]" lines, then the items ad
   && /pathname === '\/api\/todo-add' && req\.method === 'POST'[\s\S]{0,400}githubService\.addItem\(param\(req, 'subject'\), typed\)/.test(srv),
   'a checklist that ignores the prompt the user edited, or a typed item that leaks into every TODO\'s box');
 
+check('a status is green or red, never a third color: green is "no action needed now", red "it needs my action"',
+  /export type StatusClass = 'good' \| 'bad';/.test(read('shared/types.ts'))
+  && /statusClass: \{ type: 'string', enum: \['good', 'bad'\] \}/.test(read('server/data/deep-judge.ts'))
+  && (read('server/data/ai-status.ts').match(/<good\|bad>/g) || []).length === 2 && !/warning/.test(read('server/data/ai-status.ts'))
+  && !/^- warning:/m.test(read('server/data/prompts.ts')) && !/status-warning/.test(read('server/render/row-render.ts')),
+  'a yellow the AI is told about again, or a page that colors one');
+
 check('an item taken off a checklist stays off: the judge cannot add it back, and keep() forgets it with its subject',
   /if \(this\.removed\(subject\)\.includes\(title\)\) \{\s*if \(auto\) return;/.test(read('server/data/todo-progress.ts'))
   && /this\.saved\.added, this\.saved\.removed\]/.test(read('server/data/todo-progress.ts'))

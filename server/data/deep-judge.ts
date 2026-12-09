@@ -23,7 +23,7 @@ import { models } from './models.ts';
 import { terminalLogs } from './tmux.ts';
 import { runIn } from '../lib/helpers.ts';
 import { artifactsForJudge } from './artifacts.ts';
-import { parseCloneAddr, type AiVerdict, type Clone, type DashItem } from '../../shared/types.ts';
+import { parseCloneAddr, type AiVerdict, type Clone, type DashItem, type StatusClass } from '../../shared/types.ts';
 
 /** An opus run that reads a repository takes minutes, not seconds. */
 const DEEP_TIMEOUT = 10 * 60 * 1000;
@@ -41,7 +41,7 @@ function answerSchema(open: string[]) {
     required: ['statusText', 'statusClass', 'done', 'add', 'detail'],
     properties: {
       statusText: { type: 'string' },
-      statusClass: { type: 'string', enum: ['good', 'warning', 'bad'] },
+      statusClass: { type: 'string', enum: ['good', 'bad'] },
       done: open.length ? { type: 'array', items: { type: 'string', enum: open } } : { type: 'array', maxItems: 0, items: { type: 'string' } },
       add: { type: 'array', maxItems: ADDS, items: { type: 'string' } },
       detail: { type: 'string' },
@@ -61,7 +61,7 @@ const fences = (open: string[]) => [
 /** What the in-depth judge said about one PR. */
 export interface DeepVerdict {
   statusText: string;
-  statusClass: string;
+  statusClass: StatusClass;
   /** The open checklist items it saw carried out. */
   done: string[];
   /** Items the checklist lacks, to join its end. */

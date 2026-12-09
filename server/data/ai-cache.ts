@@ -2,12 +2,12 @@ import { mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { readJson, writeJson } from '../lib/json-file.ts';
 
-import type { CorrespondenceEntry } from '../../shared/types.ts';
+import type { CorrespondenceEntry, StatusClass } from '../../shared/types.ts';
 
 /** One cached claude verdict for one item — the haiku judge's, or the in-depth judge's. */
 interface CacheEntry {
   statusText: string;
-  statusClass: string;
+  statusClass: StatusClass;
   correspondence?: CorrespondenceEntry[] | null;
   autoArchive?: boolean;
   /** Only on an answer of the in-depth judge (deep-judge.ts): the checklist items it ticked and added, and what to do for the first open one. */

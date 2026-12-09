@@ -720,7 +720,6 @@ export const ROW_CSS = `
         /* The machine in a checkout's path, in its own colour (host-view.ts); this one only for a machine the page has none for. */
         .path-host { color: #d2a8ff; }
         .status-good { color: #3fb950; }
-        .status-warning { color: #d29922; }
         .status-bad { color: #f85149; }
         .days-good { color: #3fb950; }
         .days-warning { color: #d29922; }

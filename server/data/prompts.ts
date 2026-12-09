@@ -56,9 +56,8 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     builtIn: `- statusText should contain the most important details about the PR: ongoing discussions, unfixed issues, pending tasks, or if it's time to ping reviewers. Pick details that are most important for me.
 - ALWAYS prefix usernames with @ in statusText (e.g. @alice, @bob). Never write bare usernames.
 - Check approval requirements: reviewDecision "APPROVED" means all branch protection requirements are met. "REVIEW_REQUIRED" means approvals are still needed — mention pending reviewers by name.
-- good: Approved + CI green/no CI = ready to merge
-- warning: Awaiting review with CI passing/no CI, or approved with CI failures, or CI still running. Some questions or concerns are left unanswered. Mention who still needs to review.
-- bad: CI failures without approval, or stale 50+ days
+- good: no action needed from me now, it's cooking: approved with CI green or no CI, awaiting review with CI passing, running or absent. Mention who still needs to review.
+- bad: it needs my action: CI failures, questions or concerns left unanswered, or stale 50+ days
 - For review-requested PRs: focus on what the reviewer needs to know`,
   },
   prCorrespondence: {
@@ -70,8 +69,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - statusText: if there was a response, or conversation is just hanging waiting somebody. What is the current state of the discussion involving {username}?
 - Consider emoji reactions as implicit response (e.g. thumbs-up on a comment means acknowledgment). Mention reactions in statusText.
 - Consider appropriate code change as implicit response. Mention in statusText
-- good: discussion resolved, my points addressed, or PR state makes it moot
-- warning: discussion ongoing, may need my input
+- good: no action needed from me now: discussion resolved, my points addressed, PR state makes it moot, or the others are still talking and nobody waits on me
 - bad: {username} was asked something and haven't responded, or my comment was ignored
 - autoArchive: set to true if {username}'s involvement is trivial and not worth tracking. Examples: only approved with "LGTM", only left emoji reactions, only short acknowledgments like "thanks" or "looks good". If there is any meaningful conversation, code review feedback, or unresolved questions involving {username}, set to false.`,
   },
@@ -83,8 +81,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     builtIn: `- ALWAYS start statusText with "Waiting on @username:" or "Action needed by @username:" identifying who must act next based on the comment thread
 - If no comments exist, use the assignee(s). If no assignee, use the issue author.
 - bad: I ({username}) need to take action and haven't yet
-- warning: Issue is active, may need my attention soon, or I should check in
-- good: No action needed from me right now (waiting on others, stale/low-priority, or I already responded)
+- good: No action needed from me right now (waiting on others, active without needing me, stale/low-priority, or I already responded)
 - Be specific about what action is needed if any`,
   },
   issueCorrespondence: {
@@ -96,8 +93,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - statusText: if there was a response, or conversation is just hanging waiting somebody. What is the current state of the discussion involving {username}?
 - Consider emoji reactions as implicit response (e.g. thumbs-up on a comment means acknowledgment). Mention reactions in statusText.
 - If no response yet but issue is closed, note that it's resolved
-- good: discussion resolved, my points addressed, or issue closed
-- warning: discussion ongoing, may need my input
+- good: no action needed from me now: discussion resolved, my points addressed, issue closed, or the others are still talking and nobody waits on me
 - bad: {username} was asked something and haven't responded, or my comment was ignored
 - autoArchive: set to true if {username}'s involvement is trivial and not worth tracking. Examples: only left emoji reactions, only short acknowledgments like "thanks" or "looks good". If there is any meaningful conversation or unresolved questions involving {username}, set to false.`,
   },
@@ -113,9 +109,8 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - For a failing check, find what in this branch most likely breaks it.
 - Notice what the checkout says that GitHub does not: uncommitted changes, commits not pushed, a branch behind its remote.
 - statusText: one or two sentences on the real state and what blocks it. Prefix usernames with @.
-- good: nothing is needed from me
-- warning: it moves, but something needs my attention soon
-- bad: it is blocked on me, broken, or going stale
+- good: nothing is needed from me now, it's cooking: an agent at work, or waiting on CI or a reviewer
+- bad: it needs my action: blocked on me, broken, or going stale
 
 # Never suggest pressing enter or finishing half-typed text. Think about the goals, do not teach users to interact with terminals.
 BAD status: Press Enter in split-tray-notifications: your note on dashboard disconnects is unsent. It fixed skill Apply with spinners and error popups…

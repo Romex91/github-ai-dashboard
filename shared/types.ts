@@ -85,9 +85,13 @@ export function rowKey(item: DashItem): string {
 }
 
 /** What one judgement of a row produced. */
+/** A row's status color: there are two, and only two. */
+export type StatusClass = 'good' | 'bad';
+
 export interface AiVerdict {
   statusText: string;
-  statusClass: string;
+  /** Green: no action needed from me now, it's cooking. Red: it needs my action. */
+  statusClass: StatusClass;
   correspondence: CorrespondenceEntry[] | null;
   /** The AI judged my involvement trivial; the row is hidden as unimportant. */
   autoArchive: boolean;
