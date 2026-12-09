@@ -125,9 +125,12 @@ function artifactGroups(rows: ArtifactRow[], origin: string, query: string): str
   // The gear closes the last fresh artifact: the rules the agents attached by.
   const lastFresh = rows.filter((row) => row.fresh).pop();
   return [...groups.values()].map((group) => {
-    const { group: name, terminated } = group[0]!;
+    const { group: name, terminated, checkout, artifact } = group[0]!;
+    // An ended terminal's artifacts go all at once: its work is over.
+    const clear = ` <span class="inline-action art-clear" data-testid="art-clear-all" title="Hide every artifact of this ended terminal: they are listed no more"`
+      + ` data-on:click="${attr(`@post('${href('/api/artifact-hide', { checkout, terminal: artifact.terminalId }, query)}')`)}">clear all</span>`;
     return `<div class="art-group" data-testid="art-group">`
-        + `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ' <span class="art-ended">(terminated)</span>' : ''}</div>`
+        + `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ` <span class="art-ended">(terminated)</span>${clear}` : ''}</div>`
         + artifactLines(group, origin, query, lastFresh)
       + `</div>`;
   }).join('');
@@ -146,7 +149,7 @@ function artifactLines(rows: ArtifactRow[], origin: string, query: string, lastF
 /**
  * A terminals page's artifacts, by the element each is drawn in: under each
  * terminal's card (`term-arts-<session>`) the artifacts it attached, and after
- * the cards (`term-arts-ended`) those of terminals that ended, by terminal.
+ * the cards, in a column of their own (`term-arts-ended`), those of terminals that ended, by terminal.
  * Drawn with the page and handed again by its row's stream as they change.
  */
 export function terminalArtifactBlocks({ byTerminal, ended }: TerminalArtifacts, origin: string, query: string): Record<string, string> {
@@ -294,6 +297,8 @@ export const ARTIFACT_CSS = `
         .art-link:hover { text-decoration:underline; }
         .art-copy, .art-hide { color:#8b949e;cursor:pointer; }
         .art-copy:hover, .art-hide:hover { color:#e6edf3; }
+        /* Hides a whole terminal's artifacts at once: red, as "terminate" is. */
+        .art-clear, .art-clear:hover { color:#f85149;border-color:#f85149;background:#2d1517; }
         /* One group per terminal: a divider between groups, its artifacts set in under its name. */
         .art-group + .art-group { margin-top:6px;padding-top:6px;border-top:1px solid #30363d; }
         .art-term { color:#8b949e;font-weight:600;margin-bottom:3px;overflow-wrap:anywhere; }

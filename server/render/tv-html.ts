@@ -8,7 +8,7 @@
 // network is served (server.ts, NETWORK_PATHS).
 import { escapeHtml } from '../lib/helpers.ts';
 import type { DashItem } from '../../shared/types.ts';
-import { attr, columnWidthStyle, ctxFor, href, terminalActivitySignals } from './row-render.ts';
+import { attr, columnWidthStyle, ctxFor, href, terminalActivitySignals, ESC_CLOSES } from './row-render.ts';
 import { checkoutWithArtifacts } from './artifact-view.ts';
 import { trayTodos, tvFeed, TRAY_CSS, type TrayView } from './tray-html.ts';
 import { pluginTvPane, type PluginTabView } from './plugin-tab-view.ts';
@@ -65,6 +65,7 @@ export function buildTvHtml(view: TvView): string {
       + `</head>`
       // The signals the drawings it borrows read, as on the tray page.
       + `<body class="tv"${view.zoom ? ` style="--tv-zoom:${view.zoom}"` : ''} data-signals="{_reload: false, _promptOpen: false, _termOpen: false, _artOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}">`
+        + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="$_reload && location.reload()"></div>`
         + (tray.live ? `<div hidden data-testid="tv-live" data-init="@get('${href('/api/tv-live', { build: tray.build }, tray.query)}', {retryMaxCount: Infinity})"></div>` : '')

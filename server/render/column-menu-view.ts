@@ -3,7 +3,7 @@
 // two neighbours as one column (the link between them). Every change is a
 // POST; the page then loads again with the new layout, and the menu opens
 // again by itself (columnsMenuReopen), so several changes take no more clicks.
-import { columnGroups, href, attr } from './row-render.ts';
+import { columnGroups, href, attr, closeCross } from './row-render.ts';
 import type { ColumnLayout, RowKind } from '../../shared/types.ts';
 
 /** What the menu calls each column. */
@@ -62,8 +62,8 @@ export function columnsMenu(kind: RowKind, layout: ColumnLayout, query: string):
   return (
     `<div id="columns-menu" data-testid="columns-menu-host">`
       + `<div class="dlg-overlay" data-on:click="${attr(CLOSE)}"></div>`
-      + `<div class="colm" data-testid="columns-menu" data-on:keydown__window="${attr(`evt.key === 'Escape' && (${CLOSE})`)}">`
-        + `<div class="colm-head">Columns of ${KIND_NAMES[kind]} rows<span class="dlg-x" data-on:click="${attr(CLOSE)}">×</span></div>`
+      + `<div class="colm" data-testid="columns-menu">`
+        + `<div class="colm-head">Columns of ${KIND_NAMES[kind]} rows${closeCross('columns-close', CLOSE)}</div>`
         + `<p class="colm-hint">Drag a column onto another to put it before that one. The link joins two neighbours into one column.</p>`
         + `<ol class="colm-list${grouped.size ? ' grouped' : ''}">`
           + layout.order.map((column, at) => (at ? link(layout.order[at - 1]!, column) : '') + item(column)).join('')

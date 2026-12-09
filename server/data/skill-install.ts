@@ -26,7 +26,7 @@ export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
   {
     name: SKILL_NAME,
-    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/ask-hook', 'scripts/stop-hook', 'assets/report.html', 'assets/console-screenshot.html'],
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/user-words.mjs', 'scripts/ask-hook', 'scripts/stop-hook', 'assets/report.html', 'assets/console-screenshot.html'],
     commands: ['scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/ask-hook', 'scripts/stop-hook'],
   },
   { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
@@ -72,9 +72,10 @@ export function agentLineScript(): string {
 
 /**
  * Registers the Decisions hooks in ~/.claude/settings.json: scripts/ask-hook on
- * AskUserQuestion (a question without a fresh report is refused) and
- * scripts/stop-hook on Stop (a turn that ends with a question in plain text is
- * sent back to ask it with a report). Held by the harness, not left to an
+ * AskUserQuestion (a question without a fresh report, or while the user is
+ * asking questions of their own, is refused) and scripts/stop-hook on Stop (a
+ * turn that ends with a question in plain text is sent back to ask it with a
+ * report; one that dodges the user's question, back to answer it). Held by the harness, not left to an
  * agent's memory of the Decisions rules. Run with
  * each new version, in a login shell with npx's folder first, as the install
  * itself: a version manager's node is a shim that works only there. The hook
@@ -93,8 +94,8 @@ export function askHookScript(): string {
     's.hooks = s.hooks || {};',
     // An earlier install's entry is replaced, not added again: the node it names may have moved.
     "const register = (event, name, entry) => { s.hooks[event] = [...(s.hooks[event] || []).filter((m) => !(m.hooks || []).some((h) => String(h.command).includes('/scripts/' + name))), entry]; };",
-    "register('PreToolUse', 'ask-hook', { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: command('ask-hook') }] });",
-    // A Haiku call: give it a minute, past the 50 s the script allows the call.
+    // Each makes an Opus call: give it a minute, past the 50 s the script allows the call.
+    "register('PreToolUse', 'ask-hook', { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: command('ask-hook'), timeout: 60 }] });",
     "register('Stop', 'stop-hook', { hooks: [{ type: 'command', command: command('stop-hook'), timeout: 60 }] });",
     "fs.writeFileSync(f, JSON.stringify(s, null, 2) + '\\n');",
   ].join(' ');

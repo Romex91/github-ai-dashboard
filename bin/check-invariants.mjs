@@ -590,7 +590,7 @@ check('a checkout\'s checklist is its prompt\'s "- [ ]" lines, then the items ad
   /return \[\.\.\.text\.matchAll\(\/\^- \\\[ \\\] \(\.\+\)\$\/gm\)\]/.test(deep)
   && /defaultChecklist\(prompts\.fill\(this\.isReview\(subject\) \? 'reviewSteps' : 'nextSteps'/.test(svc)
   && /^- \[ \] Finish and commit the initial implementation$/m.test(read('server/data/prompts.ts')) && /^- \[ \] Approve the PR or request changes$/m.test(read('server/data/prompts.ts'))
-  && /filterSignals: \{include: \/\^_todoNew\\\\\.\$\{field\}\$\//.test(read('server/render/tray-html.ts'))
+  && /filterSignals: \{include: \/\^_todoNew\\\\\.\$\{field\}\$\//.test(read('server/render/checklist-view.ts'))
   && /pathname === '\/api\/todo-add' && req\.method === 'POST'[\s\S]{0,400}githubService\.addItem\(param\(req, 'subject'\), typed\)/.test(srv),
   'a checklist that ignores the prompt the user edited, or a typed item that leaks into every TODO\'s box');
 
@@ -618,7 +618,7 @@ check('a status is green or red, never a third color: green is "no action needed
 
 check('a renamed checklist item is a rename on top of the defaults and adds, so the × and the add box keep working, and the rename sends only its own box',
   /const titled = \(title: string\): string => renamed\[title\] \?\? title;/.test(svc)
-  && /filterSignals: \{include: \/\^_todoName\\\\\.\$\{field\}\$\/, exclude: \/\^\$\/\}/.test(read('server/render/tray-html.ts')),
+  && /filterSignals: \{include: \/\^_todoName\\\\\.\$\{field\}\$\/, exclude: \/\^\$\/\}/.test(read('server/render/checklist-view.ts')),
   'a renamed list frozen as a copy that × and the add box no longer change, or a rename that uploads every TODO\'s signals');
 
 check('an item taken off a checklist stays off: the judge cannot add it back, and keep() forgets it with its subject',
@@ -627,9 +627,23 @@ check('an item taken off a checklist stays off: the judge cannot add it back, an
   && /\.filter\(\(title\) => !removed\.has\(title\)\)/.test(svc),
   'a removed item the judge re-adds on its next run, or a removed list that outlives its PR');
 
+{
+  const renders = readdirSync('server/render').filter((f) => f.endsWith('.ts')).map((f) => [f, read(`server/render/${f}`)]);
+  check('every dialog closes with the one sticky ×, and Esc closes the one on top on every page — never from a terminal or a text box',
+    renders.every(([f, src]) => f === 'row-render.ts' || !/class="dlg-x/.test(src)) && renders.every(([, src]) => !/>Close</.test(src))
+    && ['dashboard-html.ts', 'tray-html.ts', 'terminals-page-html.ts', 'tv-html.ts'].every((f) => /\+ ESC_CLOSES\n/.test(read(`server/render/${f}`)))
+    && /!evt\.target\.closest\('tmux-term, input, textarea, \[contenteditable\]'\)/.test(read('server/render/row-render.ts'))
+    && /\.dlg-x \{[^}]*position:sticky;top:0;/.test(read('server/render/row-render.ts')),
+    'a dialog with a Close of its own that Esc does not reach, or an Esc that interrupts the agent in a terminal');
+}
 check('a TODO\'s whole checklist folds behind its count: the click flips a page-only signal, nothing is asked of the server',
-  /data-on:click="\$\{attr\(`\$_todoOpen\.t\$\{stepId\(todo\.subject, ''\)\} = !\$_todoOpen\.t/.test(read('server/render/tray-html.ts'))
-  && (read('server/render/tray-html.ts').match(/data-show="\$_todoOpen\./g) || []).length === 2
+  /const open = `\$_todoOpen\.t\$\{stepId\(todo\.subject, ''\)\}`;[\s\S]{0,400}data-on:click="\$\{attr\(`\$\{open\} = !\$\{open\}`\)\}"/.test(read('server/render/checklist-view.ts'))
+  && (read('server/render/checklist-view.ts').match(/data-show="\$_todoOpen\./g) || []).length === 2
+  // The terminals page's TODOs button is the same count, and its answers come back to that page.
+  && /checklistToggle\(todo, todo\.checklist, 'term-back', 'TODOs: '\)/.test(read('server/render/terminal-view.ts'))
+  && /if \(param\(req, 'page'\) !== 'terminals'\) return trayLive\(trayView\(req\)\);/.test(srv)
+  // Every judged checkout has it, not only the ten the TODO tab lists.
+  && /todo: githubService\.checkoutTodo\(\{ addr \}\),/.test(srv)
   && /items: this\.progressOf\(subject\)\.checklist/.test(svc),
   'a list that opens with a request per click, or an add box shown with the list folded');
 
@@ -727,7 +741,7 @@ check('a PR offers a free clone to check out to, every TODO has a checkbox, and 
   && /\.filter\(\(clone\) => !clone\.dirty && !this\.withTerminals\.has\(clone\.path\) && shown\(clone\.path\)\)/.test(svc)
   // A hidden checkout is not in the TODO: not drawn, not offered.
   && /\.filter\(\(row\) => shown\(row\._checkoutPath \?\? ''\)\)/.test(svc) && /const there = !!clone && shown\(clone\.path\);/.test(svc)
-  && /githubService\.todos\(triage\.period\(\), hidden, todoOrder, new Set\(hiddenFor\(req\)\.list\(\)\)\)/.test(srv)
+  && /githubService\.todos\(triage\.period\(\), hidden, todoOrderFor\(req\)\.order\(\), new Set\(hiddenFor\(req\)\.list\(\)\)\)/.test(srv)
   && /steps: prompts\.fill\(review \? 'reviewSteps' : 'nextSteps'/.test(deep)
   && /\.\.\.\(review \? \['review', prompts\.text\('reviewSteps'\)\] : \[\]\)/.test(deep)
   && /pathname === '\/api\/todo-checkout'/.test(srv) && /githubService\.cloneAddr\(param\(req, 'to'\)\)/.test(srv)
@@ -1617,8 +1631,10 @@ check('artifacts are a column of links in the Checkouts table, read with one com
   && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [\s\S]{0,200}?`http:\/\/\$\{[^`]*\}:\$\{req\.headers\['x-ghd-artifacts-port'\] \?\? ARTIFACTS_PORT\}`/.test(srv)
   && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
   && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, checkout, artifact\.id, viewPath\(artifact\)\)\}" target="_blank" rel="noopener"/.test(artView)
-  // Grouped by the terminal they came from, each group under its name, "(terminated)" once it ended; each artifact can be hidden.
-  && /groups\.set\(row\.artifact\.terminalId,/.test(artView) && /\$\{terminated \? ' <span class="art-ended">\(terminated\)<\/span>' : ''\}/.test(artView)
+  // Grouped by the terminal they came from, each group under its name, "(terminated)" and "clear all" once it ended; each artifact can be hidden.
+  && /groups\.set\(row\.artifact\.terminalId,/.test(artView) && /\$\{terminated \? ` <span class="art-ended">\(terminated\)<\/span>\$\{clear\}` : ''\}/.test(artView)
+  // An ended terminal's "clear all" hides exactly that terminal's artifacts in that checkout.
+  && /each\.addr === addr && each\.artifact\.terminalId === terminalId/.test(svc)
   && /@post\('\$\{href\('\/api\/artifact-hide'/.test(artView)
   && /<summary data-testid="artifacts-older-toggle">older artifacts \(\$\{older\.length\}\)<\/summary>/.test(artView)
   && !/artifacts-action|navTab\('artifacts'|_artOlder/.test(dashboard + rowRender + artView),
@@ -1774,6 +1790,13 @@ check('the settings gist is secret, and an A/B container never syncs',
       && /if \(process\.env\.GHD_STOP_HOOK\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
       && /if \(input\.stop_hook_active\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
     'an agent asks a follow-up "quick clarification" with no report, and nothing stops it');
+  // When the user asks, the agent answers: both hooks judge "asking" by the one definition in user-words.mjs.
+  const words = read('skills/github-ai-dashboard-superpowers/scripts/user-words.mjs');
+  check('a question from the user gets an answer, not a prompt: both hooks share ONE definition of "the user is asking", and its Opus never judges itself',
+    /'scripts\/user-words\.mjs', 'scripts\/ask-hook'/.test(inst)
+      && ['ask-hook', 'stop-hook'].every((f) => /import \{ ASKING, conversation, judge \} from '\.\/user-words\.mjs';/.test(read(`skills/github-ai-dashboard-superpowers/scripts/${f}`)))
+      && /export const ASKING = /.test(words) && /GHD_STOP_HOOK: '1'/.test(words),
+    'the two hooks disagree on whether the user is asking, or the installer leaves out the file both import and every question is refused with a crash');
 }
 
 // --- dragged column widths -------------------------------------------------

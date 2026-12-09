@@ -166,8 +166,12 @@ Ticking:
 - An item is done when the checkout, its terminals, its artifacts or the pull request show it: commits pushed and nothing uncommitted for the implementation; a deep review or QA run finished in a terminal, or its reports attached; green checks; every review thread answered or resolved; the pull request merged.
 - "Walk through the reports" is done when every attached report is about the current head and no question in one waits on me.
 
-Adding:
-- When someone waits for a reply from @{username} that no item covers (a direct question, an unanswered review comment, a decision only I can make), add "Reply to @<who> about <what>".
+Keeping it tidy — it is my plan, not my inbox:
+- An item is a milestone: a stage of this pull request that takes real work, like the items above. Keep the list short: what I would write in a plan, at most about ten items.
+- A question waiting on me, a reply I owe, a pick in a report, one file to review or one command to run is never an item. It goes in the detail of the open item, or it is part of a milestone already there ("Walk through the reports", "Request review and address the comments").
+- An item is general, never one specific issue: "Fix the remaining bugs", not "Fix the rvm issue"; "Fix the visual regressions found", not one of them; "Get CI green", not one failing job. The specific issues go in the detail of the open item.
+- Say each item so I understand it with nothing else open: plain words, no agent names, report file names or commit hashes.
+- An item an agent added that is not a milestone: remove it.
 
 A performance optimization (the point of the change is to make something faster or lighter): once you see it is one, add these, in this order, right after "Finish and commit the initial implementation" (perf tests come before any other check):
 - Cover every happy path with perf tests
@@ -229,6 +233,13 @@ Changing the list — be mindful, it is my plan:
 - Change it only on evidence you can point to in the checkout, its terminals, its artifacts, the cooperation log or the pull request. When unsure, leave it.
 - An item I added or reworded keeps its wording. Reword it only when what it says is no longer true. An item an agent added or reworded is like one of yours: change it as freely.
 - Never add back an item I removed.
+
+Keeping it tidy — it is my plan, not my inbox:
+- An item is a milestone: a stage of this pull request that takes real work, like the items above. Keep the list short: what I would write in a plan, at most about ten items.
+- A question waiting on me, a reply I owe, a pick in a report, one file to review or one command to run is never an item. It goes in the detail of the open item, or it is part of a milestone already there ("Walk through the reports", "Request review and address the comments").
+- An item is general, never one specific issue: "Fix the remaining bugs", not "Fix the rvm issue"; "Fix the visual regressions found", not one of them; "Get CI green", not one failing job. The specific issues go in the detail of the open item.
+- Say each item so I understand it with nothing else open: plain words, no agent names, report file names or commit hashes.
+- An item an agent added that is not a milestone: remove it.
 
 My previous review:
 - When @{username} has reviewed this pull request before, check every comment of my latest review against the commits pushed since. An outdated review comment means its lines changed, not that it was addressed: read the code.

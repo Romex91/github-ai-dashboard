@@ -10,7 +10,7 @@
 // was filled by, so what it draws, and every patch after (a new terminal, a
 // rename, one that ended), lands in the same `#term-modal`.
 import { type ColumnWidthMap, type TerminalActivities } from '../../shared/types.ts';
-import { attr, columnWidthStyle, href, ROW_CSS, terminalActivitySignals } from './row-render.ts';
+import { attr, columnWidthStyle, href, ROW_CSS, terminalActivitySignals, ESC_CLOSES } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
@@ -50,6 +50,7 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, page
       // the page shows terminals; the branch-change question sets it false when it is answered or dismissed, and
       // the page then draws itself again.
       + `<body data-signals="{_termOpen: true, _artOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}}">`
+        + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="($_reload || !$_termOpen) && location.reload()"></div>`
         + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`

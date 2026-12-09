@@ -10,9 +10,10 @@
 // not draw: `<tmux-term>` is a custom element (public/terminal.ts) that opens
 // the stream named in its attributes and hands the bytes to xterm.js.
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type ActionRow, type ColumnLayouts, type DashItem, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
+import { parseCloneAddr, rowKey, type ActionRow, type ColumnLayouts, type Todo, type DashItem, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, ctxFor, href, inlineActions, jsString, promptGear, rowSlot } from './row-render.ts';
 import { terminalArtifactBlocks } from './artifact-view.ts';
+import { addItem, checklistRows, checklistToggle, CHECKLIST_CSS, stepId, TERMINALS_PAGE } from './checklist-view.ts';
 
 /**
  * Close the dialog AND drop its terminals. Hiding alone would leave every
@@ -55,6 +56,8 @@ export interface TerminalDialog {
   artifactsOrigin: string;
   /** The checkouts whose status is red, the latest first: the button in the head and its list. */
   attention: ActionRow[];
+  /** The checkout's TODO, when it has a checklist: the header's TODOs button unfolds it. */
+  todo: Todo | undefined;
   /** Whether the dialog keeps its row current over a stream of its own. Off where a page must go quiet to be measured. */
   live: boolean;
   /**
@@ -164,7 +167,7 @@ function lostWork(sessions: number, artifacts: number, log: boolean): string {
  * another branch ends them, and the user gets to look at what they are doing
  * before agreeing.
  */
-export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention }: TerminalDialog): string {
+export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention, todo }: TerminalDialog): string {
   const { sessions, install } = list;
   const blocks = terminalArtifactBlocks(terminalArtifacts, artifactsOrigin, query);
   const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? `<div class="term-arts" id="term-arts-${domId(session)}" data-testid="term-arts"></div>`;
@@ -174,6 +177,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + closeCross('term-close', CLOSE)
     : dashboardButton(query)
         + `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(shown)}</span>`
+        + todoView(todo, query)
         + attentionView(attention, query, vscode);
   // Bottom right, where the eye lands after the terminals: a new terminal, or the yes to the question. The VS Code button is the row's.
   const actions = confirm ? confirmButton(addr, confirm, query)
@@ -193,9 +197,9 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
       // --terms: how many cards share the width at first. Then each card's right edge drags (CSS resize).
       + `<div id="term-list" class="term-list" data-testid="term-list" style="--terms: ${Math.max(sessions.length, 1)}" data-signals="{_termRenaming: '', _termName: ''}">`
         + body
+        // What the terminals that ended attached: a column of its own, right of the cards, there only while it holds something.
+        + blocks['term-arts-ended']
       + `</div>`
-      // What the terminals that ended attached.
-      + blocks['term-arts-ended']
       + `<div class="term-foot" data-testid="term-foot">`
         // A fixed height, so a long status or a pile of artifacts never pushes the
         // terminals up, and every cell scrolls on its own. Its top edge drags
@@ -297,6 +301,27 @@ export function terminalFrame(event: 'sid' | 'out' | 'size' | 'exit' | 'fail' | 
  * and its list, the latest to turn red first, each with its terminals and
  * VS Code. Patched whole by the row's stream as statuses change.
  */
+/**
+ * The header's TODOs button: the checkout's checklist count, as on the tray's
+ * TODO tab, which unfolds the same list — boxes to tick, items to rename,
+ * remove and add. Its answers come back here (TERMINALS_PAGE), and the row's
+ * stream redraws it when the judge changes the list.
+ */
+export function todoView(todo: Todo | undefined, query: string): string {
+  if (!todo?.checklist) return `<span id="term-todo"></span>`;
+  const view = { query: query ? `${TERMINALS_PAGE}&${query}` : TERMINALS_PAGE };
+  const open = `$_todoOpen.t${stepId(todo.subject, '')}`;
+  return (
+    `<span id="term-todo" class="term-todo" data-testid="term-todo">`
+      + checklistToggle(todo, todo.checklist, 'term-back', 'TODOs: ')
+      + `<div class="term-attn-panel" data-testid="term-todo-panel" data-show="${attr(open)}" style="display:none">`
+        + `<div class="term-attn-close">${closeCross('term-todo-close', `${open} = false`)}</div>`
+        + `<table class="term-todo-table"><tbody>${checklistRows(todo, view, '')}${addItem(todo, view)}</tbody></table>`
+      + `</div>`
+    + `</span>`
+  );
+}
+
 export function attentionView(rows: ActionRow[], query: string, vscode: boolean): string {
   const n = rows.length;
   if (!n) return `<span id="term-attn"></span>`;
@@ -305,7 +330,7 @@ export function attentionView(rows: ActionRow[], query: string, vscode: boolean)
     `<span id="term-attn" class="term-attn-wrap" data-signals__ifmissing="{_attnOpen: false}">`
       + `<button class="term-attn" data-testid="term-attn" data-on:click="$_attnOpen = !$_attnOpen">${n} checkout${n === 1 ? ' requires' : 's require'} action</button>`
       + `<div class="term-attn-panel" data-testid="term-attn-panel" data-show="$_attnOpen" style="display:none">`
-        + `<div class="term-attn-close"><span class="inline-action" data-on:click="$_attnOpen = false">Close</span></div>`
+        + `<div class="term-attn-close">${closeCross('term-attn-close', '$_attnOpen = false')}</div>`
         + `<table class="term-attn-table">`
           + rows.map(({ row, since }) => (
             `<tr data-testid="term-attn-row">`
@@ -334,12 +359,19 @@ export const TERMINAL_CSS = `
         .term-attn-actions { width:190px;white-space:nowrap; }
         .term-attn-status { color:#f85149; }
         .term-attn-panel { position:fixed;top:10vh;left:10vw;right:10vw;max-height:75vh;overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;box-shadow:0 0 0 100vmax rgba(0,0,0,.6);z-index:400;padding:8px; }
-        .term-attn-close { text-align:right;padding:4px 8px; }
+        /* Stays at the top while the list scrolls under it. */
+        .term-attn-close { position:sticky;top:-8px;z-index:1;text-align:right;padding:4px 8px;margin:-8px -8px 0;background:#161b22; }
         /* On its own page the frame is the whole window. */
         .term-page .term-modal { top:0;left:0;right:0;bottom:0;border:0;border-radius:0; }
         .term-back { color:#e6edf3;background:#21262d;border:1px solid #30363d;border-radius:6px;padding:3px 10px;text-decoration:none;white-space:nowrap; }
         .term-back:hover { border-color:#58a6ff; }
         .term-path { flex:1;color:#8b949e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+        /* Right after the heading, not at the far right: the heading gives up its stretch to the space after the button. */
+        .term-path:has(+ .term-todo) { flex:0 1 auto; }
+        .term-todo { margin-right:auto; }
+        .term-todo .term-back { cursor:pointer;font:inherit; }
+        .term-todo-table { border-collapse:collapse;width:100%; }
+        .term-todo-table td { padding:4px 8px; }${CHECKLIST_CSS}
         .term-list { flex:1;min-height:0;display:flex;gap:8px;overflow-x:auto; }
         .term-card { flex:0 0 auto;width:max(600px, calc(100% / var(--terms, 1) - 8px));min-width:300px;resize:horizontal;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117; }
         .term-title { display:flex;align-items:center;gap:6px;padding:4px 8px;background:#161b22;border-bottom:1px solid #30363d; }
@@ -393,7 +425,9 @@ export const TERMINAL_CSS = `
         tmux-term { display:block;flex:1;min-height:0;padding:4px;overflow:hidden;position:relative; }
         .term-arts { flex:0 0 auto;max-height:30%;overflow-y:auto;padding:4px 8px;border-top:1px solid #30363d;font-size:12px; }
         .term-arts:empty, .term-arts-ended:empty { display:none; }
-        .term-arts-ended { flex:0 0 auto;max-height:20%;overflow-y:auto;padding:4px 8px;margin-top:8px;border:1px solid #30363d;border-radius:6px;font-size:12px; }
+        .term-arts-ended { flex:0 0 320px;overflow-y:auto;padding:8px;border:1px solid #30363d;border-radius:6px;font-size:12px;background:#0d1117; }
+        /* The cards share what the column leaves. */
+        .term-list:has(> .term-arts-ended:not(:empty)) .term-card { width:max(600px, calc((100% - 328px) / var(--terms, 1) - 8px)); }
         /* Over the terminal until its screen comes (terminal.ts hides it): Loading..., or why it is still empty and when it tries again.
            Clicks go through to the terminal, but not on an error: that one copies itself (error-banner.ts). */
         .term-note { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;text-align:center;background:#0d1117;color:#8b949e;pointer-events:none; }

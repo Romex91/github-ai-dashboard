@@ -27,8 +27,7 @@ import {
   type RowCtx,
   SAVE_SCROLL,
   columnGroups, columnWidthStyle, headingRow, sectionHeading, sortEffect, SORT_KEYS, type Heading, type SortKey,
-  terminalActivitySignals, tabPanel as sharedTabPanel,
-} from './row-render.ts';
+  terminalActivitySignals, tabPanel as sharedTabPanel, ESC_CLOSES } from './row-render.ts';
 
 /** Everything the page is rendered from: plain data the service built. Nothing here asks for more. */
 export interface PageView {
@@ -318,6 +317,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             So the row cell says "failed — see dev console" and this signal is what
             puts something there to see. It carried a bare 'true' once, and read
             nowhere: the instruction was a lie for as long as that lasted. */
+        + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         /* A dead request must be LOUD; a navigation must be SILENT.
             Datastar owns the connection and RETRIES — ten times, with doubling

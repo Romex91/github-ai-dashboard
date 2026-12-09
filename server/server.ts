@@ -34,12 +34,12 @@ import { VERSION } from './data/self-update.ts';
 import { PEER_PORT, Peering, lookAround, mainOf, tell } from './data/peer.ts';
 import { MainLink, PauseStore, PeerLinkStore, holdReverse, type Paused, type PeerLink } from './data/peer-link.ts';
 import { mainDown, mainDownPage, otherVersion, otherVersionPage, pickMainPage, type PeerView } from './render/peer-view.ts';
-import { cloneAddr, parseCheckoutId, type DashItem, type ModelPick, type RowKind, type HostSkills, type HunkPick, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
+import { cloneAddr, parseCheckoutId, type DashItem, type Todo, type ModelPick, type RowKind, type HostSkills, type HunkPick, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
-import { attentionView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
+import { attentionView, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
 import { artifactFrame, artifactMime, artifactsCell, terminalArtifactBlocks, FRAME_DIR, frameKind, framedHtml, framePage } from './render/artifact-view.ts';
@@ -124,14 +124,28 @@ const columnLayoutFor = (req: http.IncomingMessage) => new ColumnLayoutStore(dat
 const artifactsOriginOf = (req: http.IncomingMessage) =>
   // Through a display, its own artifacts port: the browser is at the display, which hands them on (toMain).
   `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${req.headers['x-ghd-artifacts-port'] ?? ARTIFACTS_PORT}`;
-/** The tray window: the TODO panel, and every event still held of the kinds switched on. */
-function trayView(req: http.IncomingMessage): TrayView {
-  const kinds = eventSettingsFor(req).kinds();
+/** What waits on me, as this request's data directory sees it: the TODO tab's list. */
+function todosOf(req: http.IncomingMessage): Todo[] | null {
   const triage = triageFor(req);
   // What I archived or the judge found unimportant is not waiting on me.
   const hidden = new Set([...Object.keys(triage.archived()), ...Object.keys(triage.unimportant())]);
+  return githubService.todos(triage.period(), hidden, todoOrderFor(req).order(), new Set(hiddenFor(req).list()));
+}
+
+/**
+ * What a TODO route answers: the tray's TODO list, or — asked from a terminals
+ * page (TERMINALS_PAGE) — that page's checklist, of the TODO it changed.
+ */
+function todoAnswer(req: http.IncomingMessage): string {
+  if (param(req, 'page') !== 'terminals') return trayLive(trayView(req));
+  return todoView(githubService.checkoutTodo({ subject: param(req, 'subject') }), requestQuery(req));
+}
+
+/** The tray window: the TODO panel, and every event still held of the kinds switched on. */
+function trayView(req: http.IncomingMessage): TrayView {
+  const kinds = eventSettingsFor(req).kinds();
   const todoOrder = todoOrderFor(req).order();
-  return { todos: githubService.todos(triage.period(), hidden, todoOrder, new Set(hiddenFor(req).list())), todoOrder, stacks: githubService.stackPlaces(triage.period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), machine: viewerOf(req), version: VERSION, hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), columnLayouts: columnLayoutFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(), historyKeys: terminalKeysFor(req).historyKeys(),
+  return { todos: todosOf(req), todoOrder, stacks: githubService.stackPlaces(triageFor(req).period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), machine: viewerOf(req), version: VERSION, hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), columnLayouts: columnLayoutFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(), historyKeys: terminalKeysFor(req).historyKeys(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     pageHosts: pageHostsFor(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
@@ -150,11 +164,11 @@ function tvView(req: http.IncomingMessage): TvView {
 }
 
 /** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
-function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'terminalArtifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention'> {
+function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'terminalArtifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention' | 'todo'> {
   return {
     checkout: githubService.checkoutOf(addr), shown: githubService.shownOf(addr), repoColors: githubService.repoColors,
     terminalArtifacts: githubService.terminalArtifacts(addr), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
-    columnLayouts: columnLayoutFor(req).all(), attention: githubService.needingAction(hostsOf(req)),
+    columnLayouts: columnLayoutFor(req).all(), attention: githubService.needingAction(hostsOf(req)), todo: githubService.checkoutTodo({ addr }),
   };
 }
 
@@ -1085,13 +1099,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // The checkbox on a TODO: its step is finished. The list is redrawn with the next one.
     handlePost(req, res, () => {
       githubService.finishStep(param(req, 'subject'));
-      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(todoAnswer(req)); });
     });
   } else if (pathname === '/api/todo-remove' && req.method === 'POST') {
     // The × on a checklist item: it is taken off that checkout's checklist, default items too.
     handlePost(req, res, () => {
       githubService.removeItem(param(req, 'subject'), param(req, 'title'));
-      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(todoAnswer(req)); });
     });
   } else if (pathname === '/api/todo-rename' && req.method === 'POST') {
     // An item's text, clicked and changed in place.
@@ -1100,7 +1114,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const typed = (data._todoName as Record<string, unknown> | undefined)?.[field];
       if (typeof typed !== 'string') throw new Error(`No TODO item in the request (field ${field}).`);
       githubService.renameItem(param(req, 'subject'), param(req, 'from'), typed);
-      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(todoAnswer(req)); });
     });
   } else if (pathname === '/api/todo-add' && req.method === 'POST') {
     // An item typed under a TODO: it joins the end of that checkout's checklist, and the box is emptied.
@@ -1109,7 +1123,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const typed = (data._todoNew as Record<string, unknown> | undefined)?.[field];
       if (typeof typed !== 'string') throw new Error(`No TODO item in the request (field ${field}).`);
       githubService.addItem(param(req, 'subject'), typed);
-      return sendPatches(req, res, (patch) => { signals(patch, { _todoNew: { [field]: '' } }); patch.patchElements(trayLive(trayView(req))); });
+      return sendPatches(req, res, (patch) => { signals(patch, { _todoNew: { [field]: '' } }); patch.patchElements(todoAnswer(req)); });
     });
   } else if (pathname === '/api/todo-checkout' && req.method === 'POST') {
     // A review request's "checkout to": its branch goes into the free clone the TODO named, and the in-depth judge starts there.
@@ -1121,7 +1135,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // A step done by hand ticked: "Review PR manually", "Reply to @…" and the like.
     handlePost(req, res, () => {
       githubService.finishManual(param(req, 'subject'), param(req, 'title'));
-      return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(todoAnswer(req)); });
     });
   } else if (pathname === '/api/plugin-period' && req.method === 'POST') {
     // The period picker on a plugin's tab: saved for this data directory, and the tab drawn again for it.
@@ -1199,10 +1213,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       signals(patch, { _artOpen: true });
     });
   } else if (pathname === '/api/artifact-hide' && req.method === 'POST') {
-    // An artifact's "hide": off the list for good. The page that asked gets its cell again at once; the others through their streams.
+    // An artifact's "hide", or an ended terminal's "clear all": off the list for good. The page that asked gets its cell again at once; the others through their streams.
     handlePost(req, res, async () => {
       const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
-      await githubService.hideArtifact(addr, param(req, 'id'));
+      if (param(req, 'terminal')) await githubService.hideTerminalArtifacts(addr, param(req, 'terminal'));
+      else await githubService.hideArtifact(addr, param(req, 'id'));
       const rows = githubService.artifactRows(hostsOf(req)).filter((row) => row.addr === addr);
       return sendPatches(req, res, (patch) => { patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(rows, artifactsOriginOf(req), requestQuery(req), addr))); });
     });
@@ -1225,6 +1240,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sent = '';
       let sentLoad = '';
       let sentAttention = '';
+      let sentTodo = '';
       let sentNames = '';
       const sentArts = new Map<string, string>();
       while (open) {
@@ -1236,6 +1252,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const attention = attentionView(drawn.attention, drawn.query, drawn.vscode);
         if (attention !== sentAttention) patch.patchElements(attention);
         sentAttention = attention;
+        // The head's TODOs button and its checklist, as the judge or an agent changes the list.
+        const todo = todoView(drawn.todo, drawn.query);
+        if (todo !== sentTodo) patch.patchElements(todo);
+        sentTodo = todo;
         // Each machine's terminals and load, in the row's checkout dialogs.
         const load = JSON.stringify(hostLoadSignals(githubService.hostLoads(hostsOf(req))));
         if (load !== sentLoad) patch.patchSignals(load);

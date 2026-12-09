@@ -1,16 +1,21 @@
 #!/usr/bin/env node
-// stop-hook — a Stop hook: the other half of ask-hook. An agent that skips the
-// prompt tool and ends its turn with a question in plain text ("Should I build
-// it?", "Say go and I'll start") leaves a decision to the user that no report
-// shows. Haiku reads the turn's last message; when it leaves the user a
-// decision, the turn does not end: the agent is sent back to attach a decision
-// report and ask with the prompt tool (SKILL.md, "Decisions").
+// stop-hook — a Stop hook: the other half of ask-hook. Opus reads the
+// conversation's last turns and the turn's last message, and the turn does
+// not end when the message
+//   - dodges the user's question: the user is asking (user-words.mjs), and the
+//     message does not answer it, or asks something back, or hands them
+//     options — the agent is sent back to answer in plain words;
+//   - or, when the user is not asking, leaves them a decision in plain text
+//     ("Should I build it?", "Say go and I'll start") — the agent is sent back
+//     to attach a decision report and ask with the prompt tool (SKILL.md,
+//     "Decisions").
 // Outside a git checkout, and on the turn it already sent back once, it lets
 // the turn end.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ASKING, conversation, judge } from './user-words.mjs';
 
 // The claude this hook runs reads the same settings: it must not judge itself.
 if (process.env.GHD_STOP_HOOK) process.exit(0);
@@ -24,71 +29,59 @@ try {
   process.exit(0); // not a checkout: the skill's rules are not in play
 }
 
-/**
- * The turn's last words: the text of the assistant messages after the user's
- * last message. And whether the transcript already ends with them: the hook
- * can start before Claude Code has written the turn's final message, and a
- * read then judges an earlier one (on linux-fast it let "say yes and I'll…" through).
- */
-function lastWords() {
-  let last = '';
-  let ended = false;
-  for (const line of readFileSync(input.transcript_path, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    const entry = JSON.parse(line);
-    const content = entry.message?.content;
-    if (entry.type === 'user') {
-      ended = false;
-      if (typeof content === 'string' || content?.some((part) => part.type === 'text')) last = '';
-    }
-    if (entry.type === 'assistant' && Array.isArray(content)) {
-      const text = content.filter((part) => part.type === 'text').map((part) => part.text).join('\n').trim();
-      ended = !!text;
-      if (text) last = text;
-    }
-  }
-  return { last, ended };
-}
-// Read again until the last message is the turn's text, at most 2 s; then judge what is there.
+// The hook can start before Claude Code has written the turn's final message, and
+// a read then judges an earlier one (on linux-fast it let "say yes and I'll…" through).
+// Read again until the transcript ends with the turn's text, at most 2 s; then judge what is there.
 const WAIT_MS = 2000, EVERY_MS = 100;
-let words = lastWords();
-for (let waited = 0; !words.ended && waited < WAIT_MS; waited += EVERY_MS) {
+let talk = conversation(input.transcript_path);
+for (let waited = 0; !talk.ended && waited < WAIT_MS; waited += EVERY_MS) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, EVERY_MS);
-  words = lastWords();
+  talk = conversation(input.transcript_path);
 }
-const last = words.last;
-if (!last) process.exit(0);
+if (!talk.last) process.exit(0);
 
-const prompt = `Does this message from an AI coding agent end by waiting for its user to decide something?
+const prompt = `An AI coding agent is about to end its turn with the LAST MESSAGE below. Judge it with one word.
 
-YES when, anywhere in its last paragraphs, it asks or tells the user to reply before it goes on: a question, OR an instruction to answer. Examples that are YES:
+${ASKING}
+
+DODGE when the user is ASKING and the last message does not answer their question in plain words. All of these are DODGE:
+- it gives a status, a recap of its work or a pointer to a report instead of the answer;
+- it answers in one vague line and moves on to what it wants to do next;
+- it asks the user anything back ("Which one?", "Want me to rebuild them?", "Anything else?");
+- it hands them options or next steps to pick from.
+The recap lines a message may end with ("[name] task : done") are neither an answer nor a dodge: judge the rest.
+
+DECIDE when the user is NOT asking and the last message ends by waiting for the user to decide something: anywhere in its last paragraphs, a question, OR an instruction to answer. Examples:
 - "Should I build it?"
-- "Say \"go\" and I'll start with step 1."
+- "Say \\"go\\" and I'll start with step 1."
 - "Want me to do that?"
-- "Which do you want?"
 - "Tell me if you want me to trim it."
 - "It's your call."
 - "Let me know and I'll push it."
 
-NO when it only reports what was done or found, or says what it will do next on its own, or ends with a reminder to review something. Examples that are NO:
+OK otherwise: it answers the user's question plainly and stops there; or the user is not asking and it only reports what was done or found, says what it will do next on its own, or ends with a reminder to review something. Examples of OK when the user is not asking:
 - "Verified: 217/217 hold. Next I'll build the handshake."
 - "Reminder: you still need to review the skill (staged)."
 
-Answer with the one word YES or NO.
+Answer with the one word DODGE, DECIDE or OK.
 
-<message>
-${last.slice(-4000)}
-</message>`;
+<conversation>
+${talk.excerpt.slice(-8000)}
+</conversation>
 
-const answer = execFileSync('claude', ['-p', '--model', 'haiku', '--no-session-persistence', '--tools', '', '--system-prompt', 'You classify one message. You answer with the one word YES or NO.'], {
-  input: prompt,
-  encoding: 'utf8',
-  // Where the claude installer puts it: a PATH Claude Code hands its hooks may lack it.
-  env: { ...process.env, PATH: `${process.env.HOME}/.local/bin:${process.env.PATH ?? ''}`, GHD_STOP_HOOK: '1', DISABLE_AUTOUPDATER: '1' },
-  timeout: 50_000,
-}).trim();
+<last-message>
+${talk.last.slice(-4000)}
+</last-message>`;
 
-if (/^YES\b/i.test(answer)) {
+const answer = judge(prompt, 'You classify one message. You answer with the one word DODGE, DECIDE or OK.');
+
+if (/^DODGE\b/i.test(answer)) {
+  process.stdout.write(JSON.stringify({
+    decision: 'block',
+    reason: 'The user asked you a question. Answer it here in plain words: no status in its place, no prompt tool, no question back, no options. '
+      + 'Stay with their questions until they tell you to go on (SKILL.md, "Decisions", "When the user asks").',
+  }));
+} else if (/^DECIDE\b/i.test(answer)) {
   process.stdout.write(JSON.stringify({
     decision: 'block',
     reason: 'Attach the report, and use the prompt tool for every decision you want from the user.',

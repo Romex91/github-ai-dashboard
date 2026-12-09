@@ -1514,6 +1514,13 @@ export class GithubService {
     this.artifactsAt.set(addr, Date.now());
   }
 
+  /** "clear all" on an ended terminal: every artifact it attached in the checkout at `addr` is hidden. */
+  async hideTerminalArtifacts(addr: string, terminalId: string): Promise<void> {
+    const ids = this.artifacts.filter((each) => each.addr === addr && each.artifact.terminalId === terminalId).map((each) => each.artifact.id);
+    if (!ids.length) throw new Error(`No artifacts of that terminal in ${addr}. Reload the page.`);
+    for (const id of ids) await this.hideArtifact(addr, id);
+  }
+
   /** The machines of these clone addresses, each once, in their order: ssh alias (null: this machine) and name. */
   machinesOf(addrs: string[]): { host: string | null; name: string }[] {
     return [...new Set(addrs.map((addr) => parseCloneAddr(addr).host))].map((host) => ({ host, name: this.nameOf(host) }));
@@ -2093,6 +2100,20 @@ export class GithubService {
   }
 
   /** A TODO the in-depth judge has steps for, drawn as its checkout. */
+  /**
+   * The checklist of the checkout at `addr` — or of the one judged under
+   * `subject` — whatever the TODO tab lists (it shows at most TODO_MAX): a
+   * terminals page's TODOs button. Undefined until the in-depth judge has read
+   * the checkout, or once it is gone.
+   */
+  checkoutTodo(where: { addr: string } | { subject: string }): Todo | undefined {
+    const [subject, deep] = [...this.deeps]
+      .filter(([each, deep]) => ('addr' in where ? deep.clone === where.addr : each === where.subject))
+      .sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? [];
+    const row = deep && this.checkoutRows(this.allHosts).find((each) => each._checkoutPath === deep.clone);
+    return subject && deep && row ? this.deepTodo('mine', subject, deep, row) : undefined;
+  }
+
   private deepTodo(group: TodoGroup, subject: string, deep: Deep, row: DashItem): Todo {
     const steps = this.stepsLeft(subject);
     const total = this.checklist(subject).length;

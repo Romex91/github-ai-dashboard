@@ -615,6 +615,14 @@ export function vscodeAction(vscode: boolean, clonePath: string, query: string):
  * THE way a dialog is closed: a plain cross. `corner` pins it to the top right
  * of a dialog that has no header row to sit in.
  */
+/**
+ * Esc closes the dialog on top: it clicks the last × the page shows (a dialog
+ * is drawn after what it covers). Never from a terminal, where Esc interrupts
+ * the agent, nor from a text box, where it would throw away what was typed.
+ * Every page with dialogs has it, first in its <body>.
+ */
+export const ESC_CLOSES = `<div hidden data-testid="esc-closes" data-on:keydown__window="${attr(`evt.key === 'Escape' && !evt.target.closest('tmux-term, input, textarea, [contenteditable]') && [...document.querySelectorAll('.dlg-x')].filter((x) => x.getClientRects().length).pop()?.click()`)}"></div>`;
+
 export function closeCross(testid: string, onClick: string, { corner = false, extra = {} }: { corner?: boolean; extra?: Record<string, string> } = {}): string {
   return `<span class="${attr(corner ? 'dlg-x dlg-x-corner' : 'dlg-x')}" data-testid="${attr(testid)}" title="Close" data-on:click="${attr(onClick)}"${attrs(extra)}>×</span>`;
 }
@@ -741,9 +749,10 @@ export const ROW_CSS = `
         .action-btn:hover { color: #c9d1d9; border-color: #8b949e; }
         .action-btn-accent { color: #58a6ff; border-color: #58a6ff; }
         .action-btn-accent:hover { color: #79c0ff; border-color: #79c0ff; background: #1a2233; }
-        .dlg-x { cursor:pointer;color:#8b949e;font-size:18px;line-height:1;padding:0 2px;user-select:none; }
+        /* Sticky: a dialog that scrolls keeps its × in sight. */
+        .dlg-x { cursor:pointer;color:#8b949e;font-size:18px;line-height:1;padding:0 2px;user-select:none;position:sticky;top:0;z-index:2; }
         .dlg-x:hover { color:#e6edf3; }
-        .dlg-x-corner { position:absolute;top:10px;right:12px; }
+        .dlg-x-corner { float:right;margin:0 0 4px 8px; }
         .inline-action { cursor: pointer; text-decoration: none; color: #3fb950; font-size: 10px; margin-right: 6px; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
         th.sortable { cursor: pointer; user-select: none; }
         th { position: relative; }

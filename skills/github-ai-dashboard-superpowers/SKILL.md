@@ -134,7 +134,8 @@ sh <skill dir>/scripts/todo remove perf-pass "Run the QA skill"
 
 - **`show` when you start a task**: the list is what the user expects next.
 - **`done` the moment you carried an item out**, not at the end of the session.
-- **An item is an order to the user**, a few words that start with a verb, in the order they do it.
+- **An item is a milestone, an order to the user**: a stage of the pull request that takes real work, a few words that start with a verb, in the order they do it. The list stays short, about ten items, and each is general: "Fix the remaining bugs", not "Fix the rvm issue"; "Get CI green", not one failing job. The specific issue goes in your status and the cooperation log.
+- **A question is not an item.** When you need the user, that is `status ask`, not `todo add`: a question, a pick in a report, a reply, one file to review or one command to run never goes on the list.
 - **Be mindful: it is the user's plan.** Change only what you can point to evidence for. Keep the wording the user gave an item; reword one only when what it says is no longer true. What you and other agents add shows as the AI's, and the judge may reword or remove it. Never add back an item the user removed.
 - Every change also goes into the cooperation log by itself, so the judge and the other agents read it.
 
@@ -254,21 +255,32 @@ These are the user's own rules for artifacts. Follow them.
 
 # Decisions
 
-When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds. **Every question you ask with your prompt tool is such a choice and gets its report**, no exceptions: a review's scope, a work mode, "want a deep review?" too.
+When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds. When the user asks YOU a question, you answer it instead (below, "When the user asks"). **Every question you ask with your prompt tool is such a choice and gets its report**, no exceptions: a review's scope, a work mode, "want a deep review?" too.
 
 1. **Show the options first, as a decision report.** A subagent builds it with `scripts/report` (`--kind decision`) and attaches it with `report attach --report <name> --artifact-title "Decide: <the question in a few words>"`. A subagent runs inside your terminal, so the report names the terminal the question waits in.
 2. **Ask with your prompt tool** (in Claude Code: AskUserQuestion), from this same terminal, never only in prose. One option per choice in the report, with the same letters and names. The option that changes nothing comes first: "Approve" in a review, "Keep current behavior" for an idea of your own. In any other question, your recommended option comes first. Mark "(Recommended)" where it sits, never on "Approve": your change is already what you stand by.
 3. **Show, then ask.** Ask only once the report is on the dashboard, never about one still being built. While it builds, say in one line what you are about to ask, so a watching user knows what is coming.
 4. **Make the row red** while you wait: `status ask <name> "Decide: <question> — answer in terminal <tmux session name>"`. The session name is `tmux display -p '#S'`. `status set` once they decided.
-5. **An answer that changes an option is a new round, not the decision.** "A, but …", a reworded item, a question back: put their change into the options, attach the report again under the same name (it becomes a new version), and ask again, the changed option first. Start the work only when they pick an option as it stands. Wordings — prompts, lists, messages, names — take several rounds as a rule: expect them.
+5. **An answer that changes an option is a new round, not the decision.** "A, but …", a reworded item: put their change into the options, attach the report again under the same name (it becomes a new version), and ask again, the changed option first. Start the work only when they pick an option as it stands. Wordings — prompts, lists, messages, names — take several rounds as a rule: expect them.
 6. **Confusion means the report is bad.** When the user says they do not understand a choice, or seems confused in general, never explain it again in a wall of text. Rethink the report instead, creatively: add a section that demonstrates the effect of each option, real examples of it happening, reproduction steps that lead the user to it. Then attach it again and ask again with your prompt tool. A choice you first asked in plain text gets its report now.
 7. **Rush to the next round.** While the user is still answering reports, do only what the next report needs: the change itself and the screenshots, output or numbers that show it. Postpone the optional work (new tests, linters, typechecks, full test suites, cleanups, docs) and keep a list of it. The user reviews every report first; do the list after the last one is approved, and tell them when it is done.
 8. **Write each option for whoever acts on it.** A list of steps for a person says what the person does ("Walk through the reports"), not what an agent produces ("Attach a report"). Name only skills the person has: the dashboard's own, or ones you saw installed.
 
+### When the user asks
+
+A question from the user — typed, or written into your prompt tool in place of an answer — is answered, not turned into a decision.
+
+- **Answer it, in plain words, in your reply.** Find out what you must first, then say it. The answer comes first and is the whole reply: no status or recap in its place, no "see the report".
+- **Do not fire back.** While the user is asking, no prompt tool, no question back, no options, no "want me to …?". A report is fine when it shows the answer better than words; it does not ask anything.
+- **Stay there until they say to go on.** One question can lead to the next. Go back to reports and the prompt tool only when they tell you to: "continue", "go on", "back to the reports", or new work.
+- A request worded as a question ("can you fix the test?") is an order: do it.
+
+The hooks hold this: the prompt tool is refused while the user is asking, and a turn that ends without answering their question is sent back.
+
 Good and bad, from real turns:
 
-- Bad: asked "how does the AI keep track of the progress?", you print a paragraph of how it works in the terminal.
-  Good: you show it: a report of the screens where that tracking shows, each marked, then one question about what to change.
+- Bad: asked "why were the reports deleted?", you say "the storage move lost them" in one line and ask "What next? (Rebuild lost reports / Report it / …)".
+  Good: you find out why, and say it: what deleted them, when, which ones, and how you know. Then you stop and wait.
 - Bad: an answer brings a new request ("B, and also a button to edit the list"), and you ask about it with ASCII previews and a paragraph in the question.
   Good: you build each way of doing it, attach a decision report of their screenshots, and ask one short question that starts with the report's file name.
 - Bad: a question whose text explains the options, so the user reads instead of looks.
