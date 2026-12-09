@@ -24,18 +24,39 @@ try {
   process.exit(0); // not a checkout: the skill's rules are not in play
 }
 
-// The turn's last words: the text of the assistant messages after the user's last message.
-let last = '';
-for (const line of readFileSync(input.transcript_path, 'utf8').split('\n')) {
-  if (!line.trim()) continue;
-  const entry = JSON.parse(line);
-  const content = entry.message?.content;
-  if (entry.type === 'user' && (typeof content === 'string' || content?.some((part) => part.type === 'text'))) last = '';
-  if (entry.type === 'assistant' && Array.isArray(content)) {
-    const text = content.filter((part) => part.type === 'text').map((part) => part.text).join('\n').trim();
-    if (text) last = text;
+/**
+ * The turn's last words: the text of the assistant messages after the user's
+ * last message. And whether the transcript already ends with them: the hook
+ * can start before Claude Code has written the turn's final message, and a
+ * read then judges an earlier one (on linux-fast it let "say yes and I'll…" through).
+ */
+function lastWords() {
+  let last = '';
+  let ended = false;
+  for (const line of readFileSync(input.transcript_path, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    const entry = JSON.parse(line);
+    const content = entry.message?.content;
+    if (entry.type === 'user') {
+      ended = false;
+      if (typeof content === 'string' || content?.some((part) => part.type === 'text')) last = '';
+    }
+    if (entry.type === 'assistant' && Array.isArray(content)) {
+      const text = content.filter((part) => part.type === 'text').map((part) => part.text).join('\n').trim();
+      ended = !!text;
+      if (text) last = text;
+    }
   }
+  return { last, ended };
 }
+// Read again until the last message is the turn's text, at most 2 s; then judge what is there.
+const WAIT_MS = 2000, EVERY_MS = 100;
+let words = lastWords();
+for (let waited = 0; !words.ended && waited < WAIT_MS; waited += EVERY_MS) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, EVERY_MS);
+  words = lastWords();
+}
+const last = words.last;
 if (!last) process.exit(0);
 
 const prompt = `Does this message from an AI coding agent end by waiting for its user to decide something?
@@ -62,7 +83,8 @@ ${last.slice(-4000)}
 const answer = execFileSync('claude', ['-p', '--model', 'haiku', '--no-session-persistence', '--tools', '', '--system-prompt', 'You classify one message. You answer with the one word YES or NO.'], {
   input: prompt,
   encoding: 'utf8',
-  env: { ...process.env, GHD_STOP_HOOK: '1', DISABLE_AUTOUPDATER: '1' },
+  // Where the claude installer puts it: a PATH Claude Code hands its hooks may lack it.
+  env: { ...process.env, PATH: `${process.env.HOME}/.local/bin:${process.env.PATH ?? ''}`, GHD_STOP_HOOK: '1', DISABLE_AUTOUPDATER: '1' },
   timeout: 50_000,
 }).trim();
 
