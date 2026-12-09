@@ -123,7 +123,8 @@ FINISH
          every changed line no report explains: in no report, hidden, or in a hunk no note points into.
          The whole change must be explained.
 
-A report lives in <git dir>/ai-dashboard/reports/<report>/: its state
+A report lives in reports/<report>/ of the dashboard's folder for this checkout
+(scripts/checkout-dir prints it): its state
 (report.json), copies of its images, and the built report.html.
 Exit codes: 0 done, 1 refused (it says why and what to call), 2 cannot run here.`;
 
@@ -141,7 +142,8 @@ const git = (args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1
 const gitOk = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
 if (gitOk.status !== 0) cannot('not inside a git checkout');
 const TOP = gitOk.stdout.trim();
-const STORE = join(git(['rev-parse', '--absolute-git-dir']).trim(), 'ai-dashboard', 'reports');
+// In the dashboard's folder for this checkout, outside the project (scripts/checkout-dir).
+const STORE = join(execFileSync('sh', [join(HERE, 'checkout-dir')], { encoding: 'utf8' }).trim(), 'reports');
 
 // ---- arguments: every one a named flag. Each command lists the flags it takes:
 // `one` once, `many` repeatable, `bool` alone. Anything else is refused, never ignored.
@@ -508,8 +510,8 @@ function codeFile(f) {
   for (const h of unrelated) for (const l of h.lines) hidden.add(l);
   const shown = cut(all, hidden);
   const count = (text) => (text === '' ? 0 : text.replace(/\n$/, '').split('\n').length);
-  // Hidden means hidden: a file with anything left out comes without its whole text, or "show more" would draw it again.
-  const whole = !hidden.size && Buffer.byteLength(oldText) + Buffer.byteLength(newText) <= WHOLE_FILE_MAX * 2;
+  // The whole text comes along, hidden parts too: the reader can open them and review the entire file.
+  const whole = Buffer.byteLength(oldText) + Buffer.byteLength(newText) <= WHOLE_FILE_MAX * 2;
   // What this file explains, for `report coverage`: the lines of the hunks its notes point into.
   const explained = { old: new Set(), new: new Set() };
   for (const h of shown) for (const l of h.lines) { if (l.o != null) explained.old.add(l.o); if (l.n != null) explained.new.add(l.n); }

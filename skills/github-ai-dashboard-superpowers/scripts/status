@@ -4,10 +4,11 @@
 #
 #   status set <your-name> "<where the work stands>"       say it yourself
 #   status ask <your-name> "<what you need from the user>"  the same, shown as NEEDING THE USER
-#   status show [lines]                                    the last statuses (default 10), yours and the dashboard's
+#   status show [lines]                                    the last statuses (default 10), yours and other agents'
 #
 # At most 200 characters. A longer one is refused, not cut: write it shorter.
-# The statuses are <git dir>/ai-dashboard/status.md, one per line:
+# The statuses are status.md in the dashboard's folder for this checkout
+# (checkout-dir), one per line:
 # <seconds since 1970> TAB <set|ask> TAB <who> TAB <text>. Never committed. The
 # dashboard deletes the file with the cooperation log.
 set -eu
@@ -17,8 +18,9 @@ usage() {
   exit 2
 }
 
-git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || { echo "status: not inside a git checkout" >&2; exit 1; }
-file="$git_dir/ai-dashboard/status.md"
+# The dashboard's folder for this checkout, outside the project (checkout-dir says where).
+dir=$(sh "$(dirname "$0")/checkout-dir") || exit 1
+file="$dir/status.md"
 
 cmd=${1:-}
 [ $# -gt 0 ] && shift
@@ -31,7 +33,7 @@ case "$cmd" in
     [ -n "$name" ] && [ -n "$text" ] || usage
     length=$(printf %s "$text" | wc -m | tr -d ' ')
     [ "$length" -le 200 ] || { echo "status: refused, $length characters; at most 200. Nothing is cut: say it again, shorter." >&2; exit 1; }
-    mkdir -p "$git_dir/ai-dashboard"
+    mkdir -p "$dir"
     # One write per status: two agents setting one at once cannot interleave a line.
     printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$cmd" "$name" "$text" >> "$file"
     ;;

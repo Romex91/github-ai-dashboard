@@ -22,14 +22,15 @@
 # artifact this terminal attached BEFORE that keystroke as old: they have been
 # seen. Typing in another terminal of the checkout changes nothing here.
 #
-# An artifact is a directory under <git dir>/ai-dashboard/artifacts/<id>/:
+# An artifact is a directory under artifacts/<id>/ of the dashboard's folder for
+# this checkout (checkout-dir):
 #   meta              title, file, open, source, created, commit, branch, seen, terminal, terminal_id — one key=value per line
 #   hidden            present once the user pressed "hide" on the dashboard
 #   file/<name>       a copy of the file, as it was when attached
 #   dir               a link to the folder the file is in (not for piped input)
 #   status            `git status --short` at the moment it was attached
-# It lives inside the git directory, so it is never committed and never shows
-# up as a change.
+# It lives outside the project, so it is never committed and never shows up as
+# a change. A switch to another branch from the dashboard deletes it.
 set -eu
 
 usage() {
@@ -89,14 +90,15 @@ if [ -n "${TMUX:-}" ]; then
   fi
 fi
 
-git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || { echo "artifact: not inside a git checkout" >&2; exit 1; }
+# The dashboard's folder for this checkout, outside the project (checkout-dir says where).
+checkout_dir=$(sh "$(dirname "$0")/checkout-dir") || exit 1
 # The terminal this runs in: its session, and an id no later session will have.
 session='' terminal_id=''
 if [ -n "${TMUX:-}" ]; then
   session=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{session_id}')
   terminal_id="$session@$(tmux display-message -p -t "$session" '#{session_created}')"
 fi
-store="$git_dir/ai-dashboard/artifacts"
+store="$checkout_dir/artifacts"
 
 case "$cmd" in
   add)

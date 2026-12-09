@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// ask-hook — a PreToolUse hook on AskUserQuestion: the Decisions rules of
+// SKILL.md, held by the harness instead of by memory. In a git checkout, a
+// question goes to the user only when
+//   - it is ONE question,
+//   - it starts with "Report <name>.html.", and
+//   - <name>.html was attached (scripts/artifact add) after this session's
+//     previous question.
+// Otherwise the question is refused, and the reason says what to do first.
+// Outside a git checkout it lets every question through.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const input = JSON.parse(readFileSync(0, 'utf8'));
+const questions = input.tool_input?.questions ?? [];
+
+const deny = (reason) => {
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+  }));
+  process.exit(0);
+};
+
+// The dashboard's folder for this checkout, outside the project (scripts/checkout-dir).
+let checkoutDir;
+try {
+  checkoutDir = execFileSync('sh', [join(dirname(fileURLToPath(import.meta.url)), 'checkout-dir')], { cwd: input.cwd || '.', encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+} catch {
+  process.exit(0); // not a checkout: the skill's rules are not in play
+}
+
+const RULES = 'github-ai-dashboard-superpowers SKILL.md, "Decisions"';
+if (questions.length !== 1) deny(`One question per call (${RULES}). Ask them one at a time, each after its own report.`);
+const text = String(questions[0].question ?? '');
+const named = /^Report ([A-Za-z0-9._-]+)\.html\./.exec(text);
+if (!named) {
+  deny(`Every question is a decision and gets its report first (${RULES}), a follow-up or a "quick clarification" too. `
+    + 'Build a decision report (scripts/report new --kind decision …), attach it, then start the question with "Report <name>.html."');
+}
+const file = `${named[1]}.html`;
+
+// The newest attach of that report, in ms: each attach is a folder of artifacts/ whose meta names the file.
+const artifacts = join(checkoutDir, 'artifacts');
+let attached = 0;
+for (const id of existsSync(artifacts) ? readdirSync(artifacts) : []) {
+  const metaPath = join(artifacts, id, 'meta');
+  if (!existsSync(metaPath)) continue;
+  const meta = Object.fromEntries(readFileSync(metaPath, 'utf8').split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+  if (meta.file === file && meta.created) attached = Math.max(attached, Date.parse(meta.created));
+}
+if (!attached) deny(`${file} is not attached in this checkout. Attach it (scripts/report attach --report ${named[1]} …), look at it, then ask.`);
+
+// This session's previous question, in ms.
+const stateDir = join(checkoutDir, 'ask-hook');
+const statePath = join(stateDir, String(input.session_id ?? 'unknown').replace(/[^A-Za-z0-9_-]/g, '_'));
+const asked = existsSync(statePath) ? Number(readFileSync(statePath, 'utf8')) : 0;
+if (attached <= asked) {
+  deny(`${file} was last attached before your previous question. An answer that changes anything is a new round (${RULES}, rule 5): `
+    + 'put the change into the report, attach it again, then ask.');
+}
+mkdirSync(stateDir, { recursive: true });
+writeFileSync(statePath, String(Date.now()));

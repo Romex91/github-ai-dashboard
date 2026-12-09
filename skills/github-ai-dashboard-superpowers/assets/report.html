@@ -488,6 +488,7 @@
       if (!b) return;
       const g = gaps[b.dataset.gap];
       if (b.dataset.all) { g.top = g.rows.length; } else { if (g.after) g.top += g.before ? 10 : 20; if (g.before) g.bottom += g.after ? 10 : 20; }
+      if (g.foreign) anns.push(...foreignNotes(g.rows));
       fill();
       box.draw();
     });
@@ -510,7 +511,10 @@
     const gaps = [];
     const addGap = (o0, o1, n0, n1, after, before, title) => {
       if (o1 < o0 && n1 < n0) return null;
-      gaps.push({ rows: pairs(lineDiff(old, neu, o0, o1, n0, n1)), after, before, title, top: after ? 10 : 0, bottom: before ? 10 : 0 });
+      const rows = pairs(lineDiff(old, neu, o0, o1, n0, n1));
+      // Edits in it are another decision's: closed until the reader opens all of it, and then marked as such.
+      const foreign = rows.some(([a, b]) => !(a && b && a === b));
+      gaps.push({ rows, after, before, title, o0, o1, n0, n1, foreign, top: after && !foreign ? 10 : 0, bottom: before && !foreign ? 10 : 0 });
       return gaps.length - 1;
     };
     let o = 1, n = 1;
@@ -523,6 +527,22 @@
     });
     hunks.end = addGap(o, old.length, n, neu.length, hunks.length > 0, false, '');
     return gaps;
+  }
+  /** One grey note per run of changed rows in an opened gap: the edits are there to read, and not what is decided. */
+  function foreignNotes(rows) {
+    const notes = [];
+    let run = null;
+    const close = () => { if (run) notes.push(run); run = null; };
+    for (const [a, b] of rows) {
+      if (a && b && a === b) { close(); continue; }
+      run ||= { label: 'Not this decision' };
+      for (const [side, line] of [['left', a?.o], ['right', b?.n]]) {
+        if (line == null) continue;
+        if (run[side]) run[side].to = line; else run[side] = { line, arrow_color: 'grey' };
+      }
+    }
+    close();
+    return notes;
   }
   function gapsOnly(f, hunks) {
     if (!f.lines) throw new Error(`${f.path}: no "old"/"new" and no "lines": the page cannot say what is hidden`);
@@ -580,6 +600,10 @@
       }
       const size = g.rows.length;
       if (g.top + g.bottom >= size) return g.rows.map(row).join('');
+      if (g.foreign) {
+        const range = (a, b) => (b < a ? 'none' : a === b ? `${a}` : `${a}–${b}`);
+        return `<tr class="more"><td colspan="7"><button data-gap="${i}" data-all="1">Hidden, not this decision: old lines ${range(g.o0, g.o1)}, new lines ${range(g.n0, g.n1)}</button>${g.title ? `<span>${esc(g.title)}</span>` : ''}</td></tr>`;
+      }
       const left = size - g.top - g.bottom;
       const more = left > 20 ? `<button data-gap="${i}">Show 20 more</button>` : '';
       return g.rows.slice(0, g.top).map(row).join('')

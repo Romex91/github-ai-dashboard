@@ -8,9 +8,10 @@
 #   coop monitor [lines]                                  the last lines (default 20), then every new one, until stopped
 #   coop path                                             where the file is
 #
-# The log is <git dir>/ai-dashboard/cooperation.md: inside the git directory, so
-# it is never committed. The GitHub AI Dashboard deletes it when the checkout's
-# last tmux terminal closes and when another branch is checked out.
+# The log is cooperation.md in the dashboard's folder for this checkout
+# (checkout-dir), outside the project, so it is never committed. The GitHub AI
+# Dashboard deletes it when the checkout's last tmux terminal closes and when
+# another branch is checked out.
 set -eu
 
 # Every tmux call goes through the skill's resolver: the tmux that can talk to
@@ -22,8 +23,9 @@ usage() {
   exit 2
 }
 
-git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || { echo "coop: not inside a git checkout" >&2; exit 1; }
-log="$git_dir/ai-dashboard/cooperation.md"
+# The dashboard's folder for this checkout, outside the project (checkout-dir says where).
+dir=$(sh "$(dirname "$0")/checkout-dir") || exit 1
+log="$dir/cooperation.md"
 
 cmd=${1:-}
 [ $# -gt 0 ] && shift
@@ -34,7 +36,7 @@ case "$cmd" in
     name=$(printf %s "$1" | tr -c 'A-Za-z0-9._-' '-')
     text=$(printf %s "$2" | tr '\n\r' '  ')
     [ -n "$name" ] && [ -n "$text" ] || usage
-    mkdir -p "$git_dir/ai-dashboard"
+    mkdir -p "$dir"
     # One write per entry: two agents logging at once cannot interleave a line.
     printf '%s [%s] %s\n' "$(date +"%Y-%m-%d %H:%M")" "$name" "$text" >> "$log"
     # The same line, live, in the status bar of the tmux terminal this runs in:
@@ -57,7 +59,7 @@ case "$cmd" in
     # -F follows the file when the dashboard deletes it and it is written again;
     # tail's notes on that go to stdout too, so they are seen.
     [ $# -le 1 ] || usage
-    mkdir -p "$git_dir/ai-dashboard"
+    mkdir -p "$dir"
     touch "$log"
     exec tail -n "${1:-20}" -F "$log" 2>&1
     ;;

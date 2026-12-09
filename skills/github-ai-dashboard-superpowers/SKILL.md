@@ -9,11 +9,12 @@ The user watches their pull requests and checkouts on the GitHub AI Dashboard. E
 
 1. **Cooperation log** — how the agents in one checkout stay out of each other's way.
 2. **Status** — the one line the user reads about this checkout, and how you ask for them.
-3. **Artifacts** — how your work shows up on the dashboard.
-4. **Decisions** — how you ask the user to choose between options.
-5. **Code review** — how the user reviews code with you: diff by diff.
-6. **Ideas** — how you put your own ideas to the user.
-7. **What the dashboard does to the checkout** — so nothing it does surprises you.
+3. **TODO list** — the user's plan for this checkout, which you keep with the dashboard's judge.
+4. **Artifacts** — how your work shows up on the dashboard.
+5. **Decisions** — how you ask the user to choose between options.
+6. **Code review** — how the user reviews code with you: diff by diff.
+7. **Ideas** — how you put your own ideas to the user.
+8. **What the dashboard does to the checkout** — so nothing it does surprises you.
 
 The scripts are in this skill's directory and run from anywhere inside the checkout.
 
@@ -95,7 +96,7 @@ For a task you did under an earlier name, use the name you had then.
 
 ### How long the log lives
 
-The log is stored inside the git directory (`.git/ai-dashboard/cooperation.md`), so it is never committed. It describes ONE stretch of work in the checkout: the dashboard deletes it when the checkout's last tmux terminal closes, and when the user checks another branch out there. Do not keep anything in it that has to outlive that — that is what an artifact is for.
+The log is stored in the dashboard's folder for the checkout, outside the project (`sh <skill dir>/scripts/checkout-dir` prints where), so it is never committed. It describes ONE stretch of work in the checkout: the dashboard deletes it when the checkout's last tmux terminal closes, and when the user checks another branch out there. Do not keep anything in it that has to outlive that — that is what an artifact is for.
 
 # Status
 
@@ -118,6 +119,43 @@ That is the whole API: `set`, `ask`, `show`. At most 200 characters: a longer st
 - **`set` when the answer came** and you work on, so the row stops asking. Also when the work reaches a result worth one line: found the cause, tests pass, done.
 - Not for every step — that is the cooperation log. A status is what the user should know if they read nothing else.
 - The dashboard also updates the line by itself, from what your terminals print. It keeps yours unless the terminals show it is no longer true, so a status you set stays.
+
+# TODO list
+
+The checkout's row also has a TODO list: what the user does on this pull request, in order. The dashboard's in-depth judge keeps it, from the checkout, its terminals, your artifacts and the cooperation log. You change it with the same four verbs the judge uses:
+
+```sh
+sh <skill dir>/scripts/todo show
+sh <skill dir>/scripts/todo add perf-pass "Review the perf findings" "Walk through the reports"   # the last one: the item it goes before
+sh <skill dir>/scripts/todo done perf-pass "Compose shaka-perf --filters for this PR's tests"
+sh <skill dir>/scripts/todo rename perf-pass "Run the QA skill" "Run the QA skill on the checkout page"
+sh <skill dir>/scripts/todo remove perf-pass "Run the QA skill"
+```
+
+- **`show` when you start a task**: the list is what the user expects next.
+- **`done` the moment you carried an item out**, not at the end of the session.
+- **An item is an order to the user**, a few words that start with a verb, in the order they do it.
+- **Be mindful: it is the user's plan.** Change only what you can point to evidence for. Keep the wording the user gave an item; reword one only when what it says is no longer true. What you and other agents add shows as the AI's, and the judge may reword or remove it. Never add back an item the user removed.
+- Every change also goes into the cooperation log by itself, so the judge and the other agents read it.
+
+### Performance optimizations
+
+When the change makes something faster or lighter, the list gets these steps right after "Finish and commit the initial implementation", or first on a PR you review (the judge adds them; add any it lacks):
+
+1. Cover every happy path with perf tests
+2. Compose shaka-perf --filters for this PR's tests
+3. Run visreg compare with the --filter for the latest changes
+4. Review the visual changes
+5. Run perf compare with the --filter for the latest changes
+6. Review the perf findings
+
+What each step leaves behind, so it counts as done:
+
+- 1: an .abtest.ts test for every happy path the change touches
+- 2: the --filter value, said in your terminal or the cooperation log
+- 3 and 5: the compare finished in your terminal, for the current head
+- 4: the visreg compare's `report.html` attached (Artifacts), then `status ask` for the walk-through; nothing to attach when the compare found no visual change
+- 6: the perf compare's `report.html` attached, then `status ask` for the walk-through
 
 # Artifacts
 
@@ -206,7 +244,7 @@ You do not write any metadata. `add` records, at that moment:
 
 So an artifact always says exactly which state of the code it describes — attach it when the code is in the state you are describing, not after you move on.
 
-Artifacts are stored inside the git directory (`.git/ai-dashboard/artifacts/`). They are never committed and never show up in `git status`.
+Artifacts are stored in the dashboard's folder for the checkout, outside the project (`scripts/checkout-dir` prints where). They are never committed and never show up in `git status`. Checking another branch out from the dashboard deletes them, with everything else in that folder.
 
 ### What to attach, and how
 
@@ -235,6 +273,8 @@ Good and bad, from real turns:
   Good: you build each way of doing it, attach a decision report of their screenshots, and ask one short question that starts with the report's file name.
 - Bad: a question whose text explains the options, so the user reads instead of looks.
   Good: one line of question; everything else is in the report, on screenshots.
+- Bad: the options change what a list on the page says, and the report shows each option as `report texts`, typed out as you expect the page to read.
+  Good: you build each option, run it, and screenshot the page where it shows: a `pair`, or a triage or quartet with `report screenshots`, its marks on what differs, and `report steps` saying how to get there on each option.
 
 ### The decision report
 

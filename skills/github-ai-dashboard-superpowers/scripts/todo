@@ -1,0 +1,74 @@
+#!/bin/sh
+# todo — the TODO list of the git checkout you are working in, as the GitHub AI
+# Dashboard keeps it in that checkout's row. The dashboard's judge edits the
+# same list with the same four verbs.
+#
+#   todo show                                            the list: [ ] open, [x] done
+#   todo add <your-name> "<item>" ["<open item>"]        a new open item, before that one (or at the end)
+#   todo done <your-name> "<item>"                       tick an open item
+#   todo rename <your-name> "<item>" "<new wording>"     reword an open item
+#   todo remove <your-name> "<item>"                     drop an open item
+#
+# An item is named word for word as `todo show` prints it. Only open items can
+# be ticked, reworded or removed. At most 200 characters. The dashboard takes a
+# change in within a minute; `show` prints the list as the dashboard last wrote
+# it. Each change is also a line in the cooperation log.
+#
+# Files, in the dashboard's folder for this checkout (checkout-dir), outside the
+# project: todo.md, the list, written
+# by the dashboard; todo-changes.md, the changes asked for and not yet taken in,
+# one per line: <seconds since 1970> TAB <verb> TAB <who> TAB <item> TAB <new wording,
+# or the item an add goes before>.
+set -eu
+
+usage() {
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+# The dashboard's folder for this checkout, outside the project (checkout-dir says where).
+dir=$(sh "$(dirname "$0")/checkout-dir") || exit 1
+list="$dir/todo.md"
+changes="$dir/todo-changes.md"
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+
+clean() { printf %s "$1" | tr '\n\r\t' '   ' | sed 's/^ *//; s/ *$//'; }
+fits() {
+  length=$(printf %s "$1" | wc -m | tr -d ' ')
+  [ "$length" -le 200 ] || { echo "todo: refused, $length characters; at most 200. Nothing is cut: say it again, shorter." >&2; exit 1; }
+}
+
+case "$cmd" in
+  show)
+    [ $# -eq 0 ] || usage
+    [ -f "$list" ] || { echo "todo: the dashboard has not written this checkout's list yet"; exit 0; }
+    cat "$list"
+    ;;
+  add|done|rename|remove)
+    case "$cmd" in
+      rename) [ $# -eq 3 ] || usage ;;
+      add) [ $# -eq 2 ] || [ $# -eq 3 ] || usage ;;
+      *) [ $# -eq 2 ] || usage ;;
+    esac
+    name=$(printf %s "$1" | tr -c 'A-Za-z0-9._-' '-')
+    item=$(clean "$2")
+    to=$(clean "${3:-}")
+    [ -n "$name" ] && [ -n "$item" ] || usage
+    [ "$cmd" != rename ] || [ -n "$to" ] || usage
+    fits "$item"; fits "$to"
+    mkdir -p "$dir"
+    # One write per change: two agents writing at once cannot interleave a line.
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$cmd" "$name" "$item" "$to" >> "$changes"
+    case "$cmd" in
+      rename) said="TODO rename: \"$item\" -> \"$to\"" ;;
+      add) said="TODO add: $item${to:+ (before \"$to\")}" ;;
+      *) said="TODO $cmd: $item" ;;
+    esac
+    sh "$(dirname "$0")/coop" log "$name" "$said"
+    ;;
+  *)
+    usage
+    ;;
+esac
