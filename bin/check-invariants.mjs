@@ -256,6 +256,25 @@ check('every claude call asks for JSON and logs its cost, tokens and reason on a
   // A resumed session reports its running total: the call's own cost is the difference.
   && /const cost = total - \(kept \? sessionCosts\.get\(kept\) \?\? 0 : 0\);/.test(read('server/data/claude.ts')),
   'without the cost in the log nobody can tell which AI call is expensive');
+// The hooks once took over the dashboard's own `claude -p` row judges (13 turns, a report, no verdict).
+// "What problem are you trying to solve now?" — asked of a report that never said.
+check('every report states its problem: report new refuses one without --what-problem, and the page opens with it',
+  /problem: limit\('--what-problem', need\('--what-problem', a\.one\('what-problem'\), `: \$\{PROBLEM_HINT\}`\), 30\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+  && /if \(!r\.problem\) out\.push\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+  && /head\.append\(el\('p', 'problem', `<b>Problem:<\/b> \$\{rich\(R\.problem\)\}`\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'a report the user reads without learning what it is for');
+check('the Decisions hooks act only in a terminal the dashboard opened',
+  ['ask-hook', 'stop-hook'].every((hook) => /dashboard-terminal/.test(read(`skills/github-ai-dashboard-superpowers/scripts/${hook}`)))
+  && /#\{@ghs_checkout\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/dashboard-terminal'))
+  && /'scripts\/dashboard-terminal'/.test(read('server/data/skill-install.ts')),
+  'a hook that reaches every claude session turns the dashboard\'s JSON questions into agents building reports');
+// A background claude session (`claude attach <id>` in the pane) runs its hooks in claude's daemon, with no
+// TMUX_PANE: the hooks pass the session id, and the pane is found by its `claude attach` (romex-ubuntu, 2026-12-10).
+check('the Decisions hooks also act in a background claude session attached in a dashboard terminal',
+  /run\('dashboard-terminal', \[input\.session_id \?\? ''\]\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
+  && /'dashboard-terminal'\), input\.session_id \?\? ''\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/ask-hook'))
+  && /pgrep -P "\$pid" -f "claude attach \$id"/.test(read('skills/github-ai-dashboard-superpowers/scripts/dashboard-terminal')),
+  'an agent in a background session ends every turn unchecked: questions answered only in the chat, choices left in prose');
 check('claude is started only by server/data/claude.ts',
   /export async function askClaude\(/.test(read('server/data/claude.ts')) && claudeSpawners.length === 0,
   `files that start claude themselves: ${claudeSpawners.join(', ')}`);
@@ -290,7 +309,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [], stacks: [{ repo: 'me/x', number: 7, base: 'main', prs: ['https://x/1'], conflicts: ['stack is missing locally'] }] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: [], sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
+  period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
 });
 
 // A plugin's tab: there only while a plugin holds one, drawn from its data, with a gear and `bad` on what an AI wrote.
@@ -304,7 +323,7 @@ const rendered = buildDashboardHtml({
   const withTab = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: [], sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
+    period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
     pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }],
   });
   check('no plugin, no plugin tab: the page carries no trace of one',
@@ -637,9 +656,22 @@ check('an item taken off a checklist stays off: the judge cannot add it back, an
 
 check('the dashboard heading has the same "require action" button as the terminals page, kept current by the page\'s stream',
   /\$\{attentionView\(attention, query, vscode\)\}/.test(read('server/render/dashboard-html.ts'))
-  && /attention: githubService\.needingAction\(hosts\),/.test(read('server/server.ts'))
-  && /const attention = attentionView\(githubService\.needingAction\(hosts\), requestQuery\(req\), githubService\.vscode\);/.test(read('server/server.ts')),
+  && /attention: githubService\.attention\(hosts, todosOf\(req\)\),/.test(read('server/server.ts'))
+  && /const attention = attentionView\(githubService\.attention\(hosts, todosOf\(req\)\), requestQuery\(req\), githubService\.vscode\);/.test(read('server/server.ts')),
   'a button only on the terminals page, or one that stays as it was drawn');
+
+{
+  const { attentionView } = await import('../server/render/terminal-view.ts');
+  const todo = { group: 'review', subject: 'https://github.com/o/repo/pull/12', url: 'https://github.com/o/repo/pull/12', repo: 'o/repo', title: 't', state: 'none', steps: [], done: [], checkoutTo: { addr: 'ssh://h/~/repo', host: 'h', path: '~/repo' } };
+  const offered = attentionView({ rows: [], idle: todo, voice: false }, '', false);
+  check('nothing requires action: the heading offers a PR to check out on a machine with no terminal; the voice, muted by default, shows only while nothing needs me, speaks only when that ends, and never on the twins',
+    /data-testid="term-idle"[^>]*@post\('\/api\/idle-checkout\?subject=/.test(offered) && />Review repo#12 on h</.test(offered) && !/term-voice/.test(offered) && /🔇/.test(attentionView({ rows: [], idle: null, voice: false }, '', false))
+    && /if \(was !== true \|\| this\.quiet\) return;/.test(svc)
+    && /const idle = rows\.length \? null :/.test(svc)
+    && /readJson<\{ on: boolean \}>\(PATH, \{ on: false \}\)/.test(read('server/data/voice.ts'))
+    && /const SPEAKS = process\.env\.TWIN_SERVERS !== 'true';/.test(svc) && /if \(this\.attentionDue \|\| !SPEAKS\) return;/.test(svc),
+    'an offer while a checkout is red, a voice that speaks before the user unmuted it, or a twin that talks');
+}
 
 check('an artifact\'s and a question\'s "hide" take the row off the page at the click, before the server answers',
   /el\.closest\('\.art-row'\)\.style\.display = 'none'; @post\('\$\{href\('\/api\/artifact-hide'/.test(read('server/render/artifact-view.ts'))
@@ -1146,7 +1178,8 @@ check('a ticked TODO step is remembered, crossed out, and makes the judge name t
   /finishStep\(subject: string\): void \{[\s\S]*?this\.progress\.markDone\(subject, step\.title, false\);\s*this\.redeepen\(subject\);/.test(svc)
   && /refreshTodos\(\): void \{\s*for \(const subject of this\.deeps\.keys\(\)\) \{\s*this\.progress\.ask\(subject\);\s*this\.redeepen\(subject\);/.test(svc)
   // What the judge or an agent changes is marked auto, and only my own changes move the stamp: no loop. An agent's change is news instead.
-  && /for \(const change of verdict\.todo\) this\.applyTodo\(url, change, 'judge'\);/.test(svc) && /this\.progress\.add\(subject, item, true, /.test(svc)
+  && /for \(const change of verdict\.todo\) this\.applyTodo\(url, change, 'judge', true\);/.test(svc) && /this\.progress\.add\(subject, item, auto, /.test(svc)
+  && /for \(const change of changes\) this\.applyTodo\(subject, change, change\.by, !change\.user\);/.test(svc)
   && /this\.done\(subject\)\.filter\(\(step\) => !step\.auto\)/.test(todoProgress) && /\.filter\(\(item\) => !item\.auto\)\.map\(\(item\) => item\.title\)/.test(todoProgress)
   && /'deep\/8', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'todo', 'detail'\]/.test(deepSrc)
   && /pathname === '\/api\/todo-done' && req\.method === 'POST'/.test(srv) && /pathname === '\/api\/todo-refresh' && req\.method === 'POST'/.test(srv)
@@ -1401,9 +1434,19 @@ check('the A/B containers can only "ssh" to the fake host',
     judgeQuiet && agentHeard && placed
       && /add\|done\|rename\|remove\)/.test(todo) && /export const TODO_VERBS = \['add', 'done', 'rename', 'remove'\] as const;/.test(read('shared/types.ts'))
       && /enum: \[\.\.\.TODO_VERBS\]/.test(judge) && /scripts\/todo/.test(judge) && /# Cooperation log/.test(judge)
-      && /for \(const change of verdict\.todo\) this\.applyTodo\(url, change, 'judge'\);/.test(svc)
+      && /for \(const change of verdict\.todo\) this\.applyTodo\(url, change, 'judge', true\);/.test(svc)
       && /this\.takeAsked\(host, await takeTodoChanges\(host, paths\)\);/.test(svc),
     'agents and the judge editing the list two different ways, or a judge that re-runs on its own renames forever');
+  // An item an agent adds on my order is mine, and the judge is told whose each item is (2026-12-10: the judge
+  // removed "Make rule_applicable true by default" three minutes after an agent added it because I said so).
+  check('a TODO change an agent makes on my order (todo --user) is mine, and the judge reads who added each item',
+    /\[ "\$\{1:-\}" = --user \] && \{ user=user; shift; \}/.test(todo) && /"\$to" "\$user" >> "\$changes"/.test(todo)
+      && /user: user === 'user'/.test(read('server/data/checkout-status.ts'))
+      && /if \(known\) \{ if \(!auto\) known\.auto = false;/.test(read('server/data/todo-progress.ts'))
+      && /'I added it' : item\.added === 'judge' \? 'an AI added it'/.test(read('server/data/deep-judge.ts'))
+      && /added: this\.progress\.addedBy\(subject, title\)/.test(svc)
+      && /todo --user add/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md')),
+    'an item the user told an agent to add is taken off by the judge minutes later, as if an AI had made it up');
 }
 // A checkout's status has ONE writer: the in-depth judge, with the prompt the
 // user edits. Terminal news makes it run again (a second, fixed-prompt writer
@@ -1818,11 +1861,11 @@ check('the settings gist is secret, and an A/B container never syncs',
 {
   const inst = read('server/data/skill-install.ts');
   check('every machine gets the ask-hook and the stop-hook: no question to the user without a fresh report, in the prompt tool or in plain text',
-    /'scripts\/ask-hook', 'scripts\/stop-hook', 'assets\/report\.html'/.test(inst)
+    /'scripts\/ask-hook', 'scripts\/stop-hook', 'scripts\/dashboard-terminal', 'assets\/report\.html'/.test(inst)
       && /'GHD_NPX_DIR=\$\(dirname "\$npx"\); export GHD_NPX_DIR',\n\s*askHookScript\(\),/.test(inst)
       && /permissionDecision: 'deny'/.test(read('skills/github-ai-dashboard-superpowers/scripts/ask-hook'))
       // and its other half: a question left in plain text at the end of a turn sends the agent back.
-      && /register\('Stop', 'stop-hook'/.test(inst) && /'scripts\/ask-hook', 'scripts\/stop-hook'\]/.test(inst)
+      && /register\('Stop', 'stop-hook'/.test(inst) && /'scripts\/ask-hook', 'scripts\/stop-hook', 'scripts\/dashboard-terminal'\]/.test(inst)
       && /if \(process\.env\.GHD_STOP_HOOK\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
       // and the hook does not loop on a decision it judged once: after a block, only the questions are checked again.
       && /const needs = again \? '' :/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
@@ -2118,7 +2161,7 @@ check('a display starts no work, sends every route but its own few to the main, 
   const withUpdate = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, attention: [], sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
+    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
   });
   const restartSh = readFileSync(new URL('../restart.sh', import.meta.url), 'utf8');
   const devSync = readFileSync(new URL('./dev-sync.mjs', import.meta.url), 'utf8');
@@ -2132,7 +2175,7 @@ check('a display starts no work, sends every route but its own few to the main, 
     'uncommitted work on the receiving machine replaced by the sender\'s files');
   const terminalSrc = readFileSync(new URL('../public/terminal.ts', import.meta.url), 'utf8');
   const { terminalDialog } = await import('../server/render/terminal-view.ts');
-  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: [] });
+  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: { rows: [], idle: null, voice: false } });
   check('the back/forward keys setting reaches every terminal, and only xterm\'s handling of those keys changes',
     / history-keys/.test(termWith(true)) && !/history-keys/.test(termWith(false))
       && /if \(this\.hasAttribute\('history-keys'\)\) \{\n\s*term\.attachCustomKeyEventHandler/.test(terminalSrc)

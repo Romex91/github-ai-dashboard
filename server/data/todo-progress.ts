@@ -91,7 +91,9 @@ export class TodoProgress {
       if (auto) return;
       this.saved.removed[subject] = this.removed(subject).filter((each) => each !== title);
     }
-    if (this.added(subject).includes(title)) { writeJson(this.file, this.saved); return; }
+    const known = this.saved.added[subject]?.find((item) => item.title === title);
+    // I asked for an item an AI added: it is mine now, and the judge keeps it.
+    if (known) { if (!auto) known.auto = false; writeJson(this.file, this.saved); return; }
     this.saved.added[subject] = [...(this.saved.added[subject] ?? []), { title, auto, ...(before && { before }) }];
     writeJson(this.file, this.saved);
   }

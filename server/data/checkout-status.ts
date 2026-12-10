@@ -56,8 +56,8 @@ export async function statusLines(host: string | null, paths: string[]): Promise
   return found;
 }
 
-/** A change an agent asked for, and its name. */
-export interface AskedChange extends TodoChange { by: string }
+/** A change an agent asked for, its name, and whether it passed on the user's own order (`todo --user`). */
+export interface AskedChange extends TodoChange { by: string; user: boolean }
 
 /**
  * The checklist changes the agents in `paths` — checkouts on one machine —
@@ -72,11 +72,11 @@ export async function takeTodoChanges(host: string | null, paths: string[]): Pro
   const script = `for p in ${paths.map(shq).join(' ')}; do ${EACH}; f="$d/todo-changes.md"; [ -f "$f" ] || continue; mv "$f" "$f.taking" && sed "s|^|$p\t|" "$f.taking" && rm -f "$f.taking" || printf '!\t%s\n' "$p"; done`;
   const reason = `TODO changes${host ? ` on ${host}` : ''}`;
   for (const line of (await shOn(host, script, { reason, display: reason })).split('\n')) {
-    const [path = '', , verb = '', by = '', item = '', to = ''] = line.split('\t');
+    const [path = '', , verb = '', by = '', item = '', to = '', user = ''] = line.split('\t');
     // A file that could not be moved aside, read and deleted: its changes wait, and the user hears why.
     if (path === '!') { console.error(`TODO changes in ${line.split('\t')[1]}${host ? ` on ${host}` : ''}: todo-changes.md could not be taken in`); continue; }
     if (!(TODO_VERBS as readonly string[]).includes(verb) || !item) continue;
-    found.set(path, [...found.get(path) ?? [], { verb: verb as TodoVerb, item: oneLine(item), to: oneLine(to), by }]);
+    found.set(path, [...found.get(path) ?? [], { verb: verb as TodoVerb, item: oneLine(item), to: oneLine(to), by, user: user === 'user' }]);
   }
   return found;
 }

@@ -9,7 +9,8 @@
 //     (scripts/question answer): their answer was a question, and once it is
 //     answered the same question may be asked again.
 // Otherwise the question is refused, and the reason says what to do first.
-// Outside a git checkout it lets every question through.
+// Outside a terminal the dashboard opened (scripts/dashboard-terminal) or a
+// git checkout it lets every question through.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -28,6 +29,8 @@ const deny = (reason) => {
 // The dashboard's folder for this checkout, outside the project (scripts/checkout-dir).
 let checkoutDir;
 try {
+  // Only the dashboard's terminals: any other claude session stays as claude is.
+  execFileSync('sh', [join(dirname(fileURLToPath(import.meta.url)), 'dashboard-terminal'), input.session_id ?? ''], { stdio: 'ignore' });
   checkoutDir = execFileSync('sh', [join(dirname(fileURLToPath(import.meta.url)), 'checkout-dir')], { cwd: input.cwd || '.', encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 } catch {
   process.exit(0); // not a checkout: the skill's rules are not in play

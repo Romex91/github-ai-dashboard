@@ -66,7 +66,8 @@ export async function askClaude({ model, prompt, reason = '', timeout = CLAUDE_T
   const reply = JSON.parse(raw) as Reply & { is_error?: boolean };
   const used = reply.usage ?? {};
   const total = reply.total_cost_usd ?? 0;
-  const kept = reply.session_id && !flags.includes('--no-session-persistence') ? reply.session_id : null;
+  // Only a session the judge resumes counts on: any other call is its whole session.
+  const kept = reply.session_id && (flags.includes('--session-id') || flags.includes('--resume')) ? reply.session_id : null;
   const cost = total - (kept ? sessionCosts.get(kept) ?? 0 : 0);
   if (kept) sessionCosts.set(kept, total);
   console.log(`${new Date().toISOString().slice(0, 10)} ${logTime()} claude $${cost.toFixed(4)} ${model}`

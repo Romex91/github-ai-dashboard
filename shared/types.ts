@@ -94,6 +94,18 @@ export interface ActionRow {
   since: number;
 }
 
+/**
+ * The heading's corner on the dashboard and on a terminals page: the checkouts
+ * that require action; when none does, a pull request to check out on a machine
+ * with no terminal open (`idle`); and whether the dashboard says out loud a
+ * checkout that turns red (`voice`).
+ */
+export interface Attention {
+  rows: ActionRow[];
+  idle: Todo | null;
+  voice: boolean;
+}
+
 export interface AiVerdict {
   statusText: string;
   /** Green: no action needed from me now, it's cooking. Red: it needs my action. */

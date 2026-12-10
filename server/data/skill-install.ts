@@ -26,8 +26,8 @@ export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
   {
     name: SKILL_NAME,
-    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/question', 'scripts/terminals', 'scripts/ask-hook', 'scripts/stop-hook', 'assets/report.html', 'assets/console-screenshot.html'],
-    commands: ['scripts/artifact', 'scripts/question', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/ask-hook', 'scripts/stop-hook'],
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/question', 'scripts/terminals', 'scripts/ask-hook', 'scripts/stop-hook', 'scripts/dashboard-terminal', 'assets/report.html', 'assets/console-screenshot.html'],
+    commands: ['scripts/artifact', 'scripts/question', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/ask-hook', 'scripts/stop-hook', 'scripts/dashboard-terminal'],
   },
   { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
   { name: 'github-ai-dashboard-suggest-improvements', files: ['SKILL.md'], commands: [] },

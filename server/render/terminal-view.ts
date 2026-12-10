@@ -10,7 +10,7 @@
 // not draw: `<tmux-term>` is a custom element (public/terminal.ts) that opens
 // the stream named in its attributes and hands the bytes to xterm.js.
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type ActionRow, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
+import { parseCloneAddr, rowKey, type Attention, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, ctxFor, href, inlineActions, jsString, promptGear, rowSlot } from './row-render.ts';
 import { terminalArtifactBlocks, terminalBar } from './artifact-view.ts';
 import { addItem, checklistRows, checklistToggle, CHECKLIST_CSS, stepId, TERMINALS_PAGE } from './checklist-view.ts';
@@ -55,7 +55,7 @@ export interface TerminalDialog {
   terminalArtifacts: TerminalArtifacts;
   artifactsOrigin: string;
   /** The checkouts whose status is red, the latest first: the button in the head and its list. */
-  attention: ActionRow[];
+  attention: Attention;
   /** The checkout's TODO, when it has a checklist: the header's TODOs button unfolds it. */
   todo: Todo | undefined;
   /** Whether the dialog keeps its row current over a stream of its own. Off where a page must go quiet to be measured. */
@@ -366,28 +366,40 @@ export function terminalsTabTitle(checkout: DashItem | null, addr: string, nickn
   return `${checkout?.ai?.statusClass === 'bad' ? '🔴 ' : ''}${project}:${task}`;
 }
 
-export function attentionView(rows: ActionRow[], query: string, vscode: boolean): string {
+export function attentionView({ rows, idle, voice }: Attention, query: string, vscode: boolean): string {
   const n = rows.length;
-  if (!n) return `<span id="term-attn"></span>`;
   const now = Date.now();
+  // Only while nothing needs me: unmuted, the dashboard says out loud (say / spd-say) when something comes to need me. Muted by default.
+  const speaker = n || idle ? '' : `<button class="term-voice" data-testid="term-voice" title="${voice ? 'Nothing needs you. You will hear when something does. Click to mute' : 'Nothing needs you. Muted: click to hear when something does'}"`
+    + ` data-on:click="@post('${href('/api/voice', { on: voice ? '0' : '1' }, query)}')">${voice ? '🔊' : '🔇'}</button>`;
   return (
     `<span id="term-attn" class="term-attn-wrap" data-signals__ifmissing="{_attnOpen: false}">`
-      + `<button class="term-attn" data-testid="term-attn" data-on:click="$_attnOpen = !$_attnOpen">${n} checkout${n === 1 ? ' requires' : 's require'} action</button>`
-      + `<div class="term-attn-panel" data-testid="term-attn-panel" data-show="$_attnOpen" style="display:none">`
-        + `<div class="term-attn-close">${closeCross('term-attn-close', '$_attnOpen = false')}</div>`
-        + `<table class="term-attn-table">`
-          + rows.map(({ row, since }) => (
-            `<tr data-testid="term-attn-row">`
-              + `<td class="term-attn-where">${escapeHtml(row._checkoutDisplayPath ?? row._checkoutPath ?? '')}<div class="term-attn-branch">${escapeHtml(row._checkoutBranch ?? '')}</div></td>`
-              + `<td class="status-bad term-attn-status">${escapeHtml(row.ai!.statusText)}</td>`
-              + `<td class="term-attn-ago">${ago(now - since)}</td>`
-              + `<td class="term-attn-actions">${inlineActions({ query, vscode }, row._checkoutPath!)}</td>`
-            + `</tr>`
-          )).join('')
-        + `</table>`
-      + `</div>`
+      + speaker
+      + (n ? `<button class="term-attn" data-testid="term-attn" data-on:click="$_attnOpen = !$_attnOpen">${n} checkout${n === 1 ? ' requires' : 's require'} action</button>`
+        + `<div class="term-attn-panel" data-testid="term-attn-panel" data-show="$_attnOpen" style="display:none">`
+          + `<div class="term-attn-close">${closeCross('term-attn-close', '$_attnOpen = false')}</div>`
+          + `<table class="term-attn-table">`
+            + rows.map(({ row, since }) => (
+              `<tr data-testid="term-attn-row">`
+                + `<td class="term-attn-where">${escapeHtml(row._checkoutDisplayPath ?? row._checkoutPath ?? '')}<div class="term-attn-branch">${escapeHtml(row._checkoutBranch ?? '')}</div></td>`
+                + `<td class="status-bad term-attn-status">${escapeHtml(row.ai!.statusText)}</td>`
+                + `<td class="term-attn-ago">${ago(now - since)}</td>`
+                + `<td class="term-attn-actions">${inlineActions({ query, vscode }, row._checkoutPath!)}</td>`
+              + `</tr>`
+            )).join('')
+          + `</table>`
+        + `</div>`
+      : idle?.checkoutTo ? idleOffer(idle, idle.checkoutTo, query) : '')
     + `</span>`
   );
+}
+
+/** Nothing requires action, and a machine has no terminal open: a pull request waiting on me, checked out there with one click. */
+function idleOffer(todo: Todo, to: NonNullable<Todo['checkoutTo']>, query: string): string {
+  const pr = `${todo.repo.split('/').pop()}#${todo.url.split('/').pop()}`;
+  return `<button class="term-idle" data-testid="term-idle" title="${attr(`${todo.title}: check its branch out to ${to.host}:${to.path}, which has no terminal open`)}"`
+    + ` data-on:click="@post('${href('/api/idle-checkout', { subject: todo.subject, to: to.addr }, query)}')">`
+    + `${todo.group === 'review' ? 'Review' : 'Check out'} ${escapeHtml(pr)} on ${escapeHtml(to.host)}</button>`;
 }
 
 export const TERMINAL_CSS = `
@@ -395,6 +407,8 @@ export const TERMINAL_CSS = `
         .term-head { display:flex;align-items:center;gap:8px; }
         .term-attn { color:#f85149;background:#21262d;border:1px solid #f85149;border-radius:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;font:inherit; }
         .term-attn:hover { background:#2d1a1d; }
+        .term-voice { background:none;border:none;cursor:pointer;font-size:14px;padding:0 6px;vertical-align:middle; }
+        .term-idle { color:#3fb950;background:#21262d;border:1px solid #3fb950;border-radius:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;font:inherit; }
         .term-attn-table { border-collapse:collapse;width:100%;table-layout:fixed; }
         .term-attn-table td { padding:6px 8px;border-top:1px solid #30363d;vertical-align:top; }
         .term-attn-where { width:32%;overflow-wrap:anywhere;color:#e6edf3; }

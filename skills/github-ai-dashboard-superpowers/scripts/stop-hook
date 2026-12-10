@@ -6,8 +6,8 @@
 //   - the turn's last message needs nothing from the user: a choice, an answer,
 //     a fix only they can make, a blocker. Whatever it needs goes to the prompt
 //     tool as a decision, after a report (SKILL.md, "Decisions").
-// Each refusal says exactly what to run. Outside a git checkout it lets the
-// turn end. A question is checked at EVERY stop, however often the agent was
+// Each refusal says exactly what to run. Outside a terminal the dashboard
+// opened (scripts/dashboard-terminal) or a git checkout it lets the turn end. A question is checked at EVERY stop, however often the agent was
 // sent back: it cannot loop, since an answer lands in `question list` and the
 // next check passes. The decision check runs once per turn: it judges wording,
 // and a second refusal of it could go on forever.
@@ -25,6 +25,8 @@ const again = !!input.stop_hook_active;
 const SKILL = dirname(fileURLToPath(import.meta.url));
 const run = (script, args = []) => execFileSync('sh', [join(SKILL, script), ...args], { cwd: input.cwd || '.', encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 try {
+  // Only the dashboard's terminals: any other claude session stays as claude is.
+  run('dashboard-terminal', [input.session_id ?? '']);
   run('checkout-dir');
 } catch {
   process.exit(0); // not a checkout: the skill's rules are not in play
@@ -106,14 +108,24 @@ ${answered || '(nothing answered yet)'}
 ${talk.last.slice(-4000) || '(none)'}
 </last-message>`;
 
-const raw = execFileSync('claude', ['-p', '--model', 'opus', '--no-session-persistence', '--tools', '', '--system-prompt', 'You check one AI agent turn. You answer with one JSON object and nothing else.'], {
+const judge = () => execFileSync('claude', ['-p', '--model', 'opus', '--no-session-persistence', '--tools', '', '--system-prompt', 'You check one AI agent turn. You answer with one JSON object and nothing else.'], {
   input: prompt,
   encoding: 'utf8',
   // Where the claude installer puts it: a PATH Claude Code hands its hooks may lack it.
   env: { ...process.env, PATH: `${process.env.HOME}/.local/bin:${process.env.PATH ?? ''}`, GHD_STOP_HOOK: '1', DISABLE_AUTOUPDATER: '1' },
-  timeout: 50_000,
+  timeout: 25_000,
   stdio: ['pipe', 'pipe', 'ignore'],
 });
+// A judgement takes about 7 s; now and then one call hangs past any limit
+// (linux-fast, 2026-12-10). A second call then answers at once. Two tries of
+// 25 s fit the hook's 60 s; any other error, or a second hang, still throws.
+let raw;
+try {
+  raw = judge();
+} catch (error) {
+  if (error.code !== 'ETIMEDOUT') throw error;
+  raw = judge();
+}
 const verdict = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
 const unanswered = (verdict.unanswered ?? []).filter(Boolean);
 const needs = again ? '' : String(verdict.needs ?? '').trim();

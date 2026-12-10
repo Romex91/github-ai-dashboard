@@ -49,8 +49,9 @@ import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { loadRepoNicknames, updateRepoNicknames, type RepoNicknames } from './repo-nicknames.ts';
+import { Voice } from './voice.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
-import { type ActionRow,
+import { type ActionRow, type Attention,
   checkoutId, cloneAddr, DASH_EVENT_KINDS, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
@@ -128,6 +129,8 @@ const DEEP_JUDGE = process.env.TWIN_SERVERS !== 'true' || process.env.TWIN_DEEP_
 const INSTALL_SKILL = process.env.TWIN_SERVERS !== 'true';
 /** Nor is a process left running on a host for one: an A/B container's host is a folder in the same container. */
 const WATCH_HOSTS = process.env.TWIN_SERVERS !== 'true';
+/** A twin speaks nowhere: its container has no one to hear it. */
+const SPEAKS = process.env.TWIN_SERVERS !== 'true';
 /** Opus runs at once. Each reads a repository for minutes; the rest wait their turn. */
 const DEEP_LANES = 2;
 
@@ -388,6 +391,13 @@ export class GithubService {
   }
   repoColors: RepoColorMap = loadRepoColors();
   repoNicknames: RepoNicknames = loadRepoNicknames();
+  /** Says a checkout that turns red out loud, when unmuted. */
+  readonly voice = new Voice();
+  /** Whether nothing needed me when last looked (attentionMoved): no checkout required action and no PR was offered. Null before the first look, so a start says nothing. */
+  private quiet: boolean | null = null;
+  /** The PR the heading last offered to check out (attention), for attentionMoved: what it offers depends on the page's TODO list. */
+  private offered: Todo | null = null;
+  private attentionDue = false;
   /** The nickname call in flight: one at a time, so two passes never ask for the same set twice. */
   private nicknaming: Promise<void> = Promise.resolve();
   /** The verdicts saved by an earlier run of the server, and by this one — see SAVED_VERDICTS. */
@@ -1154,6 +1164,8 @@ export class GithubService {
           this.noteLongRuns(Date.now());
           this.terminalCounts.set(host, this.countTerminals(host, looked.present));
           await Promise.all(paths.map((path) => this.notePresent(cloneAddr(host, path), looked.present.get(path) ?? [])));
+          // A red checkout whose terminal just opened joins the "require action" list.
+          this.attentionMoved();
           for (const [repo, clones] of index) for (const clone of clones) {
             const { path } = parseCloneAddr(clone.path);
             this.noteTyped(host, repo, clone, looked.typed.get(path) ?? 0, looked.line.get(path) ?? '', looked.screen.get(path) ?? '');
@@ -1287,6 +1299,7 @@ export class GithubService {
    * after the agent spoke has read what it said.
    */
   private restate(row: DashItem): void {
+    this.attentionMoved();
     const ai = row.ai!;
     const addr = this.cloneFor(row, ai)?.path;
     const line = addr ? this.statuses.get(addr)?.at(-1) : undefined;
@@ -1303,6 +1316,42 @@ export class GithubService {
     // Red when the writer needs me; otherwise it is work going on, and nothing of mine to do.
     ai.statusClass = line.ask ? 'bad' : 'good';
     ai.statusAt = line.at;
+  }
+
+  /**
+   * A status may have changed: once the change in hand has settled (one turn of
+   * the event loop: a verdict restates several rows at once), the voice speaks
+   * if, and only if, nothing needed me and now something does — a checkout
+   * requires action, or a PR is offered to check out. Not again while it stays so.
+   */
+  private attentionMoved(): void {
+    if (this.attentionDue || !SPEAKS) return;
+    this.attentionDue = true;
+    setImmediate(() => {
+      this.attentionDue = false;
+      const rows = this.needingAction(this.allHosts);
+      const offered = rows.length ? null : this.offered;
+      const was = this.quiet;
+      this.quiet = !rows.length && !offered;
+      if (was !== true || this.quiet) return;
+      const name = (repo: string) => { const short = repo.split('/').pop()!; return this.repoNicknames[short.toLowerCase()] ?? short; };
+      const text = rows.length ? `${[...new Set(rows.map(({ row }) => name(row.repo)))].join(', ')} ${rows.length === 1 ? 'needs' : 'need'} you` : `${name(offered!.repo)} pull request ${offered!.url.split('/').pop()} is ready to check out`;
+      this.voice.say(text).catch(reportFailure);
+    });
+  }
+
+  /**
+   * The heading's corner: the checkouts that require action; when none does, a
+   * pull request worth starting on a machine with no terminal open at all — the
+   * first of `todos` (the TODO list, in its order) whose free clone is on such a
+   * machine; and whether the voice is on.
+   */
+  attention(hosts: string[], todos: Todo[] | null): Attention {
+    const rows = this.needingAction(hosts);
+    const busy = new Set([...this.withTerminals].map((addr) => parseCloneAddr(addr).host));
+    const idle = rows.length ? null : todos?.find((todo) => todo.checkoutTo && !busy.has(parseCloneAddr(todo.checkoutTo.addr).host)) ?? null;
+    if (!rows.length && idle?.subject !== this.offered?.subject) { this.offered = idle; this.attentionMoved(); }
+    return { rows, idle, voice: this.voice.unmuted };
   }
 
   /** The checkouts with a terminal open whose status is red, the latest to turn red first. */
@@ -1783,7 +1832,7 @@ export class GithubService {
       .then(
         (verdict) => {
           // The judge keeps the list, with the verbs the agents use.
-          for (const change of verdict.todo) this.applyTodo(url, change, 'judge');
+          for (const change of verdict.todo) this.applyTodo(url, change, 'judge', true);
           void writeTodoList(clone.path, this.listOf(url)).catch((err: Error) => console.error(`TODO list of ${clone.path}:`, err.message));
           deep.verdict = verdict;
           deep.detailFor = this.stepsLeft(url)[0]?.title ?? '';
@@ -1837,22 +1886,23 @@ export class GithubService {
 
   /**
    * One change to a subject's checklist, by the judge or an agent of the
-   * checkout: either is an AI's, shown "by AI", which the judge may reword or
-   * remove like its own, and which is no news to it. Ticking, rewording and removing take
-   * an open item only; an add of an item the list has changes nothing. A
-   * change that names no open item is said in the console and dropped.
+   * checkout. `auto`: an AI's, shown "by AI", which the judge may reword or
+   * remove like its own; false when an agent passed on my order (`todo
+   * --user`), which makes the change mine. Ticking, rewording and removing take
+   * an open item only; an add of an item the list has changes nothing but who
+   * owns it. A change that names no open item is said in the console and dropped.
    */
-  private applyTodo(subject: string, { verb, item, to }: TodoChange, by: string): void {
+  private applyTodo(subject: string, { verb, item, to }: TodoChange, by: string, auto: boolean): void {
     const done = new Set(this.progress.done(subject).map((step) => step.title));
     const open = this.checklist(subject).filter((title) => !done.has(title));
     if (verb === 'add') {
-      if (!this.checklist(subject).includes(item)) this.progress.add(subject, item, true, open.includes(to) ? to : '');
+      if (!this.checklist(subject).includes(item) || (!auto && this.progress.addedBy(subject, item) === 'judge')) this.progress.add(subject, item, auto, open.includes(to) ? to : '');
       return;
     }
     if (!open.includes(item)) { console.error(`TODO ${verb} by ${by}: "${item}" is not an open item of ${subject}`); return; }
-    if (verb === 'done') this.progress.markDone(subject, item, true);
-    else if (verb === 'remove') this.progress.remove(subject, item, true);
-    else if (to) this.progress.rename(subject, item, to, true);
+    if (verb === 'done') this.progress.markDone(subject, item, auto);
+    else if (verb === 'remove') this.progress.remove(subject, item, auto);
+    else if (to) this.progress.rename(subject, item, to, auto);
   }
 
   /**
@@ -1890,7 +1940,7 @@ export class GithubService {
       const row = [...this.rows.values()].find((candidate) => candidate.ai && this.cloneFor(candidate, candidate.ai)?.path === addr);
       if (!row) { console.error(`TODO changes in ${addr}: no row of the dashboard is that checkout`); continue; }
       const subject = deepSubject(row);
-      for (const change of changes) this.applyTodo(subject, change, change.by);
+      for (const change of changes) this.applyTodo(subject, change, change.by, !change.user);
       void writeTodoList(addr, this.listOf(subject)).catch((err: Error) => console.error(`TODO list of ${addr}:`, err.message));
       // An agent's changes leave the checklist's stamp alone, as the judge's do: they are news, and the judge looks again.
       this.hasNews(addr);
@@ -1908,7 +1958,7 @@ export class GithubService {
   /** Where I am on a subject's checklist, as the judge is told it. */
   private progressOf(subject: string): Progress {
     const done = new Map(this.progress.done(subject).map((step) => [step.title, step.auto ? 'judge' as const : 'me' as const]));
-    return { checklist: this.checklist(subject).map((title) => ({ title, done: done.get(title) ?? null })), stamp: this.progress.stamp(subject) };
+    return { checklist: this.checklist(subject).map((title) => ({ title, done: done.get(title) ?? null, added: this.progress.addedBy(subject, title) })), stamp: this.progress.stamp(subject) };
   }
 
   /** I renamed an item of a subject's checklist in place: the list keeps its order, and the judge is asked again. */
@@ -2141,7 +2191,7 @@ export class GithubService {
     const steps = this.stepsLeft(subject);
     const total = this.checklist(subject).length;
     return {
-      group, subject, url: deep.url, repo: deep.repo, title: deep.title, checklist: { done: total - steps.length, total, items: this.progressOf(subject).checklist.map((item) => ({ ...item, added: this.progress.addedBy(subject, item.title) })) },
+      group, subject, url: deep.url, repo: deep.repo, title: deep.title, checklist: { done: total - steps.length, total, items: this.progressOf(subject).checklist },
       // Nothing named yet and the judge at work: its first answer is what is missing.
       state: deep.state === 'running' && !steps.length ? 'loading' : deep.state,
       // Only the steps I ticked: one the judge found carried out is not mine to see.

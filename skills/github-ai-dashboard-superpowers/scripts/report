@@ -16,7 +16,9 @@ Every argument is a named flag. Every call prints the report's outline, with
 the section ids (s1, s2…) the next calls take as --section.
 
 START
-  report new --report login-race --kind change|decision --title "…" [--summary "…"]
+  report new --report login-race --kind change|decision --title "…" --what-problem "…" [--summary "…"]
+         --what-problem (required, at most 30 words): what problem are you trying to solve with this prompt?
+         In the user's terms, before any solution: what goes wrong today, for whom. The page opens with it
          a decision's --title is the question you ask in the prompt tool, word for word (at most 40 words),
          and its options (report option) are the prompt tool's, the same names in the same order
          [--left-side "master" --right-side "this branch"]   the two sides' names, once for the whole report:
@@ -28,7 +30,7 @@ START
          summaries and titles, not for marks and notes
          [--left-side-color red]   the side's color, everywhere: its name, its arrows, its outcome, its bars.
          green (right), red (wrong) or grey; default left red, right green. The same four for --right-side-…
-  report set --report login-race [--title "…"] [--summary "…"] [--recommendation "…"] [any --left-side… / --right-side… flag]
+  report set --report login-race [--title "…"] [--what-problem "…"] [--summary "…"] [--recommendation "…"] [any --left-side… / --right-side… flag]
   report option --report pick-layout --letter A --name "One long page" --summary "…" [--recommended]
          [--color green|red|grey]   a decision's options, one call each, two to four: they are its sides
          (default grey)
@@ -162,8 +164,8 @@ const STORE = join(execFileSync('sh', [join(HERE, 'checkout-dir')], { encoding: 
 // ---- arguments: every one a named flag. Each command lists the flags it takes:
 // `one` once, `many` repeatable, `bool` alone. Anything else is refused, never ignored.
 const FLAGS = {
-  new: { one: ['report', 'kind', 'title', 'summary', 'left-side', 'right-side', 'left-side-url', 'right-side-url', 'left-side-color', 'right-side-color'] },
-  set: { one: ['report', 'title', 'summary', 'recommendation', 'left-side', 'right-side', 'left-side-url', 'right-side-url', 'left-side-color', 'right-side-color'] },
+  new: { one: ['report', 'kind', 'title', 'what-problem', 'summary', 'left-side', 'right-side', 'left-side-url', 'right-side-url', 'left-side-color', 'right-side-color'] },
+  set: { one: ['report', 'title', 'what-problem', 'summary', 'recommendation', 'left-side', 'right-side', 'left-side-url', 'right-side-url', 'left-side-color', 'right-side-color'] },
   option: { one: ['report', 'letter', 'name', 'summary', 'color'], bool: ['recommended'] },
   pair: { one: ['report', 'under', 'title', 'left-image', 'right-image', 'crop-top', 'crop-height'] },
   screenshots: { one: ['report', 'under', 'title', 'crop-top', 'crop-height'], many: ['image'] },
@@ -242,7 +244,9 @@ function drawn(what, s, max) {
   if (s.includes('`')) refuse(`${what} is drawn on a picture, where nothing can be copied: no backticks. Put text to copy in the steps or a side's name`);
   return limit(what, s, max);
 }
-const need = (what, s) => (s === undefined || s === '' ? refuse(`${what} is missing`) : s);
+const need = (what, s, hint = '') => (s === undefined || s === '' ? refuse(`${what} is missing${hint}`) : s);
+/** What --what-problem answers, in the help, the refusal and the rule alike. */
+const PROBLEM_HINT = 'what problem are you trying to solve with this prompt?';
 // A decision's title is the question asked in the prompt tool, word for word.
 const TITLE_MAX = { change: 8, decision: 40 };
 const KINDS = ['change', 'decision'];
@@ -297,7 +301,7 @@ function pngSize(slug, name) {
 
 // ---- the outline every call prints
 function outline(slug, r) {
-  const out = [`${r.kind} report "${slug}": ${r.title}`];
+  const out = [`${r.kind} report "${slug}": ${r.title}`, `  problem: ${r.problem || '(none yet: report set --what-problem)'}`];
   if (r.sides) out.push(...r.sides.map((x, i) => `  ${i ? 'right' : 'left'} side: ${x.name}${x.url ? ` <${x.url}>` : ''}`));
   if (r.kind === 'decision') {
     for (const o of r.options) out.push(`  option ${o.key}: ${o.name}${o.recommended ? ' (recommended)' : ''}`);
@@ -584,6 +588,8 @@ function redBoxes(file) {
 /** What the report still lacks, each with the call that fixes it. */
 function rules(r) {
   const out = [];
+  // Every report says what problem it is about: a reader who cannot tell asks, and the report failed.
+  if (!r.problem) out.push(`no problem stated: report set --report ${r.slug} --what-problem "…" (${PROBLEM_HINT})`);
   if (r.kind === 'decision') {
     if (r.options.length < 2) out.push(`a decision needs at least two options: report option --report ${r.slug} --letter A --name "…" --summary "…"`);
     if (!r.recommendation) out.push(`no recommendation: report set --report ${r.slug} --recommendation "which and why"`);
@@ -641,8 +647,9 @@ const COMMANDS = {
     if (!KINDS.includes(kind)) refuse(`--kind is ${KINDS.join(', ')}`);
     if (existsSync(join(dirOf(slug), 'report.json'))) refuse(`"${slug}" exists: change it, or report remove --report ${slug} --whole-report`);
     if (kind === 'decision' && SIDE_FLAGS.some((f) => a.has(f))) refuse('a decision report\'s sides are its options (report option): no --left-side… or --right-side…');
+    const r = { slug, kind, title: limit('--title', need('--title', a.one('title')), TITLE_MAX[kind]), problem: limit('--what-problem', need('--what-problem', a.one('what-problem'), `: ${PROBLEM_HINT}`), 30), summary: limit('--summary', a.one('summary') || '', 30), pr: null, sections: [] };
+    // After every check: a refused call leaves nothing behind.
     mkdirSync(dirOf(slug), { recursive: true });
-    const r = { slug, kind, title: limit('--title', need('--title', a.one('title')), TITLE_MAX[kind]), summary: limit('--summary', a.one('summary') || '', 30), pr: null, sections: [] };
     if (kind === 'decision') { r.options = []; r.recommendation = ''; } else setSides(a, r);
     return r;
   },
@@ -654,6 +661,7 @@ const COMMANDS = {
       if (stale.length) say(`The terminal screenshots of ${stale.join(', ')} still show the old names: remove them and run report console again.`);
     }
     if (a.has('title')) r.title = limit('--title', a.one('title'), TITLE_MAX[r.kind]);
+    if (a.has('what-problem')) r.problem = limit('--what-problem', a.one('what-problem'), 30);
     if (a.has('summary')) r.summary = limit('--summary', a.one('summary'), 30);
     if (a.has('recommendation')) {
       if (r.kind !== 'decision') refuse('only a decision report has a recommendation');

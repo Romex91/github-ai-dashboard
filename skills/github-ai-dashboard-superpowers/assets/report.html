@@ -13,6 +13,7 @@
   Top level:
     "kind"            "change" or "decision"
     "title"           change: the headline, at most 8 words; decision: the question, at most 40, word for word as the prompt tool asks it
+    "problem"         the problem the report is about, at most 30 words (report new --what-problem); required
     "summary"         at most 30 words
     "pr"              null, or { "url", "repo", "sha" }: line numbers link to GitHub
     "options"         decision only: [{ "key": "A", "name", "summary", "recommended": true }]
@@ -55,6 +56,7 @@
   .kind { display: inline-block; padding: 5px 12px; background: var(--ink); color: #fff; font-weight: 700; border-radius: 6px; }
   h1 { font-size: 28px; line-height: 1.2; margin: 12px 0 6px; }
   .summary { font-size: 17px; margin: 0 0 10px; }
+  .problem { font-size: 15px; margin: 6px 0 4px; padding: 6px 10px; border-left: 3px solid #f0883e; background: rgba(240,136,62,.08); }
   .meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; align-items: center; }
   a { color: #0969da; }
   button.copy, button.tool { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
@@ -234,6 +236,9 @@
     if (!KINDS[R.kind]) throw new Error(`"kind" is "change" or "decision", not ${JSON.stringify(R.kind)}`);
     head.append(el('span', 'kind', KINDS[R.kind]));
     limit('the title', R.title, R.kind === 'decision' ? 25 : 8); limit('the summary', R.summary, 30);
+    if (!R.problem) throw new Error('"problem" is missing: every report says what problem it is about (report set --what-problem)');
+    limit('the problem', R.problem, 30);
+    head.append(el('p', 'problem', `<b>Problem:</b> ${rich(R.problem)}`));
     head.append(el('h1', '', esc(R.title)));
     if (R.summary) head.append(el('p', 'summary', rich(R.summary)));
     const meta = el('div', 'meta');
@@ -1176,7 +1181,7 @@
 
   // ---- the copy buttons: the report as markdown, a screenshot stage as one PNG (pasted separately)
   function markdown() {
-    const out = [`## ${R.title}`];
+    const out = [`## ${R.title}`, `**Problem:** ${R.problem}`];
     if (R.summary) out.push(R.summary);
     for (const o of R.options || []) out.push(`- **${o.key}: ${o.name}**${o.recommended ? ' (recommended)' : ''} — ${o.summary}`);
     if (R.recommendation) out.push(`**Recommendation.** ${R.recommendation}`);

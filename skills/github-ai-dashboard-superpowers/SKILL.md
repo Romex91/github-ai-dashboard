@@ -136,13 +136,14 @@ sh <skill dir>/scripts/todo add perf-pass "Review the perf findings" "Walk throu
 sh <skill dir>/scripts/todo done perf-pass "Compose shaka-perf --filters for this PR's tests"
 sh <skill dir>/scripts/todo rename perf-pass "Run the QA skill" "Run the QA skill on the checkout page"
 sh <skill dir>/scripts/todo remove perf-pass "Run the QA skill"
+sh <skill dir>/scripts/todo --user add perf-pass "Make rule_applicable true by default"   # the user told you to
 ```
 
 - **`show` when you start a task**: the list is what the user expects next.
 - **`done` the moment you carried an item out**, not at the end of the session.
 - **An item is a milestone, an order to the user**: a stage of the pull request that takes real work, a few words that start with a verb, in the order they do it. The list stays short, about ten items.
 - **A question is not an item.** When you need the user, that is `status ask`, not `todo add`: a question, a pick in a report, a reply, one file to review or one command to run never goes on the list.
-- **Be mindful: it is the user's plan.** Change only what you can point to evidence for. Keep the wording the user gave an item; reword one only when what it says is no longer true. What you and other agents add shows as the AI's, and the judge may reword or remove it. Never add back an item the user removed.
+- **Be mindful: it is the user's plan.** Change only what you can point to evidence for. Keep the wording the user gave an item; reword one only when what it says is no longer true. What you and other agents add shows as the AI's, and the judge may reword or remove it. **When the user tells you to change the list, add `--user`**: the change is theirs then, and the judge keeps it. Never add back an item the user removed.
 - Every change also goes into the cooperation log by itself, so the judge and the other agents read it.
 
 ### Performance optimizations
@@ -186,7 +187,7 @@ sh <skill dir>/scripts/artifact rm 20261130-101502-4242
 
 `add` prints the new artifact's id. That is the whole API: `add`, `list`, `rm`.
 
-**A report with screenshots or code is built with `scripts/report`, never by hand.** One call per piece: `report new`, then `pair` / `screenshots` / `console` for screenshots, `mark` for each arrow, `steps` for the reproduction steps (a section of their own), `code` and `note` for a diff, `measure` for numbers on both sides. Every argument is a named flag. Any section can go inside another with `--under <id>`: it is drawn there, after what that one holds. Every call prints the report's outline with the section ids the next call takes as `--section` and `--under`; `report help` lists every command with an example. You never write its JSON or HTML.
+**A report with screenshots or code is built with `scripts/report`, never by hand.** One call per piece: `report new` (its `--what-problem` is required: what goes wrong today, for whom, before any solution; the page opens with it), then `pair` / `screenshots` / `console` for screenshots, `mark` for each arrow, `steps` for the reproduction steps (a section of their own), `code` and `note` for a diff, `measure` for numbers on both sides. Every argument is a named flag. Any section can go inside another with `--under <id>`: it is drawn there, after what that one holds. Every call prints the report's outline with the section ids the next call takes as `--section` and `--under`; `report help` lists every command with an example. You never write its JSON or HTML.
 
 ```sh
 R="node <skill dir>/scripts/report"

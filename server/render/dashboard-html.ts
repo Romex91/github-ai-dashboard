@@ -1,5 +1,5 @@
 import { escapeHtml, todayStr } from '../lib/helpers.ts';
-import type { ActionRow, ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
+import type { Attention, ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
@@ -39,7 +39,7 @@ export interface PageView {
   repoColors: RepoColorMap;
   vscode: boolean;
   /** The checkouts whose status is red, the latest first: the "require action" button in the heading, as on the terminals page. */
-  attention: ActionRow[];
+  attention: Attention;
   /** The ssh hosts this page can connect to, and what the connected ones hold. */
   sshHosts: SshHost[];
   /** This machine's and each connected host's terminals and load: the hosts dialog and the checkout dialogs. */
@@ -493,7 +493,7 @@ ${ROW_CSS}
         .refresh-all { margin-left: auto; align-self: center; }
         /* The "require action" button: where the terminals page has it, the top right corner, at its size; the heading keeps clear of it. */
         h1 .term-attn-wrap { position: fixed; top: 12px; right: 12px; z-index: 250; font-size: 12px; font-weight: normal; line-height: normal; }
-        h1:has(.term-attn) { padding-right: 230px; }
+        h1:has(.term-attn-wrap) { padding-right: 230px; }
         .nav-tab { color: #8b949e; text-decoration: none; padding: 8px 16px; font-size: 13px; border-bottom: 2px solid transparent; cursor: pointer; }
         .nav-tab:hover { color: #c9d1d9; }
         .nav-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }

@@ -8,6 +8,10 @@
 #   todo done <your-name> "<item>"                       tick an open item
 #   todo rename <your-name> "<item>" "<new wording>"     reword an open item
 #   todo remove <your-name> "<item>"                     drop an open item
+#   todo --user add|done|rename|remove …                 the same, on the user's own order
+#
+# --user: the user told you to make this change. It becomes theirs, as if they
+# made it on the dashboard, so the judge keeps it.
 #
 # An item is named word for word as `todo show` prints it. Only open items can
 # be ticked, reworded or removed. At most 200 characters. The dashboard takes a
@@ -18,11 +22,11 @@
 # project: todo.md, the list, written
 # by the dashboard; todo-changes.md, the changes asked for and not yet taken in,
 # one per line: <seconds since 1970> TAB <verb> TAB <who> TAB <item> TAB <new wording,
-# or the item an add goes before>.
+# or the item an add goes before> TAB <"user" with --user, else empty>.
 set -eu
 
 usage() {
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -31,6 +35,8 @@ dir=$(sh "$(dirname "$0")/checkout-dir") || exit 1
 list="$dir/todo.md"
 changes="$dir/todo-changes.md"
 
+user=
+[ "${1:-}" = --user ] && { user=user; shift; }
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 
@@ -60,13 +66,13 @@ case "$cmd" in
     fits "$item"; fits "$to"
     mkdir -p "$dir"
     # One write per change: two agents writing at once cannot interleave a line.
-    printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$cmd" "$name" "$item" "$to" >> "$changes"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$cmd" "$name" "$item" "$to" "$user" >> "$changes"
     case "$cmd" in
       rename) said="TODO rename: \"$item\" -> \"$to\"" ;;
       add) said="TODO add: $item${to:+ (before \"$to\")}" ;;
       *) said="TODO $cmd: $item" ;;
     esac
-    sh "$(dirname "$0")/coop" log "$name" "$said"
+    sh "$(dirname "$0")/coop" log "$name" "$said${user:+ (the user asked for it)}"
     ;;
   *)
     usage

@@ -1,0 +1,26 @@
+#!/bin/sh
+# dashboard-terminal [<claude session id>] — succeeds when it runs in a
+# terminal the GitHub AI Dashboard opened: its tmux session carries
+# @ghs_checkout (server/data/tmux.ts sets it). Fails anywhere else. The
+# Decisions hooks (ask-hook, stop-hook) act only there: every other claude
+# session — VS Code, a plain terminal, the dashboard's own `claude -p`
+# questions — stays as claude is.
+#
+# A background claude session (the pane runs `claude attach <id>`) runs its
+# hooks in claude's daemon, outside tmux, with no TMUX_PANE (romex-ubuntu,
+# 2026-12-10: the stop-hook let every turn through). Given the session's id,
+# its pane is the one whose shell runs `claude attach` on it.
+set -eu
+here=$(dirname "$0")
+pane=
+[ -n "${TMUX:-}" ] && pane=${TMUX_PANE:-}
+if [ -z "$pane" ] && [ -n "${1:-}" ]; then
+  # `claude attach` takes the id's first part (2ac036ec) or the whole of it.
+  id=${1%%-*}
+  pane=$(sh "$here/tmux" list-panes -a -F '#{pane_id} #{pane_pid}' 2>/dev/null | while read -r each pid; do
+    if pgrep -P "$pid" -f "claude attach $id" >/dev/null; then echo "$each"; break; fi
+  done) || true
+fi
+[ -n "$pane" ] || exit 1
+tag=$(sh "$here/tmux" display-message -p -t "$pane" '#{@ghs_checkout}' 2>/dev/null) || exit 1
+[ -n "$tag" ]

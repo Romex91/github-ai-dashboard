@@ -182,7 +182,7 @@ function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDial
   return {
     checkout: githubService.checkoutOf(addr), shown: githubService.shownOf(addr), repoColors: githubService.repoColors,
     terminalArtifacts: githubService.terminalArtifacts(addr), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
-    columnLayouts: columnLayoutFor(req).all(), attention: githubService.needingAction(hostsOf(req)), todo: githubService.checkoutTodo({ addr }),
+    columnLayouts: columnLayoutFor(req).all(), attention: githubService.attention(hostsOf(req), todosOf(req)), todo: githubService.checkoutTodo({ addr }),
   };
 }
 
@@ -670,7 +670,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
   const html = buildDashboardHtml({
     model,
     checkouts: checkoutsFor(req, hosts).shown,
-    attention: githubService.needingAction(hosts),
+    attention: githubService.attention(hosts, todosOf(req)),
     sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)),
     hostLoads: githubService.hostLoads(hosts),
     skillHosts: githubService.skillDifferences(hosts),
@@ -891,7 +891,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (load !== sentLoad) patch.patchSignals(load);
         sentLoad = load;
         // The heading's "require action" button and its list, as statuses turn red and green.
-        const attention = attentionView(githubService.needingAction(hosts), requestQuery(req), githubService.vscode);
+        const attention = attentionView(githubService.attention(hosts, todosOf(req)), requestQuery(req), githubService.vscode);
         if (attention !== sentAttention) patch.patchElements(attention);
         sentAttention = attention;
         const triage = triageFor(req);
@@ -1182,6 +1182,18 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, async () => {
       await githubService.checkoutForTodo(param(req, 'subject'), githubService.cloneAddr(param(req, 'to')));
       return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
+    });
+  } else if (pathname === '/api/idle-checkout' && req.method === 'POST') {
+    // The heading's offer when nothing requires action: a PR waiting on me, checked out on a machine with no terminal open.
+    handlePost(req, res, async () => {
+      await githubService.checkoutForTodo(param(req, 'subject'), githubService.cloneAddr(param(req, 'to')));
+      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), githubService.vscode)); });
+    });
+  } else if (pathname === '/api/voice' && req.method === 'POST') {
+    // The heading's speaker: checkouts that turn red said out loud on this machine, or muted.
+    handlePost(req, res, () => {
+      githubService.voice.set(param(req, 'on') === '1');
+      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), githubService.vscode)); });
     });
   } else if (pathname === '/api/todo-manual-done' && req.method === 'POST') {
     // A step done by hand ticked: "Review PR manually", "Reply to @…" and the like.

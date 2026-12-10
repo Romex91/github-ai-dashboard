@@ -114,10 +114,11 @@ export interface DeepVerdict {
   at: number;
 }
 
-/** One item of a subject's checklist, and who ticked it: me, the judge, or nobody yet. */
+/** One item of a subject's checklist, who ticked it (me, the judge, or nobody yet), and who added it (me, an AI, or nobody: a default item). */
 export interface ChecklistItem {
   title: string;
   done: 'me' | 'judge' | null;
+  added: 'me' | 'judge' | null;
 }
 
 /** Where I am on a subject's checklist: what the judge is told so it neither ticks an item twice nor misses that one was finished. */
@@ -318,10 +319,14 @@ export function defaultChecklist(text: string): string[] {
   return [...text.matchAll(/^- \[ \] (.+)$/gm)].map((match) => match[1]!.trim());
 }
 
-/** The checklist as the judge reads it: one line per item, ticked or not, and by whom. */
+/** The checklist as the judge reads it: one line per item, ticked or not and by whom, and who added it. */
 function checklistText(items: ChecklistItem[]): string {
   if (!items.length) return '(empty)';
-  return items.map((item) => `- [${item.done ? 'x' : ' '}] ${item.title}${item.done === 'me' ? ' (I ticked it)' : item.done === 'judge' ? ' (you found it done)' : ''}`).join('\n');
+  const notes = (item: ChecklistItem): string[] => [
+    item.added === 'me' ? 'I added it' : item.added === 'judge' ? 'an AI added it' : '',
+    item.done === 'me' ? 'I ticked it' : item.done === 'judge' ? 'you found it done' : '',
+  ].filter(Boolean);
+  return items.map((item) => `- [${item.done ? 'x' : ' '}] ${item.title}${notes(item).length ? ` (${notes(item).join(', ')})` : ''}`).join('\n');
 }
 
 /** Which editable text asks for the steps: the review steps for a PR my review was asked for. */
