@@ -93,12 +93,11 @@ function guardGraphql(args) {
   for (let i = 0; i < args.length; i++) {
     if (API_FIELD_FLAGS.has(args[i])) fields.push(args[i + 1] || '');
   }
-  if (!fields.length) return '`gh api graphql` with no query field';
+  // The other fields are the query's variables (`-f q=…` for a search): a
+  // variable is a value, and cannot turn a query into a mutation.
   const queries = fields.filter((f) => f.startsWith('query='));
-  if (queries.length !== fields.length) return '`gh api graphql` with fields other than `query=`';
-  for (const q of queries) {
-    if (/\bmutation\b/i.test(q)) return '`gh api graphql` query contains a mutation';
-  }
+  if (queries.length !== 1) return '`gh api graphql` without exactly one `query=` field';
+  if (/\bmutation\b/i.test(queries[0])) return '`gh api graphql` query contains a mutation';
   return null;
 }
 

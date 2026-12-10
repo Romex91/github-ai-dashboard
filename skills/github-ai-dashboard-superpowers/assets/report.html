@@ -59,8 +59,8 @@
   .meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; align-items: center; }
   .where { padding: 6px 12px; border: 2px solid #d29922; border-radius: 8px; background: #fff8e6; font-weight: 600; }
   a { color: #0969da; }
-  button.copy { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-  button.copy:hover { background: #f5f7f9; }
+  button.copy, button.tool { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  button.copy:hover, button.tool:hover { background: #f5f7f9; }
   .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 0 0 18px; }
   .option { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
   .option.rec { border: 2px solid var(--good); } .option b { font-size: 17px; }
@@ -121,6 +121,12 @@
   /* A diff keeps room for its two sides and the labels between them: below that it scrolls. */
   .hscroll > .file { min-width: 1100px; }
   .shotstage { position: relative; width: fit-content; }
+  /* Under each row of screenshots: its zoom. The dialog draws the same row again, bigger, over the page. */
+  .shotbar { display: flex; justify-content: flex-end; margin: 4px 0 0; }
+  .zoomdlg { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: rgba(20,23,26,.6); }
+  .zoomdlg .zoombar { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px; }
+  .zoomdlg .zoombox { flex: 1; overflow: auto; margin: 0 14px 14px; padding: 20px; background: #fff; border-radius: 12px; }
+  .zoomdlg .zoombox .frame img { cursor: zoom-in; }
   .shotstage .shotrow { display: flex; }
   .shotstage .band { height: 92px; }
   .shotstage .cap { text-align: center; font-weight: 700; }
@@ -868,10 +874,11 @@
     return stage;
   }
   function layShots(stage, frames, anns, n) {
-    const room = stage.closest('.section').clientWidth - 40;
+    const room = stage.closest('.section, .zoombox').clientWidth - 40;
     // Never narrower than READABLE (or the screenshot itself): past that the row scrolls sideways.
     const readable = Math.min(READABLE, ...frames.map((f) => f.img.naturalWidth));
-    const w = Math.max(readable, Math.min(SHOT[n].max, Math.floor((room - SHOT[n].gap * (n - 1)) / n)));
+    // In the zoom dialog, that width times the zoom picked there.
+    const w = Math.round(Math.max(readable, Math.min(SHOT[n].max, Math.floor((room - SHOT[n].gap * (n - 1)) / n))) * (stage.zoom || 1));
     for (const f of frames) {
       const k = w / f.img.naturalWidth, crop = f.shot.crop || {};
       f.k = k; f.top = crop.top || 0;
@@ -916,6 +923,34 @@
    * them, under a "Same image" hint: the n-th label above and the n-th below
    * share the n-th drawing. A pair keeps all its marks in its gap.
    */
+  /** Each click on the zoom button or a screenshot: the next of these, back to the start after the last. */
+  const ZOOMS = [1.5, 2, 3, 4, 1];
+  /**
+   * A row of screenshots drawn again, bigger, in a dialog over the page, so
+   * tiny details can be read. The same shots() and layShots() draw it, its
+   * marks as draggable as on the page; they are copies, so a drag there does
+   * not move the page's. Esc, the close button or a click beside it closes it.
+   */
+  function zoomIn(one) {
+    const dlg = el('div', 'zoomdlg'), bar = el('div', 'zoombar'), box = el('div', 'zoombox');
+    const stage = shots({ ...one, annotations: structuredClone(one.annotations || []) });
+    let at = 0;
+    const zoom = el('button', 'tool zoom-next');
+    const show = () => { stage.zoom = ZOOMS[at]; zoom.textContent = `×${ZOOMS[at]} — click for ×${ZOOMS[(at + 1) % ZOOMS.length]}`; stage.draw(); };
+    const next = () => { at = (at + 1) % ZOOMS.length; show(); };
+    zoom.onclick = next;
+    // A click on a screenshot zooms too; a mark is for dragging.
+    stage.addEventListener('click', (e) => { if (e.target.tagName === 'IMG') next(); });
+    const shut = el('button', 'tool zoom-close', '✕ Close (Esc)');
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    const close = () => { dlg.remove(); removeEventListener('keydown', onKey); };
+    shut.onclick = close;
+    dlg.onclick = (e) => { if (e.target === dlg) close(); };
+    bar.append(zoom, shut); box.append(stage); dlg.append(bar, box);
+    document.body.append(dlg);
+    addEventListener('keydown', onKey);
+    show();
+  }
   function copies(s) {
     const anns = s.annotations || [];
     if ((s.shots || s.texts).length === 2 && s.type === 'shots') return [s];
@@ -1101,6 +1136,8 @@
           if (k) card.append(el('div', 'same', 'Same image, more marks'));
           const stage = shots(one); drawn.push(stage); card.append(scroller(stage));
           const copy = el('button', 'copy copy-image', 'Copy image'); copy.stage = stage; card.append(copy);
+          const zoom = el('button', 'tool zoom-in', '🔍 Zoom in'); zoom.onclick = () => zoomIn(one);
+          const zbar = el('div', 'shotbar'); zbar.append(zoom); card.append(zbar);
         });
       }
       else if (s.type === 'steps') card.append(repro(s));

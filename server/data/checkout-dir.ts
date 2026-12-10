@@ -27,8 +27,18 @@ export const DIR = dirOf('.');
 /** Where every checkout's folder is, from the home directory: what the watches follow (home-watch.ts, host-watch.ts). */
 export const ALL_DIRS = '.local/state/github-ai-dashboard/checkouts';
 
-/** Delete everything the dashboard and the agents kept about the checkout at `addr`: the stretch of work there is over. */
-export async function clear(addr: string): Promise<void> {
-  const reason = `clear the dashboard's folder of ${addr}`;
-  await runIn(addr, 'sh', ['-c', `${DIR} && rm -rf "$d"`], { reason, display: reason });
+/** The artifacts and the reports they show: the part of a checkout's folder a branch change asks about on its own. */
+const ARTIFACT_PARTS = ['artifacts', 'reports'];
+
+/** Delete what the terminals' agents kept about the checkout at `addr` — the log, statuses, TODO list — and leave its artifacts. */
+export async function clearWork(addr: string): Promise<void> {
+  const reason = `clear the agents' log, statuses and TODO list of ${addr}`;
+  const keep = ARTIFACT_PARTS.map((part) => `! -name ${part}`).join(' ');
+  await runIn(addr, 'sh', ['-c', `${DIR} && if [ -d "$d" ]; then find "$d" -mindepth 1 -maxdepth 1 ${keep} -exec rm -rf {} +; fi`], { reason, display: reason });
+}
+
+/** Delete the artifacts of the checkout at `addr`, and the reports they show. */
+export async function clearArtifacts(addr: string): Promise<void> {
+  const reason = `delete the artifacts of ${addr}`;
+  await runIn(addr, 'sh', ['-c', `${DIR} && rm -rf ${ARTIFACT_PARTS.map((part) => `"$d/${part}"`).join(' ')}`], { reason, display: reason });
 }

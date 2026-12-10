@@ -4,6 +4,36 @@
 
 Use `bash restart.sh` to restart the server after code changes.
 
+The dashboard on this machine is the one the user works in: every restart
+reloads their page. Restart it only to put in a change that is done and
+meant to stay, never to try or to show an idea.
+
+## Screenshots of suggestions: twin servers, never the live dashboard
+
+The options of a decision report (a suggestion, an idea, "how would it look")
+are built and screenshotted on the twin servers (`shaka-perf servers`, see
+`.claude/skills/ab-servers/SKILL.md`), never on the dashboard the user runs. Building
+an option into the live one means a restart per option, each one reloading the
+page the user is working in, and an unpicked idea on their screen meanwhile.
+
+## Tests: twin servers first, the live dashboard last
+
+Run a test, a check or a probe on the twin servers whenever it can run there:
+a headless browser walk, a loop over pages or rows, a button pressed to see
+what it does. The live dashboard is the user's. Every request it serves acts on
+their real checkouts, on every connected machine, and shows on their screen.
+
+- On 2026-12-09 an agent looped over every terminals page of the live dashboard
+  with `start=1` to read a header. It opened an empty shell in 87 checkouts on
+  five machines, and its cleanup missed the 8 on roman-cc. On the twins those
+  shells would have stayed inside a container.
+- The twins watch no ssh host (`WATCH_HOSTS`) and keep their own `data/`, and a
+  rebuild wipes both sides.
+- Use the live dashboard only for what the twins cannot show: their streams are
+  off (`live: !TWIN_SERVERS`), and their checkouts are not the user's. On the
+  live one, only read: press nothing that writes, and treat any GET that takes
+  `start` or `new` as a write.
+
 ## Error Handling
 
 **Principle: KISS.** Handlers only contain happy-path code. Every error ends at
@@ -158,9 +188,11 @@ skill and the server, so change both sides together:
 - a session's agent name is the `[name]` at the start of its `@ghs_status` (`scripts/coop` sets it, `tmux.ts` reads it);
 - the status file (`status.md` of the checkout's folder: `scripts/status` writes its lines, `server/data/checkout-status.ts` reads them, `cooperation.ts` deletes it);
 - the TODO files (`todo-changes.md` of the checkout's folder: `scripts/todo` appends the changes an agent asks for, `checkout-status.ts` takes them in; `todo.md`: `checkout-status.ts` writes the list, `scripts/todo show` prints it). The four verbs are `TODO_VERBS` in `shared/types.ts`, and the judge answers in the same ones (`deep-judge.ts`);
-- a checkout to another branch ends the stretch of work: the terminals and the
-  checkout's whole folder go together (`switchBranch` in `github-service.ts`),
-  and only after the user agreed in the terminals dialog.
+- a checkout to another branch ends the stretch of work (`switchBranch` in
+  `github-service.ts`), asked in two dialogs, each with a "keep" and an "end"
+  button: the terminals with the agents' log, statuses and TODO list, then the
+  artifacts with their reports (`clearWork` and `clearArtifacts` in
+  `checkout-dir.ts`).
 
 ### The server tells the page; the page never polls
 

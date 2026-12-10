@@ -284,11 +284,12 @@ A question from the user — typed, or written into your prompt tool in place of
   MUI split the accordion into four classes, and each migration rewrites one of them.
   ```
 
-- **Do not fire back.** While the user is asking, no prompt tool, no question back, no options, no "want me to …?". A report is fine when it shows the answer better than words; it does not ask anything.
+- **Do not fire back.** While the user is asking, no question back, no options, no "want me to …?". A report is fine when it shows the answer better than words; it does not ask anything.
+- **A recommendation goes to the prompt tool, never into prose.** When your answer leads to a change you would make — a fix, an item to drop, a rule to add — the answer still comes first and whole. Then, instead of a "Recommended fix: …" paragraph, put it to the user as a decision: a report, and one prompt-tool question, "Keep current behavior" first and your recommendation marked "(Recommended)". This is the one question you may ask while the user is asking.
 - **Stay there until they say to go on.** One question can lead to the next. Go back to reports and the prompt tool only when they tell you to: "continue", "go on", "back to the reports", or new work.
 - A request worded as a question ("can you fix the test?") is an order: do it.
 
-The hooks hold this: the prompt tool is refused while the user is asking, and a turn that ends without answering their question is sent back.
+The hooks hold this: while the user is asking, the prompt tool is refused unless it puts a recommendation to them; a turn that ends without answering their question, or with a recommendation written in prose, is sent back.
 
 Good and bad, from real turns:
 

@@ -284,7 +284,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [], stacks: [{ repo: 'me/x', number: 7, base: 'main', prs: ['https://x/1'], conflicts: ['stack is missing locally'] }] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
+  period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: [], sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
 });
 
 // A plugin's tab: there only while a plugin holds one, drawn from its data, with a gear and `bad` on what an AI wrote.
@@ -298,7 +298,7 @@ const rendered = buildDashboardHtml({
   const withTab = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: null, repoColors: {}, vscode: true, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
+    period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: [], sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
     pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }],
   });
   check('no plugin, no plugin tab: the page carries no trace of one',
@@ -602,7 +602,7 @@ check('the terminals page counts the red checkouts with a terminal open and list
 
 check('a keystroke that answers a red status turns it green at once, with no AI, and has it judged again, once per red status; an Enter on the page counts without waiting for the next look',
   /if \(was !== undefined && at > was\) this\.noteAnswer\(clone\.path, at\);/.test(svc)
-  && /if \(!this\.answers\(addr, at\)\) return;\s*this\.answeredAt\.set\(addr, at\);\s*this\.restatedAt\.set\(addr, Date\.now\(\)\);[\s\S]{0,160}this\.restate\(row\);\s*this\.followLive\(addr\);/.test(svc)
+  && /if \(!this\.answers\(addr, at\)\) return;\s*this\.answeredAt\.set\(addr, at\);\s*this\.restatedAt\.set\(addr, Date\.now\(\)\);[\s\S]{0,160}this\.restate\(row\);\s*this\.hasNews\(addr\);/.test(svc)
   && /if \(answeredAt > judgedAt && answeredAt > \(line\?\.at \?\? 0\)\) \{[\s\S]{0,80}ai\.statusClass = 'good';/.test(svc)
   && /if \(bytes\.includes\(0x0d\)\) this\.noteAnswer\(addr, Date\.now\(\)\);/.test(svc)
   && /githubService\.typedInPage\(tmux\.checkoutOfTerminal\(param\(req, 'sid'\)\), bytes\);/.test(srv)
@@ -623,9 +623,21 @@ check('a renamed checklist item is a rename on top of the defaults and adds, so 
 
 check('an item taken off a checklist stays off: the judge cannot add it back, and keep() forgets it with its subject',
   /if \(this\.removed\(subject\)\.includes\(title\)\) \{\s*if \(auto\) return;/.test(read('server/data/todo-progress.ts'))
-  && /this\.saved\.added, this\.saved\.removed, this\.saved\.renamed, this\.saved\.judged\]/.test(read('server/data/todo-progress.ts'))
+  && /this\.saved\.added, this\.saved\.removed, this\.saved\.renamed, this\.saved\.judged, this\.saved\.reopened\]/.test(read('server/data/todo-progress.ts'))
   && /\.filter\(\(title\) => !removed\.has\(title\)\)/.test(svc),
   'a removed item the judge re-adds on its next run, or a removed list that outlives its PR');
+
+check('the dashboard heading has the same "require action" button as the terminals page, kept current by the page\'s stream',
+  /\$\{attentionView\(attention, query, vscode\)\}/.test(read('server/render/dashboard-html.ts'))
+  && /attention: githubService\.needingAction\(hosts\),/.test(read('server/server.ts'))
+  && /const attention = attentionView\(githubService\.needingAction\(hosts\), requestQuery\(req\), githubService\.vscode\);/.test(read('server/server.ts')),
+  'a button only on the terminals page, or one that stays as it was drawn');
+
+check('a ticked TODO step can be unticked, and the AI cannot tick it again until I do',
+  /if \(auto && reopened\.includes\(title\)\) return;/.test(read('server/data/todo-progress.ts'))
+  && !/checked disabled/.test(read('server/render/checklist-view.ts') + read('server/render/tray-html.ts'))
+  && /'\/api\/todo-undone'/.test(read('server/render/checklist-view.ts')) && /pathname === '\/api\/todo-undone'/.test(read('server/server.ts')),
+  'a tick I cannot take back, or one the judge puts back after I took it back');
 
 {
   const renders = readdirSync('server/render').filter((f) => f.endsWith('.ts')).map((f) => [f, read(`server/render/${f}`)]);
@@ -644,18 +656,19 @@ check('a TODO\'s whole checklist folds behind its count: the click flips a page-
   && /if \(param\(req, 'page'\) !== 'terminals'\) return trayLive\(trayView\(req\)\);/.test(srv)
   // Every judged checkout has it, not only the ten the TODO tab lists.
   && /todo: githubService\.checkoutTodo\(\{ addr \}\),/.test(srv)
-  && /items: this\.progressOf\(subject\)\.checklist/.test(svc),
+  && /items: this\.progressOf\(subject\)\.checklist/.test(svc)
+  // Right after a start too: the list is saved, so the button does not wait for the judge's first pass.
+  && /The judge has not reached the checkout since the start[\s\S]{0,600}state: 'loading', verdict: null/.test(svc),
   'a list that opens with a request per click, or an add box shown with the list folded');
 
 // editable texts are only ever placed INSIDE a frame the code writes.
-check('the in-depth judge gets the whole picture first, then only patches to it while its runs come within the prompt cache\'s life; a break, an edited frame or a failed run starts fresh, and a retired session is deleted from the machine',
-  /const resume = last !== undefined && Date\.now\(\) - last\.at < RESUME_MS && last\.frame === frame;/.test(deep)
-  && /const RESUME_MS = 5 \* 60_000;/.test(deep)
+check('the in-depth judge gets the whole picture first, then only patches to it for as long as its frame stays the same; an edited frame or a failed run starts fresh, and a retired session is deleted from the machine',
+  /const resume = last !== undefined && last\.frame === frame;/.test(deep)
   && /if \(last && !resume\) void forgetSession\(clone\.path, last\.id\)/.test(deep)
   && /if \(SESSIONS\) void forgetSession\(clone\.path, session\)[^\n]*\n\s*throw err;/.test(deep)
   && /const SESSIONS = process\.env\.TWIN_SERVERS !== 'true';/.test(deep)
   && /import \{ fullDiff, lineDiff, lines \} from '\.\.\/lib\/line-diff\.ts';/.test(read('server/data/skill-sync.ts')),
-  'a session resumed hours later (its whole growing history read at full price), patches against a frame the judge never saw, or judge sessions piling up in the user\'s claude --resume list');
+  'a judge that forgets what it saw and reads the whole checkout again, patches against a frame the judge never saw, or judge sessions piling up in the user\'s claude --resume list');
 check('the in-depth judge answers through a schema, whatever its prompts say',
   /'--output-format', 'json', '--json-schema', JSON\.stringify\(answerSchema\(\)\)/.test(deepArgs) && /reply\.structured_output/.test(deep)
   && !/JSON\.parse\(reply\.result/.test(deep)
@@ -809,10 +822,11 @@ check('the installer appends one line to each present agent\'s global instructio
   const cli = read('skills/github-ai-dashboard-superpowers/scripts/report');
   const gone = ['annotated-diff.html', 'decision.html', 'chunk-review.html', 'check-report', 'deep-review/scripts/report'];
   const sources = ['server/data/skill-install.ts', 'server/data/prompts.ts', 'skills/github-ai-dashboard-superpowers/SKILL.md', 'skills/github-ai-dashboard-deep-review/SKILL.md'].map(read).join('\n');
-  check('one report CLI and one report page; reproduction steps drawn inside their screenshots section',
+  check('one report CLI and one report page; any section, steps too, can go inside another with --under',
     gone.every((name) => !sources.includes(name))
     && (page.match(/function drawPairs\(/g) || []).length === 1 && (page.match(/function arrow\(/g) || []).length === 1
-    && /if \(s\.steps\) card\.append\(repro\(s\)\);/.test(page) && /el\('h3', '', 'Reproduction steps'\)/.test(page)
+    && /else if \(s\.type === 'steps'\) card\.append\(repro\(s\)\);/.test(page) && /under\(s\.id\)\.forEach\(\(child, k\) => card\.append\(draw\(child, k, s\)\)\);/.test(page)
+    && /const parent = a\.has\('under'\) \? section\(r, a\.one\('under'\)\) : null;/.test(cli) && /type: 'steps', title: a\.one\('title'\) \|\| 'Reproduction steps'/.test(cli)
     && /artifact'\), 'add'/.test(cli) && /if \(found\.length\) \{/.test(cli)
     // attach checks before it adds: the rules, then the page's red boxes in headless Chrome.
     && /const found = rules\(r\);\n    if \(!found\.length\) found\.push\(\.\.\.redBoxes\(out\)\);/.test(cli)
@@ -1133,7 +1147,7 @@ check('the TODO leaves out checkouts whose terminals are at work and seen lately
   /return this\.activity\.state\(addr\) !== 'active' \|\| now - this\.seenAt\(addr, now\) >= UNSEEN_MS;/.test(svc)
   && /if \(!mine\(deep\?\.clone \?\? \(row\.ai && this\.cloneFor\(row, row\.ai\)\?\.path\)\)\) continue;/.test(svc)
   && /this\.uncheckedTodos\(seen, hidden, new Map\(\[\.\.\.checkouts\]\.filter\(\(\[addr\]\) => mine\(addr\)\)\)\)/.test(svc)
-  && /this\.noteLongRuns\(Date\.now\(\)\);/.test(svc) && /this\.longRuns\.add\(addr\);\s*this\.followLive\(addr\);/.test(svc)
+  && /this\.noteLongRuns\(Date\.now\(\)\);/.test(svc) && /this\.longRuns\.add\(addr\);\s*this\.hasNews\(addr\);/.test(svc)
   && /if \(kind === 'terminals'\) this\.lookedAt\.set\(checkout, Date\.now\(\)\);/.test(svc)
   && /githubService\.terminalShown\(addr, sid\);/.test(srv) && /sids\.forEach\(\(sid\) => githubService\.terminalGone\(sid\)\)/.test(srv)
   && /if \(param\(req, 'hidden'\) === '1'\) githubService\.terminalHidden\(param\(req, 'sid'\)\);/.test(srv)
@@ -1380,18 +1394,19 @@ check('the A/B containers can only "ssh" to the fake host',
 // A checkout's status has ONE writer: the in-depth judge, with the prompt the
 // user edits. Terminal news makes it run again (a second, fixed-prompt writer
 // rewrote the status between runs and ignored every rule the user wrote).
-// Never two runs at once for a checkout, and none when no terminal printed
-// anything new.
+// All news on a checkout goes through hasNews, which asks the judge once the
+// news has been quiet a while: a burst is one run, and none when no terminal
+// printed anything new.
 {
   const cs = read('server/data/checkout-status.ts');
-  check('terminal news and an agent\'s list change re-run the in-depth judge, and only when there is news',
-    /if \(!DEEP_JUDGE\) return;/.test(svc) && /if \(this\.updating\.has\(addr\)\) \{ this\.reportedAgain\.add\(addr\); return; \}/.test(svc)
-    && /const lines = await newLines\(addr, NEW_LINES_SHOWN\);\s*if \(!lines\) return;/.test(svc)
-    && /this\.hasNews\(addr\);\s*await this\.deepen\(row, row\.ai!\);/.test(svc)
-    && /this\.hasNews\(addr\);\s*this\.deepen\(row, row\.ai!\);/.test(svc)
+  check('terminal news and an agent\'s list change re-run the in-depth judge once the news is quiet, and only when there is news',
+    /if \(!DEEP_JUDGE\) return;/.test(svc)
+    && /void newLines\(addr, NEW_LINES_SHOWN\)\.then\(\(lines\) => \{\s*if \(!lines\) return;/.test(svc)
+    && /if \(due\) clearTimeout\(due\.timer\);/.test(svc) && /Math\.min\(NEWS_QUIET_MS, since \+ NEWS_MAX_WAIT_MS - Date\.now\(\)\)/.test(svc)
+    && !/this\.hasNews\(addr\);\s*(await )?this\.deepen\(/.test(svc) && !/followLive|liveRun/.test(svc)
     && /news \? `\$\{progress\.stamp\}\/news \$\{news\}` : progress\.stamp/.test(svc)
     && !/askClaude|updateStatus|writeStatus/.test(cs + svc.match(/import .* from '\.\/checkout-status\.ts';/)[0]),
-    'a checkout status written by a second prompt that ignores the user\'s rules, or opus run on a terminal that printed nothing');
+    'a checkout status written by a second prompt that ignores the user\'s rules, opus run on a terminal that printed nothing, or once per line of a burst of news');
   // Nothing an AI writes is cut to fit: an answer over its limit goes back to be written again.
   const { askWithin, overLimit } = await import('../server/data/claude.ts');
   const sent = [];
@@ -1461,9 +1476,10 @@ const termView = read('server/render/terminal-view.ts');
   check('a status update sees every terminal\'s newest lines, and a report during an update is not lost',
     kept.length <= 2000 && kept.endsWith(lines[79]) && !kept.includes('line 0 ')
       && /const share = Math\.floor\(budget \/ Math\.max\(1, news\.length\)\);/.test(tmuxSrc)
-      && /await newLines\(addr, NEW_LINES_SHOWN\)/.test(svc)
-      && /if \(this\.updating\.has\(addr\)\) \{ this\.reportedAgain\.add\(addr\); return; \}/.test(svc)
-      && /if \(this\.reportedAgain\.delete\(addr\)\) this\.onActivity\(addr\);/.test(svc),
+      && /void newLines\(addr, NEW_LINES_SHOWN\)/.test(svc)
+      // News during a run is stamped into the next question's key once quiet, so its run comes after this one;
+      // a time, not a count, which would start again at a restart and meet an answer cached before it.
+      && /this\.newsDue\.delete\(addr\);\s*this\.news\.set\(addr, Date\.now\(\)\);/.test(svc),
     'a status that keeps saying what an agent was doing, because its terminal\'s news was cut or its report dropped');
 }
 const termEl = read('public/terminal.ts');
@@ -1723,17 +1739,18 @@ check('a tagged terminal belongs to the checkout it is tagged with and to no oth
   /pane\.checkout \? pane\.checkout === path : pane\.cwd === path \|\| pane\.cwd\.startsWith\(`\$\{path\}\/`\)/.test(flowTmux)
   && /'@ghs_checkout', path/.test(flowTmux),
   'a terminal that cd-ed into another checkout shows up in that one\'s dialog');
-check('a checkout to another branch asks while a terminal is open or the agents\' log is not empty, then ends terminals, artifacts and log together',
-  /if \(leaving && !terminate\) \{\s*const \[sessions, artifacts, log\] = await Promise\.all\(\[terminalsOf\(addr\), countArtifacts\(addr\), heldCooperation\(addr\)\]\);\s*if \(sessions\.length \|\| log\) return \{ sessions, artifacts, log \};/.test(flowSvc)
+check('a checkout to another branch asks about the terminals with their log, then about the artifacts, each in its own dialog, and ends only what was answered end',
+  /if \(leaving && leave\.terminals === 'ask'\) \{[^}]*?const \[sessions, log, artifacts\] = await Promise\.all\(\[terminalsOf\(addr\), heldCooperation\(addr\), countArtifacts\(addr\)\]\);\s*if \(sessions\.length \|\| log\) return \{ ask: 'terminals'/.test(flowSvc)
+  && /if \(leaving && leave\.artifacts === 'ask'\) \{\s*const artifacts = await countArtifacts\(addr\);\s*if \(artifacts\) return \{ ask: 'artifacts'/.test(flowSvc)
   // Both ways in go through that one switch: a PR's checkout dialog, and a checkout row's "change branch".
-  && /const open = await this\.switchBranch\(clonePath, branch, terminate\);\s*if \(open\) return \{ diverged: false, confirm: open \};/.test(flowSvc)
-  && /const open = await this\.switchBranch\(addr, branch, terminate\);/.test(flowSvc)
+  && /const open = await this\.switchBranch\(clonePath, branch, leave\);\s*if \(open\) return \{ diverged: false, confirm: open \};/.test(flowSvc)
+  && /const open = await this\.switchBranch\(addr, branch, leave\);/.test(flowSvc)
   // Nothing is ended before git has actually switched: a failed fetch must leave the clone with everything it had.
-  && /await runIn\(addr, 'git', \['checkout', branch\]\);[^;]*?if \(leaving\) \{\s*await killAll\(addr\);[^;]*?await clearCheckoutDir\(addr\);/.test(flowSvc)
-  && (flowSrv.match(/if \(terminate\) requireLocal\(req\);/g) || []).length === 2
-  && /Are you sure you want to \$\{confirm\.checkoutRow \? 'change branch to' : 'checkout'\} \$\{escapeHtml\(confirm\.branch\)\}\?/.test(flowView)
-  && /It ends \$\{escapeHtml\(lostWork\(sessions\.length, confirm\.artifacts, confirm\.log\)\)\}/.test(flowView) && /terminate: 1 \}/.test(flowView),
-  'terminals, artifacts or the log ended without a yes, a yes accepted from another machine, or artifacts and the log surviving a branch they do not describe');
+  && /await runIn\(addr, 'git', \['checkout', branch\]\);[^;]*?if \(leaving && leave\.terminals !== 'keep'\) \{\s*await killAll\(addr\);[^;]*?await clearWork\(addr\);[\s\S]*?if \(leaving && leave\.artifacts !== 'keep'\) await clearArtifacts\(addr\);/.test(flowSvc)
+  && (flowSrv.match(/if \(answersLeave\(leave\)\) requireLocal\(req\);/g) || []).length === 2
+  && /: keep \$\{lostWork\(sessions\.length, confirm\.log\)\}, or end /.test(flowView)
+  && /const leave = \{ \.\.\.confirm\.leave, \[confirm\.ask\]: answer \};/.test(flowView),
+  'terminals, artifacts or the log ended without a yes, or with "keep" pressed, a yes accepted from another machine, or one dialog\'s answer lost by the next');
 check('deleting a checkout is asked for, this machine only, and rm -rf only ever gets the top of a working tree the walks found',
   /if \(item\.section !== 'checkout'\) throw/.test(flowSvc)
   && /if \(top !== here\) throw/.test(flowSvc) && /await runIn\(addr, 'rm', \['-rf', here\]\);/.test(flowSvc)
@@ -1863,10 +1880,10 @@ check('an unreachable host is walked again by itself, and an open page sees its 
   const svc = read('server/data/github-service.ts');
   const body = (name) => (svc.match(new RegExp(`\\n  (?:private )?async ${name}\\([\\s\\S]*?\\n  \\}\\n`)) || [''])[0];
   check('the picker\'s checkout and the change-branch dialog end a stretch of work through the same switchBranch()',
-    /const open = await this\.switchBranch\(addr, branch, terminate\);/.test(body('checkoutBranch'))
-      && /const open = await this\.switchBranch\(clonePath, branch, terminate\);/.test(body('sync'))
-      && /await killAll\(addr\);[^;]*?await clearCheckoutDir\(addr\);\s*\/\/[^\n]*\n\s*this\.progress\.forget\(`checkout:\$\{addr\}`\);/.test(body('switchBranch'))
-      && !/clearCheckoutDir\(/.test(svc.replace(body('switchBranch'), '').replace(/import[^\n]*clearCheckoutDir[^\n]*/, '')),
+    /const open = await this\.switchBranch\(addr, branch, leave\);/.test(body('checkoutBranch'))
+      && /const open = await this\.switchBranch\(clonePath, branch, leave\);/.test(body('sync'))
+      && /await killAll\(addr\);[^;]*?await clearWork\(addr\);\s*\/\/[^\n]*\n\s*this\.progress\.forget\(`checkout:\$\{addr\}`\);/.test(body('switchBranch'))
+      && !/clearWork\(|clearArtifacts\(/.test(svc.replace(body('switchBranch'), '').replace(/import[^\n]*clearWork[^\n]*/, '')),
     'one of the two ways to change a branch leaves the old branch\'s artifacts, terminals or log behind');
 }
 
@@ -1886,7 +1903,8 @@ check('nothing attaches a VS Code terminal to tmux: no picker script, no rc line
     /\.local\/state\/github-ai-dashboard\/checkouts\/%s\\n' "\$HOME" "\$\(printf %s "\$top" \| sed 's\|\/\|%\|g'\)"/.test(dirScript)
       && /d="\$HOME\/\.local\/state\/github-ai-dashboard\/checkouts\/\$\(printf %s "\$t" \| sed 's\|\/\|%\|g'\)"/.test(dirSrc)
       // An empty path would be every checkout's folder: rm -rf runs only after the path was set.
-      && /\[ -n "\$t" \] && d=/.test(dirSrc) && /`\$\{DIR\} && rm -rf "\$d"`/.test(dirSrc) && /\[ -n "\$top" \]/.test(dirScript)
+      && /\[ -n "\$t" \] && d=/.test(dirSrc) && /`\$\{DIR\} && if \[ -d "\$d" \]; then find "\$d" -mindepth 1 -maxdepth 1/.test(dirSrc)
+      && /`\$\{DIR\} && rm -rf \$\{ARTIFACT_PARTS\.map\(\(part\) => `"\$d\/\$\{part\}"`\)/.test(dirSrc) && /\[ -n "\$top" \]/.test(dirScript)
       && ![...scripts, ...server].some((src) => /ai-dashboard\/|'ai-dashboard'|absolute-git-dir/.test(src)),
     'the agents write where the dashboard does not read, its files land in a project, or a rm -rf with an empty path deletes every checkout\'s folder');
 }
@@ -2072,7 +2090,7 @@ check('a display starts no work, sends every route but its own few to the main, 
   const withUpdate = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
+    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, attention: [], sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
   });
   const restartSh = readFileSync(new URL('../restart.sh', import.meta.url), 'utf8');
   const devSync = readFileSync(new URL('./dev-sync.mjs', import.meta.url), 'utf8');

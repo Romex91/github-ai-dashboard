@@ -81,6 +81,11 @@ const SCANNING = (
     + `<div style="padding:12px 0"><span class="dlg-spinner"></span> Looking for matching clones</div>`
 );
 
+/** The picture before each machine's name in the dialog. */
+const PC_ICON = '<svg class="dlg-host-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">'
+  + '<rect x="1.5" y="2" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/>'
+  + '<path d="M5.5 14h5M8 11v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
 /** The whole dialog, for patching into #dialog-host. */
 export function repoPicker(data: PickerData): string {
   const type = data.isIssue ? 'Issue' : 'PR';
@@ -96,8 +101,9 @@ export function repoPicker(data: PickerData): string {
       ? ` <button class="dlg-btn" data-testid="dlg-clone-here" data-on:click="${attr(`$clonePath = ${jsString(target)}; $_newClone = true`)}">New clone here…</button>`
       : '';
     return (
-      `<div class="dlg-host" data-testid="dlg-host">`
-        + `<div class="dlg-host-head">${hostName(name)} ${hostLoadLine(host)}${here}</div>`
+      // The box takes the machine's colour (hostClass): its border is drawn in it.
+      `<div class="dlg-host ${hostClass(name)}" data-testid="dlg-host">`
+        + `<div class="dlg-host-head"><span class="dlg-host-label">${PC_ICON}${hostName(name)}</span> ${hostLoadLine(host)}${here}</div>`
         + (mine.length
           ? `<ul class="dlg-clone-list">${mine.map(({ clone, n }) => cloneRow(clone, branch, data.key, data.query, data.vscode, n)).join('')}</ul>`
           : `<div class="dlg-empty">No clone of ${escapeHtml(data.repo)} here.</div>`)
@@ -200,9 +206,11 @@ export const DIALOG_CSS = `
         .dlg-title { font-size:14px;font-weight:600;color:#c9d1d9;margin:0 0 4px 0; }
         .dlg-subtitle { font-size:11px;color:#8b949e;margin:0 0 12px 0; }
         .dlg-section { font-size:11px;color:#58a6ff;margin:12px 0 6px 0;font-weight:600; }
-        .dlg-host { margin-bottom:10px; }
-        .dlg-host-head { display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:6px 0 4px 0; }
-        .dlg-host-head .host-name { font-weight:600;font-size:12px;min-width:130px; }
+        .dlg-host { margin:0 0 14px 0;padding:10px;border:2px solid currentColor;border-radius:8px; }
+        .dlg-host-head { display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px 0; }
+        .dlg-host-label { display:inline-flex;align-items:center;gap:6px;padding:3px 12px 3px 8px;border-radius:999px;background:currentColor;min-width:150px; }
+        .dlg-host-label .dlg-host-icon, .dlg-host-label .host-name.host-name.host-name { color:#0d1117; }
+        .dlg-host-label .host-name { font-weight:700;font-size:13px; }
         .dlg-clone-list { list-style:none;padding:0;margin:0; }
         .dlg-clone-row { display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:4px;margin-bottom:4px;background:#0d1117; }
         .dlg-clone-row:hover { background:#1c2128; }

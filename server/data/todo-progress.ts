@@ -31,6 +31,8 @@ interface Saved {
   removed: Record<string, string[]>;
   /** The renames (`rename:<title it came with>`) and removals (`remove:<title>`) the judge made: its own answer, so not what makes it ask again. */
   judged: Record<string, string[]>;
+  /** Items I unticked: open until I tick them again, whatever the AI says. */
+  reopened: Record<string, string[]>;
 }
 
 export class TodoProgress {
@@ -40,7 +42,7 @@ export class TodoProgress {
   constructor(file: string) {
     this.file = file;
     // A file saved before checklists existed has no `added`, nor `removed`.
-    this.saved = { done: {}, asked: {}, added: {}, removed: {}, renamed: {}, judged: {}, ...readJson<Partial<Saved>>(file, {}) };
+    this.saved = { done: {}, asked: {}, added: {}, removed: {}, renamed: {}, judged: {}, reopened: {}, ...readJson<Partial<Saved>>(file, {}) };
   }
 
   /** The steps finished for `subject`, the latest first. */
@@ -51,7 +53,19 @@ export class TodoProgress {
   /** `title` is finished. `auto`: the judge found it so; otherwise the user ticked it. */
   markDone(subject: string, title: string, auto: boolean): void {
     if (this.done(subject).some((step) => step.title === title)) return;
+    const reopened = this.saved.reopened[subject] ?? [];
+    // I unticked it: the AI does not tick it again, only I do.
+    if (auto && reopened.includes(title)) return;
+    this.saved.reopened[subject] = reopened.filter((each) => each !== title);
     this.saved.done[subject] = [{ title, at: Date.now(), auto }, ...this.done(subject)].slice(0, KEPT);
+    writeJson(this.file, this.saved);
+  }
+
+  /** I unticked `title`: open again, and the AI may not tick it until I do. */
+  markUndone(subject: string, title: string): void {
+    if (!this.done(subject).some((step) => step.title === title)) throw new Error(`"${title}" is not ticked. Reload the page.`);
+    this.saved.done[subject] = this.done(subject).filter((step) => step.title !== title);
+    this.saved.reopened[subject] = [...(this.saved.reopened[subject] ?? []), title];
     writeJson(this.file, this.saved);
   }
 
@@ -141,7 +155,7 @@ export class TodoProgress {
 
   /** Every kind of change, by subject. */
   private maps(): Record<string, unknown>[] {
-    return [this.saved.done, this.saved.asked, this.saved.added, this.saved.removed, this.saved.renamed, this.saved.judged];
+    return [this.saved.done, this.saved.asked, this.saved.added, this.saved.removed, this.saved.renamed, this.saved.judged, this.saved.reopened];
   }
 
   /** Forget everything about one subject: its checklist starts again from the default items. */

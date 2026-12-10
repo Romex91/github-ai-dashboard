@@ -3,7 +3,8 @@
 // SKILL.md, held by the harness instead of by memory. In a git checkout, a
 // question goes to the user only when
 //   - the user is not asking questions of their own (Opus judges, by
-//     user-words.mjs): those get answers in plain words, not a prompt,
+//     user-words.mjs): those get answers in plain words, not a prompt —
+//     except a question that puts the agent's recommendation to them,
 //   - it is ONE question,
 //   - it starts with "Report <name>.html.", and
 //   - <name>.html was attached (scripts/artifact add) after this session's
@@ -37,13 +38,17 @@ try {
 const RULES = 'github-ai-dashboard-superpowers SKILL.md, "Decisions"';
 const asking = judge(`${ASKING}
 
-Is the user ASKING? Answer with the one word YES or NO.
+Is the user ASKING? If they are, but the agent's question below puts to them a change the agent recommends after its answer — a fix, an item to drop, a rule to add, "Keep current behavior" among the options — answer NO: that question is allowed. Answer with the one word YES or NO.
 
 <conversation>
 ${conversation(input.transcript_path).excerpt.slice(-8000)}
-</conversation>`, 'You judge one conversation. You answer with the one word YES or NO.');
+</conversation>
+
+<agents-question>
+${questions.map((q) => `${q.question}\n${(q.options ?? []).map((o) => `- ${o.label}`).join('\n')}`).join('\n\n')}
+</agents-question>`, 'You judge one conversation. You answer with the one word YES or NO.');
 if (/^YES\b/i.test(asking)) {
-  deny(`The user asked you a question (${RULES}, "When the user asks"). Answer it in your reply, in plain words: no prompt tool, no question back, no options. `
+  deny(`The user asked you a question (${RULES}, "When the user asks"). Answer it in your reply, in plain words: no question back, no options; the prompt tool only for a recommendation, after the answer. `
     + 'Go back to the prompt tool only when they tell you to go on.');
 }
 if (questions.length !== 1) deny(`One question per call (${RULES}). Ask them one at a time, each after its own report.`);

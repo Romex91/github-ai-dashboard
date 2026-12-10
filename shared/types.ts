@@ -100,6 +100,8 @@ export interface AiVerdict {
   statusClass: StatusClass;
   /** When the status shown was written: by an agent's status line, or by the in-depth judge. Absent: `at`. */
   statusAt?: number;
+  /** A newer status is on its way: news came in, and the in-depth judge reads it. Never saved: no judge runs after a restart. */
+  judging?: boolean;
   correspondence: CorrespondenceEntry[] | null;
   /** The AI judged my involvement trivial; the row is hidden as unimportant. */
   autoArchive: boolean;
@@ -810,10 +812,30 @@ export interface TmuxSession {
 
 /**
  * What checking another branch out in a checkout would end: its stretch of
- * work. Asked about before anything is done when a terminal is open or the
- * agents wrote to their log; artifacts alone go without a question.
+ * work. Asked about before anything is done, in two dialogs: the terminals
+ * while one is open or the agents wrote to their log, then the artifacts while
+ * there are any.
  */
+/**
+ * What a branch change does with one part of the stretch of work in the
+ * checkout: `ask` while there is any, `end` it (the user agreed), or `keep` it
+ * on the new branch.
+ */
+export type LeaveWork = 'ask' | 'end' | 'keep';
+
+/**
+ * A branch change's two questions, each asked in a dialog of its own: the
+ * terminals with the agents' log, statuses and TODO list; then the artifacts
+ * with their reports.
+ */
+export interface BranchLeave {
+  terminals: LeaveWork;
+  artifacts: LeaveWork;
+}
+
 export interface StretchOfWork {
+  /** Which of BranchLeave's questions this is. */
+  ask: keyof BranchLeave;
   /** Open tmux sessions: they are killed. */
   sessions: TmuxSession[];
   /** How many artifacts are attached: they are deleted. */

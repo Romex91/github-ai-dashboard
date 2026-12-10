@@ -59,13 +59,6 @@ const FENCES = [
 ];
 
 /**
- * How long a judge's session is worth going on with: the prompt cache's life.
- * A resumed session is read again in full on every run; within this window
- * that is a cheap cache read, past it full price for a history that only
- * grows, and a fresh session with the whole picture costs less.
- */
-const RESUME_MS = 5 * 60_000;
-/**
  * The parts of the picture that change between runs, as their headings in it.
  * A resumed run is sent only these, and only as patches to what the judge saw
  * last; the rest of the prompt is its frame, and a change there (an edited
@@ -77,7 +70,7 @@ const LIVE_PARTS = {
 } as const;
 type LivePart = keyof typeof LIVE_PARTS;
 /** A judge's session in a checkout: what it was last shown, and when. */
-interface Session { id: string; at: number; frame: string; parts: Record<LivePart, string> }
+interface Session { id: string; frame: string; parts: Record<LivePart, string> }
 /** By clone address. Not kept over a restart: the first run after one starts fresh. */
 const sessions = new Map<string, Session>();
 /** Under twin-servers every run is a fresh one, as before: a new session id each time would miss the host proxy's cache. */
@@ -438,9 +431,9 @@ export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, userna
   };
   const live = Object.fromEntries((Object.keys(LIVE_PARTS) as LivePart[]).map((part) => [part, parts[part]])) as Record<LivePart, string>;
   const frame = assemble({ ...parts, ...Object.fromEntries(Object.keys(LIVE_PARTS).map((part) => [part, ''])) });
-  // The full picture first; then, while runs come close together, only patches to it.
+  // The full picture first; then only patches to it, for as long as the frame around them stays the same.
   const last = SESSIONS ? sessions.get(clone.path) : undefined;
-  const resume = last !== undefined && Date.now() - last.at < RESUME_MS && last.frame === frame;
+  const resume = last !== undefined && last.frame === frame;
   sessions.delete(clone.path);
   if (last && !resume) void forgetSession(clone.path, last.id).catch((err: Error) => console.error(`judge session in ${clone.path}:`, err.message));
   const session = resume ? last.id : randomUUID();
@@ -471,7 +464,7 @@ export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, userna
     if (SESSIONS) void forgetSession(clone.path, session).catch((gone: Error) => console.error(`judge session in ${clone.path}:`, gone.message));
     throw err;
   });
-  if (SESSIONS) sessions.set(clone.path, { id: session, at: Date.now(), frame, parts: live });
+  if (SESSIONS) sessions.set(clone.path, { id: session, frame, parts: live });
   const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, todo: answer.todo, detail: answer.detail, at: Date.now() };
   writeCacheEntry(key, { statusText: verdict.statusText, statusClass: verdict.statusClass, checklist: { todo: verdict.todo, detail: verdict.detail }, timestamp: new Date(verdict.at).toISOString() });
   return verdict;

@@ -340,7 +340,7 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     if (!item._checkoutNoPrLookup) divergeStatus = await checkoutDivergence(item);
     if (item._checkoutNoPrLookup || !await discoverPr(item)) {
       return {
-        statusText: 'no PR', statusClass: 'good', correspondence: null, autoArchive: false, lastCommentAt: null, commentStamps: [], happenings: [],
+        statusText: '', statusClass: 'good', correspondence: null, autoArchive: false, lastCommentAt: null, commentStamps: [], happenings: [],
         branch: item._checkoutBranch ?? '', headRefOid: null, failing: [], ci: 'none', nextSteps: null, divergeStatus, prContext: '',
         updatedAt: item.updated_at, days: item.days, at,
       };

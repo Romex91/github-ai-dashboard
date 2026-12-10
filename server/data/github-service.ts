@@ -3,7 +3,7 @@
 // comes out is plain data: DashItem rows, verdicts on them, scans, sync results.
 // No request ever waits on a CLI call unless the process has only just started.
 //
-// One pass every REFRESH_MS: the nine search queries, the clone walk and the
+// One pass every REFRESH_MS: the list queries (github-api.ts), the clone walk and the
 // update check, then a sweep that judges every row that is new, moved on,
 // whose verdict is older than verdictTtl(), or mine with checks still running.
 // A page rendered after that carries every verdict in its HTML; a row the sweep
@@ -38,7 +38,7 @@ import { createSession, installCommand, killAll, newLines, renameAutoNamed, scre
 import { NEW_LINES_SHOWN, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type StatusLine } from './checkout-status.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines } from './cooperation.ts';
-import { clear as clearCheckoutDir } from './checkout-dir.ts';
+import { clearArtifacts, clearWork } from './checkout-dir.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
@@ -51,7 +51,7 @@ import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow,
   checkoutId, cloneAddr, DASH_EVENT_KINDS, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
+  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -185,8 +185,8 @@ function sinceFor(period: PeriodValue): string {
 }
 
 /**
- * `since` bounds the four correspondence queries. The other four are already
- * state-bounded (`state:open`) and ignore it.
+ * `since` bounds the four correspondence queries, and the review list's PRs I
+ * already reviewed. The rest are state-bounded (`state:open`) and ignore it.
  */
 async function fetchLists(since: string): Promise<Lists> {
   const [
@@ -194,7 +194,7 @@ async function fetchLists(since: string): Promise<Lists> {
     assignedIssues, mentionedIssues, createdIssues, commentedPRs, commentedIssues, teams,
   ] = await Promise.all([
     fetchMyPRs(),
-    fetchReviewPRs(),
+    fetchReviewPRs(since),
     fetchMentionedPRs(since),
     gh(['api', 'user', '--jq', '.login'], { reason: 'get GitHub username' }).then((l) => l.trim()),
     fetchAssignedIssues(),
@@ -303,6 +303,10 @@ const usable = (c: ScannedClone): boolean => c.onPRBranch && c.divergeStatus !==
 
 /** The TODO list is the next few things to do, not every open thread: the groups fill it in their order, up to this many. */
 const TODO_MAX = 10;
+/** How long a checkout's news must be quiet before its judge is asked again — see hasNews. */
+const NEWS_QUIET_MS = 30_000;
+/** The longest news waits for its judge while more keeps coming. */
+const NEWS_MAX_WAIT_MS = 5 * 60_000;
 /** The step on a checkout whose judge failed or named nothing left. */
 const MANUAL_NEXT = 'Decide the next step yourself';
 
@@ -363,12 +367,14 @@ export class GithubService {
   private longRuns = new Set<string>();
   /** By clone address: when this process first saw the checkout's newest status. A page that is open asks for the rows restated since its last look. */
   private restatedAt = new Map<string, number>();
-  /** The checkouts whose status is being updated right now: one question at a time each. */
-  private updating = new Set<string>();
-  /** By clone address: how many times its terminals printed news. Part of the in-depth question, so news makes it run again. */
+  /**
+   * By clone address: when its last news was let through, once quiet. Part of the in-depth question, so news makes it
+   * run again. A time, not a count: a count starts again at a restart, and "news 1" would be an answer cached before it.
+   * Set only when the wait ends, so a judge asked meanwhile (a TODO drawn) still asks the old question.
+   */
   private news = new Map<string, number>();
-  /** Checkouts whose terminals reported again while their status was being updated: updated once more after. */
-  private reportedAgain = new Set<string>();
+  /** By clone address: the news waiting for its judge — see hasNews. */
+  private newsDue = new Map<string, { timer: NodeJS.Timeout; since: number }>();
   /** When the newest pass landed. The footer reports this, not the render time. */
   fetchedAt: number | null = null;
   username = '';
@@ -394,13 +400,6 @@ export class GithubService {
   /** In-depth judgements, by PR url — see deepen(). */
   private deeps = new Map<string, Deep>();
   private deepLanes: Promise<void>[] = Array.from({ length: DEEP_LANES }, () => Promise.resolve());
-  /**
-   * The TODO's next steps follow the work live: a checkout that has news — a
-   * new status line, an artifact attached — is read by the in-depth judge
-   * again. One such run at a time, and of the news that came during it only
-   * the newest waits: what runs is always the most recently updated checkout.
-   */
-  private liveRun: { running: string | null; next: string | null } = { running: null, next: null };
   private deepTurn = 0;
   /** Which machines have the artifacts skill — see skill-install.ts. */
   private skills = new SkillInstaller();
@@ -1064,7 +1063,7 @@ export class GithubService {
     if (this.artifactsRead) {
       const known = new Set(this.artifacts.map(({ addr, artifact }) => `${addr} ${artifact.id}`));
       const attached = now.filter(({ addr, artifact }) => !known.has(`${addr} ${artifact.id}`));
-      for (const addr of new Set(attached.map(({ addr }) => addr))) this.followLive(addr);
+      for (const addr of new Set(attached.map(({ addr }) => addr))) this.hasNews(addr);
       for (const { addr, artifact } of attached) this.happened(addr, { kind: 'attached', artifact: { id: artifact.id, title: artifact.title }, terminal: artifact.terminal });
     }
     this.artifactsRead = true;
@@ -1202,16 +1201,15 @@ export class GithubService {
 
   /**
    * The user typed in the checkout at `addr` at `at`: the first time since its
-   * status turned red, that is the answer to what it asked. Green at once, as
-   * "you answered": the agent is at work, nothing waits on me. The judge looks
-   * again too, and its newer word replaces this one.
+   * status turned red, that is the answer to what it asked. Green at once, its
+   * words kept until the judge, which looks again, writes new ones.
    */
   private noteAnswer(addr: string, at: number): void {
     if (!this.answers(addr, at)) return;
     this.answeredAt.set(addr, at);
     this.restatedAt.set(addr, Date.now());
     for (const row of this.rows.values()) if (row.ai && this.cloneFor(row, row.ai)?.path === addr) this.restate(row);
-    this.followLive(addr);
+    this.hasNews(addr);
   }
 
   /** A keystroke at `at` is the first in the checkout at `addr` since its status turned red. */
@@ -1264,7 +1262,7 @@ export class GithubService {
     if (!now || (was?.at === now.at && was.text === now.text)) return;
     this.restatedAt.set(addr, Date.now());
     // News, not the first read of a status written before this process started.
-    if (was) this.followLive(addr);
+    if (was) this.hasNews(addr);
     if (was) this.happened(addr, { kind: 'status', status: { at: now.at, by: now.by, text: now.text, ask: now.ask } });
     for (const row of this.rows.values()) if (row.ai && this.cloneFor(row, row.ai)?.path === addr) this.restate(row);
   }
@@ -1283,7 +1281,6 @@ export class GithubService {
     const judgedAt = this.deeps.get(deepSubject(row))?.verdict?.at ?? 0;
     const answeredAt = addr ? this.answeredAt.get(addr) ?? 0 : 0;
     if (answeredAt > judgedAt && answeredAt > (line?.at ?? 0)) {
-      ai.statusText = 'You answered: the agent is at work.';
       ai.statusClass = 'good';
       ai.statusAt = answeredAt;
       return;
@@ -1367,7 +1364,7 @@ export class GithubService {
       if (!long) this.longRuns.delete(addr);
       else if (!this.longRuns.has(addr)) {
         this.longRuns.add(addr);
-        this.followLive(addr);
+        this.hasNews(addr);
       }
     }
   }
@@ -1411,22 +1408,12 @@ export class GithubService {
    */
   private onActivity(addr: string): void {
     if (!DEEP_JUDGE) return;
-    // One at a time per checkout; a report that comes meanwhile — the terminals fell still, say — is not lost: it runs once that one is done.
-    if (this.updating.has(addr)) { this.reportedAgain.add(addr); return; }
-    const row = [...this.rows.values()].find((candidate) => candidate.ai && this.cloneFor(candidate, candidate.ai)?.path === addr);
-    if (!row) return;
-    this.updating.add(addr);
-    void (async () => {
-      const lines = await newLines(addr, NEW_LINES_SHOWN);
+    void newLines(addr, NEW_LINES_SHOWN).then((lines) => {
       if (!lines) return;
       // The same news may rename its terminals: the AI's names follow the work, and keep while they fit.
       void renameAutoNamed(addr).then(() => this.lookAgain(addr)).catch((err: Error) => console.error(`terminal names of ${addr}:`, err.message));
       this.hasNews(addr);
-      await this.deepen(row, row.ai!);
-    })().catch((err: Error) => console.error(`status update failed for ${addr}:`, err.message)).finally(() => {
-      this.updating.delete(addr);
-      if (this.reportedAgain.delete(addr)) this.onActivity(addr);
-    });
+    }).catch((err: Error) => console.error(`status update failed for ${addr}:`, err.message));
   }
 
   /**
@@ -1684,8 +1671,8 @@ export class GithubService {
       this.verdictsDue = null;
       const kept = Object.entries(this.savedVerdicts).filter(([, saved]) => Date.now() - saved.ai.at < VERDICT_KEEP_MS);
       const now = [...this.rows].filter(([, row]) => row.ai).map(([key, row]): [string, SavedVerdict] => [key, row.section === 'checkout'
-        ? { format: VERDICT_FORMAT, ai: row.ai!, branch: row._checkoutBranch, pr: Object.fromEntries(DISCOVERED.map((field) => [field, row[field]])) }
-        : { format: VERDICT_FORMAT, ai: row.ai! }]);
+        ? { format: VERDICT_FORMAT, ai: { ...row.ai!, judging: undefined }, branch: row._checkoutBranch, pr: Object.fromEntries(DISCOVERED.map((field) => [field, row[field]])) }
+        : { format: VERDICT_FORMAT, ai: { ...row.ai!, judging: undefined } }]);
       this.savedVerdicts = Object.fromEntries([...kept, ...now]);
       writeJson(SAVED_VERDICTS, this.savedVerdicts);
     }, 3000);
@@ -1758,11 +1745,9 @@ export class GithubService {
       state: 'running', verdict: known?.verdict ?? null, landedAt: known?.landedAt ?? 0, detailFor: known?.detailFor ?? '',
     };
     this.deeps.set(url, deep);
-    // Without a PR the haiku judge had nothing to say: the last in-depth answer stands until the new one, or the cell says one is coming.
-    if (!item.html_url) {
-      if (deep.verdict) applyDeep(ai, deep.verdict, this.stepsLeft(url));
-      else ai.statusText = 'no PR, opus is reading the checkout…';
-    }
+    this.setJudging(clone.path, true);
+    // Without a PR the haiku judge had nothing to say: the last in-depth answer stands until the new one.
+    if (!item.html_url && deep.verdict) applyDeep(ai, deep.verdict, this.stepsLeft(url));
     const lane = this.deepTurn++ % DEEP_LANES;
     return this.deepLanes[lane] = this.deepLanes[lane]!
       // The statuses so far are read when the run starts, like the terminals.
@@ -1777,16 +1762,14 @@ export class GithubService {
           deep.detailFor = this.stepsLeft(url)[0]?.title ?? '';
           deep.state = 'ready';
           deep.landedAt = Date.now();
-          this.liveDone(url);
           // Superseded while it ran: the newer question's answer is the one to show.
           if (this.deeps.get(url) !== deep) return;
+          this.setJudging(clone.path, false);
           for (const row of this.rows.values()) if (deepSubject(row) === url && row.ai) { applyDeep(row.ai, verdict, this.stepsLeft(url)); this.restate(row); }
         },
         (err: Error) => {
           deep.state = 'failed';
-          this.liveDone(url);
-          // The cell of a checkout without a PR was promised an answer; a PR's row keeps its haiku status.
-          if (!item.html_url && !deep.verdict && this.deeps.get(url) === deep) ai.statusText = 'no PR, in-depth judgement failed — see dev console';
+          if (this.deeps.get(url) === deep) this.setJudging(clone.path, false);
           console.error(`in-depth judgement failed for ${item.repo}#${item.number}:`, err.message);
         },
       );
@@ -1845,9 +1828,32 @@ export class GithubService {
     else if (to) this.progress.rename(subject, item, to, true);
   }
 
-  /** Something happened in a checkout the judge has not seen — its terminals printed, an agent changed its list: its next question is a new one. */
+  /**
+   * Something happened in a checkout the judge has not seen — its terminals
+   * printed, an agent wrote a status, attached an artifact or changed its list:
+   * the judge is asked again once the news has been quiet for NEWS_QUIET_MS, so
+   * a burst of it is one question. News that never stops is asked about after
+   * NEWS_MAX_WAIT_MS all the same.
+   */
   private hasNews(addr: string): void {
-    this.news.set(addr, (this.news.get(addr) ?? 0) + 1);
+    if (DEEP_JUDGE) this.setJudging(addr, true);
+    const due = this.newsDue.get(addr);
+    if (due) clearTimeout(due.timer);
+    const since = due?.since ?? Date.now();
+    const timer = setTimeout(() => {
+      this.newsDue.delete(addr);
+      this.news.set(addr, Date.now());
+      const row = [...this.rows.values()].find((candidate) => candidate.ai && this.cloneFor(candidate, candidate.ai)?.path === addr);
+      // No run came of it (nothing to judge there): no newer status is on its way.
+      if (!row || !this.deepen(row, row.ai!)) this.setJudging(addr, false);
+    }, Math.min(NEWS_QUIET_MS, since + NEWS_MAX_WAIT_MS - Date.now()));
+    this.newsDue.set(addr, { timer, since });
+  }
+
+  /** A newer status is on its way for the checkout at `addr`, or no longer: its rows' cells show it, on the open pages too. */
+  private setJudging(addr: string, on: boolean): void {
+    for (const row of this.rows.values()) if (row.ai && this.cloneFor(row, row.ai)?.path === addr) row.ai.judging = on;
+    this.restatedAt.set(addr, Date.now());
   }
 
   /** The changes the agents of checkouts on one machine asked for (scripts/todo), taken in; each touched checkout's todo.md written again. */
@@ -1861,7 +1867,6 @@ export class GithubService {
       void writeTodoList(addr, this.listOf(subject)).catch((err: Error) => console.error(`TODO list of ${addr}:`, err.message));
       // An agent's changes leave the checklist's stamp alone, as the judge's do: they are news, and the judge looks again.
       this.hasNews(addr);
-      this.deepen(row, row.ai!);
     }
   }
 
@@ -1903,32 +1908,6 @@ export class GithubService {
     if (!this.deeps.has(subject)) throw new Error('That checkout has no checklist. Reload the page.');
     this.progress.add(subject, item, false);
     this.redeepen(subject);
-  }
-
-  /** News on the checkout at `addr`: the subject judged there is read again, when the live run is free. */
-  private followLive(addr: string): void {
-    const row = [...this.rows.values()].find((candidate) => candidate.ai && this.cloneFor(candidate, candidate.ai)?.path === addr && this.deeps.has(deepSubject(candidate)));
-    if (!row) return;
-    this.liveRun.next = deepSubject(row);
-    if (!this.liveRun.running) this.startLive();
-  }
-
-  private startLive(): void {
-    const subject = this.liveRun.next;
-    this.liveRun.next = null;
-    this.liveRun.running = subject;
-    if (!subject) return;
-    // Asked again like the TODO's refresh button: a new question, whatever else is unchanged.
-    this.progress.ask(subject);
-    this.redeepen(subject);
-    // Nothing was asked after all (its row is gone): the slot is free for the next news.
-    if (this.deeps.get(subject)?.state !== 'running') { this.liveRun.running = null; this.startLive(); }
-  }
-
-  private liveDone(subject: string): void {
-    if (this.liveRun.running !== subject) return;
-    this.liveRun.running = null;
-    this.startLive();
   }
 
   /** Ask the in-depth judge about `subject` again, if what it would be asked has changed. */
@@ -2093,6 +2072,12 @@ export class GithubService {
     this.redeepen(subject);
   }
 
+  /** I unticked a step: it is open again, and the judge is told. */
+  reopen(subject: string, title: string): void {
+    this.progress.markUndone(subject, title);
+    this.redeepen(subject);
+  }
+
   /** Whether the newest comment or review on a row is someone else's: then it may wait on my reply. */
   private othersSpokeLast(ai: AiVerdict): boolean {
     const last = ai.commentStamps.at(-1);
@@ -2110,8 +2095,19 @@ export class GithubService {
     const [subject, deep] = [...this.deeps]
       .filter(([each, deep]) => ('addr' in where ? deep.clone === where.addr : each === where.subject))
       .sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? [];
-    const row = deep && this.checkoutRows(this.allHosts).find((each) => each._checkoutPath === deep.clone);
-    return subject && deep && row ? this.deepTodo('mine', subject, deep, row) : undefined;
+    const rows = this.checkoutRows(this.allHosts);
+    if (subject && deep) {
+      const row = rows.find((each) => each._checkoutPath === deep.clone);
+      return row ? this.deepTodo('mine', subject, deep, row) : undefined;
+    }
+    // The judge has not reached the checkout since the start: its list is saved (TodoProgress), only the judge's record is not.
+    const row = DEEP_JUDGE ? rows.find((each) => !each.isIssue && ('addr' in where ? each._checkoutPath === where.addr : deepSubject(each) === where.subject)) : undefined;
+    const saved = row && deepSubject(row);
+    if (!row?._checkoutPath || !saved) return undefined;
+    return this.deepTodo('mine', saved, {
+      key: '', clone: row._checkoutPath, repo: row.repo, number: row.number, title: row.title, url: row.html_url ?? '',
+      updatedAt: '', state: 'loading', verdict: null, landedAt: 0, detailFor: '',
+    }, row);
   }
 
   private deepTodo(group: TodoGroup, subject: string, deep: Deep, row: DashItem): Todo {
@@ -2442,30 +2438,36 @@ export class GithubService {
   }
 
   /**
-   * Check `branch` out in a clone. Another branch is another stretch of work:
-   * what belongs to this one ends here — its terminals, what its agents
-   * attached, and their log. A terminal or a log means someone is at work
-   * there, so that needs a yes first: without `terminate`, what would end is
-   * returned and nothing is done.
+   * Check `branch` out in a clone. Another branch is another stretch of work,
+   * and what belongs to this one is asked about in two parts, each in a dialog
+   * of its own: the terminals with the agents' log, statuses and TODO list,
+   * then the artifacts. A part on `ask` that holds something comes back as the
+   * question, and nothing is done; `end` deletes it, `keep` carries it over.
    */
-  private async switchBranch(addr: string, branch: string, terminate: boolean): Promise<StretchOfWork | null> {
+  private async switchBranch(addr: string, branch: string, leave: BranchLeave): Promise<StretchOfWork | null> {
     const leaving = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() !== branch;
-    if (leaving && !terminate) {
-      const [sessions, artifacts, log] = await Promise.all([terminalsOf(addr), countArtifacts(addr), heldCooperation(addr)]);
-      if (sessions.length || log) return { sessions, artifacts, log };
+    if (leaving && leave.terminals === 'ask') {
+      // The artifacts are counted too: their question comes next, and this one says so.
+      const [sessions, log, artifacts] = await Promise.all([terminalsOf(addr), heldCooperation(addr), countArtifacts(addr)]);
+      if (sessions.length || log) return { ask: 'terminals', sessions, artifacts, log };
+    }
+    if (leaving && leave.artifacts === 'ask') {
+      const artifacts = await countArtifacts(addr);
+      if (artifacts) return { ask: 'artifacts', sessions: [], artifacts, log: false };
     }
     if (await hasOrigin(addr)) await runIn(addr, 'git', ['fetch', 'origin']);
     await runIn(addr, 'git', ['checkout', branch]);
     // Only now, on the new branch. A fetch that timed out or a checkout git
     // refused leaves the clone where it was — with everything it had.
-    if (leaving) {
+    if (leaving && leave.terminals !== 'keep') {
       await killAll(addr);
-      // Everything kept about the stretch of work that is leaving: the log, statuses, TODO list, artifacts and reports.
-      await clearCheckoutDir(addr);
+      // The log, statuses, TODO list: what the agents kept about the stretch of work that is leaving.
+      await clearWork(addr);
       // A checkout with no pull request keeps its checklist under its path: it described the branch that left.
       this.progress.forget(`checkout:${addr}`);
       this.withTerminals.delete(addr);
     }
+    if (leaving && leave.artifacts !== 'keep') await clearArtifacts(addr);
     return null;
   }
 
@@ -2486,10 +2488,10 @@ export class GithubService {
   }
 
   /** A checkout row's "checkout" dialog picked a branch. What it would end comes back unchanged, for the user to agree to. */
-  async checkoutBranch(item: DashItem, branch: string, terminate: boolean): Promise<StretchOfWork | null> {
+  async checkoutBranch(item: DashItem, branch: string, leave: BranchLeave): Promise<StretchOfWork | null> {
     const addr = this.cloneAddr(item._checkoutPath ?? '');
     if (!branch) throw new Error('No branch to check out.');
-    const open = await this.switchBranch(addr, branch, terminate);
+    const open = await this.switchBranch(addr, branch, leave);
     if (!open) await this.rereadCheckout(addr);
     return open;
   }
@@ -2523,12 +2525,12 @@ export class GithubService {
    * looks like now. `dryRun` performs every step EXCEPT the two that move a
    * working tree — the bargain the A/B suite strikes, see /api/repo-sync.
    */
-  async sync(item: DashItem, action: string, clonePath: string, branch: string, dryRun: boolean, hosts: string[], terminate = false): Promise<SyncResult> {
+  async sync(item: DashItem, action: string, clonePath: string, branch: string, dryRun: boolean, hosts: string[], leave: BranchLeave = { terminals: 'ask', artifacts: 'ask' }): Promise<SyncResult> {
     if (!clonePath) throw new Error('No clone path.');
     this.requireConnected(clonePath);
     if (action === 'checkout' && branch) {
       if (!dryRun) {
-        const open = await this.switchBranch(clonePath, branch, terminate);
+        const open = await this.switchBranch(clonePath, branch, leave);
         if (open) return { diverged: false, confirm: open };
       }
     } else if (action === 'pull' && branch) {

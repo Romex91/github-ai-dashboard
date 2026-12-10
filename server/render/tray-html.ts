@@ -14,7 +14,7 @@ import { KIND_LABELS, headline } from './notification-view.ts';
 import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, stackLabel, terminalActivitySignals, type RowCtx, ESC_CLOSES } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
-import { addItem, checklistRows, checklistToggle, stepId } from './checklist-view.ts';
+import { addItem, checklistRows, checklistToggle, stepId, untick } from './checklist-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { artifactFrameHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
@@ -259,7 +259,7 @@ function doneItem(todo: Todo, view: TrayView): string {
     todo.done.map((step) => (
         `<tr class="todo-step todo-done" data-testid="todo-done-step">`
           + `<td colspan="6">`
-            + `<input type="checkbox" checked disabled/> `
+            + `${untick(todo, step.title, view.query)} `
             + (todo.url && done ? `<a href="${escapeHtml(todo.url)}" target="_blank" rel="noopener">${done}</a>` : done)
             + `<s>${escapeHtml(step.title)}</s>`
           + `</td>`

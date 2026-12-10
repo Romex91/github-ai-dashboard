@@ -72,7 +72,7 @@ export function branchDialog({ key, addr, name, found, query, fetching }: { key:
   return host(key, (
     `<div class="dlg-title">Change branch in ${fullPath(addr, name)}</div>`
       + machineLoad(addr)
-      + `<div class="dlg-subtitle">On ${escapeHtml(found.current ?? '(detached)')}. Changing the branch ends this checkout's terminals, artifacts and agent log.</div>`
+      + `<div class="dlg-subtitle">On ${escapeHtml(found.current ?? '(detached)')}. Changing the branch asks first whether to keep this checkout's terminals and agent log, then its artifacts.</div>`
       + `<div class="dlg-clone-input-row">`
         + `<input class="dlg-clone-input" data-testid="co-branch-input" data-bind="coBranch" placeholder="filter, or type a branch name and press Enter"`
           + ` data-effect="$_coReady && queueMicrotask(() => el.focus())"`

@@ -32,6 +32,11 @@ export function checklistToggle(todo: Todo, checklist: NonNullable<Todo['checkli
 }
 
 /** Every item of a checked-out TODO's checklist but the open one drawn as its head: ticked ones crossed out (the AI's marked), open ones with a box of their own. Folded behind the count until it is clicked. */
+/** A ticked box: a click unticks it, and the AI may not tick it again — only I do. */
+export function untick(todo: Todo, title: string, query: string): string {
+  return `<input type="checkbox" checked class="todo-check" data-testid="todo-untick" title="Not done: untick" data-on:change="@post('${href('/api/todo-undone', { subject: todo.subject, title }, query)}')"/>`;
+}
+
 export function checklistRows(todo: Todo, view: ChecklistView, head: string): string {
   if (!todo.checklist) return '';
   const shown = ` data-show="$_todoOpen.t${stepId(todo.subject, '')}" style="display:none"`;
@@ -39,7 +44,7 @@ export function checklistRows(todo: Todo, view: ChecklistView, head: string): st
     `<tr class="todo-step todo-item"${shown} data-testid="todo-item">`
       + `<td colspan="6">`
         + (item.done
-          ? `<input type="checkbox" checked disabled/> <s>${escapeHtml(item.title)}</s>${item.done === 'judge' ? ' <span class="todo-by" title="The AI saw it done">marked done by AI</span>' : ''}`
+          ? `${untick(todo, item.title, view.query)} <s>${escapeHtml(item.title)}</s>${item.done === 'judge' ? ' <span class="todo-by" title="The AI saw it done">marked done by AI</span>' : ''}`
           : `<input type="checkbox" class="todo-check" data-testid="todo-item-check" title="Done" data-on:change="@post('${href('/api/todo-manual-done', { subject: todo.subject, title: item.title }, view.query)}')"/> ` + renameable(todo, view, item.title, index))
         + ` <button class="todo-remove" data-testid="todo-remove" title="Take it off this checklist" data-on:click="@post('${href('/api/todo-remove', { subject: todo.subject, title: item.title }, view.query)}')">×</button>`
         + (item.added === 'judge' ? ' <span class="todo-by" title="The AI added it: the default checklist lacked it">added by AI</span>' : '')

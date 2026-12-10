@@ -1,9 +1,9 @@
 import { gh } from '../lib/helpers.ts';
 import type { GithubItem } from '../../shared/types.ts';
 
-// The eight dashboard list queries. They differ only in the search expression
+// The dashboard's list queries. They differ only in the search expression
 // and in whether the row carries an author or a merged/closed state, so they are
-// a table over one fetch rather than eight copies of it.
+// a table over one fetch rather than a copy of it each.
 
 /** The subset of `gh api search/issues` this file reads. */
 interface SearchRow {
@@ -44,8 +44,48 @@ const WINDOW = (since: string) => `updated:>${since}&per_page=100&sort=updated&o
 export const fetchMyPRs = () =>
   search(`author:@me+type:pr+${OPEN}`, 'my open PRs');
 
-export const fetchReviewPRs = () =>
-  search(`review-requested:@me+type:pr+${OPEN}`, 'PRs awaiting my review', ['author']);
+/**
+ * The PRs waiting for my review: the ones that ask for it, and the ones I
+ * already reviewed that are still blocked. Submitting a review takes me off
+ * the requested reviewers, but a PR that still needs an approval, or has
+ * changes requested, waits on its reviewers all the same — unless my own
+ * review there is an approval: then it waits on someone else.
+ */
+export const fetchReviewPRs = async (since: string): Promise<GithubItem[]> => {
+  const [requested, reviewed] = await Promise.all([
+    search(`review-requested:@me+type:pr+${OPEN}`, 'PRs awaiting my review', ['author']),
+    fetchReviewedBlocked(since),
+  ]);
+  return [...new Map([...requested, ...reviewed].map((pr) => [pr.html_url, pr])).values()];
+};
+
+/**
+ * Open PRs by others that I reviewed, updated since `since` (as the
+ * correspondence queries are: a review left months ago on a PR nobody touched
+ * is not waiting on anyone), still needing an approval or with changes
+ * requested, and where my review that stands is not an approval. One GraphQL
+ * search: the REST search cannot see whose review it was.
+ */
+async function fetchReviewedBlocked(since: string): Promise<GithubItem[]> {
+  const query = 'query($q: String!) { viewer { login } search(type: ISSUE, query: $q, first: 100) { nodes { ... on PullRequest {'
+    + ' title url number updatedAt repository { nameWithOwner } author { login } reviewDecision reviews(last: 50) { nodes { author { login } state } } } } } }';
+  const raw = await gh(['api', 'graphql', '-f', `q=reviewed-by:@me -author:@me is:pr is:open updated:>${since}`, '-f', `query=${query}`],
+    { reason: 'PRs I reviewed that are still blocked' });
+  const data = JSON.parse(raw).data;
+  const me: string = data.viewer.login;
+  return (data.search.nodes as any[])
+    .filter((pr) => pr.reviewDecision === 'REVIEW_REQUIRED' || pr.reviewDecision === 'CHANGES_REQUESTED')
+    // A comment after an approval leaves the approval standing: only these three replace one another.
+    .filter((pr) => pr.reviews.nodes.filter((r: any) => r.author?.login === me && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)).at(-1)?.state !== 'APPROVED')
+    .map((pr) => ({
+      title: pr.title,
+      html_url: pr.url,
+      repo: pr.repository.nameWithOwner,
+      number: pr.number,
+      updated_at: pr.updatedAt,
+      author: pr.author?.login || 'unknown',
+    }));
+}
 
 export const fetchMentionedPRs = (since: string) =>
   search(`mentions:@me+type:pr+${WINDOW(since)}`, 'mentioned PRs', ['author', 'state']);

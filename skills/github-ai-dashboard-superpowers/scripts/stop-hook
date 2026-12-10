@@ -10,7 +10,9 @@
 //   - or, when the user is not asking, leaves them a decision in plain text
 //     ("Should I build it?", "Say go and I'll start") — the agent is sent back
 //     to attach a decision report and ask with the prompt tool (SKILL.md,
-//     "Decisions").
+//     "Decisions");
+//   - or, asking or not, ends with a recommendation in prose ("Recommended
+//     fix: …", "I'd change …") — the same: a report and the prompt tool.
 // Outside a git checkout, and on the turn it already sent back once, it lets
 // the turn end.
 import { execFileSync } from 'node:child_process';
@@ -51,6 +53,7 @@ DODGE when the user is ASKING and the last message does not answer their questio
 - it answers in one vague line and moves on to what it wants to do next;
 - it asks the user anything back ("Which one?", "Want me to rebuild them?", "Anything else?");
 - it hands them options or next steps to pick from.
+A message that answers the question plainly and then adds a recommendation is not DODGE: judge it RECOMMEND below.
 The recap lines a message may end with ("[name] task : done") are neither an answer nor a dodge: judge the rest.
 
 FAQ when the user asked TWO OR MORE questions that this message answers, and it does not lay them out as an FAQ: each question quoted on its own line, starting with "> ", and its answer in the lines under it, a blank line before the next question. Answers run together in one paragraph, or a list of answers without the questions above them, are FAQ. One question needs no such layout.
@@ -63,11 +66,18 @@ DECIDE when the user is NOT asking and the last message ends by waiting for the 
 - "It's your call."
 - "Let me know and I'll push it."
 
+RECOMMEND, whether or not the user is asking, when the last message recommends in plain text a change the user has not asked for: a fix, an item to drop, a rule to add, a way to do it. Examples:
+- "Recommended fix: find the list from the row, not the judge's memory."
+- "I'd fix it by keeping every tick while its item is on the list."
+- "I recommend removing it."
+- "Recommendation: rename the item to …"
+Saying what it will do next on its own, for work the user already asked for, is not RECOMMEND.
+
 OK otherwise: it answers the user's question plainly and stops there, several questions laid out as an FAQ; or the user is not asking and it only reports what was done or found, says what it will do next on its own, or ends with a reminder to review something. Examples of OK when the user is not asking:
 - "Verified: 217/217 hold. Next I'll build the handshake."
 - "Reminder: you still need to review the skill (staged)."
 
-Answer with the one word DODGE, FAQ, DECIDE or OK.
+Answer with the one word DODGE, FAQ, DECIDE, RECOMMEND or OK.
 
 <conversation>
 ${talk.excerpt.slice(-8000)}
@@ -77,12 +87,12 @@ ${talk.excerpt.slice(-8000)}
 ${talk.last.slice(-4000)}
 </last-message>`;
 
-const answer = judge(prompt, 'You classify one message. You answer with the one word DODGE, FAQ, DECIDE or OK.');
+const answer = judge(prompt, 'You classify one message. You answer with the one word DODGE, FAQ, DECIDE, RECOMMEND or OK.');
 
 if (/^DODGE\b/i.test(answer)) {
   process.stdout.write(JSON.stringify({
     decision: 'block',
-    reason: 'The user asked you a question. Answer it here in plain words: no status in its place, no prompt tool, no question back, no options. '
+    reason: 'The user asked you a question. Answer it here in plain words: no status in its place, no prompt tool in place of the answer, no question back, no options. '
       + 'Stay with their questions until they tell you to go on (SKILL.md, "Decisions", "When the user asks").',
   }));
 } else if (/^FAQ\b/i.test(answer)) {
@@ -90,6 +100,11 @@ if (/^DODGE\b/i.test(answer)) {
     decision: 'block',
     reason: 'The user asked several questions. Answer them as an FAQ: each question on its own line as "> **<the question>**", its answer under it, a blank line before the next '
       + '(SKILL.md, "Decisions", "When the user asks").',
+  }));
+} else if (/^RECOMMEND\b/i.test(answer)) {
+  process.stdout.write(JSON.stringify({
+    decision: 'block',
+    reason: 'You recommended a change in prose. Keep the answer; take the recommendation out of it, attach a decision report, and ask with the prompt tool: "Keep current behavior" first, yours marked (Recommended) (SKILL.md, "When the user asks").',
   }));
 } else if (/^DECIDE\b/i.test(answer)) {
   process.stdout.write(JSON.stringify({

@@ -428,8 +428,11 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
   // A row is in exactly one of three states: failed, judged, or still loading.
   const isFailed = failed || (!ai && !!item.aiFailed);
   const cls = isFailed ? ' status-bad' : ai ? ` status-${ai.statusClass}` : '';
-  const text = isFailed ? 'failed — see dev console' : ai ? ai.statusText : 'loading...';
-  const textCls = isFailed || ai ? 'status-text' : 'status-text loading';
+  // A checkout without a PR has no status until the in-depth judge writes one.
+  const text = isFailed ? 'failed — see dev console' : ai?.statusText || 'loading...';
+  const textCls = isFailed || ai?.statusText ? 'status-text' : 'status-text loading';
+  // A newer status is on its way: the words so far stay, and a spinner after them says so.
+  const judging = !isFailed && ai?.statusText && ai.judging ? ' <span class="status-judging" data-testid="status-judging"></span>' : '';
   const isCorrespondence = CORRESPONDENCE_SECTIONS.includes(item.section);
   // Control enables ARCHIVE once the row HAS an answer; a judged row is already in that state.
   const canArchive = !!ai && !failed;
@@ -438,13 +441,14 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
       ? `<span class="action-btn action-btn-archive" id="archive-btn-${i}" data-testid="archive-btn"`
           + ` data-on:click="@post('${href('/api/correspondence-archive/archive', { key }, query)}')">ARCHIVE<span class="archive-tooltip">YOU WILL NOT SEE UPDATES FOR THIS PR!!!</span></span>`
       : `<span class="action-btn action-btn-archive action-btn-disabled" id="archive-btn-${i}" data-testid="archive-btn">ARCHIVE</span>`;
-  const showCheckout = item.section === 'mine' || item.section === 'review';
+  // Any open pull request, wherever its row is drawn: a dashboard tab, a notification, a TODO.
+  const showCheckout = !item.isIssue && item.section !== 'checkout' && item.state !== 'merged' && item.state !== 'closed';
   // The gaps are spelled out: these are inline, and a space between two of them is a few pixels the page has always had.
   return (
     `<td class="status-col${attr(cls)}" id="status-${i}" data-testid="status">`
       // What the plugins say of a checkout (plugins.ts), each with its tooltip.
       + (item._pluginChips ?? []).map((plugin) => `<span data-testid="plugin-chip" title="${attr(plugin.title)}">${chip(escapeHtml(plugin.text), 'blue')}</span> `).join('')
-      + `<span class="${attr(textCls)}" data-testid="status-text"${attrs({ 'data-ghd-error': isFailed, title: isFailed ? 'Click to copy' : undefined })}>${escapeHtml(text)}</span>${promptGear({ key }, query)}`
+      + `<span class="${attr(textCls)}" data-testid="status-text"${attrs({ 'data-ghd-error': isFailed, title: isFailed ? 'Click to copy' : undefined })}>${escapeHtml(text)}</span>${judging}${promptGear({ key }, query)}`
       + (isCorrespondence ? citations(i, ai?.correspondence) : '')
       + `<br/>`
       + `<span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span> `
@@ -787,6 +791,7 @@ export const ROW_CSS = `
         .clone-badge { font-size: 10px; color: #3fb950; padding: 1px 5px; margin-right: 6px; display: inline-block; }
         @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
         .status-text.loading { animation: pulse 1.5s ease-in-out infinite; }
+        .status-judging { display: inline-block; width: 8px; height: 8px; margin-left: 4px; border: 1px solid #8b949e; border-right-color: transparent; border-radius: 50%; animation: term-turn 0.7s linear infinite; vertical-align: middle; }
         @media (max-width: 900px) {
             table { table-layout: auto; }
             thead { display: none; }

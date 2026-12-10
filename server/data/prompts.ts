@@ -112,6 +112,11 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - good: nothing is needed from me now, it's cooking: an agent at work, or waiting on CI or a reviewer
 - bad: it needs my action: blocked on me, broken, or going stale
 
+# When the work in the terminals is done and they stand still, the status proposes my next step from my checklist.
+Done means: no command runs, and no agent waits on an answer from me (that question is the status instead). Then statusText is the first open item of my checklist and what I do for it now, from its detail. It is bad: the next move is mine.
+BAD status: All agents are idle; the deep review finished.
+GOOD status: Next: walk through the reports. The deep review attached 3, about the current head.
+
 # Never suggest pressing enter or finishing half-typed text. Think about the goals, do not teach users to interact with terminals.
 BAD status: Press Enter in split-tray-notifications: your note on dashboard disconnects is unsent. It fixed skill Apply with spinners and error popups…
 GOOD status: graceful-degrader is working on error popups, look at the bug report and review the pending fix.

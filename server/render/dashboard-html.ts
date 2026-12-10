@@ -1,10 +1,10 @@
 import { escapeHtml, todayStr } from '../lib/helpers.ts';
-import type { ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
+import type { ActionRow, ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
-import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
+import { attentionView, terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { artifactFrameHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 import { sshBar, sshDialog, sshHostList, SSH_CSS } from './ssh-view.ts';
 import { skillBar, skillDialogHost, SKILLS_CSS } from './skills-view.ts';
@@ -38,6 +38,8 @@ export interface PageView {
   updateInfo: UpdateInfo | null;
   repoColors: RepoColorMap;
   vscode: boolean;
+  /** The checkouts whose status is red, the latest first: the "require action" button in the heading, as on the terminals page. */
+  attention: ActionRow[];
   /** The ssh hosts this page can connect to, and what the connected ones hold. */
   sshHosts: SshHost[];
   /** This machine's and each connected host's terminals and load: the hosts dialog and the checkout dialogs. */
@@ -152,7 +154,7 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs }: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs }: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // The machines the page names: their colours, and the load line of the hosts dialog and the checkout dialogs.
   const pageHosts = { hosts: sshHosts, loads: hostLoads };
@@ -362,6 +364,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             + `GitHub AI Dashboard - ${date} `
             + `${behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : ''} `
             + `${ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : ''} `
+            + `${attentionView(attention, query, vscode)} `
             + `<span class="header-links">`
               + ` <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
               + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a> `
@@ -488,6 +491,9 @@ ${ROW_CSS}
         .sticky-header { position: sticky; top: 0; z-index: 100; background: #0d1117; padding-bottom: 0; }
         .nav-tabs { display: flex; gap: 0; margin-bottom: 16px; border-bottom: 1px solid #21262d; }
         .refresh-all { margin-left: auto; align-self: center; }
+        /* The "require action" button: where the terminals page has it, the top right corner, at its size; the heading keeps clear of it. */
+        h1 .term-attn-wrap { position: fixed; top: 12px; right: 12px; z-index: 250; font-size: 12px; font-weight: normal; line-height: normal; }
+        h1:has(.term-attn) { padding-right: 230px; }
         .nav-tab { color: #8b949e; text-decoration: none; padding: 8px 16px; font-size: 13px; border-bottom: 2px solid transparent; cursor: pointer; }
         .nav-tab:hover { color: #c9d1d9; }
         .nav-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }

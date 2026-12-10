@@ -40,6 +40,12 @@ for (const name of AGENT_ENV) delete process.env[name];
 type CmdLogSink = (entry: CmdLogEntry) => void;
 const cmdLogStorage = new AsyncLocalStorage<{ onLog: CmdLogSink }>();
 
+/** The time of day, to the millisecond, that starts every line this server logs about its work: it matches the log to what the user did. */
+export function logTime(): string {
+  const now = new Date();
+  return `${now.toTimeString().slice(0, 8)}.${String(now.getMilliseconds()).padStart(3, '0')}`;
+}
+
 export function runWithCmdLog<T>(onLog: CmdLogSink, fn: () => T): T {
   return cmdLogStorage.run({ onLog }, fn);
 }
@@ -50,11 +56,19 @@ export function runCmd(
   { stdin, env: cmdEnv, cwd, reason, timeout = CMD_TIMEOUT, display }: RunCmdOptions = {},
 ): Promise<string> {
   const cmd = display ?? `${bin} ${args.join(' ')}`;
-  console.log(`runCmd > ${cmd}`);
+  console.log(`${logTime()} runCmd > ${cmd}`);
   const startTime = Date.now();
   return new Promise<string>((resolve, reject) => {
     const child = spawn(bin, args, { cwd, env: cmdEnv, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
-    const timer = setTimeout(() => { child.kill('SIGTERM'); setTimeout(() => { child.kill('SIGKILL'); }, 2000); }, timeout);
+    // Its own flag, not the exit code: ssh answers SIGTERM by exiting 255, which
+    // read as "Exit code 255", the command failing on the host.
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      console.log(`${logTime()} runCmd ! no answer in ${timeout / 1000}s, stopping it: ${cmd}`);
+      child.kill('SIGTERM');
+      setTimeout(() => { child.kill('SIGKILL'); }, 2000);
+    }, timeout);
     if (stdin) {
       // A child that exits before it has read its input — ssh refusing a host,
       // a binary that dies at once — closes the pipe under this write. That
@@ -68,11 +82,17 @@ export function runCmd(
     let stdout = '', stderr = '';
     child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk; });
     child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk; });
-    child.on('close', (code) => {
+    // A command given up on is done when its ssh exits: 'close' waits for its
+    // output pipes, which the shared ssh connection (ControlMaster) holds open
+    // until the REMOTE command ends — a hung `git fetch` held its click 70s.
+    let done = false;
+    const finish = (code: number | null) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
       const duration = Date.now() - startTime;
       // The finish line with its time: bin/profile.mjs reads these to say where the server's seconds went.
-      console.log(`runCmd < ${duration}ms ${code === 0 ? 'ok' : 'failed'} ${cmd}`);
+      console.log(`${logTime()} runCmd < ${duration}ms ${code === 0 ? 'ok' : 'failed'} ${cmd}`);
       const entry: CmdLogEntry = { cmd, duration, startTime, ok: code === 0, pwd: cwd || process.cwd(), reason: reason || null };
       // What the command said about failing. stdout too: `claude -p` prints an
       // API error there, and a warning on stderr (a settings rule it dislikes)
@@ -83,9 +103,12 @@ export function runCmd(
       if (code === 0) resolve(stdout.trim());
       // `said` apart from the message, which leads with the whole command: a
       // terminal that cannot connect shows only why (tmux.ts, keepAttached).
-      else if (code === null) reject(Object.assign(new Error(`Command timed out after ${timeout / 1000}s: ${cmd}`), { exitCode: code, said: `No answer in ${timeout / 1000}s.` }));
+      // No exit code for a timeout, even ssh's 255: ssh() reads 255 as the host being unreachable.
+      else if (timedOut) reject(Object.assign(new Error(`Command timed out after ${timeout / 1000}s: ${cmd}`), { exitCode: null, said: `No answer in ${timeout / 1000}s.` }));
       else reject(Object.assign(new Error(`Command failed: ${cmd}\n${said}`), { exitCode: code, said }));
-    });
+    };
+    child.on('exit', (code) => { if (timedOut) finish(code); });
+    child.on('close', finish);
     child.on('error', (err) => {
       clearTimeout(timer);
       const entry: CmdLogEntry = { cmd, duration: Date.now() - startTime, startTime, ok: false, pwd: cwd || process.cwd(), reason: reason || null, error: err.message };

@@ -6,7 +6,7 @@ import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { runWithCmdLog } from './lib/helpers.ts';
+import { logTime, runWithCmdLog } from './lib/helpers.ts';
 import { githubService } from './data/github-service.ts';
 import { Triage } from './data/triage.ts';
 import { SshHosts, configuredHosts } from './data/ssh-hosts.ts';
@@ -34,7 +34,7 @@ import { VERSION } from './data/self-update.ts';
 import { PEER_PORT, Peering, lookAround, mainOf, tell } from './data/peer.ts';
 import { MainLink, PauseStore, PeerLinkStore, holdReverse, type Paused, type PeerLink } from './data/peer-link.ts';
 import { mainDown, mainDownPage, otherVersion, otherVersionPage, pickMainPage, type PeerView } from './render/peer-view.ts';
-import { cloneAddr, parseCheckoutId, type DashItem, type Todo, type ModelPick, type RowKind, type HostSkills, type HunkPick, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
+import { cloneAddr, parseCheckoutId, type DashItem, type Todo, type ModelPick, type RowKind, type HostSkills, type BranchLeave, type HunkPick, type LeaveWork, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
@@ -72,6 +72,20 @@ const LIVE_MS = 1000;
 // req.url is `string | undefined` on IncomingMessage; it is only undefined for
 // a malformed request line, which never reaches a handler. One place to say so.
 const reqUrl = (req: http.IncomingMessage) => new URL(req.url ?? '/', 'http://localhost');
+/** A branch change's answers so far, `terminals=` and `artifacts=` each `end` or `keep`; one not answered yet is `ask`. */
+function leaveParam(req: http.IncomingMessage): BranchLeave {
+  const answer = (name: keyof BranchLeave): LeaveWork => {
+    const value = param(req, name);
+    if (!value) return 'ask';
+    if (value === 'ask' || value === 'end' || value === 'keep') return value;
+    throw new Error(`Unknown ${name}=${value}. Reload the page.`);
+  };
+  return { terminals: answer('terminals'), artifacts: answer('artifacts') };
+}
+
+/** Whether the request answers a question of a branch change: ending or keeping terminals is a terminals route in all but name. */
+const answersLeave = (leave: BranchLeave): boolean => leave.terminals !== 'ask' || leave.artifacts !== 'ask';
+
 const param = (req: http.IncomingMessage, name: string) => reqUrl(req).searchParams.get(name) ?? '';
 
 /** The validated `?test_run_id`, or '' for every request that is not an A/B run. */
@@ -415,6 +429,8 @@ function sendPatches(
 const reloadPage = (req: http.IncomingMessage, res: http.ServerResponse) => sendPatches(req, res, (patch) => signals(patch, { _reload: true }));
 
 function handlePost(req: http.IncomingMessage, res: http.ServerResponse, handler: (body: any) => unknown): void {
+  const started = Date.now();
+  console.log(`${logTime()} POST > ${req.url}`);
   void (async () => {
     // eslint-disable-next-line no-restricted-syntax -- top-level POST handler: catches all errors and sends the message to the page's console
     try {
@@ -425,8 +441,11 @@ function handlePost(req: http.IncomingMessage, res: http.ServerResponse, handler
       const read = await ServerSentEventGenerator.readSignals(req);
       if (!read.success) throw new Error(`could not read signals: ${read.error}`);
       await handler(read.signals);
+      // A press of a button, with how long it took: what the user waited on, and when, in the same log as its commands.
+      console.log(`${logTime()} POST < ${Date.now() - started}ms ok ${req.url}`);
     } catch (err) {
-      console.error(`${req.url} failed:`, err);
+      console.log(`${logTime()} POST < ${Date.now() - started}ms failed ${req.url}`);
+      console.error(`${logTime()} ${req.url} failed:`, err);
       // As a `_streamError` patch, NOT as a 500: Datastar never reads the body
       // of a failed response, so a 500 reached the console as "request failed
       // (500)" and the reason stayed on the server. The page logs this signal
@@ -630,6 +649,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
   const html = buildDashboardHtml({
     model,
     checkouts: checkoutsFor(req, hosts).shown,
+    attention: githubService.needingAction(hosts),
     sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)),
     hostLoads: githubService.hostLoads(hosts),
     skillHosts: githubService.skillDifferences(hosts),
@@ -820,6 +840,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sentActivity = '';
       let sentLoad = '';
       let sentWidths = '';
+      let sentAttention = '';
       const layoutsAtStart = JSON.stringify(columnLayoutFor(req).all());
       let sentHidden = JSON.stringify(hiddenFor(req).list());
       while (open) {
@@ -844,6 +865,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const load = JSON.stringify(hostLoadSignals(githubService.hostLoads(hosts)));
         if (load !== sentLoad) patch.patchSignals(load);
         sentLoad = load;
+        // The heading's "require action" button and its list, as statuses turn red and green.
+        const attention = attentionView(githubService.needingAction(hosts), requestQuery(req), githubService.vscode);
+        if (attention !== sentAttention) patch.patchElements(attention);
+        sentAttention = attention;
         const triage = triageFor(req);
         for (const row of githubService.restatedSince(since, triage.period(), hosts)) patchStatus(patch, row, rowCtx(req, row));
         // Verdicts that landed since — the sweep's, a refresh's — on the rows this page shows.
@@ -1137,6 +1162,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       githubService.finishManual(param(req, 'subject'), param(req, 'title'));
       return sendPatches(req, res, (patch) => { patch.patchElements(todoAnswer(req)); });
     });
+  } else if (pathname === '/api/todo-undone' && req.method === 'POST') {
+    // A ticked step unticked: open again, and the AI may not tick it back.
+    handlePost(req, res, () => {
+      githubService.reopen(param(req, 'subject'), param(req, 'title'));
+      return sendPatches(req, res, (patch) => { patch.patchElements(todoAnswer(req)); });
+    });
   } else if (pathname === '/api/plugin-period' && req.method === 'POST') {
     // The period picker on a plugin's tab: saved for this data directory, and the tab drawn again for it.
     handlePost(req, res, () => {
@@ -1239,6 +1270,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // Sent once on connect too: what changed between the dialog's drawing and this stream. A second drawing is harmless.
       let sent = '';
       let sentLoad = '';
+      let sentActivity = '';
       let sentAttention = '';
       let sentTodo = '';
       let sentNames = '';
@@ -1256,6 +1288,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const todo = todoView(drawn.todo, drawn.query);
         if (todo !== sentTodo) patch.patchElements(todo);
         sentTodo = todo;
+        // The tmux buttons' turning circle and snowflake, on the row and in the "require action" list, as terminals work and go still.
+        const activity = JSON.stringify(terminalActivitySignals(githubService.terminalActivity(hostsOf(req))));
+        if (activity !== sentActivity) patch.patchSignals(activity);
+        sentActivity = activity;
         // Each machine's terminals and load, in the row's checkout dialogs.
         const load = JSON.stringify(hostLoadSignals(githubService.hostLoads(hostsOf(req))));
         if (load !== sentLoad) patch.patchSignals(load);
@@ -1399,23 +1435,23 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // This is the same bargain on this side of the boundary — no tree is
       // touched, and the rendering under test is the real one.
       const dryRun = TWIN_SERVERS && param(req, 'disable_git_checkout_mutations_for_tests') === '1';
-      const terminate = param(req, 'terminate') === '1';
-      // Ending terminals is a terminals route in all but name: this machine only.
-      if (terminate) requireLocal(req);
-      const result = await githubService.sync(item, param(req, 'action'), param(req, 'clone'), param(req, 'branch'), dryRun, hostsOf(req), terminate);
+      const leave = leaveParam(req);
+      // This machine only, as every terminals route.
+      if (answersLeave(leave)) requireLocal(req);
+      const result = await githubService.sync(item, param(req, 'action'), param(req, 'clone'), param(req, 'branch'), dryRun, hostsOf(req), leave);
       return sendPatches(req, res, async (patch) => {
-        // A terminal is open in that clone or its agents wrote to their log:
-        // the checkout waits, and the terminals dialog asks, showing what would be ended.
+        // A terminal is open in that clone, its agents wrote to their log, or it holds artifacts:
+        // the checkout waits, and the dialog asks about one of them, showing what would be ended.
         if (result.confirm) {
           patch.patchElements(terminalsDialog(req, {
             addr: param(req, 'clone'), list: { sessions: result.confirm.sessions, install: null },
-            confirm: { key: ctx.key, branch: param(req, 'branch'), artifacts: result.confirm.artifacts, log: result.confirm.log },
+            confirm: { ...result.confirm, key: ctx.key, branch: param(req, 'branch'), leave },
           }));
           signals(patch, { _dialogOpen: false, _termOpen: true });
           return;
         }
-        // The question was answered yes, and its terminals are gone.
-        if (terminate) { patch.patchElements(terminalDialogClosed()); signals(patch, { _termOpen: false, _termBusy: false }); }
+        // The question was answered: the terminals are gone, or carried to the new branch.
+        if (answersLeave(leave)) { patch.patchElements(terminalDialogClosed()); signals(patch, { _termOpen: false, _termBusy: false }); }
         // Redraw the picker from the refreshed walk: the clone now reads
         // "diverged — resolve manually" and the dialog stays up.
         if (result.diverged) { patchPicker(patch, item, ctx, await githubService.scan(item, hostsOf(req))); signals(patch, { _dialogOpen: true }); return; }
@@ -1455,16 +1491,16 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const ctx = rowCtx(req, item);
       // A listed branch rides the URL; a typed one is the `coBranch` signal.
       const branch = param(req, 'branch') || String(data.coBranch ?? '').trim();
-      const terminate = param(req, 'terminate') === '1';
-      // Ending terminals is a terminals route in all but name: this machine only.
-      if (terminate) requireLocal(req);
-      const open = await githubService.checkoutBranch(item, branch, terminate);
-      // A terminal is open there or the agents wrote to their log: nothing changed yet, and the terminals dialog asks.
+      const leave = leaveParam(req);
+      // This machine only, as every terminals route.
+      if (answersLeave(leave)) requireLocal(req);
+      const open = await githubService.checkoutBranch(item, branch, leave);
+      // A terminal is open there, the agents wrote to their log, or it holds artifacts: nothing changed yet, and the dialog asks.
       if (open) {
         return sendPatches(req, res, (patch) => {
           patch.patchElements(terminalsDialog(req, {
             addr: item._checkoutPath ?? '', list: { sessions: open.sessions, install: null },
-            confirm: { key: ctx.key, branch, artifacts: open.artifacts, log: open.log, checkoutRow: true },
+            confirm: { ...open, key: ctx.key, branch, leave, checkoutRow: true },
           }));
           signals(patch, { _coOpen: false, _termOpen: true });
         });
