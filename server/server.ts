@@ -1409,10 +1409,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     });
   } else if (pathname === '/api/terminals/resize' && req.method === 'POST') {
     requireLocal(req);
-    tmux.resize(param(req, 'sid'), Number(param(req, 'cols')), Number(param(req, 'rows')), param(req, 'hidden') === '1');
-    // A page hidden or shown again: whether I am looking at that checkout's terminals.
-    if (param(req, 'hidden') === '1') githubService.terminalHidden(param(req, 'sid'));
-    else githubService.terminalShownAgain(param(req, 'sid'));
+    tmux.resize(param(req, 'sid'), Number(param(req, 'cols')), Number(param(req, 'rows')));
     res.writeHead(204).end();
   } else if (pathname === '/api/repo-picker' && req.method === 'GET') {
     // The scanning state is already on the page (see dialogHost and the

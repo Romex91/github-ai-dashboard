@@ -392,7 +392,7 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
   if (!entry) {
     const limit = limits.of(promptIdFor(item));
     const parsed = await askWithin(prompt, async (asked) => {
-      const raw = await askClaude({ model, prompt: asked });
+      const raw = (await askClaude({ model, prompt: asked, reason: `row judgement: ${item.repo}#${item.number}` })).result ?? '';
       const match = raw.match(/\{[\s\S]*\}/);
       return JSON.parse(match ? match[0] : raw);
     }, (answer) => overLimit([

@@ -250,8 +250,14 @@ const viewReachesModel = renderFiles.filter((f) => /from '\.\.\/data\//.test(rea
 const claudeSpawners = ['server/data', 'server/lib', 'server/render'].flatMap((dir) => readdirSync(dir).filter((f) => /\.ts?$/.test(f)).map((f) => `${dir}/${f}`))
   .concat('server/server.ts')
   .filter((f) => f !== 'server/data/claude.ts' && /\(\s*'claude'|\['claude'/.test(readFileSync(f, 'utf8')));
+check('every claude call asks for JSON and logs its cost, tokens and reason on a `claude $` line',
+  /const args = \['-p', '--model', model, '--output-format', 'json', \.\.\.flags\];/.test(read('server/data/claude.ts'))
+  && /claude \$\$\{cost\.toFixed\(4\)\}/.test(read('server/data/claude.ts'))
+  // A resumed session reports its running total: the call's own cost is the difference.
+  && /const cost = total - \(kept \? sessionCosts\.get\(kept\) \?\? 0 : 0\);/.test(read('server/data/claude.ts')),
+  'without the cost in the log nobody can tell which AI call is expensive');
 check('claude is started only by server/data/claude.ts',
-  /export function askClaude\(/.test(read('server/data/claude.ts')) && claudeSpawners.length === 0,
+  /export async function askClaude\(/.test(read('server/data/claude.ts')) && claudeSpawners.length === 0,
   `files that start claude themselves: ${claudeSpawners.join(', ')}`);
 check('the view never imports from the model',
   renderFiles.length >= 4 && viewReachesModel.length === 0,
@@ -677,7 +683,7 @@ check('the in-depth judge gets the whole picture first, then only patches to it 
   && /import \{ fullDiff, lineDiff, lines \} from '\.\.\/lib\/line-diff\.ts';/.test(read('server/data/skill-sync.ts')),
   'a judge that forgets what it saw and reads the whole checkout again, patches against a frame the judge never saw, or judge sessions piling up in the user\'s claude --resume list');
 check('the in-depth judge answers through a schema, whatever its prompts say',
-  /'--output-format', 'json', '--json-schema', JSON\.stringify\(answerSchema\(\)\)/.test(deepArgs) && /reply\.structured_output/.test(deep)
+  /'--json-schema', JSON\.stringify\(answerSchema\(\)\)/.test(deepArgs) && /reply\.structured_output/.test(deep)
   && !/JSON\.parse\(reply\.result/.test(deep)
   // The judge changes the list in the four verbs, and only an open item, word for word: a made-up title changes nothing.
   && /enum: \[\.\.\.TODO_VERBS\]/.test(deep) && /const flags = !SESSIONS \? \[\.\.\.FENCES, '--no-session-persistence'\] : \[\.\.\.FENCES, /.test(deep)
@@ -1157,7 +1163,8 @@ check('the TODO leaves out checkouts whose terminals are at work and seen lately
   && /this\.noteLongRuns\(Date\.now\(\)\);/.test(svc) && /this\.longRuns\.add\(addr\);\s*this\.hasNews\(addr\);/.test(svc)
   && /if \(kind === 'terminals'\) this\.lookedAt\.set\(checkout, Date\.now\(\)\);/.test(svc)
   && /githubService\.terminalShown\(addr, sid\);/.test(srv) && /sids\.forEach\(\(sid\) => githubService\.terminalGone\(sid\)\)/.test(srv)
-  && /if \(param\(req, 'hidden'\) === '1'\) githubService\.terminalHidden\(param\(req, 'sid'\)\);/.test(srv)
+  && /document\.addEventListener\('visibilitychange', \(\) => hubs\.forEach\(\(hub\) => \(document\.hidden \? hub\.pause\(\) : hub\.reopen\(\)\)\)\);/.test(read('public/terminal.ts'))
+  && /if \(document\.hidden\) return;/.test(read('public/terminal.ts'))
   && /const terminals = logs && `\$\{activity\}\\n\\n\$\{logs\}`;/.test(deepSrc)
   && /Suggest checking a terminal only\nwhen it looks stuck/.test(deepSrc),
   'a TODO about work an agent is doing in front of me, a long migration flagged as stuck, or a stuck script nobody is told about');

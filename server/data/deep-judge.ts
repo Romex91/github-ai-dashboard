@@ -55,7 +55,7 @@ export const DEEP_FORMAT = `The answer's shape is not in this prompt. The claude
 
 const FENCES = [
   '--restricted', '--tools', 'Read,Grep,Glob',
-  '--output-format', 'json', '--json-schema', JSON.stringify(answerSchema()),
+  '--json-schema', JSON.stringify(answerSchema()),
 ];
 
 /**
@@ -445,14 +445,13 @@ export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, userna
     // A retry for length within the session: it has the prompt already, so only what went wrong.
     const said = SESSIONS && started && asked !== prompt ? asked.slice(prompt.length).trim() : asked;
     started = true;
-    const raw = await askClaude({
+    const reply = await askClaude({
       model: models.of('deepJudge'), prompt: said, checkout: clone.path, flags, timeout: DEEP_TIMEOUT, reason: `in-depth judgement in ${clone.path}${resume ? ' (patches)' : ''}`,
     });
-    const reply = JSON.parse(raw);
     const found = reply.structured_output as DeepVerdict | undefined;
     // The CLI validates against answerSchema(). This is for the reply that has no answer at all.
-    if (reply.is_error || !found || !Array.isArray(found.todo)) {
-      throw new Error(`in-depth judge gave no usable answer in ${clone.path}: ${String(reply.result ?? raw).slice(0, 500)}`);
+    if (!found || !Array.isArray(found.todo)) {
+      throw new Error(`in-depth judge gave no usable answer in ${clone.path}: ${String(reply.result).slice(0, 500)}`);
     }
     return found;
   }, (found) => overLimit([

@@ -117,6 +117,10 @@ Done means: no command runs, and no agent waits on an answer from me (that quest
 BAD status: All agents are idle; the deep review finished.
 GOOD status: Next: walk through the reports. The deep review attached 3, about the current head.
 
+# When that item can't move until someone else acts (the author hasn't answered or pushed since my review, a reviewer, CI), it is good: I am waiting, not blocked. statusText opens with "Waiting on @who:" and why, even when an agent's own status is still true (it comes after).
+BAD status (bad): Next: check my previous review was addressed. @leejroberts hasn't answered your section-bar bug, and no commits have landed since.
+GOOD status (good): Waiting on @leejroberts: no answer to your section-bar bug, no commits since your review. Round 3 QA found no new bugs.
+
 # Never suggest pressing enter or finishing half-typed text. Think about the goals, do not teach users to interact with terminals.
 BAD status: Press Enter in split-tray-notifications: your note on dashboard disconnects is unsent. It fixed skill Apply with spinners and error popups…
 GOOD status: graceful-degrader is working on error popups, look at the bug report and review the pending fix.

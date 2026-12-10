@@ -20,9 +20,9 @@
 //             used them all — every keystroke then waited for a free one forever.
 //   session — which tmux session this element shows
 //   input   — POST what was typed, with ?sid=
-//   resize  — POST ?sid=&cols=&rows=&hidden= the ELEMENT's size, when it changes, or
-//             the page is hidden or shown: a hidden page must not keep the
-//             session as small as itself (tmux.ts, `resize`)
+//   resize  — POST ?sid=&cols=&rows= the ELEMENT's size, when it changes
+// A hidden page holds no stream (see `visibilitychange` below): it lets go of
+// its terminals, and takes them up again, from a clean screen, when shown.
 // A terminal that ends says so with a bubbling `term-exit` event, which the
 // dialog answers with an ordinary `@get` for its list.
 
@@ -59,6 +59,8 @@ interface Member {
   on(event: 'sid' | 'out' | 'size' | 'note' | 'exit' | 'fail', data: string): void;
   /** The stream to the dashboard dropped; the browser is opening it again. */
   lost(): void;
+  /** The page was hidden: the stream is let go of until it is shown again. */
+  paused(): void;
 }
 
 /**
@@ -78,8 +80,10 @@ class Hub {
   leave(session: string): void { this.members.delete(session); this.reopen(); }
   /** Let go of the stream now: the page is being left. */
   close(): void { this.source?.close(); this.source = null; }
+  /** Let go of the stream while the page is hidden. */
+  pause(): void { this.close(); this.members.forEach((member) => member.paused()); }
 
-  private reopen(): void {
+  reopen(): void {
     if (this.queued) return;
     this.queued = true;
     queueMicrotask(() => {
@@ -87,6 +91,7 @@ class Hub {
       this.source?.close();
       this.source = null;
       if (!this.members.size) { hubs.delete(this.url); return; }
+      if (document.hidden) return;
       const target = new URL(this.url, location.href);
       for (const session of this.members.keys()) target.searchParams.append('id', session);
       const { cols, rows } = [...this.members.values()][0]!.size();
@@ -117,6 +122,10 @@ const hubs = new Map<string, Hub>();
 // browser kept and shows again (forward) has no streams left: it loads anew.
 addEventListener('pagehide', () => hubs.forEach((hub) => hub.close()));
 addEventListener('pageshow', (event) => { if (event.persisted && hubs.size) location.reload(); });
+// A tab in the background lets go of its terminals: a browser holds at most six
+// connections to a host, and hidden tabs holding streams nobody watches left
+// none for the keystrokes of the tab in front. Shown again, it takes them up anew.
+document.addEventListener('visibilitychange', () => hubs.forEach((hub) => (document.hidden ? hub.pause() : hub.reopen())));
 
 class TmuxTerm extends HTMLElement {
   stop: (() => void) | null = null;
@@ -202,7 +211,7 @@ class TmuxTerm extends HTMLElement {
       const fits = fit.proposeDimensions() as { cols: number; rows: number } | undefined;
       return fits && fits.cols > 0 && fits.rows > 0 ? { cols: fits.cols, rows: fits.rows } : { cols: term.cols, rows: term.rows };
     };
-    const sendSize = (): void => post('resize', { ...box(), hidden: document.hidden ? 1 : 0 });
+    const sendSize = (): void => post('resize', box());
     const layout = (): void => {
       const mine = box();
       if (`${mine.cols}x${mine.rows}` !== told) {
@@ -261,10 +270,11 @@ class TmuxTerm extends HTMLElement {
         }
       },
       lost: () => say('Lost the connection to the dashboard. Reconnecting...'),
+      // Its hold ends with the stream: nothing is posted for it until the next `sid`.
+      paused: () => { sid = ''; },
     });
 
     term.onData((data: string) => post('input', {}, data));
-    document.addEventListener('visibilitychange', sendSize);
     const observer = new ResizeObserver(layout);
     observer.observe(this);
     term.focus();
@@ -272,7 +282,6 @@ class TmuxTerm extends HTMLElement {
     this.stop = () => {
       stopped = true;
       observer.disconnect();
-      document.removeEventListener('visibilitychange', sendSize);
       if (!ended) hub.leave(session);
       term.dispose();
     };

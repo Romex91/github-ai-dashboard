@@ -1323,20 +1323,10 @@ export class GithubService {
     this.shownSids.add(sid);
   }
 
-  /** The page of the terminal `sid` was shown again. */
-  terminalShownAgain(sid: string): void {
-    if (this.heldSids.has(sid)) this.shownSids.add(sid);
-  }
-
-  /** The page of the terminal `sid` was hidden: I looked at its checkout until now. */
-  terminalHidden(sid: string): void {
+  /** The page let go of the terminal `sid` (left, or hidden): I looked at its checkout until now. */
+  terminalGone(sid: string): void {
     const addr = this.heldSids.get(sid);
     if (addr !== undefined && this.shownSids.delete(sid)) this.lookedAt.set(addr, Date.now());
-  }
-
-  /** The page let go of the terminal `sid`. */
-  terminalGone(sid: string): void {
-    this.terminalHidden(sid);
     this.heldSids.delete(sid);
   }
 

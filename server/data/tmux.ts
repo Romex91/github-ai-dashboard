@@ -376,11 +376,11 @@ export async function nameSession(addr: string, id: string): Promise<void> {
   const session = await requireSession(addr, id);
   // The AI's own earlier name, which the prompt keeps while it fits: not a placeholder, nor a name the user typed and took off.
   const current = session.placeholder || session.typed ? null : session.name;
-  const raw = await askClaude({
+  const raw = (await askClaude({
     model: models.of('terminalName'),
     prompt: namePrompt(prompts.text('terminalName'), await screenOf(addr, id), current),
     reason: `name terminal ${session.name}`,
-  });
+  })).result ?? '';
   // tmux itself refuses "." and ":" in a session name.
   const wanted = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   if (!wanted) throw new Error(`claude gave no usable name for terminal ${session.name}: ${raw.slice(0, 200)}`);
@@ -634,15 +634,8 @@ class Attached {
     }
   }
 
-  /**
-   * The page's terminal changed size, or the page was hidden or shown. A hidden
-   * page (the tray window when it hides, a browser tab behind another) keeps its
-   * hold, but stops sizing the window (`ignore-size`): with `window-size
-   * smallest`, a VS Code terminal on the same session would otherwise stay as
-   * small as the tray's.
-   */
-  resize(cols: number, rows: number, hidden: boolean): void {
-    this.command(`refresh-client -f ${hidden ? '' : '!'}ignore-size`);
+  /** The page's terminal changed size. A hidden page holds no client at all (public/terminal.ts), so it never sizes the window. */
+  resize(cols: number, rows: number): void {
     this.command(`refresh-client -C ${size(cols, rows)}`);
   }
 
@@ -737,4 +730,4 @@ function held(sid: string): Attached {
 export const typeInto = (sid: string, data: Buffer, entered: (terminal: string, line: string) => void): void => held(sid).write(data, entered);
 /** The checkout a page's terminal belongs to. */
 export const checkoutOfTerminal = (sid: string): string => { held(sid); return checkouts.get(sid)!; };
-export const resize = (sid: string, cols: number, rows: number, hidden: boolean): void => held(sid).resize(cols, rows, hidden);
+export const resize = (sid: string, cols: number, rows: number): void => held(sid).resize(cols, rows);

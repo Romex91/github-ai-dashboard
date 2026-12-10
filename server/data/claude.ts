@@ -3,7 +3,7 @@
 // asks through askClaude(): callers bring a model, a prompt and what to do with
 // the answer; the environment, the time budget and where the process runs are
 // decided here.
-import { runCmd, runIn, shq, ssh, CMD_TIMEOUT } from '../lib/helpers.ts';
+import { runCmd, runIn, shq, ssh, logTime, CMD_TIMEOUT } from '../lib/helpers.ts';
 import { parseCloneAddr, type ModelName } from '../../shared/types.ts';
 
 // Under twin-servers a claude call can sit in the host proxy's queue before it
@@ -35,15 +35,44 @@ export interface Question {
   flags?: string[];
 }
 
-/** Ask claude one question and hand back what it printed. */
-export function askClaude({ model, prompt, reason, timeout = CLAUDE_TIMEOUT, checkout, flags = [] }: Question): Promise<string> {
-  const args = ['-p', '--model', model, ...flags];
+/** What `claude -p --output-format json` prints: the answer, and what it cost. */
+export interface Reply {
+  session_id?: string;
+  result?: string;
+  structured_output?: unknown;
+  /** The SESSION's cost so far: a resumed session counts every call before this one too. */
+  total_cost_usd?: number;
+  usage?: { input_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number; output_tokens?: number };
+}
+
+/** What each session kept for resuming (`--session-id`, `--resume`) has cost so far: a call costs its total minus this. */
+const sessionCosts = new Map<string, number>();
+
+/**
+ * Ask claude one question and hand back its reply. Every call asks for JSON,
+ * which carries the call's cost, and logs one `claude $` line: the date, the
+ * dollars, the tokens and the reason, so the log can rank the AI calls by cost.
+ */
+export async function askClaude({ model, prompt, reason = '', timeout = CLAUDE_TIMEOUT, checkout, flags = [] }: Question): Promise<Reply> {
+  const args = ['-p', '--model', model, '--output-format', 'json', ...flags];
   const options = { stdin: prompt, timeout, reason };
-  if (!checkout) return runCmd('claude', args, { ...options, env: claudeEnv() });
-  const { host, path } = parseCloneAddr(checkout);
-  if (!host) return runIn(checkout, 'claude', args, { ...options, env: claudeEnv() });
-  // A login shell: the remote user's PATH is where their claude is, and a bare ssh command line does not load it.
-  return ssh(host, `exec "$SHELL" -lc ${shq(`cd ${shq(path)} && DISABLE_AUTOUPDATER=1 ${['claude', ...args].map(shq).join(' ')}`)}`, options);
+  const raw = await (() => {
+    if (!checkout) return runCmd('claude', args, { ...options, env: claudeEnv() });
+    const { host, path } = parseCloneAddr(checkout);
+    if (!host) return runIn(checkout, 'claude', args, { ...options, env: claudeEnv() });
+    // A login shell: the remote user's PATH is where their claude is, and a bare ssh command line does not load it.
+    return ssh(host, `exec "$SHELL" -lc ${shq(`cd ${shq(path)} && DISABLE_AUTOUPDATER=1 ${['claude', ...args].map(shq).join(' ')}`)}`, options);
+  })();
+  const reply = JSON.parse(raw) as Reply & { is_error?: boolean };
+  const used = reply.usage ?? {};
+  const total = reply.total_cost_usd ?? 0;
+  const kept = reply.session_id && !flags.includes('--no-session-persistence') ? reply.session_id : null;
+  const cost = total - (kept ? sessionCosts.get(kept) ?? 0 : 0);
+  if (kept) sessionCosts.set(kept, total);
+  console.log(`${new Date().toISOString().slice(0, 10)} ${logTime()} claude $${cost.toFixed(4)} ${model}`
+    + ` in=${used.input_tokens ?? 0} cache-write=${used.cache_creation_input_tokens ?? 0} cache-read=${used.cache_read_input_tokens ?? 0} out=${used.output_tokens ?? 0} ${reason}`);
+  if (reply.is_error) throw new Error(`${reason}: ${model} answered with an error: ${String(reply.result ?? raw).slice(0, 500)}`);
+  return reply;
 }
 
 /**
@@ -55,6 +84,7 @@ export function forgetSession(checkout: string, id: string): Promise<string> {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`not a session id: ${id}`);
   const script = `rm -rf "$HOME"/.claude/projects/*/${id}.jsonl "$HOME"/.claude/projects/*/${id}`;
   const { host } = parseCloneAddr(checkout);
+  sessionCosts.delete(id);
   const reason = `forget judge session ${id}`;
   return host ? ssh(host, script, { reason }) : runCmd('sh', ['-c', script], { reason });
 }
@@ -101,11 +131,10 @@ export function overLimit(texts: [string, string | undefined][], limit: number):
  * reply; a reply with no answer at all is an error here.
  */
 export async function askJson<T>({ model, prompt, schema, reason, timeout }: { model: ModelName; prompt: string; schema: object; reason: string; timeout?: number }): Promise<T> {
-  const raw = await askClaude({
+  const reply = await askClaude({
     model, prompt, reason, timeout,
-    flags: ['--tools', '', '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(schema)],
+    flags: ['--tools', '', '--no-session-persistence', '--json-schema', JSON.stringify(schema)],
   });
-  const reply = JSON.parse(raw);
-  if (reply.is_error || reply.structured_output === undefined) throw new Error(`${reason}: ${model} gave no usable answer: ${String(reply.result ?? raw).slice(0, 500)}`);
+  if (reply.structured_output === undefined) throw new Error(`${reason}: ${model} gave no usable answer: ${String(reply.result).slice(0, 500)}`);
   return reply.structured_output as T;
 }
