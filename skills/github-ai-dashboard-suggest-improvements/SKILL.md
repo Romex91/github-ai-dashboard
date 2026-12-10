@@ -49,7 +49,7 @@ The superpowers skill's "Deep-review-driven development" decides which, from how
 For each idea in order:
 
 1. **Attach ONE report**, titled by the idea: `report attach --report <name> --artifact-title "Idea: <the idea in a few words>"`. Make the row red: `status ask <name> "Idea: <a few words> — answer in terminal <tmux session>"`.
-2. **Ask ONE question** with the prompt tool. Start it with the report's file name (`Report <name>.html.`), then the idea in plain words. Options in the report's order, with the same letters and names: **"Keep current behavior"** first, as superpowers' Decisions says, then the implementations. Mark the one you recommend "(Recommended)", wherever it is — "Keep current behavior" too, when the evidence says so. Each option reads alone, without the report.
+2. **Ask ONE question** with the prompt tool. Start it with the report's file name (`Report <name>.html.`), then the idea in plain words, word for word the report's title. Options in the report's order, with the same letters and names: **"Keep current behavior"** first, as superpowers' Decisions says, then the implementations. Mark the one you recommend "(Recommended)", wherever it is — "Keep current behavior" too, when the evidence says so. Each option reads alone, without the report.
 3. **"Keep current behavior":** log it and go to the next idea. Delete nothing: the report stays as history.
 4. **An implementation picked:** apply its patch (`git apply <letter>.patch`), finish it, check it, and log it. If it changes what another idea's report shows, rebuild that report before you attach it.
 5. **A typed answer or a change to an option:** a new round. Rebuild the report with their change, attach it again under the same name, ask again.

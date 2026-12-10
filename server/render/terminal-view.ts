@@ -12,7 +12,7 @@
 import { ago, escapeHtml } from '../lib/helpers.ts';
 import { parseCloneAddr, rowKey, type ActionRow, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, ctxFor, href, inlineActions, jsString, promptGear, rowSlot } from './row-render.ts';
-import { terminalArtifactBlocks } from './artifact-view.ts';
+import { terminalArtifactBlocks, terminalBar } from './artifact-view.ts';
 import { addItem, checklistRows, checklistToggle, CHECKLIST_CSS, stepId, TERMINALS_PAGE } from './checklist-view.ts';
 
 /**
@@ -82,6 +82,17 @@ export function terminalNameSignals(names: Record<string, string>): string {
   return JSON.stringify({ _termNames: Object.fromEntries(Object.entries(names).map(([id, name]) => [nameKey(id), name])) });
 }
 
+/**
+ * The top edge of the bar under every terminal (its artifacts and questions),
+ * dragged to make the bar taller or shorter. One height for every terminal's
+ * bar, kept in the browser (localStorage) for the next visit.
+ */
+const ARTS_GRIP = `<div class="term-arts-grip" data-testid="term-arts-grip" title="Drag to resize the artifacts and questions"`
+  + ` data-signals__ifmissing="${attr(`{_artsH: +localStorage.getItem('termArtsH') || 0}`)}"`
+  + ` data-on:pointerdown="${attr(`evt.preventDefault(); const bar = el.nextElementSibling, y0 = evt.clientY, h0 = bar.getBoundingClientRect().height;`
+    + ` const move = (e) => { $_artsH = Math.max(40, Math.round(h0 + y0 - e.clientY)) };`
+    + ` window.addEventListener('pointermove', move); window.addEventListener('pointerup', () => { window.removeEventListener('pointermove', move); localStorage.setItem('termArtsH', $_artsH) }, {once: true})`)}"></div>`;
+
 function card(addr: string, session: TmuxSession, query: string, historyKeys: boolean, artifacts: string): string {
   const at = { clonePath: addr, id: session.id };
   // data-ignore-morph: xterm.js builds its own DOM inside the element, and a
@@ -109,8 +120,8 @@ function card(addr: string, session: TmuxSession, query: string, historyKeys: bo
         + ` stream="${href('/api/terminals/stream', { clonePath: addr }, query)}" session="${attr(session.id)}"`
         + ` input="${href('/api/terminals/input', {}, query)}"${historyKeys ? ' history-keys' : ''}`
         + ` resize="${href('/api/terminals/resize', {}, query)}"><div class="term-note" data-testid="term-note">Loading...</div></tmux-term>`
-      // What this terminal attached, under it.
-      + artifacts
+      // What this terminal attached and answered, under it, in a bar its grip resizes.
+      + ARTS_GRIP + artifacts
     + `</div>`
   );
 }
@@ -170,7 +181,7 @@ function lostWork(sessions: number, log: boolean): string {
 export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention, todo }: TerminalDialog): string {
   const { sessions, install } = list;
   const blocks = terminalArtifactBlocks(terminalArtifacts, artifactsOrigin, query);
-  const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? `<div class="term-arts" id="term-arts-${domId(session)}" data-testid="term-arts"></div>`;
+  const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? terminalBar(session.id, [], artifactsOrigin, query);
   const verb = confirm?.checkoutRow ? 'change branch to' : 'checkout';
   // Both questions read the same way: what is kept or ended, and which of two it is when there are two.
   const step = !confirm ? '' : confirm.ask === 'terminals' ? (confirm.artifacts ? ' (1 of 2)' : '') : (confirm.leave.terminals !== 'ask' ? ' (2 of 2)' : '');
@@ -449,8 +460,17 @@ export const TERMINAL_CSS = `
         .term-install-cmd { display:inline-block;margin-top:6px;padding:6px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;cursor:pointer; }
         .term-install-cmd.copied { border-color:#3fb950; }
         tmux-term { display:block;flex:1;min-height:0;padding:4px;overflow:hidden;position:relative; }
-        .term-arts { flex:0 0 auto;max-height:30%;overflow-y:auto;padding:4px 8px;border-top:1px solid #30363d;font-size:12px; }
-        .term-arts:empty, .term-arts-ended:empty { display:none; }
+        .term-arts { flex:0 0 auto;height:30%;overflow-y:auto;padding:4px 8px;border-top:1px solid #30363d;font-size:12px; }
+        .term-arts-ended:empty { display:none; }
+        .term-arts-grip { flex:0 0 6px;cursor:row-resize;touch-action:none;border-top:1px solid #30363d;background:#161b22; }
+        .term-arts-grip:hover { background:#30363d; }
+        /* Artifacts and questions side by side, each scrolling on its own; the grip between them shares the room. */
+        .term-arts { display:flex;gap:0;overflow:hidden; }
+        .term-arts-none { color:#484f58;font-style:italic; }
+        .term-arts-files, .term-questions { flex:1 1 0;min-width:0;overflow-y:auto; }
+        .term-arts-files { flex:0 0 50%; }
+        .term-arts-split { flex:0 0 7px;cursor:col-resize;touch-action:none;margin:0 6px;border-left:1px solid #30363d; }
+        .term-arts-split:hover { border-left-color:#8b949e; }
         .term-arts-ended { flex:0 0 320px;overflow-y:auto;padding:8px;border:1px solid #30363d;border-radius:6px;font-size:12px;background:#0d1117; }
         /* The cards share what the column leaves. */
         .term-list:has(> .term-arts-ended:not(:empty)) .term-card { width:max(600px, calc((100% - 328px) / var(--terms, 1) - 8px)); }

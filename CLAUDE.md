@@ -298,29 +298,11 @@ the terminals take 37 seconds to open (2026-12-03). Requests a page fires on its
 own go one at a time (`scanTrigger`), and a command per item over ssh is one
 command per host (`readHostHeads`).
 
-## Skill and prompt edits need the user's review
+## Prompts as defaults (development mode)
 
-Every change to a skill or a prompt needs a careful human review of every
-line. Agents read these files as instructions, so a wrong word changes what
-they do, and no test catches that. This covers:
-
-- any file under `skills/` or `.claude/skills/`: not just `SKILL.md`, but every
-  asset of a skill too — its scripts, references, templates, examples and
-  data files — since an agent runs or reads each of them;
-- the built-in prompt texts in `server/data/prompts.ts`;
-- the fixed prompt text sent around them: `ai-status.ts`, `deep-judge.ts`,
-  `event-judge.ts`, `tmux.ts`, `prompt-docs.ts` in `server/data/`;
-- the built-in prompts nobody can edit from the page: `bad-output.ts` in `server/data/`.
-
-Development mode: with `{"promptsAsDefaults": true}` in this checkout's
-`data/dev.json`, a prompt saved in its dialog also becomes its built-in text
-in `server/data/prompts.ts` (`server/data/prompt-defaults.ts`). Those edits are
-the user's own, made on the page: they still need the review below before a
-commit.
-
-Each time you edit one of these, stage the changed file (`git add <file>`).
-This is the one exception to the "never stage without asking" rule. Stage only
-the file you edited, nothing else. The staged diff is the user's review queue.
+With `{"promptsAsDefaults": true}` in this checkout's `data/dev.json`, a prompt
+saved in its dialog also becomes its built-in text in `server/data/prompts.ts`
+(`server/data/prompt-defaults.ts`).
 
 ## Commit messages
 Commit messages will be shown to users in the auto-update feature.

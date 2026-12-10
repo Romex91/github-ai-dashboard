@@ -9,7 +9,7 @@ import type { ColumnLayout, RowKind } from '../../shared/types.ts';
 /** What the menu calls each column. */
 const COLUMN_NAMES: Record<string, string> = {
   'repo-col': 'Repo', 'title-col': 'Title', 'path-col': 'Path', 'branch-col': 'Branch', 'status-col': 'AI-Status',
-  'artifacts-col': 'Artifacts', 'ci-col': 'CI', 'days-col': 'Days',
+  'artifacts-col': 'Artifacts', 'questions-col': 'Questions', 'ci-col': 'CI', 'days-col': 'Days',
 };
 /** What the menu calls each kind of row. */
 const KIND_NAMES: Record<RowKind, string> = { Checkout: 'checkout', Pr: 'pull request', Issue: 'issue', Correspondence: 'correspondence' };

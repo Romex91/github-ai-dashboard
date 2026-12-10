@@ -12,9 +12,8 @@
 
   Top level:
     "kind"            "change" or "decision"
-    "title"           change: the headline, at most 8 words; decision: the question, at most 25
+    "title"           change: the headline, at most 8 words; decision: the question, at most 40, word for word as the prompt tool asks it
     "summary"         at most 30 words
-    "terminal", "agent"   where the question waits, who asks
     "pr"              null, or { "url", "repo", "sha" }: line numbers link to GitHub
     "options"         decision only: [{ "key": "A", "name", "summary", "recommended": true }]
     "recommendation"  decision only, at most 60 words
@@ -57,7 +56,6 @@
   h1 { font-size: 28px; line-height: 1.2; margin: 12px 0 6px; }
   .summary { font-size: 17px; margin: 0 0 10px; }
   .meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; align-items: center; }
-  .where { padding: 6px 12px; border: 2px solid #d29922; border-radius: 8px; background: #fff8e6; font-weight: 600; }
   a { color: #0969da; }
   button.copy, button.tool { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   button.copy:hover, button.tool:hover { background: #f5f7f9; }
@@ -239,7 +237,6 @@
     head.append(el('h1', '', esc(R.title)));
     if (R.summary) head.append(el('p', 'summary', rich(R.summary)));
     const meta = el('div', 'meta');
-    if (R.terminal) meta.append(el('div', 'where', `Answer in terminal <code>${esc(R.terminal)}</code>${R.agent ? ` — agent <code>${esc(R.agent)}</code>` : ''}`));
     const copy = el('button', 'copy copy-markdown', 'Copy markdown');
     meta.append(copy);
     head.append(meta);

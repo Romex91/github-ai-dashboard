@@ -1,0 +1,52 @@
+#!/bin/sh
+# question — answer a question the user asked you, where the dashboard shows it.
+#
+#   question answer "<their question>" -        the answer, in Markdown, piped in
+#   question answer "<their question>" <file>   the answer, in Markdown, from a file
+#   question list                               the questions this terminal answered: newest answer's time, then question
+#
+# The dashboard lists the answers in the checkout's Questions column and under
+# this terminal on its terminals page; a click opens the whole answer,
+# rendered. Answering the same question again makes a new version of the answer.
+#
+# An answer is an artifact (scripts/artifact) whose meta names the question.
+set -eu
+
+usage() {
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+here=$(dirname "$0")
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+  answer)
+    [ $# -eq 2 ] || usage
+    question=$(printf %s "$1" | tr '\n\r' '  ')
+    [ -n "$question" ] || { echo "question: the question is empty" >&2; exit 2; }
+    # Named after the question, so answering it again is the next version of the same answer.
+    slug=$(printf %s "$question" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9' '-' | tr -s '-' | sed 's/^-//' | cut -c1-48 | sed 's/-$//')
+    ARTIFACT_QUESTION=$question sh "$here/artifact" add "$2" "$question" "q-${slug:-question}.md"
+    ;;
+  list)
+    [ $# -eq 0 ] || usage
+    store="$(sh "$here/checkout-dir")/artifacts"
+    [ -d "$store" ] || exit 0
+    # This terminal's answers only, when it is one: the same id scripts/artifact records.
+    terminal_id=''
+    if [ -n "${TMUX:-}" ]; then
+      session=$(sh "$here/tmux" display-message -p -t "${TMUX_PANE:-}" '#{session_id}')
+      terminal_id="$session@$(sh "$here/tmux" display-message -p -t "$session" '#{session_created}')"
+    fi
+    for meta in "$store"/*/meta; do
+      [ -f "$meta" ] || continue
+      q=$(sed -n 's/^question=//p' "$meta")
+      [ -n "$q" ] || continue
+      [ -z "$terminal_id" ] || [ "$(sed -n 's/^terminal_id=//p' "$meta")" = "$terminal_id" ] || continue
+      printf '%s\t%s\n' "$(sed -n 's/^created=//p' "$meta")" "$q"
+    done | sort -r | awk -F '\t' '!seen[$2]++'   # each question once, at its newest answer
+    ;;
+  *) usage ;;
+esac

@@ -1492,20 +1492,22 @@ export class GithubService {
     return { ...row, group: artifact.terminal, terminated: (this.presentLooked.get(host) ?? 0) > Date.parse(artifact.created) };
   }
 
-  /** The user pressed "hide" on an artifact: it leaves every page now, and stays out of every later read. */
-  async hideArtifact(addr: string, id: string): Promise<void> {
+  /** The user pressed the cross on an artifact: it leaves every page now, and stays out of every later read — an answer moves under "older questions" instead. */
+  async hideArtifact(addr: string, id: string, mark: 'hidden' | 'cleared' = 'hidden'): Promise<void> {
     this.requireConnected(addr);
     this.artifactOf(addr, id);
-    await hideArtifactFile(addr, id);
-    this.artifacts = this.artifacts.filter((each) => !(each.addr === addr && each.artifact.id === id));
+    await hideArtifactFile(addr, id, mark);
+    // A hidden answer stays, under "older questions" (as the next read lists it); anything else leaves.
+    this.artifacts = this.artifacts.flatMap((each) => (each.addr !== addr || each.artifact.id !== id ? [each]
+      : each.artifact.question && mark === 'hidden' ? [{ ...each, fresh: false, artifact: { ...each.artifact, hidden: true } }] : []));
     this.artifactsAt.set(addr, Date.now());
   }
 
-  /** "clear all" on an ended terminal: every artifact it attached in the checkout at `addr` is hidden. */
+  /** "clear all" on an ended terminal: every artifact it attached in the checkout at `addr`, answers included, is cleared away. */
   async hideTerminalArtifacts(addr: string, terminalId: string): Promise<void> {
     const ids = this.artifacts.filter((each) => each.addr === addr && each.artifact.terminalId === terminalId).map((each) => each.artifact.id);
     if (!ids.length) throw new Error(`No artifacts of that terminal in ${addr}. Reload the page.`);
-    for (const id of ids) await this.hideArtifact(addr, id);
+    for (const id of ids) await this.hideArtifact(addr, id, 'cleared');
   }
 
   /** The machines of these clone addresses, each once, in their order: ssh alias (null: this machine) and name. */

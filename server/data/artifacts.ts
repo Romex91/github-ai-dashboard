@@ -8,8 +8,10 @@
 // through runIn() like every other command in a clone:
 //
 //   <the checkout's folder>/artifacts/<id>/
-//     meta              title, file, open, source, created, commit, branch, seen, terminal, terminal_id — key=value lines
-//     hidden            the user pressed "hide" on it (hide() below): it is listed no more
+//     meta              title, file, open, source, created, commit, branch, seen, terminal, terminal_id — key=value lines;
+//                       and question, for an answer to the user's question (`scripts/question answer`): its file is the answer, in Markdown
+//     hidden            the user pressed its cross (hide() below): an artifact is listed no more, an answer goes under "older questions"
+//     cleared           "clear all" on its ended terminal (hide() below): listed no more, an answer too
 //     file/<name>       a copy of the artifact, as it was when attached
 //     dir               a link to the folder it was attached from (not for piped input)
 //     status            `git status --short` when it was attached
@@ -17,6 +19,8 @@ import { runIn } from '../lib/helpers.ts';
 import { DIR } from './checkout-dir.ts';
 import { cloneAddr, type Artifact, type ArtifactKind, type ArtifactRow } from '../../shared/types.ts';
 
+/** How much of an answer the listing carries: enough for the line that shows it, never the whole answer. */
+const ANSWER_HEAD = 600;
 /** Sets `s` to the artifact store of the checkout the shell is in; stops the script outside one. */
 const STORE = `${DIR} || { echo "not a checkout: $PWD" >&2; exit 1; }; s="$d/artifacts"`;
 /** Between two artifacts in the listing, and between two checkouts: bytes no title, file name or path holds. */
@@ -26,9 +30,12 @@ const CHECKOUT = '\x1d';
 const LIST = `${DIR} && [ -d "$d/artifacts" ] && for m in "$d/artifacts"/*/meta; do
   [ -f "$m" ] || continue
   a=\${m%/meta}
+  [ -e "$a/cleared" ] && continue
   f=$(sed -n 's/^file=//p' "$m")
   printf '\\036id=%s\\npath=%s\\nbytes=%s\\nchanged=%s\\n' "\${a##*/}" "$a/file/$f" "$(wc -c < "$a/file/$f" | tr -d ' ')" "$(wc -l < "$a/status" | tr -d ' ')"
   [ -e "$a/hidden" ] && printf 'hidden=1\\n'
+  # An answer's first bytes, on one line: what its line in the Questions column shows.
+  grep -q '^question=' "$m" && printf 'answer_head=%s\\n' "$(head -c ${ANSWER_HEAD} "$a/file/$f" | base64 | tr -d '\\n')"
   cat "$m"
 done 2>/dev/null
 :`;
@@ -93,6 +100,8 @@ function parse(out: string): Artifact[] {
       terminal: text('terminal'),
       terminalId: text('terminal_id'),
       hidden: field.has('hidden'),
+      question: text('question'),
+      answerHead: Buffer.from(text('answer_head'), 'base64').toString('utf8'),
       version: 0,
       versions: 0,
     };
@@ -141,30 +150,36 @@ done`, paths, `artifacts of ${paths.length} checkouts${host ? ` on ${host}` : ''
     const end = block.indexOf('\n');
     const all = parse(end < 0 ? '' : block.slice(end + 1));
     const addr = cloneAddr(host, end < 0 ? block : block.slice(0, end));
-    return all.filter((artifact) => !artifact.hidden).map((artifact) => ({ addr, artifact, fresh: isFresh(artifact, all) }));
+    // A hidden artifact is listed no more; a hidden answer stays, under "older questions": the user's question is not thrown away.
+    return all.filter((artifact) => !artifact.hidden || artifact.question).map((artifact) => ({ addr, artifact, fresh: !artifact.hidden && isFresh(artifact, all) }));
   });
 }
 
 /**
  * Is this what its terminal's latest stretch of work left: the newest version,
- * attached close to the newest artifact of the same terminal — and not before
+ * attached close to the newest artifact of the same terminal and kind (an answer, or a file) — and not before
  * the user last typed in THAT terminal, as its newest artifact recorded it.
  * What came before that keystroke they have seen. Typing to another terminal
  * of the checkout says nothing about this one's artifacts. `all`: the
  * checkout's artifacts, newest first.
  */
 function isFresh(artifact: Artifact, all: Artifact[]): boolean {
-  const newest = all.find((each) => each.terminalId === artifact.terminalId)!;
+  // Answers and files are two lists, each fresh by its own newest: a report attached after an answer does not make the answer older.
+  const newest = all.find((each) => each.terminalId === artifact.terminalId && !each.question === !artifact.question)!;
   return artifact.version === artifact.versions && Date.parse(newest.created) - Date.parse(artifact.created) <= FRESH_MS
     && !(newest.seen && Date.parse(artifact.created) < Date.parse(newest.seen));
 }
 
-/** The user pressed "hide" on an artifact: it is listed no more. Its files stay, like every artifact's, until the stretch of work ends. */
-export async function hide(addr: string, id: string): Promise<void> {
+/**
+ * The user pressed an artifact's cross (`hidden`), or "clear all" on its ended
+ * terminal (`cleared`, which takes answers away too). Its files stay, like
+ * every artifact's, until the stretch of work ends.
+ */
+export async function hide(addr: string, id: string, mark: 'hidden' | 'cleared' = 'hidden'): Promise<void> {
   assertId(id);
   await sh(addr, `${STORE}; d="$s/$1"
 [ -d "$d" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
-: > "$d/hidden"`, [id], `hide artifact ${id}`);
+: > "$d/$2"`, [id, mark], `${mark === 'cleared' ? 'clear' : 'hide'} artifact ${id}`);
 }
 
 /** One file of an artifact's directory, whole. base64 on the way, because a command's output is text. */

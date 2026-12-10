@@ -42,7 +42,7 @@ import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
 import { attentionView, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
-import { artifactFrame, artifactMime, artifactsCell, terminalArtifactBlocks, FRAME_DIR, frameKind, framedHtml, framePage } from './render/artifact-view.ts';
+import { artifactFrame, artifactMime, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framedHtml, framePage } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -880,6 +880,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const attached = githubService.artifactsChangedSince(since, hosts);
         const artifacts = attached.length ? githubService.artifactRows(hosts) : [];
         for (const addr of attached) patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr)));
+        // An answered question is an artifact too: its column is drawn from the same rows.
+        for (const addr of attached) patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'questions-col', questionsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr)));
         // A plugin's tab changed: its panel again, whole. (One that appeared after this page was drawn shows on the next load.)
         if (githubService.pluginTabsChangedSince(since)) for (const view of pluginTabsFor(req)) patch.patchElements(pluginPanel(view, now, requestQuery(req)));
         // A checkout appeared, went away or changed branch, here or on a host — or was hidden or unhidden, from
@@ -1250,7 +1252,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       if (param(req, 'terminal')) await githubService.hideTerminalArtifacts(addr, param(req, 'terminal'));
       else await githubService.hideArtifact(addr, param(req, 'id'));
       const rows = githubService.artifactRows(hostsOf(req)).filter((row) => row.addr === addr);
-      return sendPatches(req, res, (patch) => { patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(rows, artifactsOriginOf(req), requestQuery(req), addr))); });
+      return sendPatches(req, res, (patch) => {
+        patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(rows, artifactsOriginOf(req), requestQuery(req), addr)));
+        patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'questions-col', questionsCell(rows, artifactsOriginOf(req), requestQuery(req), addr)));
+      });
     });
   } else if (pathname === '/api/artifact-activity' && req.method === 'POST') {
     // The artifact in the frame says the user is using it (its activity script, at most every 30 s).
@@ -1297,7 +1302,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (load !== sentLoad) patch.patchSignals(load);
         sentLoad = load;
         // What each terminal attached, under its card; an ended terminal's, after the cards. Only the blocks that changed.
-        for (const [id, block] of Object.entries(terminalArtifactBlocks(drawn.terminalArtifacts, drawn.artifactsOrigin, drawn.query))) {
+        const blocks = terminalArtifactBlocks(drawn.terminalArtifacts, drawn.artifactsOrigin, drawn.query);
+        // A running terminal whose last entry went (hidden) still has its panel: empty, not the lines it had.
+        for (const session of Object.keys(githubService.terminalNames(addr))) {
+          const id = `term-arts-${session.replace(/\W/g, '')}`;
+          if (!(id in blocks) && sentArts.has(id)) blocks[id] = terminalBar(session, [], drawn.artifactsOrigin, drawn.query);
+        }
+        for (const [id, block] of Object.entries(blocks)) {
           if (sentArts.get(id) !== block) patch.patchElements(block);
           sentArts.set(id, block);
         }

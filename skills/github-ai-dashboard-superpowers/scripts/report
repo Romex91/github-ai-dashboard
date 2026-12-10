@@ -17,6 +17,8 @@ the section ids (s1, s2…) the next calls take as --section.
 
 START
   report new --report login-race --kind change|decision --title "…" [--summary "…"]
+         a decision's --title is the question you ask in the prompt tool, word for word (at most 40 words),
+         and its options (report option) are the prompt tool's, the same names in the same order
          [--left-side "master" --right-side "this branch"]   the two sides' names, once for the whole report:
          they head every pair and every code diff (default Before and After)
          [--right-side-url https://github.com/<owner>/<repo>/pull/<n>]   the name links there (a PR, a commit);
@@ -241,7 +243,8 @@ function drawn(what, s, max) {
   return limit(what, s, max);
 }
 const need = (what, s) => (s === undefined || s === '' ? refuse(`${what} is missing`) : s);
-const TITLE_MAX = { change: 8, decision: 25 };
+// A decision's title is the question asked in the prompt tool, word for word.
+const TITLE_MAX = { change: 8, decision: 40 };
 const KINDS = ['change', 'decision'];
 const ALLOWED = { change: ['shots', 'texts', 'code', 'measure', 'custom', 'steps'], decision: ['shots', 'texts', 'code', 'measure', 'custom', 'steps'] };
 const COLORS = ['green', 'red', 'grey'];
@@ -290,14 +293,6 @@ function pngSize(slug, name) {
   const b = readFileSync(join(dirOf(slug), name));
   if (b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
   return null;
-}
-
-/** Where the question waits: the tmux session, and the agent's coop name from its status. */
-function terminal() {
-  const r = spawnSync('sh', [join(HERE, 'tmux'), 'display', '-p', '#S\t#{@ghs_status}'], { encoding: 'utf8' });
-  if (r.status !== 0) return { terminal: '', agent: '' };
-  const [session, status = ''] = r.stdout.trim().split('\t');
-  return { terminal: session, agent: /^\[([^\]]+)\]/.exec(status)?.[1] ?? '' };
 }
 
 // ---- the outline every call prints
@@ -647,7 +642,7 @@ const COMMANDS = {
     if (existsSync(join(dirOf(slug), 'report.json'))) refuse(`"${slug}" exists: change it, or report remove --report ${slug} --whole-report`);
     if (kind === 'decision' && SIDE_FLAGS.some((f) => a.has(f))) refuse('a decision report\'s sides are its options (report option): no --left-side… or --right-side…');
     mkdirSync(dirOf(slug), { recursive: true });
-    const r = { slug, kind, title: limit('--title', need('--title', a.one('title')), TITLE_MAX[kind]), summary: limit('--summary', a.one('summary') || '', 30), ...terminal(), pr: null, sections: [] };
+    const r = { slug, kind, title: limit('--title', need('--title', a.one('title')), TITLE_MAX[kind]), summary: limit('--summary', a.one('summary') || '', 30), pr: null, sections: [] };
     if (kind === 'decision') { r.options = []; r.recommendation = ''; } else setSides(a, r);
     return r;
   },

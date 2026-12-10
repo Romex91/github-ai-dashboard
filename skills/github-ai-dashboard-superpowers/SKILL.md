@@ -254,12 +254,30 @@ These are the user's own rules for artifacts. Follow them.
 
 <!-- ARTIFACTS-PROMPT -->
 
+# Questions
+
+When the user asks you a question — typed, or written into your prompt tool in place of an answer — answer it with `scripts/question`. The dashboard shows the answer in the checkout's Questions column and under your terminal; a click opens it whole, rendered.
+
+```sh
+sh <skill dir>/scripts/question answer "Why were the reports deleted?" - <<'EOF'
+The storage move at 14:15 copied only the newest artifacts; the **31 older reports** stayed in the old folder, which it then removed.
+
+How I know: `git log -p server/data/checkout-dir.ts` shows the move …
+EOF
+sh <skill dir>/scripts/question list     # the questions this terminal answered
+```
+
+- **The question in the user's own words**, one question per call: two questions are two answers. Answering the same question again makes a new version of its answer.
+- **The answer in Markdown**: what, why, and how you know. Find out first, then write it; a guess says it is one.
+- **Then go on with what you were doing.** No pause, no waiting for a "go on": the answer is on the dashboard. A question asked in place of an answer in the prompt tool: answer it, then ask that same question again.
+- A request worded as a question ("can you fix the test?") is an order: do it.
+
 # Decisions
 
-When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds. When the user asks YOU a question, you answer it instead (below, "When the user asks"). **Every question you ask with your prompt tool is such a choice and gets its report**, no exceptions: a review's scope, a work mode, "want a deep review?" too.
+When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds. When the user asks YOU a question, you answer it with `scripts/question` ("Questions", below). **Every question you ask with your prompt tool is such a choice and gets its report**, no exceptions: a review's scope, a work mode, "want a deep review?" too.
 
-1. **Show the options first, as a decision report.** A subagent builds it with `scripts/report` (`--kind decision`) and attaches it with `report attach --report <name> --artifact-title "Decide: <the question in a few words>"`. A subagent runs inside your terminal, so the report names the terminal the question waits in.
-2. **Ask with your prompt tool** (in Claude Code: AskUserQuestion), from this same terminal, never only in prose. One option per choice in the report, with the same letters and names. The option that changes nothing comes first: "Approve" in a review, "Keep current behavior" for an idea of your own. In any other question, your recommended option comes first. Mark "(Recommended)" where it sits, never on "Approve": your change is already what you stand by.
+1. **Show the options first, as a decision report.** A subagent builds it with `scripts/report` (`--kind decision`) and attaches it with `report attach --report <name> --artifact-title "Decide: <the question in a few words>"`. **The report is the question you will ask, whole:** its `--title` is the prompt tool's question word for word (without the leading `Report <name>.html.`), and its options are the prompt tool's options, the same names in the same order. The pairs, triages and quartets that explain the options come below them.
+2. **Ask with your prompt tool** (in Claude Code: AskUserQuestion), from this same terminal, never only in prose: `Report <name>.html.`, then the report's title, and its options as the report lists them. The option that changes nothing comes first: "Approve" in a review, "Keep current behavior" for an idea of your own. In any other question, your recommended option comes first. Mark "(Recommended)" where it sits, never on "Approve": your change is already what you stand by.
 3. **Show, then ask.** Ask only once the report is on the dashboard, never about one still being built. While it builds, say in one line what you are about to ask, so a watching user knows what is coming.
 4. **Make the row red** while you wait: `status ask <name> "Decide: <question> — answer in terminal <tmux session name>"`. The session name is `tmux display -p '#S'`. `status set` once they decided.
 5. **An answer that changes an option is a new round, not the decision.** "A, but …", a reworded item: put their change into the options, attach the report again under the same name (it becomes a new version), and ask again, the changed option first. Start the work only when they pick an option as it stands. Wordings — prompts, lists, messages, names — take several rounds as a rule: expect them.
@@ -267,34 +285,16 @@ When the next step is the user's choice between options — two designs, two fix
 7. **Rush to the next round.** While the user is still answering reports, do only what the next report needs: the change itself and the screenshots, output or numbers that show it. Postpone the optional work (new tests, linters, typechecks, full test suites, cleanups, docs) and keep a list of it. The user reviews every report first; do the list after the last one is approved, and tell them when it is done.
 8. **Write each option for whoever acts on it.** A list of steps for a person says what the person does ("Walk through the reports"), not what an agent produces ("Attach a report"). Name only skills the person has: the dashboard's own, or ones you saw installed.
 
-### When the user asks
+9. **The user decides; they never read to find out what you need.** Whatever you need from them — a pick, a yes, an answer, a fix or a permission only they can give, a way past what blocks you — is a decision: a report of the ways forward, then the prompt tool. Blocked is no exception: never end on "waiting on you"; show the options that unblock you. A message only says what was done and found.
 
-A question from the user — typed, or written into your prompt tool in place of an answer — is answered, not turned into a decision.
-
-- **Answer it, in plain words, in your reply.** Find out what you must first, then say it. The answer comes first and is the whole reply: no status or recap in its place, no "see the report".
-- **Several questions: answer as an FAQ.** Each question on its own line, quoted and bold, its answer under it, a blank line before the next:
-
-  ```markdown
-  > **Why were the reports deleted?**
-
-  The storage move at 14:15 copied only the newest artifacts; the 31 older reports stayed in the old folder, which it then removed.
-
-  > **Why several reports about accordions?**
-
-  MUI split the accordion into four classes, and each migration rewrites one of them.
-  ```
-
-- **Do not fire back.** While the user is asking, no question back, no options, no "want me to …?". A report is fine when it shows the answer better than words; it does not ask anything.
-- **A recommendation goes to the prompt tool, never into prose.** When your answer leads to a change you would make — a fix, an item to drop, a rule to add — the answer still comes first and whole. Then, instead of a "Recommended fix: …" paragraph, put it to the user as a decision: a report, and one prompt-tool question, "Keep current behavior" first and your recommendation marked "(Recommended)". This is the one question you may ask while the user is asking.
-- **Stay there until they say to go on.** One question can lead to the next. Go back to reports and the prompt tool only when they tell you to: "continue", "go on", "back to the reports", or new work.
-- A request worded as a question ("can you fix the test?") is an order: do it.
-
-The hooks hold this: while the user is asking, the prompt tool is refused unless it puts a recommendation to them; a turn that ends without answering their question, or with a recommendation written in prose, is sent back.
+The hooks hold this: a prompt-tool question without a fresh report is refused; a turn whose last message needs anything from the user, or that leaves a question of theirs not answered through `scripts/question`, is sent back with what to run.
 
 Good and bad, from real turns:
 
-- Bad: asked "why were the reports deleted?", you say "the storage move lost them" in one line and ask "What next? (Rebuild lost reports / Report it / …)".
-  Good: you find out why, and say it: what deleted them, when, which ones, and how you know. Then you stop and wait.
+- Bad: asked "how does the AI keep track of the progress?", you print a paragraph of how it works in the terminal.
+  Good: you answer it with `scripts/question answer`, in Markdown, then show what you would change: a report of the screens where that tracking shows, each marked, then one question.
+- Bad: a reply that ends "Next: rebuild the lost reports, or report it upstream?".
+  Good: the reply ends with what was found; the choice goes to a decision report and the prompt tool.
 - Bad: an answer brings a new request ("B, and also a button to edit the list"), and you ask about it with ASCII previews and a paragraph in the question.
   Good: you build each way of doing it, attach a decision report of their screenshots, and ask one short question that starts with the report's file name.
 - Bad: a question whose text explains the options, so the user reads instead of looks.

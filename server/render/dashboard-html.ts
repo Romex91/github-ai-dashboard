@@ -104,6 +104,7 @@ function dashHeadings(kind: RowKind, query: string): Record<string, Heading> {
     'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: kind === 'Checkout' ? 'PR' : 'Title', sorts: true },
     'path-col': { label: 'Path', sorts: true }, 'branch-col': { label: 'Branch', sorts: true },
     'status-col': { label: 'AI-Status', sorts: true }, 'artifacts-col': { label: `Artifacts ${promptGear({ id: 'artifacts' }, query)}`, sorts: false },
+    'questions-col': { label: 'Questions', sorts: false },
     'ci-col': kind === 'Issue' ? { label: '', sorts: false } : { label: 'CI', sorts: true }, 'days-col': { label: 'Days', sorts: true },
   };
 }

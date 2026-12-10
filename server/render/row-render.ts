@@ -689,7 +689,7 @@ function checkoutPathCell(ctx: RowCtx, item: DashItem): string {
  * (`artifactsCell`, drawn by artifact-view.ts). ONE function for the Checkouts tab and the tray's
  * TODO list — the same cells under the same ids, so the same patches reach both.
  */
-export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, artifactsCell = ''): string {
+export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, artifactsCell = '', questionsCell = ''): string {
   const i = ctx.i;
   // A judged row shows the branch as the AI pass compared it with GitHub; one not yet judged, the local view.
   const chips = cloneChips({
@@ -706,6 +706,7 @@ export function checkoutRow(item: DashItem, ctx: RowCtx, repoColor: string, arti
         'branch-col': `<td class="branch-col" id="branch-${i}" data-testid="branch">${branchName(i, item._checkoutBranch ?? '(detached)')}${chips}</td>`,
         'status-col': statusCell(item, ctx),
         'artifacts-col': artifactsCell,
+        'questions-col': questionsCell,
         'ci-col': ciCell(i, item.ai?.failing ?? []),
         'days-col': daysCell(i, item),
       })
@@ -774,7 +775,7 @@ export const ROW_CSS = `
             table.cw-view tr { display: flex; }
             table.cw-view td { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
             .cw-view .repo-col { flex-grow: 6; } .cw-view .title-col { flex-grow: 22; } .cw-view .path-col { flex-grow: 14; } .cw-view .branch-col { flex-grow: 16; }
-            .cw-view .status-col { flex-grow: 34; } .cw-view .artifacts-col { flex-grow: 16; } .cw-view .ci-col { flex-grow: 10; } .cw-view .days-col { flex-grow: 4; }
+            .cw-view .status-col { flex-grow: 34; } .cw-view .artifacts-col { flex-grow: 16; } .cw-view .questions-col { flex-grow: 16; } .cw-view .ci-col { flex-grow: 10; } .cw-view .days-col { flex-grow: 4; }
             tr[data-cw] > td { position: relative; }
             tr[data-cw] > td:not(:last-child)::after { content: ''; position: absolute; top: 15%; bottom: 15%; right: 0; width: 6px; border-right: 1px solid #484f58; cursor: col-resize; touch-action: none; }
         }
@@ -803,6 +804,7 @@ export const ROW_CSS = `
             .branch-col { width: 100%; order: 2; }
             .status-col { width: 100%; order: 3; }
             .artifacts-col { width: 100%; order: 4; }
+            .questions-col { width: 100%; order: 4; }
             .ci-col { width: auto; order: 5; }
             .days-col { width: auto; order: 6; margin-left: auto; }
         }`;

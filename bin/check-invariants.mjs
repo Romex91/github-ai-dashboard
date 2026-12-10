@@ -633,6 +633,11 @@ check('the dashboard heading has the same "require action" button as the termina
   && /const attention = attentionView\(githubService\.needingAction\(hosts\), requestQuery\(req\), githubService\.vscode\);/.test(read('server/server.ts')),
   'a button only on the terminals page, or one that stays as it was drawn');
 
+check('an artifact\'s and a question\'s "hide" take the row off the page at the click, before the server answers',
+  /el\.closest\('\.art-row'\)\.style\.display = 'none'; @post\('\$\{href\('\/api\/artifact-hide'/.test(read('server/render/artifact-view.ts'))
+  && /el\.closest\('\.q-row'\)\.style\.display = 'none'; @post\('\$\{href\('\/api\/artifact-hide'/.test(read('server/render/artifact-view.ts')),
+  'a hide that waits on ssh before the row goes');
+
 check('a ticked TODO step can be unticked, and the AI cannot tick it again until I do',
   /if \(auto && reopened\.includes\(title\)\) return;/.test(read('server/data/todo-progress.ts'))
   && !/checked disabled/.test(read('server/render/checklist-view.ts') + read('server/render/tray-html.ts'))
@@ -1652,7 +1657,11 @@ check('artifacts are a column of links in the Checkouts table, read with one com
   // An ended terminal's "clear all" hides exactly that terminal's artifacts in that checkout.
   && /each\.addr === addr && each\.artifact\.terminalId === terminalId/.test(svc)
   && /@post\('\$\{href\('\/api\/artifact-hide'/.test(artView)
-  && /<summary data-testid="artifacts-older-toggle">older artifacts \(\$\{older\.length\}\)<\/summary>/.test(artView)
+  // One "older …" button per list, artifacts and questions alike.
+  && /<summary data-testid="\$\{listed\}-older-toggle">older \$\{listed\} \(\$\{older\.length\}\)<\/summary>/.test(artView)
+  // Answered questions are artifacts, kept out of this column and shown in their own.
+  && /artifactGroups\(rows\.filter\(\(row\) => !isQuestion\(row\)\), origin, query, 'artifacts'\)/.test(artView)
+  && /'questions-col': questionsCell,/.test(rowRender)
   && !/artifacts-action|navTab\('artifacts'|_artOlder/.test(dashboard + rowRender + artView),
   'the column lost its links or its "older artifacts" button, or the removed tab or row button is back');
 // A click opens an artifact in the dashboard's frame; the artifact's page is
@@ -1696,7 +1705,8 @@ check('an attached artifact reaches an open page: the watches report it, and the
   && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);\n/.test(read('server/render/tray-html.ts')),
   'a new artifact shows only after a reload, or the tray draws two cells with one id');
 check('fresh is per terminal: the newest version of that terminal\'s latest work, measured from its newest artifact, unseen since the user typed THERE; a superseded version opens its own kept copy',
-  /const newest = all\.find\(\(each\) => each\.terminalId === artifact\.terminalId\)!;/.test(artifactsSrc)
+  // per terminal AND per list: answers and files each measured from their own newest, so a report never folds an answer away
+  /const newest = all\.find\(\(each\) => each\.terminalId === artifact\.terminalId && !each\.question === !artifact\.question\)!;/.test(artifactsSrc)
   && /artifact\.version === artifact\.versions && Date\.parse\(newest\.created\) - Date\.parse\(artifact\.created\) <= FRESH_MS/.test(artifactsSrc)
   && /const key = \(artifact: Artifact\): string => `\$\{artifact\.terminalId\}\\n\$\{artifact\.file\}`;/.test(artifactsSrc)
   && !/Date\.now\(\)/.test(artifactsSrc)
@@ -1807,13 +1817,16 @@ check('the settings gist is secret, and an A/B container never syncs',
       && /if \(process\.env\.GHD_STOP_HOOK\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
       && /if \(input\.stop_hook_active\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
     'an agent asks a follow-up "quick clarification" with no report, and nothing stops it');
-  // When the user asks, the agent answers: both hooks judge "asking" by the one definition in user-words.mjs.
-  const words = read('skills/github-ai-dashboard-superpowers/scripts/user-words.mjs');
-  check('a question from the user gets an answer, not a prompt: both hooks share ONE definition of "the user is asking", and its Opus never judges itself',
-    /'scripts\/user-words\.mjs', 'scripts\/ask-hook'/.test(inst)
-      && ['ask-hook', 'stop-hook'].every((f) => /import \{ ASKING, conversation, judge \} from '\.\/user-words\.mjs';/.test(read(`skills/github-ai-dashboard-superpowers/scripts/${f}`)))
-      && /export const ASKING = /.test(words) && /GHD_STOP_HOOK: '1'/.test(words),
-    'the two hooks disagree on whether the user is asking, or the installer leaves out the file both import and every question is refused with a crash');
+  // The user's questions are answered through the Questions API, and the stop-hook reads the answers back from it, not from the chat.
+  const stop = read('skills/github-ai-dashboard-superpowers/scripts/stop-hook');
+  const question = read('skills/github-ai-dashboard-superpowers/scripts/question');
+  check('every machine gets scripts/question, an answer is an artifact that names its question, and the stop-hook checks the user\'s questions against `question list`',
+    /'scripts\/question', 'scripts\/ask-hook'/.test(inst) && /commands: \['scripts\/artifact', 'scripts\/question',/.test(inst)
+      && /ARTIFACT_QUESTION=\$question sh "\$here\/artifact" add/.test(question)
+      && /\[ -n "\$\{ARTIFACT_QUESTION:-\}" \] && printf 'question=%s\\n'/.test(read('skills/github-ai-dashboard-superpowers/scripts/artifact'))
+      && /const answered = run\('question', \['list'\]\)/.test(stop)
+      && /question: text\('question'\)/.test(read('server/data/artifacts.ts')),
+    'an answer the agent gave never reaches the Questions column, or the stop-hook trusts the chat and an unanswered question slips through');
 }
 
 // --- dragged column widths -------------------------------------------------

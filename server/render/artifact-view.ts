@@ -90,12 +90,81 @@ function line(origin: string, query: string, { checkout, artifact }: ArtifactRow
       + ` ${versionChip(artifact)}`
       + ` ${copyPath(artifact)}`
       // Seen it: off the list for good.
-      + ` <span class="inline-action art-hide" data-testid="art-hide" title="Hide this artifact: it is listed no more"`
-        + ` data-on:click="${attr(`@post('${href('/api/artifact-hide', { checkout, id: artifact.id }, query)}')`)}">hide</span>`
+      // Gone from the page at the click; the server's redraw of the cell follows once the file is hidden on its machine.
+      + ` <span class="art-hide" data-testid="art-hide" role="button" title="Hide this artifact: it is listed no more"`
+        + ` data-on:click="${attr(`el.closest('.art-row').style.display = 'none'; @post('${href('/api/artifact-hide', { checkout, id: artifact.id }, query)}')`)}">×</span>`
       + (gear || '')
     + `</div>`
   );
 }
+
+/** An answer to the user's question (`scripts/question answer`), not a file to look at: it has its own column and its own lines. */
+const isQuestion = (row: ArtifactRow): boolean => !!row.artifact.question;
+
+/**
+ * One answered question: the question, then the start of its answer as
+ * Markdown, cut to a few lines. A click opens the whole answer in the frame,
+ * rendered (framePage), as an artifact opens; the frame's "open in new tab" opens it in a tab.
+ */
+function questionLine(query: string, { checkout, artifact }: ArtifactRow): string {
+  const when = `${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`;
+  return (
+    `<div class="q-row" data-testid="question">`
+      // A div, not a link: the answer's Markdown may hold links of its own, and a link in a link breaks apart.
+      + `<div class="q-open" role="button" data-testid="question-open" title="${escapeHtml(`Open the whole answer\n${when}`)}"`
+        + ` data-on:click="${attr(`evt.target.closest('a') || @get('${href('/api/artifact-frame', { checkout, id: artifact.id }, query)}')`)}">`
+        + `<span class="q-text" data-testid="question-text">${escapeHtml(artifact.question)}</span>`
+        + `<span class="q-answer md-mini" data-testid="question-answer">${markdown(artifact.answerHead)}</span>`
+      + `</div>`
+      + `<span class="q-tools">${versionChip(artifact)}`
+        // Hidden already: it is under "older questions", where the cross would do nothing.
+        + (artifact.hidden ? '' : ` <span class="art-hide" data-testid="question-hide" role="button" title="Move this question under older questions"`
+          + ` data-on:click="${attr(`el.closest('.q-row').style.display = 'none'; @post('${href('/api/artifact-hide', { checkout, id: artifact.id }, query)}')`)}">×</span>`)
+      + `</span>`
+    + `</div>`
+  );
+}
+
+/**
+ * A checkout's cell in the Questions column: the user's questions its agents
+ * answered, grouped by terminal as the Artifacts cell is. `rows` are that
+ * checkout's artifacts, questions or not, newest first.
+ */
+export function questionsCell(rows: ArtifactRow[], origin: string, query: string, addr?: string): string {
+  return (
+    `<td class="questions-col" data-testid="questions"${attrs((addr === undefined ? {} : { id: `questions-${rowSlot(addr)}` }))}>`
+      + artifactGroups(rows.filter(isQuestion), origin, query, 'questions')
+    + `</td>`
+  );
+}
+
+/**
+ * The panel under one terminal, there from the start, empty or not: its
+ * artifacts and its questions side by side, a grip between them. The height
+ * its top grip set and the share the middle grip set (terminal-view.ts) hold
+ * on every terminal's panel alike; none set, the stylesheet's.
+ */
+export function terminalBar(session: string, rows: ArtifactRow[], origin: string, query: string): string {
+  const files = rows.filter((row) => !isQuestion(row));
+  const questions = rows.filter(isQuestion);
+  const none = (what: string): string => `<div class="term-arts-none">No ${what} yet</div>`;
+  return `<div class="term-arts" id="term-arts-${session.replace(/\W/g, '')}" data-testid="term-arts" data-style:height="$_artsH ? $_artsH + 'px' : ''" data-style:max-height="$_artsH ? '80%' : ''">`
+      + `<div class="term-arts-files" data-testid="term-arts-files" data-style:flex-basis="$_artsW ? $_artsW + '%' : ''">${files.length ? artifactLines(files, origin, query, 'artifacts') : none('artifacts')}</div>`
+      + TERM_ARTS_SPLIT
+      + `<div class="term-questions" data-testid="term-questions">${questions.length ? artifactLines(questions, origin, query, 'questions') : none('questions')}</div>`
+    + `</div>`;
+}
+
+/**
+ * The grip between a terminal's artifacts and its questions: dragged sideways, it
+ * sets the artifacts' share of the bar, one share for every terminal, kept in the
+ * browser (localStorage) for the next visit.
+ */
+const TERM_ARTS_SPLIT = `<div class="term-arts-split" data-testid="term-arts-split" title="Drag to share the room between artifacts and questions"`
+  + ` data-signals__ifmissing="${attr(`{_artsW: +localStorage.getItem('termArtsW') || 0}`)}"`
+  + ` data-on:pointerdown="${attr(`evt.preventDefault(); const bar = el.parentElement.getBoundingClientRect();`
+    + ` const move = (e) => { $_artsW = Math.min(85, Math.max(15, Math.round((e.clientX - bar.left) / bar.width * 100))) };`
+    + ` window.addEventListener('pointermove', move); window.addEventListener('pointerup', () => { window.removeEventListener('pointermove', move); localStorage.setItem('termArtsW', $_artsW) }, {once: true})`)}"></div>`;
 
 /**
  * A checkout's cell in the Checkouts table: its artifacts grouped by the tmux
@@ -113,13 +182,16 @@ function line(origin: string, query: string, { checkout, artifact }: ArtifactRow
 export function artifactsCell(rows: ArtifactRow[], origin: string, query: string, addr?: string): string {
   return (
     `<td class="artifacts-col" data-testid="artifacts"${attrs((addr === undefined ? {} : { id: `artifacts-${rowSlot(addr)}` }))}>`
-      + artifactGroups(rows, origin, query)
+      + artifactGroups(rows.filter((row) => !isQuestion(row)), origin, query, 'artifacts')
     + `</td>`
   );
 }
 
-/** `rows` in one group per terminal, each headed by its name: the Artifacts cell, and the ended terminals' block of a terminals page. */
-function artifactGroups(rows: ArtifactRow[], origin: string, query: string): string {
+/** What a list holds: files attached, or answered questions. Each draws its own line and says "older …" of its own. */
+type Listed = 'artifacts' | 'questions';
+
+/** `rows` in one group per terminal, each headed by its name: the Artifacts and Questions cells, and the ended terminals' block of a terminals page. */
+function artifactGroups(rows: ArtifactRow[], origin: string, query: string, listed: Listed): string {
   const groups = new Map<string, ArtifactRow[]>();
   for (const row of rows) groups.set(row.artifact.terminalId, [...(groups.get(row.artifact.terminalId) ?? []), row]);
   // The gear closes the last fresh artifact: the rules the agents attached by.
@@ -127,22 +199,24 @@ function artifactGroups(rows: ArtifactRow[], origin: string, query: string): str
   return [...groups.values()].map((group) => {
     const { group: name, terminated, checkout, artifact } = group[0]!;
     // An ended terminal's artifacts go all at once: its work is over.
-    const clear = ` <span class="inline-action art-clear" data-testid="art-clear-all" title="Hide every artifact of this ended terminal: they are listed no more"`
+    const clear = ` <span class="inline-action art-clear" data-testid="art-clear-all" title="Clear every artifact and question of this ended terminal: they are listed no more"`
       + ` data-on:click="${attr(`@post('${href('/api/artifact-hide', { checkout, terminal: artifact.terminalId }, query)}')`)}">clear all</span>`;
     return `<div class="art-group" data-testid="art-group">`
         + `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ` <span class="art-ended">(terminated)</span>${clear}` : ''}</div>`
-        + artifactLines(group, origin, query, lastFresh)
+        + artifactLines(group, origin, query, listed, lastFresh)
       + `</div>`;
   }).join('');
 }
 
-/** One terminal's artifacts: the fresh ones as links, then the rest folded under "older artifacts". */
-function artifactLines(rows: ArtifactRow[], origin: string, query: string, lastFresh = rows.filter((row) => row.fresh).pop()): string {
+/** One terminal's artifacts or questions: the fresh ones, then the rest folded under "older …". The artifacts' rules gear closes the last fresh artifact. */
+function artifactLines(rows: ArtifactRow[], origin: string, query: string, listed: Listed, lastFresh = rows.filter((row) => row.fresh).pop()): string {
+  const draw = (row: ArtifactRow, gear = false): string => (listed === 'questions' ? questionLine(query, row)
+    : line(origin, query, row, gear && promptGear({ id: 'artifacts' }, query)));
   const older = rows.filter((row) => !row.fresh);
-  return rows.filter((row) => row.fresh).map((row) => line(origin, query, row, row === lastFresh && promptGear({ id: 'artifacts' }, query))).join('')
-    + (older.length > 0 ? (`<details class="art-older" data-testid="artifacts-older">`
-        + `<summary data-testid="artifacts-older-toggle">older artifacts (${older.length})</summary>`
-        + older.map((row) => line(origin, query, row)).join('')
+  return rows.filter((row) => row.fresh).map((row) => draw(row, row === lastFresh)).join('')
+    + (older.length > 0 ? (`<details class="art-older" data-testid="${listed}-older">`
+        + `<summary data-testid="${listed}-older-toggle">older ${listed} (${older.length})</summary>`
+        + older.map((row) => draw(row)).join('')
       + `</details>`) : '');
 }
 
@@ -154,11 +228,11 @@ function artifactLines(rows: ArtifactRow[], origin: string, query: string, lastF
  */
 export function terminalArtifactBlocks({ byTerminal, ended }: TerminalArtifacts, origin: string, query: string): Record<string, string> {
   const blocks: Record<string, string> = {};
-  for (const [session, rows] of Object.entries(byTerminal)) {
-    const id = `term-arts-${session.replace(/\W/g, '')}`;
-    blocks[id] = `<div class="term-arts" id="${id}" data-testid="term-arts">${artifactLines(rows, origin, query)}</div>`;
-  }
-  blocks['term-arts-ended'] = `<div class="term-arts-ended" id="term-arts-ended" data-testid="term-arts-ended">${artifactGroups(ended, origin, query)}</div>`;
+  for (const [session, rows] of Object.entries(byTerminal)) blocks[`term-arts-${session.replace(/\W/g, '')}`] = terminalBar(session, rows, origin, query);
+  blocks['term-arts-ended'] = `<div class="term-arts-ended" id="term-arts-ended" data-testid="term-arts-ended">`
+      + artifactGroups(ended.filter((row) => !isQuestion(row)), origin, query, 'artifacts')
+      + artifactGroups(ended.filter(isQuestion), origin, query, 'questions')
+    + `</div>`;
   return blocks;
 }
 
@@ -170,7 +244,9 @@ export function terminalArtifactBlocks({ byTerminal, ended }: TerminalArtifacts,
  */
 export function checkoutWithArtifacts(item: DashItem, ctx: RowCtx, repoColor: string, artifacts: ArtifactRow[], origin: string, cellId = false): string {
   const addr = item._checkoutPath ?? '';
-  return checkoutRow(item, ctx, repoColor, artifactsCell(artifacts.filter((row) => row.addr === addr), origin, ctx.query, cellId ? addr : undefined));
+  const mine = artifacts.filter((row) => row.addr === addr);
+  const id = cellId ? addr : undefined;
+  return checkoutRow(item, ctx, repoColor, artifactsCell(mine, origin, ctx.query, id), questionsCell(mine, origin, ctx.query, id));
 }
 
 /** Close the frame AND drop the page in it: hidden, it would keep running. */
@@ -218,7 +294,8 @@ export function artifactFrame(row: ArtifactRow, origin: string, query: string): 
   return (
     `<div id="art-modal" class="art-modal" data-testid="art-modal" data-on:message__window="${attr(report)}">`
       + `<div class="art-frame-head">`
-        + `<span class="art-frame-title" data-testid="art-frame-title">${escapeHtml(artifact.title)}</span> ${versionChip(artifact)}`
+        // An answer is titled by its question, big and in colour: what the user asked, before what the agent said.
+        + `<span class="art-frame-title${artifact.question ? ' art-frame-question' : ''}" data-testid="art-frame-title">${escapeHtml(artifact.question || artifact.title)}</span> ${versionChip(artifact)}`
         + `<a class="inline-action" data-testid="art-frame-tab" href="${artifactUrl(origin, checkout, artifact.id, viewPath(artifact))}" target="_blank" rel="noopener">open in new tab</a>`
         + closeCross('art-frame-close', CLOSE_FRAME)
       + `</div>`
@@ -297,6 +374,8 @@ export const ARTIFACT_CSS = `
         .art-link:hover { text-decoration:underline; }
         .art-copy, .art-hide { color:#8b949e;cursor:pointer; }
         .art-copy:hover, .art-hide:hover { color:#e6edf3; }
+        /* Hide is a small cross, out of the text's way. */
+        .art-hide { font-size:14px;line-height:1; }
         /* Hides a whole terminal's artifacts at once: red, as "terminate" is. */
         .art-clear, .art-clear:hover { color:#f85149;border-color:#f85149;background:#2d1517; }
         /* One group per terminal: a divider between groups, its artifacts set in under its name. */
@@ -311,13 +390,29 @@ export const ARTIFACT_CSS = `
         .art-older summary:hover { color:#e6edf3;border-color:#8b949e; }
         .art-older summary::-webkit-details-marker { display:none; }
         .art-older[open] { opacity:.8; }
+        .questions-col { width:16%;font-size:11px;vertical-align:top; }
+        /* A question in bold, the start of its answer under it in grey, cut to three lines: the whole answer opens in the frame. */
+        .q-row { margin-bottom:6px;display:flex;align-items:flex-start;gap:6px; }
+        .q-open { flex:1;min-width:0;cursor:pointer;border-left:2px solid #a371f7;padding-left:6px; }
+        .q-open:hover .q-text { text-decoration:underline; }
+        .q-text { display:block;color:#d2a8ff;font-weight:600;overflow-wrap:anywhere; }
+        .q-answer { display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:#8b949e;overflow-wrap:anywhere; }
+        .md-mini p, .md-mini ul, .md-mini ol, .md-mini pre, .md-mini blockquote, .md-mini h1, .md-mini h2, .md-mini h3 { margin:0;font-size:inherit;font-weight:inherit;padding:0;border:0; }
+        .md-mini code { background:#21262d;border-radius:3px;padding:0 3px; }
+        .md-mini ul, .md-mini ol { padding-left:14px; }
+        .q-tools { flex:none;color:#8b949e; }
+        .md-mini a { color:#58a6ff; }
+
         .art-modal { position:fixed;top:3vh;left:2vw;right:2vw;bottom:3vh;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px;z-index:300;display:flex;flex-direction:column;gap:8px; }
         .art-modal:empty { display:none; }
         .art-frame-head { display:flex;align-items:center;gap:8px;font-size:12px;color:#c9d1d9; }
         .art-frame-title { flex:1;font-weight:600;color:#e6edf3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+        .art-frame-question { flex:0 1 auto;margin-right:auto;font-size:24px;line-height:1.3;white-space:normal;padding:4px 0;background:linear-gradient(90deg,#d2a8ff,#79c0ff,#7ee787);-webkit-background-clip:text;background-clip:text;color:transparent; }
         .art-frame { flex:1;min-height:0;width:100%;border:1px solid #30363d;border-radius:6px;background:#fff; }
         /* Stacked cells (the narrow page, the tray): the widths above come after ROW_CSS and would win over its own narrow rule. */
         @media (max-width: 900px) {
             .artifacts-col, #tab-checkouts .status-col { width:100%; }
             .artifacts-col:empty { display:none; }
+            .questions-col { width:100%; }
+            .questions-col:empty { display:none; }
         }`;
