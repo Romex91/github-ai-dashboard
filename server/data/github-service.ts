@@ -37,17 +37,18 @@ import { models } from './models.ts';
 import { createSession, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
 import { NEW_LINES_SHOWN, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type StatusLine } from './checkout-status.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
-import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines } from './cooperation.ts';
+import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines, userEntered } from './cooperation.ts';
 import { clearArtifacts, clearWork } from './checkout-dir.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
-import { count as countArtifacts, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
+import { count as countArtifacts, file as artifactFile, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import type { SystemEvent } from '../../shared/plugin.ts';
 import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
+import { loadRepoNicknames, updateRepoNicknames, type RepoNicknames } from './repo-nicknames.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow,
   checkoutId, cloneAddr, DASH_EVENT_KINDS, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
@@ -386,6 +387,9 @@ export class GithubService {
     return installUpdates();
   }
   repoColors: RepoColorMap = loadRepoColors();
+  repoNicknames: RepoNicknames = loadRepoNicknames();
+  /** The nickname call in flight: one at a time, so two passes never ask for the same set twice. */
+  private nicknaming: Promise<void> = Promise.resolve();
   /** The verdicts saved by an earlier run of the server, and by this one — see SAVED_VERDICTS. */
   private savedVerdicts: Record<string, SavedVerdict> = Object.fromEntries(Object.entries(readJson<Record<string, SavedVerdict>>(SAVED_VERDICTS, {}))
     .filter(([, saved]) => saved.format === VERDICT_FORMAT));
@@ -525,7 +529,10 @@ export class GithubService {
       if (!restored) writeJson(SAVED_LISTS, { ...readJson<SavedLists>(SAVED_LISTS, {}), [period]: { at: this.fetchedAt, lists } });
       this.prune();
       this.fillClones();
-      this.repoColors = updateRepoColors([...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))]);
+      const repos = [...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))];
+      this.repoColors = updateRepoColors(repos);
+      // Not awaited: the lists are published without waiting for an AI. A tab shows the repo's name until it answers.
+      this.nicknaming = this.nicknaming.then(() => updateRepoNicknames(repos)).then((nicknames) => { this.repoNicknames = nicknames; }, reportFailure);
     });
   }
 
@@ -1194,9 +1201,15 @@ export class GithubService {
     if (was !== undefined && at > was) this.noteAnswer(clone.path, at);
   }
 
-  /** Keys typed in a terminal on the dashboard's page: an Enter sent them, which answers now, not at the next look. */
-  typedInPage(addr: string, bytes: Buffer): void {
-    if (bytes.includes(0x0d)) this.noteAnswer(addr, Date.now());
+  /**
+   * Enter pressed in the terminal `terminal` of the checkout at `addr` on the
+   * dashboard's page, sending `line` (empty: nothing shown on it). It answers a
+   * red row now, not at the next look; and the agents read the line in the
+   * cooperation log, Claude or no Claude in that terminal.
+   */
+  entered(addr: string, terminal: string, line: string): void {
+    this.noteAnswer(addr, Date.now());
+    if (line) void userEntered(addr, terminal, line).catch(reportFailure);
   }
 
   /**
@@ -1223,8 +1236,8 @@ export class GithubService {
   }
 
   /**
-   * The user opened a checkout's terminals dialog, or opened or used one of its
-   * artifacts in the dashboard's frame: an `active` event for the plugins, now.
+   * The user opened a checkout's terminals dialog, or opened one of its
+   * artifacts: an `active` event for the plugins, now.
    * A checkout the walks do not know (it went away meanwhile) is no event.
    */
   noteActive(checkout: string, kind: 'terminals' | 'artifact', artifactId?: string): void {
@@ -1467,6 +1480,28 @@ export class GithubService {
   }
 
   /** Every artifact here and on each of `hosts`, newest first — the Artifacts tab. */
+  /**
+   * The host name the terminals page of the checkout at `addr` is opened at:
+   * `<machine>_<path in its home>.localhost` (`mac_3-popmenu_control.localhost`),
+   * which reaches this machine like localhost. Each checkout its own, so its
+   * tabs have their own six connections. Null for a checkout not listed.
+   */
+  terminalsHostOf(addr: string): string | null {
+    const shown = this.checkoutOf(addr)?._checkoutDisplayPath;
+    if (!shown) return null;
+    const [machine = '', path = ''] = shown.split(/:(.*)/);
+    const label = `${machine}_${path.replace(/^~?\//, '')}`.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 63);
+    return label ? `${label}.localhost` : null;
+  }
+
+  /** The user's question an artifact of a checkout answers; '' for any other artifact, or one no longer listed. */
+  /** A question the user asked and its whole answer, as the agent wrote it: Markdown. */
+  async answerOf(addr: string, id: string): Promise<{ row: ArtifactRow; answer: string }> {
+    const row = this.artifactOf(addr, id);
+    if (!row.artifact.question) throw new Error(`Artifact ${id} in ${addr} answers no question.`);
+    return { row, answer: (await artifactFile(addr, id, row.artifact.open)).toString('utf8') };
+  }
+
   /** One artifact of a checkout, as the walks last read it. */
   artifactOf(addr: string, id: string): ArtifactRow {
     const row = this.artifacts.find((each) => each.addr === addr && each.artifact.id === id);

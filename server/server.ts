@@ -39,10 +39,10 @@ import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes }
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
-import { attentionView, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
+import { attentionView, terminalsTabTitle, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import * as artifacts from './data/artifacts.ts';
-import { artifactFrame, artifactMime, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framedHtml, framePage } from './render/artifact-view.ts';
+import { answerDialog, artifactMime, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -555,6 +555,27 @@ async function displayAddr(mainAddr: string): Promise<string> {
  */
 const NETWORK_PATHS = new Set(['/tv', '/api/tv-live', '/public/error-banner.ts', '/public/vendor/datastar-1.0.3.js']);
 
+/** `localhost:7777`: the dashboard as this machine's browser opens it. */
+const LOCAL_HOST = /^(?:localhost|127\.0\.0\.1)(:\d+)?$/;
+/** `mac_3-popmenu_control.localhost:7777`: a terminals page's own host name. */
+const TERMINALS_HOST = /^[a-z0-9_-]+\.localhost(:\d+)?$/;
+
+/**
+ * Where a GET belongs, when not here. A terminals page at its checkout's host name:
+ * Chrome holds at most six connections to one host, and a terminals tab holds
+ * one for good, in the background too (its title turns red there), so a few
+ * of them on one host left no connection for the keys typed in another. And
+ * the dashboard back at plain localhost, where its own connections are.
+ */
+function movedTo(req: http.IncomingMessage, pathname: string): string | null {
+  const host = req.headers.host ?? '';
+  const port = /:\d+$/.exec(host)?.[0] ?? '';
+  if (pathname === '/' && TERMINALS_HOST.test(host)) return `http://localhost${port}${req.url}`;
+  if (pathname !== '/terminals' || !LOCAL_HOST.test(host)) return null;
+  const name = githubService.terminalsHostOf(githubService.cloneAddr(param(req, 'clonePath')));
+  return name ? `http://${name}${port}${req.url}` : null;
+}
+
 function requireThisMachine(req: http.IncomingMessage, what: string): void {
   if (!fromThisMachine(req)) {
     throw new Error(`${what} are only served to the machine the dashboard runs on.`);
@@ -701,7 +722,11 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     return;
   }
 
-  if (pathname === '/' && req.method === 'GET') {
+  // A terminals page opens at its repo's own host name (terminalsHostOf), and the dashboard at plain localhost.
+  const moved = req.method === 'GET' && !TWIN_SERVERS ? movedTo(req, pathname) : null;
+  if (moved) {
+    res.writeHead(302, { Location: moved }).end();
+  } else if (pathname === '/' && req.method === 'GET') {
     handleGet(req, res, () => renderDashboard(req));
   } else if (pathname === '/api/ai-row' && req.method === 'GET') {
     // One row's verdict, asked for by the row itself the first time it scrolls
@@ -1220,7 +1245,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // A checkout's terminals page: what a row's tmux link opens. Empty; it asks /api/terminals.
     requireLocal(req);
     handleGet(req, res, async () => buildTerminalsPageHtml({
-      clonePath: param(req, 'clonePath'), columnWidths: columnWidthsFor(req).all(), activity: githubService.terminalActivity(hostsOf(req)), pageHosts: pageHostsFor(req), query: requestQuery(req),
+      clonePath: param(req, 'clonePath'), tabTitle: terminalsTabTitle(githubService.checkoutOf(githubService.cloneAddr(param(req, 'clonePath'))), githubService.cloneAddr(param(req, 'clonePath')), githubService.repoNicknames), columnWidths: columnWidthsFor(req).all(), activity: githubService.terminalActivity(hostsOf(req)), pageHosts: pageHostsFor(req), query: requestQuery(req),
     }));
   } else if (pathname === '/api/terminals' && req.method === 'GET') {
     // The terminals page filling itself (`start`: a checkout with no terminal
@@ -1236,14 +1261,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // the names follow on the same response.
       if (list.sessions.length && await tmux.namePlaceholders(addr)) patch.patchElements(terminalsDialog(req, { addr, list: await githubService.terminals(addr, false), tabTitle: githubService.tabTitleOffer() }));
     }));
-  } else if (pathname === '/api/artifact-frame' && req.method === 'GET') {
-    // A click on an artifact: it opens in the frame, and opening it is time on the checkout's work.
-    sendPatches(req, res, (patch) => {
+  } else if (pathname === '/api/question' && req.method === 'GET') {
+    // A click on an answered question: the whole answer, in a dialog of the page. Opening it is time on the checkout's work.
+    sendPatches(req, res, async (patch) => {
       const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
-      const row = githubService.artifactOf(addr, param(req, 'id'));
+      const { row, answer } = await githubService.answerOf(addr, param(req, 'id'));
       githubService.noteActive(addr, 'artifact', row.artifact.id);
-      patch.patchElements(artifactFrame(row, artifactsOriginOf(req), requestQuery(req)));
-      signals(patch, { _artOpen: true });
+      patch.patchElements(answerDialog(row, answer));
+      signals(patch, { _qOpen: true });
     });
   } else if (pathname === '/api/artifact-hide' && req.method === 'POST') {
     // An artifact's "hide", or an ended terminal's "clear all": off the list for good. The page that asked gets its cell again at once; the others through their streams.
@@ -1256,12 +1281,6 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(rows, artifactsOriginOf(req), requestQuery(req), addr)));
         patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'questions-col', questionsCell(rows, artifactsOriginOf(req), requestQuery(req), addr)));
       });
-    });
-  } else if (pathname === '/api/artifact-activity' && req.method === 'POST') {
-    // The artifact in the frame says the user is using it (its activity script, at most every 30 s).
-    handlePost(req, res, () => {
-      githubService.noteActive(githubService.cloneAddr(githubService.addrOf(param(req, 'checkout'))), 'artifact', param(req, 'id'));
-      return sendPatches(req, res);
     });
   } else if (pathname === '/api/terminals/row' && req.method === 'GET') {
     // Held open by a terminals page for as long as it is shown: its checkout's
@@ -1279,12 +1298,17 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sentAttention = '';
       let sentTodo = '';
       let sentNames = '';
+      let sentTitle = '';
       const sentArts = new Map<string, string>();
       while (open) {
         const drawn = checkoutFor(req, addr);
         const row = terminalRow(addr, drawn);
         if (row !== sent) patch.patchElements(row);
         sent = row;
+        // The tab's title, which turns red while the checkout needs the user: seen from a tab in the background.
+        const title = terminalsTabTitle(drawn.checkout, addr, githubService.repoNicknames);
+        if (title !== sentTitle) patch.patchSignals(JSON.stringify({ _tabTitle: title }));
+        sentTitle = title;
         // The head's "require action" button and its list, as statuses turn red and green.
         const attention = attentionView(drawn.attention, drawn.query, drawn.vscode);
         if (attention !== sentAttention) patch.patchElements(attention);
@@ -1379,8 +1403,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     requireLocal(req);
     handleRaw(req, res, async () => {
       const bytes = await bodyOf(req);
-      tmux.typeInto(param(req, 'sid'), bytes);
-      githubService.typedInPage(tmux.checkoutOfTerminal(param(req, 'sid')), bytes);
+      const addr = tmux.checkoutOfTerminal(param(req, 'sid'));
+      tmux.typeInto(param(req, 'sid'), bytes, (terminal, line) => githubService.entered(addr, terminal, line));
       res.writeHead(204).end();
     });
   } else if (pathname === '/api/terminals/resize' && req.method === 'POST') {
@@ -1706,7 +1730,10 @@ http.createServer((req, res) => {
     // A checkout id (machine:path), which any dashboard makes the same: resolved to how THIS one reaches it.
     const addr = githubService.cloneAddr(githubService.addrOf(Buffer.from(checkout, 'base64url').toString()));
     const headers = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
-    // The page that shows a non-HTML file in the dashboard's frame: the file is next to it, on this origin.
+    // The user opened an artifact (the browser loads it as a page, not as a part of one): one moment of work on its checkout.
+    // Only the opening: what they do on the page after is not reported.
+    if (req.headers['sec-fetch-dest'] === 'document') githubService.noteActive(addr, 'artifact', id);
+    // The page that shows a non-HTML file, Markdown rendered: the file is next to it, on this origin.
     if (path[0] === FRAME_DIR) {
       const file = path.slice(1).join('/');
       const text = ['text', 'markdown'].includes(frameKind(file)) ? (await artifacts.file(addr, id, file)).toString('utf8') : null;
@@ -1717,8 +1744,7 @@ http.createServer((req, res) => {
     const bytes = await artifacts.file(addr, id, path.join('/'));
     const mime = artifactMime(path.at(-1)!);
     res.writeHead(200, { ...headers, 'Content-Type': mime });
-    // A page carries the activity script: in the dashboard's frame it reports that the user is using it.
-    res.end(mime.startsWith('text/html') ? framedHtml(bytes) : bytes);
+    res.end(bytes);
   });
 }).listen(ARTIFACTS_PORT);
 

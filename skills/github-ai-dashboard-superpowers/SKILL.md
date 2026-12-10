@@ -11,12 +11,16 @@ The user watches their pull requests and checkouts on the GitHub AI Dashboard. E
 2. **Status** — the one line the user reads about this checkout, and how you ask for them.
 3. **TODO list** — the user's plan for this checkout, which you keep with the dashboard's judge.
 4. **Artifacts** — how your work shows up on the dashboard.
-5. **Decisions** — how you ask the user to choose between options.
-6. **Code review** — how the user reviews code with you: diff by diff.
-7. **Ideas** — how you put your own ideas to the user.
-8. **What the dashboard does to the checkout** — so nothing it does surprises you.
+5. **Questions** — how you answer the user's questions: with `scripts/question`, never only in the chat.
+6. **Terminals** — how you read the other terminals of this checkout.
+7. **Decisions** — how you ask the user to choose between options.
+8. **Code review** — how the user reviews code with you: diff by diff.
+9. **Ideas** — how you put your own ideas to the user.
+10. **What the dashboard does to the checkout** — so nothing it does surprises you.
 
 The scripts are in this skill's directory and run from anywhere inside the checkout.
+
+**From your first reply on:** a question from the user is answered with `scripts/question answer` ("Questions"), and anything you need from them is a report and one prompt-tool question ("Decisions"). The stop hook sends back a turn that does otherwise.
 
 # Cooperation log
 
@@ -40,6 +44,8 @@ sh <skill dir>/scripts/coop path
 ```
 
 `log` stamps the entry itself: `YYYY-MM-DD HH:MM [name] text`. That is the whole API: `log`, `read`, `monitor`, `path`.
+
+The dashboard writes two kinds of line into it too: `[name] left the room.` when an agent's terminal ended, and `[user] typed in <terminal>: <line>` for every line the user sends with Enter in a terminal of this checkout on the dashboard's page, Claude or plain shell. That is what the user is doing right now: read it before you act on what you think they want.
 
 **Your current is also your terminal's status line.** When you run inside a tmux terminal, `log` puts `[name] text` in the status bar at the bottom of it, where the user sees it at a glance — on the dashboard's live terminals too. So log whenever what you are doing changes, and write the entry as you would want it read there: what you are on right now, in a few words, first.
 
@@ -271,6 +277,17 @@ sh <skill dir>/scripts/question list     # the questions this terminal answered
 - **The answer in Markdown**: what, why, and how you know. Find out first, then write it; a guess says it is one.
 - **Then go on with what you were doing.** No pause, no waiting for a "go on": the answer is on the dashboard. A question asked in place of an answer in the prompt tool: answer it, then ask that same question again.
 - A request worded as a question ("can you fix the test?") is an order: do it.
+
+# Terminals
+
+The checkout may have other terminals: another agent at work, a server, a command the user ran. Read them yourself; never ask the user to copy from one or for leave to look.
+
+```sh
+sh <skill dir>/scripts/terminals list                          # id, name, agent status; "(you)" is yours
+sh <skill dir>/scripts/terminals show twin-checkout-upgrade 300  # its screen and the 300 lines above it
+```
+
+Read-only: it types nothing into another terminal. To have another agent do something, write it in the cooperation log.
 
 # Decisions
 

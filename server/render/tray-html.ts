@@ -17,7 +17,7 @@ import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { addItem, checklistRows, checklistToggle, stepId, untick } from './checklist-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
-import { artifactFrameHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
+import { answerDialogHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
 import { hostLoadValue, hostStyle, type PageHosts } from './host-view.ts';
 
@@ -453,7 +453,7 @@ export function buildTrayHtml(view: TrayView): string {
         + columnWidthStyle(view.columnWidths)
       + `</head>`
       /* The open tab outlives a reload — a branch change from a TODO reloads the page — as the dashboard's tab does. */
-      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _hiddenOpen: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _artOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}', _hostLoad: ${hostLoadValue(view.pageHosts)}}"`
+      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _hiddenOpen: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _qOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}', _hostLoad: ${hostLoadValue(view.pageHosts)}}"`
         + ` data-effect="localStorage.setItem('trayPane', $_pane)">`
         + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
@@ -523,7 +523,7 @@ export function buildTrayHtml(view: TrayView): string {
         + promptHost()
         + columnsMenuHost() + columnsMenuReopen(view.query)
         + terminalHost()
-        + artifactFrameHost()
+        + answerDialogHost()
         /* What a row's checkout button opens, as on the dashboard. */
         + dialogHost()
         + checkoutDialogHost()

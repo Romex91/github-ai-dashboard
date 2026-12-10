@@ -471,6 +471,8 @@ class Attached {
   readonly sid = randomUUID();
   private readonly child: ChildProcess;
   private readonly pane: string;
+  /** The session's name when this attached: what the cooperation log calls the terminal. */
+  private readonly name: string;
   /** What to do with each command's reply, in the order the commands were sent — replies come back in that order. */
   private readonly replies: ((lines: string[], ok: boolean) => void)[] = [];
   private pending = Buffer.alloc(0);
@@ -498,6 +500,7 @@ class Attached {
     this.onSize = onSize;
     this.onEnd = onEnd;
     this.pane = session.pane;
+    this.name = session.name;
     const command = [...tmuxCommand(host), '-C', 'attach-session', '-t', session.id];
     this.child = host
       ? spawnSsh(host, [], command.map(shq).join(' '))
@@ -593,11 +596,24 @@ class Attached {
     this.onEnd(reason, failed);
   }
 
-  /** What was typed, as the bytes a terminal would send. */
-  write(data: Buffer): void {
-    for (let at = 0; at < data.length; at += 256) {
-      const hex = [...data.subarray(at, at + 256)].map((byte) => byte.toString(16).padStart(2, '0')).join(' ');
-      this.command(`send-keys -t ${this.pane} -H ${hex}`);
+  /**
+   * What was typed, as the bytes a terminal would send. On an Enter, `entered`
+   * gets the line it sent: the cursor's line as the screen shows it just before
+   * the Enter lands (tmux runs this client's commands in order), cleaned as the
+   * watch cleans it (typedLine). Read off the screen, not the bytes: what was
+   * recalled or completed is there, and a password typed blind is not. Plus
+   * the text sent WITH the Enter (a paste): the shell has not echoed it yet.
+   */
+  write(data: Buffer, entered: (terminal: string, line: string) => void): void {
+    const enter = data.indexOf(0x0d);
+    if (enter < 0) { this.send(data); } else {
+      this.send(data.subarray(0, enter));
+      // The cursor too: capture-pane drops a line's trailing spaces, the one after the prompt among them.
+      let [x, y] = [0, -1];
+      this.command(`display-message -p -t ${this.pane} '#{cursor_x} #{cursor_y}'`, (lines) => { [x = 0, y = -1] = (lines[0] ?? '').split(' ').map(Number); });
+      const sentWith = data.subarray(0, enter).toString('utf8').replace(/\x1b\[[0-9;]*[~A-Za-z]/g, '').replace(/[\x00-\x1f\x7f]/g, '');
+      this.command(`capture-pane -p -t ${this.pane}`, (lines) => entered(this.name, typedLine((lines[y] ?? '').padEnd(x) + sentWith)));
+      this.send(data.subarray(enter));
     }
     // The user typed here: `artifact add` reads this to tell which artifacts
     // they have already seen. A terminal tmux owns has that in its client's
@@ -608,6 +624,13 @@ class Attached {
     if (now !== this.typedAt && data.toString('latin1').replace(TERMINAL_REPLIES, '') !== '') {
       this.typedAt = now;
       this.command(`set-option -t ${this.pane} @ghs_input ${now}`);
+    }
+  }
+
+  private send(data: Buffer): void {
+    for (let at = 0; at < data.length; at += 256) {
+      const hex = [...data.subarray(at, at + 256)].map((byte) => byte.toString(16).padStart(2, '0')).join(' ');
+      this.command(`send-keys -t ${this.pane} -H ${hex}`);
     }
   }
 
@@ -711,7 +734,7 @@ function held(sid: string): Attached {
   return hold;
 }
 
-export const typeInto = (sid: string, data: Buffer): void => held(sid).write(data);
+export const typeInto = (sid: string, data: Buffer, entered: (terminal: string, line: string) => void): void => held(sid).write(data, entered);
 /** The checkout a page's terminal belongs to. */
 export const checkoutOfTerminal = (sid: string): string => { held(sid); return checkouts.get(sid)!; };
 export const resize = (sid: string, cols: number, rows: number, hidden: boolean): void => held(sid).resize(cols, rows, hidden);

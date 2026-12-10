@@ -213,7 +213,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + head
       + `</div>`
       + (confirm ? '' : tabTitleOffer(tabTitle, query))
-      // --terms: how many cards share the width at first. Then each card's right edge drags (CSS resize).
+      // --terms: how many cards share the width at first, each at most 1000px or the window. Then each card's right edge drags (CSS resize).
       + `<div id="term-list" class="term-list" data-testid="term-list" style="--terms: ${Math.max(sessions.length, 1)}" data-signals="{_termRenaming: '', _termName: ''}">`
         + body
         // What the terminals that ended attached: a column of its own, right of the cards, there only while it holds something.
@@ -232,7 +232,8 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + `<span class="term-actions">${actions}</span>`
       + `</div>`
       // Its own stream: the row above as it changes — a status, a chip, an artifact. 'cleanup' ends it when the dialog is emptied or closed.
-      + (live ? `<div hidden id="term-row-live" data-init="@get('${href('/api/terminals/row', { clonePath: addr }, query)}', {requestCancellation: 'cleanup', retryMaxCount: Infinity})"></div>` : '')
+      // Open in a background tab too (`openWhenHidden`; Datastar closes a hidden tab's @get): its title turns red when the checkout needs the user.
+      + (live ? `<div hidden id="term-row-live" data-init="@get('${href('/api/terminals/row', { clonePath: addr }, query)}', {requestCancellation: 'cleanup', retryMaxCount: Infinity, openWhenHidden: true})"></div>` : '')
     + `</div>`
   );
 }
@@ -352,6 +353,19 @@ export function todoView(todo: Todo | undefined, query: string): string {
   );
 }
 
+/**
+ * The terminals page's tab title, `<project>:<task>`: the repo's nickname (its
+ * name until it has one; the folder when the checkout is not listed yet), then
+ * its PR's title, or its branch while it has none. Led by a red dot while the
+ * checkout needs the user (a red status), so a tab in the background says so.
+ */
+export function terminalsTabTitle(checkout: DashItem | null, addr: string, nicknames: Record<string, string>): string {
+  const repo = checkout?.repo.split('/').pop();
+  const project = repo ? nicknames[repo.toLowerCase()] ?? repo : parseCloneAddr(addr).path.split('/').filter(Boolean).pop() ?? '';
+  const task = checkout?.title || checkout?._checkoutBranch || 'no branch';
+  return `${checkout?.ai?.statusClass === 'bad' ? '🔴 ' : ''}${project}:${task}`;
+}
+
 export function attentionView(rows: ActionRow[], query: string, vscode: boolean): string {
   const n = rows.length;
   if (!n) return `<span id="term-attn"></span>`;
@@ -403,7 +417,7 @@ export const TERMINAL_CSS = `
         .term-todo-table { border-collapse:collapse;width:100%; }
         .term-todo-table td { padding:4px 8px; }${CHECKLIST_CSS}
         .term-list { flex:1;min-height:0;display:flex;gap:8px;overflow-x:auto; }
-        .term-card { flex:0 0 auto;width:max(600px, calc(100% / var(--terms, 1) - 8px));min-width:300px;resize:horizontal;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117; }
+        .term-card { flex:0 0 auto;width:min(1000px, 100%, max(600px, calc(100% / var(--terms, 1) - 8px)));min-width:300px;resize:horizontal;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117; }
         .term-title { display:flex;align-items:center;gap:6px;padding:4px 8px;background:#161b22;border-bottom:1px solid #30363d; }
         .term-label { display:flex;align-items:center;gap:6px;min-width:0;margin-right:auto; }
         .term-name-input { flex:1;min-width:0;margin-right:auto;font:inherit;color:#e6edf3;background:#0d1117;border:1px solid #58a6ff;border-radius:3px;padding:1px 4px; }
@@ -473,7 +487,7 @@ export const TERMINAL_CSS = `
         .term-arts-split:hover { border-left-color:#8b949e; }
         .term-arts-ended { flex:0 0 320px;overflow-y:auto;padding:8px;border:1px solid #30363d;border-radius:6px;font-size:12px;background:#0d1117; }
         /* The cards share what the column leaves. */
-        .term-list:has(> .term-arts-ended:not(:empty)) .term-card { width:max(600px, calc((100% - 328px) / var(--terms, 1) - 8px)); }
+        .term-list:has(> .term-arts-ended:not(:empty)) .term-card { width:min(1000px, 100%, max(600px, calc((100% - 328px) / var(--terms, 1) - 8px))); }
         /* Over the terminal until its screen comes (terminal.ts hides it): Loading..., or why it is still empty and when it tries again.
            Clicks go through to the terminal, but not on an error: that one copies itself (error-banner.ts). */
         .term-note { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;text-align:center;background:#0d1117;color:#8b949e;pointer-events:none; }

@@ -6,8 +6,11 @@
 //   - the turn's last message needs nothing from the user: a choice, an answer,
 //     a fix only they can make, a blocker. Whatever it needs goes to the prompt
 //     tool as a decision, after a report (SKILL.md, "Decisions").
-// Each refusal says exactly what to run. Outside a git checkout, and on the
-// turn it already sent back once, it lets the turn end.
+// Each refusal says exactly what to run. Outside a git checkout it lets the
+// turn end. A question is checked at EVERY stop, however often the agent was
+// sent back: it cannot loop, since an answer lands in `question list` and the
+// next check passes. The decision check runs once per turn: it judges wording,
+// and a second refusal of it could go on forever.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -16,8 +19,8 @@ import { fileURLToPath } from 'node:url';
 // The claude this hook runs reads the same settings: it must not judge itself.
 if (process.env.GHD_STOP_HOOK) process.exit(0);
 const input = JSON.parse(readFileSync(0, 'utf8'));
-// Sent back once already: the agent saw the rule. A second refusal would only loop.
-if (input.stop_hook_active) process.exit(0);
+// Sent back already this turn: only the questions are checked again.
+const again = !!input.stop_hook_active;
 
 const SKILL = dirname(fileURLToPath(import.meta.url));
 const run = (script, args = []) => execFileSync('sh', [join(SKILL, script), ...args], { cwd: input.cwd || '.', encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -53,6 +56,14 @@ function conversation() {
         said.push(...Object.entries(answers).map(([asked, answer]) => `USER, in the prompt tool, to "${asked.slice(0, 200)}": ${answer}`));
         last = '';
       }
+    }
+    // Typed while the agent was working: Claude Code hands it over mid-turn, as an attachment, never as a user entry.
+    const queued = entry.type === 'attachment' && entry.attachment?.type === 'queued_command' && entry.attachment.origin?.kind === 'human' ? entry.attachment.prompt : undefined;
+    if (typeof queued === 'string' && queued.trim()) {
+      const line = `USER: ${queued.trim().slice(0, 1500)}`;
+      if (!said.includes(line)) said.push(line);
+      last = '';
+      ended = false;
     }
     if (entry.type === 'assistant' && Array.isArray(content)) {
       const text = content.filter((part) => part.type === 'text').map((part) => part.text).join('\n').trim();
@@ -105,7 +116,7 @@ const raw = execFileSync('claude', ['-p', '--model', 'opus', '--no-session-persi
 });
 const verdict = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
 const unanswered = (verdict.unanswered ?? []).filter(Boolean);
-const needs = String(verdict.needs ?? '').trim();
+const needs = again ? '' : String(verdict.needs ?? '').trim();
 
 const steps = [];
 if (unanswered.length) {

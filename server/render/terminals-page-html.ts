@@ -10,18 +10,21 @@
 // was filled by, so what it draws, and every patch after (a new terminal, a
 // rename, one that ended), lands in the same `#term-modal`.
 import { type ColumnWidthMap, type TerminalActivities } from '../../shared/types.ts';
-import { attr, columnWidthStyle, href, ROW_CSS, terminalActivitySignals, ESC_CLOSES } from './row-render.ts';
+import { escapeHtml } from '../lib/helpers.ts';
+import { attr, jsString, columnWidthStyle, href, ROW_CSS, terminalActivitySignals, ESC_CLOSES } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { TERMINAL_CSS } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
-import { artifactFrameHost, ARTIFACT_CSS } from './artifact-view.ts';
+import { answerDialogHost, ARTIFACT_CSS } from './artifact-view.ts';
 import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
 import { hostLoadValue, hostStyle, type PageHosts } from './host-view.ts';
 
 export interface TerminalsPage {
   /** The checkout, as the row's link names it. */
   clonePath: string;
+  /** The tab's title as the page is drawn (terminalsTabTitle); the row's stream keeps it current. */
+  tabTitle: string;
   /** The column widths the terminals' checkout row is drawn with (viewResize). */
   columnWidths: ColumnWidthMap;
   /** Which checkouts have a terminal at work: the row's tmux icon. */
@@ -31,7 +34,7 @@ export interface TerminalsPage {
   query: string;
 }
 
-export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, pageHosts, query }: TerminalsPage): string {
+export function buildTerminalsPageHtml({ clonePath, tabTitle, columnWidths, activity, pageHosts, query }: TerminalsPage): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // `start`: a checkout with no terminal gets its first one, as the row's button always did.
   const fill = `@get('${href('/api/terminals', { clonePath, start: 1 }, query)}')`;
@@ -41,7 +44,7 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, page
         + `<script src="/public/error-banner.ts"></script>`
         + `<meta charset="UTF-8"/>`
         + `<meta name="viewport" content="width=device-width, initial-scale=1"/>`
-        + `<title>tmux terminals</title>`
+        + `<title>${escapeHtml(tabTitle)}</title>`
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
         + columnWidthStyle(columnWidths)
@@ -49,7 +52,8 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, page
       // The signals the checkout row's buttons and dialogs use, as on the dashboard. `_termOpen` stays true while
       // the page shows terminals; the branch-change question sets it false when it is answered or dismissed, and
       // the page then draws itself again.
-      + `<body data-signals="{_termOpen: true, _artOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}}">`
+      + `<body data-signals="{_termOpen: true, _qOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}, _tabTitle: ${jsString(tabTitle)}}">`
+        + `<div hidden data-effect="document.title = $_tabTitle"></div>`
         + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="($_reload || !$_termOpen) && location.reload()"></div>`
@@ -64,7 +68,7 @@ export function buildTerminalsPageHtml({ clonePath, columnWidths, activity, page
         + dialogHost()
         + checkoutDialogHost()
         /* The row's artifacts open in the frame here too: opening and using them is time on the checkout's work. */
-        + artifactFrameHost()
+        + answerDialogHost()
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
         + `<script defer src="/public/terminal.ts"></script>`
       + `</body>`

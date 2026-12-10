@@ -1,0 +1,62 @@
+#!/bin/sh
+# terminals — the other terminals of this checkout: what they are, and what is on their screens.
+#
+#   terminals list                      every terminal of this checkout: id, name, agent status ("you" marks yours)
+#   terminals show <name or id> [N]     that terminal's screen and the last N lines above it (default 200)
+#
+# Read-only: it types nothing into another terminal and changes nothing in it.
+# A terminal belongs to the checkout the dashboard opened it in (its tmux
+# session's @ghs_checkout); outside the dashboard's terminals, the checkout this
+# shell stands in.
+set -eu
+
+usage() {
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+# Every tmux call goes through the skill's resolver (scripts/tmux).
+tmux() { sh "$(dirname "$0")/tmux" "$@"; }
+
+# This checkout, as a real path: this terminal's @ghs_checkout, else the git checkout here.
+mine=''
+checkout=''
+if [ -n "${TMUX:-}" ]; then
+  mine=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{session_id}')
+  checkout=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{@ghs_checkout}')
+fi
+[ -n "$checkout" ] && [ -d "$checkout" ] || checkout=$(git rev-parse --show-toplevel 2>/dev/null) ||
+  { echo "terminals: not in a git checkout, and this terminal names none" >&2; exit 1; }
+checkout=$(cd "$checkout" && pwd -P)
+
+# This checkout's terminals, one per line: id TAB name TAB status. tmux running nowhere: none.
+ours() {
+  tmux list-sessions -F '#{session_id}	#{session_name}	#{@ghs_checkout}	#{@ghs_status}' 2>/dev/null |
+    while IFS='	' read -r id name dir status; do
+      if [ -n "$dir" ] && [ -d "$dir" ] && [ "$(cd "$dir" && pwd -P)" = "$checkout" ]; then printf '%s\t%s\t%s\n' "$id" "$name" "$status"; fi
+    done
+}
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  list)
+    [ $# -eq 0 ] || usage
+    found=$(ours)
+    [ -n "$found" ] || { echo "No terminals of $checkout."; exit 0; }
+    printf '%s\n' "$found" | while IFS='	' read -r id name status; do
+      printf '%s\t%s%s\t%s\n' "$id" "$name" "$([ "$id" = "$mine" ] && echo ' (you)' || true)" "$status"
+    done
+    ;;
+  show)
+    [ $# -ge 1 ] && [ $# -le 2 ] || usage
+    lines=${2:-200}
+    case $lines in ''|*[!0-9]*) usage ;; esac
+    # By id or by name, among this checkout's terminals only.
+    id=$(ours | awk -F '	' -v t="$1" '$1 == t || $2 == t { print $1; exit }')
+    [ -n "$id" ] || { echo "terminals: no terminal \"$1\" in $checkout; see: terminals list" >&2; exit 1; }
+    # The active pane, joined lines (-J): what the user sees, wrapped lines whole.
+    tmux capture-pane -p -J -S "-$lines" -t "$id" | awk 'NF { blank = 0; print; next } !blank++ { print }'
+    ;;
+  *) usage ;;
+esac

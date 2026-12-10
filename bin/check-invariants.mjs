@@ -604,8 +604,10 @@ check('a keystroke that answers a red status turns it green at once, with no AI,
   /if \(was !== undefined && at > was\) this\.noteAnswer\(clone\.path, at\);/.test(svc)
   && /if \(!this\.answers\(addr, at\)\) return;\s*this\.answeredAt\.set\(addr, at\);\s*this\.restatedAt\.set\(addr, Date\.now\(\)\);[\s\S]{0,160}this\.restate\(row\);\s*this\.hasNews\(addr\);/.test(svc)
   && /if \(answeredAt > judgedAt && answeredAt > \(line\?\.at \?\? 0\)\) \{[\s\S]{0,80}ai\.statusClass = 'good';/.test(svc)
-  && /if \(bytes\.includes\(0x0d\)\) this\.noteAnswer\(addr, Date\.now\(\)\);/.test(svc)
-  && /githubService\.typedInPage\(tmux\.checkoutOfTerminal\(param\(req, 'sid'\)\), bytes\);/.test(srv)
+  && /entered\(addr: string, terminal: string, line: string\): void \{\s*this\.noteAnswer\(addr, Date\.now\(\)\);/.test(svc)
+  && /tmux\.typeInto\(param\(req, 'sid'\), bytes, \(terminal, line\) => githubService\.entered\(addr, terminal, line\)\);/.test(srv)
+  // The line an Enter sends is read off the screen before the Enter lands, and cleaned as the watch cleans a line: one cleaner.
+  && /this\.command\(`capture-pane -p -t \$\{this\.pane\}`, \(lines\) => entered\(this\.name, typedLine\(\(lines\[y\] \?\? ''\)\.padEnd\(x\) \+ sentWith\)\)\);\s*this\.send\(data\.subarray\(enter\)\);/.test(read('server/data/tmux.ts'))
   && /if \(at <= since \|\| this\.answered\.get\(addr\) === since\) return false;/.test(svc),
   'a status that stays red after I answered until an AI has read the whole checkout, or a judge run on every keystroke');
 
@@ -1543,13 +1545,21 @@ check('the terminals dialog draws its checkout as the Checkouts tab does minus t
   && /const terminal = live\.find\(\(each\) => each\.key === row\.artifact\.terminalId\);/.test(svc)
   && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\)/.test(read('server/render/dashboard-html.ts')) && /checkoutWithArtifacts\(todo\.row, ctx/.test(read('server/render/tray-html.ts'))
   && !/checkoutRow\(/.test([read('server/render/dashboard-html.ts'), read('server/render/tray-html.ts')].join('\n'))
-  && /\(live \? `<div hidden id="term-row-live" data-init="@get\('\$\{href\('\/api\/terminals\/row', \{ clonePath: addr \}, query\)\}', \{requestCancellation: 'cleanup'/.test(termView)
+  && /\(live \? `<div hidden id="term-row-live" data-init="@get\('\$\{href\('\/api\/terminals\/row', \{ clonePath: addr \}, query\)\}', \{requestCancellation: 'cleanup', retryMaxCount: Infinity, openWhenHidden: true\}/.test(termView)
   && /\.\.\.checkoutFor\(req, dialog\.addr\), live: !TWIN_SERVERS/.test(srv) && !/patchElements\(terminalDialog\(/.test(srv),
   'a dialog whose row drifts from the Checkouts tab, a stream that outlives its dialog, or a dialog drawn without its row');
+// A terminals tab keeps its row stream open in the background (its title turns red there). Chrome gives one host six
+// connections, so on 2026-12-10 a few background tabs on localhost left none for the keys typed in another: each repo's
+// terminals page lives at its own host name instead, one per checkout.
+check('a terminals tab open in the background never takes the connections another tab types through',
+  /openWhenHidden: true/.test(read('server/render/terminal-view.ts'))
+  && /if \(pathname !== '\/terminals' \|\| !LOCAL_HOST\.test\(host\)\) return null;/.test(read('server/server.ts'))
+  && /return label \? `\$\{label\}\.localhost` : null;/.test(read('server/data/github-service.ts')),
+  'typing that hangs for good in one terminals tab because others sit open in the background');
 // Typing is addressed by a hold's id and by nothing else — never by a session
 // name or a path, which another page could guess.
 check('keys reach a terminal only through the id its stream was given',
-  /export const typeInto = \(sid: string, data: Buffer\)/.test(tmuxSrc) && /readonly sid = randomUUID\(\)/.test(tmuxSrc)
+  /export const typeInto = \(sid: string, data: Buffer, /.test(tmuxSrc) && /readonly sid = randomUUID\(\)/.test(tmuxSrc)
   && /tmux\.typeInto\(param\(req, 'sid'\)/.test(srv),
   'input addressed by anything guessable lets any page type into a shell');
 // xterm.js builds its DOM inside the element; a morph that walks into it tears
@@ -1651,7 +1661,7 @@ check('artifacts are a column of links in the Checkouts table, read with one com
   /'artifacts-col': \{ label: `Artifacts /.test(dashboard) && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\), color\(item\.repo\), artifacts, artifactsOrigin, true\)/.test(dashboard)
   && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [\s\S]{0,200}?`http:\/\/\$\{[^`]*\}:\$\{req\.headers\['x-ghd-artifacts-port'\] \?\? ARTIFACTS_PORT\}`/.test(srv)
   && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
-  && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, checkout, artifact\.id, viewPath\(artifact\)\)\}" target="_blank" rel="noopener"/.test(artView)
+  && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, checkout, artifact\.id, viewPath\(artifact\)\)\}" title=/.test(artView)
   // Grouped by the terminal they came from, each group under its name, "(terminated)" and "clear all" once it ended; each artifact can be hidden.
   && /groups\.set\(row\.artifact\.terminalId,/.test(artView) && /\$\{terminated \? ` <span class="art-ended">\(terminated\)<\/span>\$\{clear\}` : ''\}/.test(artView)
   // An ended terminal's "clear all" hides exactly that terminal's artifacts in that checkout.
@@ -1664,32 +1674,24 @@ check('artifacts are a column of links in the Checkouts table, read with one com
   && /'questions-col': questionsCell,/.test(rowRender)
   && !/artifacts-action|navTab\('artifacts'|_artOlder/.test(dashboard + rowRender + artView),
   'the column lost its links or its "older artifacts" button, or the removed tab or row button is back');
-// A click opens an artifact in the dashboard's frame; the artifact's page is
-// still another origin, which reports only input a person makes (no scroll, no
-// timer), and only the artifacts origin's reports count as work.
-check('an artifact opens in a frame on its own origin, and only real input in it counts as time on the work',
-  /evt\.metaKey \|\| evt\.ctrlKey \|\| evt\.shiftKey \|\| evt\.altKey \|\| \(evt\.preventDefault\(\), @get\('\$\{href\('\/api\/artifact-frame'/.test(artView)
-  && /\["pointermove","pointerdown","wheel","keydown","touchstart"\]/.test(artView) && !/"scroll"|setInterval/.test(artView.slice(artView.indexOf('const ACTIVITY_SCRIPT')))
-  && /evt\.origin === \$\{JSON\.stringify\(origin\)\} && evt\.data && evt\.data\.ghdActivity === true && @post\('\$\{href\('\/api\/artifact-activity'/.test(artView)
-  && /res\.end\(mime\.startsWith\('text\/html'\) \? framedHtml\(bytes\) : bytes\);/.test(srv)
-  && /githubService\.noteActive\(addr, 'artifact', row\.artifact\.id\);/.test(srv) && /if \(param\(req, 'start'\) === '1'\) githubService\.noteActive\(addr, 'terminals'\);/.test(srv),
-  'an artifact that runs on the dashboard\'s origin, or a frame left open that counts as work');
-// Reopened, an artifact shows where the user left it: the page in the frame
-// keeps its own scroll position, on the artifacts origin, by its path.
-check('an artifact reopened in the frame scrolls back to where the user left it',
-  /const FRAME_SCRIPTS = SCROLL_SCRIPT \+ ACTIVITY_SCRIPT;/.test(artView)
-  && /var key="ghd-scroll:"\+location\.pathname/.test(artView) && /addEventListener\("load",function\(\)\{var y=Number\(localStorage\.getItem\(key\)\)/.test(artView)
-  && artView.indexOf('const SCROLL_SCRIPT') < artView.indexOf('const ACTIVITY_SCRIPT')
-  && (artView.match(/\$\{FRAME_SCRIPTS\}|\+ FRAME_SCRIPTS \+|text \+ FRAME_SCRIPTS/g) || []).length === 3,
-  'every reopen of a long report starts at its top again');
-// An artifact link whose click has no frame to open is a dead click: every page
-// that draws artifact links holds the frame and its signal.
+// An artifact opens as a page of its own, in place of the dashboard (Back
+// returns): no frame, which took the keyboard away from the dashboard, and no
+// script added to the artifact. Opening it is the one moment of work reported:
+// the artifacts server counts a page load, not the images and styles in it.
 {
   const pages = ['server/render/dashboard-html.ts', 'server/render/tray-html.ts', 'server/render/terminals-page-html.ts'];
-  const missing = pages.filter((page) => { const src = read(page); return !/\+ artifactFrameHost\(\)/.test(src) || !/_artOpen: false/.test(src); });
-  check('every page with artifact links holds the artifact frame',
-    !missing.length,
-    `a click on an artifact that does nothing, on: ${missing.join(', ')}`);
+  check('an artifact opens as its own page, nothing is added to it, and only its opening counts as time on the work; an answer opens in a dialog Esc closes',
+    !/artifact-frame|artifact-activity|art-modal|iframe|ACTIVITY_SCRIPT|framedHtml|postMessage/.test(artView + srv)
+      && !/artifactFrameHost|_artOpen/.test(pages.map(read).join('') + read('server/render/tv-html.ts'))
+      // An answer: drawn by the dashboard (no frame), its cross a dialog's, so Esc closes it; every page with questions holds the dialog.
+      && /evt\.target\.closest\('a'\) \|\| @get\('\$\{href\('\/api\/question'/.test(artView)
+      && /closeCross\('question-close', CLOSE_ANSWER\)/.test(artView) && /\$\{markdown\(answer\)\}/.test(artView)
+      && pages.every((page) => /\+ answerDialogHost\(\)/.test(read(page)) && /_qOpen: false/.test(read(page)))
+      && /githubService\.noteActive\(addr, 'artifact', row\.artifact\.id\);\n\s*patch\.patchElements\(answerDialog\(row, answer\)\);/.test(srv)
+      && /if \(req\.headers\['sec-fetch-dest'\] === 'document'\) githubService\.noteActive\(addr, 'artifact', id\);/.test(srv)
+      && /res\.end\(bytes\);/.test(srv)
+      && /if \(param\(req, 'start'\) === '1'\) githubService\.noteActive\(addr, 'terminals'\);/.test(srv),
+    'Esc dies after a click in an artifact (a frame is back), an answer opens with no dialog or one Esc cannot close, or time spent reading is reported again (2026-12-10: the user wants the opening only)');
 }
 // An agent says "attached" and the user looks at a page that is already open.
 // The watches say WHEN (this machine's, and the script on each host), the
@@ -1815,13 +1817,19 @@ check('the settings gist is secret, and an A/B container never syncs',
       // and its other half: a question left in plain text at the end of a turn sends the agent back.
       && /register\('Stop', 'stop-hook'/.test(inst) && /'scripts\/ask-hook', 'scripts\/stop-hook'\]/.test(inst)
       && /if \(process\.env\.GHD_STOP_HOOK\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
-      && /if \(input\.stop_hook_active\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
+      // and the hook does not loop on a decision it judged once: after a block, only the questions are checked again.
+      && /const needs = again \? '' :/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
     'an agent asks a follow-up "quick clarification" with no report, and nothing stops it');
+  // An unanswered question is never let through, however often the agent was sent back, and whenever the user typed it.
+  check('the stop-hook checks the user\'s questions at every stop, after a block too, and reads what they typed while the agent worked',
+    !/stop_hook_active\) process\.exit/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
+      && /entry\.attachment\?\.type === 'queued_command'/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
+    'the user answers a prompt-tool question with a question, or types one mid-turn, the agent answers it in prose, and the hook lets the turn end (2026-12-10)');
   // The user's questions are answered through the Questions API, and the stop-hook reads the answers back from it, not from the chat.
   const stop = read('skills/github-ai-dashboard-superpowers/scripts/stop-hook');
   const question = read('skills/github-ai-dashboard-superpowers/scripts/question');
   check('every machine gets scripts/question, an answer is an artifact that names its question, and the stop-hook checks the user\'s questions against `question list`',
-    /'scripts\/question', 'scripts\/ask-hook'/.test(inst) && /commands: \['scripts\/artifact', 'scripts\/question',/.test(inst)
+    /'scripts\/question', 'scripts\/terminals', 'scripts\/ask-hook'/.test(inst) && /commands: \['scripts\/artifact', 'scripts\/question', 'scripts\/terminals',/.test(inst)
       && /ARTIFACT_QUESTION=\$question sh "\$here\/artifact" add/.test(question)
       && /\[ -n "\$\{ARTIFACT_QUESTION:-\}" \] && printf 'question=%s\\n'/.test(read('skills/github-ai-dashboard-superpowers/scripts/artifact'))
       && /const answered = run\('question', \['list'\]\)/.test(stop)
@@ -1967,7 +1975,7 @@ check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidde
     && shownPath('mac', '/Users/r', '/Users/r/x') === 'mac:~/x' && shownPath('mac', '/Users/r', '/Users/rx') === 'mac:/Users/rx'
     // Hidden checkouts, artifact links and their callbacks carry the id; the address stays for running commands.
     && /hidden\.hide\(githubService\.checkoutId\(param\(req, 'clonePath'\)\)\)/.test(srv)
-    && (srv.match(/githubService\.addrOf\(/g) || []).length >= 3 && /_checkoutDisplayPath: clone\.shown,/.test(svc)
+    && (srv.match(/githubService\.addrOf\(/g) || []).length >= 2 && /_checkoutDisplayPath: clone\.shown,/.test(svc)
     && !/toHomePath\(clone\.path\)/.test(read('server/render/row-render.ts') + read('server/render/repo-picker-view.ts')),
     'two dashboards that pair on different code, or name, hide or link one checkout two ways');
 }

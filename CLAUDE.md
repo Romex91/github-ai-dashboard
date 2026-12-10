@@ -138,12 +138,10 @@ be expressed in an attribute:
 
 Adding a third file needs the same standard of proof.
 
-One more script exists, and it is not the dashboard's: an artifact opened in the
-dashboard's frame is another origin, which the page cannot see into. The
-artifacts server adds a few lines to each page it serves (`ACTIVITY_SCRIPT` in
-`server/render/artifact-view.ts`) that post a message to the frame's parent on
-input only a person makes. The dashboard page only listens, with a
-`data-on:message__window` attribute that checks the sender's origin.
+An artifact opens as a page of its own, in place of the dashboard (the
+browser's Back returns): no frame, no dialog around it, no script added to it.
+A frame took the keyboard away from the dashboard (Esc stopped closing
+anything) and needed a script in every artifact to report activity.
 
 A terminal is a shell, so every `/api/terminals` route calls `requireLocal()` in
 `server/server.ts`: this machine only, this page only. Keep that on any route
@@ -246,13 +244,13 @@ Code that is not this project's lives outside it, as a plugin: a folder in
 
 - A plugin gets plain data: an `active` event (the user typed in a checkout's
   terminal — with that terminal's screen —, opened its terminals dialog, or
-  opened or used one of its artifacts in the frame), a `happened` event for
+  opened one of its artifacts — the opening only), a `happened` event for
   what changed without the user (an artifact attached, a status written, a
   terminal ended), a checkout's context (statuses, cooperation log),
   `askJson`, `run`. It gives plain data back: `setChip` for a checkout's row.
   It never sees a page, a signal or a patch, and none of its code runs while a
   page is drawn.
-- Activity is moments, never a state: an open dialog or a frame nobody touches
+- Activity is moments, never a state: an open dialog or a page nobody touches
   is not work. No heartbeat, no timer that reports "still open".
 - Nothing in this repository names a plugin or what one does. A feature that
   only one user wants, or that talks to their private tools, is a plugin.

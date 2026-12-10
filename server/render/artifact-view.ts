@@ -1,8 +1,10 @@
 // A checkout's artifacts: what the agents working there attached to it, as
-// links in the Checkouts table. A click opens one in the dashboard's frame (a
-// large modal); a modifier-click or "open in new tab" opens it on its own.
+// links in the Checkouts table. A click opens one in place of the dashboard;
+// the browser's Back comes back. No frame: the page is the artifact's own,
+// with its own keys (Esc included). An answered question is the exception: the
+// dashboard draws the answer itself, in a dialog Esc closes (answerDialog).
 //
-// Every artifact is a LINK, opened in a tab of its own. It is not served by the
+// Every artifact is a LINK. It is not served by the
 // dashboard's port but by the artifacts server one port up (server.ts), for two
 // reasons that are the same reason — an agent wrote the page:
 // - it is a real page there, so a report finds the images and styles that sit
@@ -82,9 +84,8 @@ function line(origin: string, query: string, { checkout, artifact }: ArtifactRow
     + (artifact.changedFiles ? ` + ${artifact.changedFiles} uncommitted` : '');
   return (
     `<div class="art-row" data-testid="artifact">`
-      // A plain click opens the frame; with a modifier the browser does what it does with a link.
-      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, checkout, artifact.id, viewPath(artifact))}" target="_blank" rel="noopener" title="${escapeHtml(state)}"`
-        + ` data-on:click="${attr(`evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey || (evt.preventDefault(), @get('${href('/api/artifact-frame', { checkout, id: artifact.id }, query)}'))`)}">`
+      // A plain link: a click opens it in place of the dashboard, with a modifier the browser does what it does with a link.
+      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, checkout, artifact.id, viewPath(artifact))}" title="${escapeHtml(state)}">`
         // Its name as attached: what it is versioned by, and what tells two reports apart (each built from a report.html).
         + `${escapeHtml(artifact.file)}</a>`
       + ` ${versionChip(artifact)}`
@@ -103,8 +104,8 @@ const isQuestion = (row: ArtifactRow): boolean => !!row.artifact.question;
 
 /**
  * One answered question: the question, then the start of its answer as
- * Markdown, cut to a few lines. A click opens the whole answer in the frame,
- * rendered (framePage), as an artifact opens; the frame's "open in new tab" opens it in a tab.
+ * Markdown, cut to a few lines. A click opens the whole answer in a dialog
+ * of the page (answerDialog).
  */
 function questionLine(query: string, { checkout, artifact }: ArtifactRow): string {
   const when = `${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`;
@@ -112,7 +113,7 @@ function questionLine(query: string, { checkout, artifact }: ArtifactRow): strin
     `<div class="q-row" data-testid="question">`
       // A div, not a link: the answer's Markdown may hold links of its own, and a link in a link breaks apart.
       + `<div class="q-open" role="button" data-testid="question-open" title="${escapeHtml(`Open the whole answer\n${when}`)}"`
-        + ` data-on:click="${attr(`evt.target.closest('a') || @get('${href('/api/artifact-frame', { checkout, id: artifact.id }, query)}')`)}">`
+        + ` data-on:click="${attr(`evt.target.closest('a') || @get('${href('/api/question', { checkout, id: artifact.id }, query)}')`)}">`
         + `<span class="q-text" data-testid="question-text">${escapeHtml(artifact.question)}</span>`
         + `<span class="q-answer md-mini" data-testid="question-answer">${markdown(artifact.answerHead)}</span>`
       + `</div>`
@@ -249,21 +250,8 @@ export function checkoutWithArtifacts(item: DashItem, ctx: RowCtx, repoColor: st
   return checkoutRow(item, ctx, repoColor, artifactsCell(mine, origin, ctx.query, id), questionsCell(mine, origin, ctx.query, id));
 }
 
-/** Close the frame AND drop the page in it: hidden, it would keep running. */
-const CLOSE_FRAME = `$_artOpen = false; document.getElementById('art-modal').replaceChildren()`;
-
-/** The frame as a page ships it: closed and empty, filled by the first click on an artifact. */
-export function artifactFrameHost(): string {
-  return (
-    `<div id="art-host" data-testid="art-host" style="display:none" data-show="$_artOpen">`
-      + `<div class="dlg-overlay" data-on:click="${attr(CLOSE_FRAME)}"></div>`
-      + `<div id="art-modal" class="art-modal" data-testid="art-modal"></div>`
-    + `</div>`
-  );
-}
-
 /**
- * What a person reads an artifact as, in a tab of its own: an HTML artifact
+ * What a person reads an artifact as: an HTML artifact
  * and anything a browser shows well as it is, by its own path; Markdown as the
  * page that renders it (framePage), so a note reads like a document, not as
  * its source.
@@ -272,84 +260,20 @@ function viewPath(artifact: Artifact): string {
   return frameKind(artifact.open) === 'markdown' ? `${FRAME_DIR}/${artifact.open}` : artifact.open;
 }
 
-/**
- * The page in the frame: an HTML artifact as it is, anything else (an image, a
- * text) on a small page of the artifacts server that shows it — either way a
- * page with the frame's scripts in it (framedHtml), on the artifacts origin.
- */
-function frameSrc(origin: string, checkout: string, artifact: Artifact): string {
-  return artifactUrl(origin, checkout, artifact.id, /\.html?$/i.test(artifact.open) ? artifact.open : `${FRAME_DIR}/${artifact.open}`);
-}
-
-/**
- * One artifact in the frame. While it is open, the activity its page reports
- * (a message from the activity script, at most every 30 s) goes to the server:
- * that is time spent on the checkout's work. Only messages from the artifacts
- * origin count, and opening the frame was itself counted by the request that
- * drew it.
- */
-export function artifactFrame(row: ArtifactRow, origin: string, query: string): string {
-  const { checkout, artifact } = row;
-  const report = `evt.origin === ${JSON.stringify(origin)} && evt.data && evt.data.ghdActivity === true && @post('${href('/api/artifact-activity', { checkout, id: artifact.id }, query)}')`;
-  return (
-    `<div id="art-modal" class="art-modal" data-testid="art-modal" data-on:message__window="${attr(report)}">`
-      + `<div class="art-frame-head">`
-        // An answer is titled by its question, big and in colour: what the user asked, before what the agent said.
-        + `<span class="art-frame-title${artifact.question ? ' art-frame-question' : ''}" data-testid="art-frame-title">${escapeHtml(artifact.question || artifact.title)}</span> ${versionChip(artifact)}`
-        + `<a class="inline-action" data-testid="art-frame-tab" href="${artifactUrl(origin, checkout, artifact.id, viewPath(artifact))}" target="_blank" rel="noopener">open in new tab</a>`
-        + closeCross('art-frame-close', CLOSE_FRAME)
-      + `</div>`
-      + `<iframe class="art-frame" data-testid="art-frame" src="${attr(frameSrc(origin, checkout, artifact))}"></iframe>`
-    + `</div>`
-  );
-}
-
 /** Where the artifacts server keeps the page that shows a non-HTML file: `<artifact>/__frame/<path of the file>`. */
 export const FRAME_DIR = '__frame';
 
-/**
- * Where the page in the frame was scrolled to, kept on the artifacts origin
- * (localStorage, by the page's path: one artifact, one version) and scrolled
- * back to once the page has loaded, images included: reopened, it shows the
- * place the user left. Opened on its own (not in a frame), it does nothing.
- * Written before ACTIVITY_SCRIPT, whose check reads that a scroll is no input.
- */
-const SCROLL_SCRIPT = '<script>(function(){if(window.parent===window)return;var key="ghd-scroll:"+location.pathname,queued=false;'
-  + 'addEventListener("load",function(){var y=Number(localStorage.getItem(key))||0;if(y)scrollTo(0,y);});'
-  + 'addEventListener("scroll",function(){if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;localStorage.setItem(key,String(Math.round(scrollY)));});},{passive:true});})();</script>';
-
-/**
- * Sent to the dashboard page that holds the frame, at most every 30 s, on input
- * only a person makes: a pointer that moves or presses, the wheel, a key, a
- * touch. Not `scroll`, which a page can do by itself, and no timer: a screen
- * nobody touches reports nothing. Opened on its own (not in a frame), it does
- * nothing.
- *
- * It runs in the artifact's page, on the artifacts origin — not on the
- * dashboard, which only listens (artifactFrame). The dashboard origin's own
- * scripts stay the two in public/.
- */
-const ACTIVITY_SCRIPT = '<script>(function(){if(window.parent===window)return;var last=0;function ping(){var now=Date.now();if(now-last<30000)return;last=now;window.parent.postMessage({ghdActivity:true},"*");}'
-  + '["pointermove","pointerdown","wheel","keydown","touchstart"].forEach(function(type){addEventListener(type,ping,{capture:true,passive:true});});})();</script>';
-
-/** What the artifacts server adds to every page it shows in the frame. */
-const FRAME_SCRIPTS = SCROLL_SCRIPT + ACTIVITY_SCRIPT;
-
-/** An HTML artifact as the artifacts server sends it: with the frame's scripts before its end. */
-export function framedHtml(page: Buffer): Buffer {
-  const text = page.toString('utf8');
-  const end = text.toLowerCase().lastIndexOf('</body>');
-  return Buffer.from(end < 0 ? text + FRAME_SCRIPTS : text.slice(0, end) + FRAME_SCRIPTS + text.slice(end));
-}
-
-/** How the frame's page shows a non-HTML file, by its type: Markdown rendered, text as text, an image as an image, the rest (a PDF, a video) as the browser embeds it. */
+/** How the artifacts server shows a non-HTML file (framePage), by its type: Markdown rendered, text as text, an image as an image, the rest (a PDF, a video) as the browser embeds it. */
 export function frameKind(file: string): 'markdown' | 'text' | 'image' | 'embed' {
   if (/\.(md|markdown)$/i.test(file)) return 'markdown';
   const mime = artifactMime(file);
   return mime.startsWith('image/') ? 'image' : mime.startsWith('text/') || mime === 'application/json' ? 'text' : 'embed';
 }
 
-/** The page that shows a non-HTML file in the frame. `src` is the file on the same origin; `text` its content, for a text or Markdown. */
+/**
+ * The page that shows a non-HTML file: Markdown and text rendered. `src` is the file on the
+ * same origin; `text` its content, for a text or Markdown.
+ */
 export function framePage(file: string, src: string, text: string | null): string {
   const kind = frameKind(file);
   const shown = kind === 'markdown' ? `<article class="md">${markdown(text ?? '')}</article>`
@@ -358,11 +282,43 @@ export function framePage(file: string, src: string, text: string | null): strin
       : `<embed src="${attr(src)}" style="width:100%;height:calc(100vh - 40px)">`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(file.split('/').pop()!)}</title>`
     + `<style>body{margin:0;padding:16px;background:#0d1117;color:#e6edf3;font:13px/1.5 ui-monospace,Menlo,monospace}img{max-width:100%}pre{margin:0;white-space:pre-wrap;word-break:break-word}`
-    // Markdown reads as a document: proportional text in a column, code in mono.
-    + `.md{max-width:860px;margin:0 auto;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.md h1,.md h2,.md h3{line-height:1.25;margin:1.4em 0 .5em}.md h1,.md h2{border-bottom:1px solid #30363d;padding-bottom:.3em}`
-    + `.md a{color:#58a6ff}.md code{font:13px ui-monospace,Menlo,monospace;background:#161b22;padding:.1em .3em;border-radius:4px}.md pre{background:#161b22;padding:12px;border-radius:6px;overflow:auto}.md pre code{padding:0}`
-    + `.md table{border-collapse:collapse}.md th,.md td{border:1px solid #30363d;padding:4px 10px}.md blockquote{margin:0;padding:0 1em;color:#8b949e;border-left:3px solid #30363d}</style>`
-    + `</head><body>${shown}${FRAME_SCRIPTS}</body></html>`;
+    + `${MARKDOWN_CSS}</style>`
+    + `</head><body>${shown}</body></html>`;
+}
+
+/** Markdown read as a document: proportional text in a column, code in mono. The Markdown page and the answer dialog alike. */
+const MARKDOWN_CSS = `.md{max-width:860px;margin:0 auto;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.md h1,.md h2,.md h3{line-height:1.25;margin:1.4em 0 .5em}.md h1,.md h2{border-bottom:1px solid #30363d;padding-bottom:.3em}`
+  + `.md a{color:#58a6ff}.md code{font:13px ui-monospace,Menlo,monospace;background:#21262d;padding:.1em .3em;border-radius:4px}.md pre{background:#21262d;padding:12px;border-radius:6px;overflow:auto}.md pre code{padding:0}`
+  + `.md table{border-collapse:collapse}.md th,.md td{border:1px solid #30363d;padding:4px 10px}.md blockquote{margin:0;padding:0 1em;color:#8b949e;border-left:3px solid #30363d}`;
+
+/** Close the answer AND drop it from the page. */
+const CLOSE_ANSWER = `$_qOpen = false; document.getElementById('q-modal').replaceChildren()`;
+
+/** The answer dialog as a page ships it: closed and empty, filled by the first click on a question. */
+export function answerDialogHost(): string {
+  return (
+    `<div id="q-host" data-testid="q-host" style="display:none" data-show="$_qOpen">`
+      + `<div class="dlg-overlay" data-on:click="${attr(CLOSE_ANSWER)}"></div>`
+      + `<div id="q-modal" class="q-modal" data-testid="q-modal"></div>`
+    + `</div>`
+  );
+}
+
+/**
+ * A question the user asked and its whole answer, drawn by the dashboard
+ * itself: Markdown, every piece of HTML in it escaped (markdown.ts). Its cross
+ * is a dialog's cross, so Esc closes it (ESC_CLOSES).
+ */
+export function answerDialog({ artifact }: ArtifactRow, answer: string): string {
+  return (
+    `<div id="q-modal" class="q-modal" data-testid="q-modal">`
+      + `<div class="q-modal-head">${versionChip(artifact)}${closeCross('question-close', CLOSE_ANSWER)}</div>`
+      + `<article class="md qa" data-testid="question-whole">`
+        + `<div class="qa-q"><span class="qa-tag">Q:</span>${escapeHtml(artifact.question)}</div>`
+        + `<div class="qa-a"><span class="qa-tag">A:</span><div>${markdown(answer)}</div></div>`
+      + `</article>`
+    + `</div>`
+  );
 }
 
 export const ARTIFACT_CSS = `
@@ -391,7 +347,7 @@ export const ARTIFACT_CSS = `
         .art-older summary::-webkit-details-marker { display:none; }
         .art-older[open] { opacity:.8; }
         .questions-col { width:16%;font-size:11px;vertical-align:top; }
-        /* A question in bold, the start of its answer under it in grey, cut to three lines: the whole answer opens in the frame. */
+        /* A question in bold, the start of its answer under it in grey, cut to three lines: a click opens the whole answer in a dialog. */
         .q-row { margin-bottom:6px;display:flex;align-items:flex-start;gap:6px; }
         .q-open { flex:1;min-width:0;cursor:pointer;border-left:2px solid #a371f7;padding-left:6px; }
         .q-open:hover .q-text { text-decoration:underline; }
@@ -402,13 +358,21 @@ export const ARTIFACT_CSS = `
         .md-mini ul, .md-mini ol { padding-left:14px; }
         .q-tools { flex:none;color:#8b949e; }
         .md-mini a { color:#58a6ff; }
-
-        .art-modal { position:fixed;top:3vh;left:2vw;right:2vw;bottom:3vh;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px;z-index:300;display:flex;flex-direction:column;gap:8px; }
-        .art-modal:empty { display:none; }
-        .art-frame-head { display:flex;align-items:center;gap:8px;font-size:12px;color:#c9d1d9; }
-        .art-frame-title { flex:1;font-weight:600;color:#e6edf3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-        .art-frame-question { flex:0 1 auto;margin-right:auto;font-size:24px;line-height:1.3;white-space:normal;padding:4px 0;background:linear-gradient(90deg,#d2a8ff,#79c0ff,#7ee787);-webkit-background-clip:text;background-clip:text;color:transparent; }
-        .art-frame { flex:1;min-height:0;width:100%;border:1px solid #30363d;border-radius:6px;background:#fff; }
+        /* The whole answer: a dialog over the page, the question in purple, each part led by its letter. */
+        .q-modal { position:fixed;top:5vh;left:50%;transform:translateX(-50%);width:min(940px,94vw);max-height:90vh;overflow:auto;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px 20px 20px;z-index:300;color:#e6edf3; }
+        .q-modal:empty { display:none; }
+        .q-modal-head { display:flex;justify-content:flex-end;align-items:center;gap:8px; }
+        ${MARKDOWN_CSS}
+        /* The page's own headings fold sections and its table heads shout: not inside an answer. */
+        .q-modal .md h1, .q-modal .md h2, .q-modal .md h3 { color:#e6edf3;cursor:auto;user-select:text; }
+        .q-modal .md h2::before { content:none; }
+        .q-modal .md h1 { font-size:22px; } .q-modal .md h2 { font-size:18px; } .q-modal .md h3 { font-size:15px; }
+        .q-modal .md th { font-size:inherit;color:#e6edf3;text-transform:none; }
+        .qa-q, .qa-a { display:flex;gap:12px; }
+        .qa-q { font-size:20px;font-weight:600;color:#d2a8ff;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid #30363d; }
+        .qa-tag { flex:none;width:28px;font-weight:700;color:#d2a8ff; }
+        .qa-a > div { min-width:0; }
+        .qa-a > div > :first-child { margin-top:0; }
         /* Stacked cells (the narrow page, the tray): the widths above come after ROW_CSS and would win over its own narrow rule. */
         @media (max-width: 900px) {
             .artifacts-col, #tab-checkouts .status-col { width:100%; }
