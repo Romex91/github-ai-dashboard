@@ -36,6 +36,7 @@ import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
 import { createSession, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
 import { NEW_LINES_SHOWN, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type StatusLine } from './checkout-status.ts';
+import { PortForwards } from './port-forwards.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines, userEntered } from './cooperation.ts';
 import { clearArtifacts, clearWork } from './checkout-dir.ts';
@@ -53,7 +54,7 @@ import { Voice } from './voice.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow, type Attention,
   checkoutId, cloneAddr, DASH_EVENT_KINDS, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type ModelPick, type PeriodValue, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
+  type ModelPick, type PeriodValue, type PortForward, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -391,6 +392,8 @@ export class GithubService {
   }
   repoColors: RepoColorMap = loadRepoColors();
   repoNicknames: RepoNicknames = loadRepoNicknames();
+  /** The ports each machine asks to show the user, held open here (port-forwards.ts). */
+  private readonly forwards = new PortForwards();
   /** Says a checkout that turns red out loud, when unmuted. */
   readonly voice = new Voice();
   /** Whether nothing needed me when last looked (attentionMoved): no checkout required action and no PR was offered. Null before the first look, so a start says nothing. */
@@ -1179,6 +1182,8 @@ export class GithubService {
         if (said) for (const path of paths) this.noteStatus(cloneAddr(host, path), said.get(path) ?? []);
         // And the changes they asked for to their TODO lists.
         this.takeAsked(host, await takeTodoChanges(host, paths));
+        // And the ports the machine asks to show the user: held open here while asked for.
+        await this.forwards.refresh(host).catch((err: Error) => console.error(`ports${host ? ` on ${host}` : ''}: could not be read —`, err.message));
       }));
     });
   }
@@ -1370,6 +1375,16 @@ export class GithubService {
   terminalShown(addr: string, sid: string): void {
     this.heldSids.set(sid, addr);
     this.shownSids.add(sid);
+  }
+
+  /** The ports of the machine `addr` is on, which every checkout there shows, and where each opens here. */
+  portsOf(addr: string): PortForward[] {
+    return this.forwards.of(parseCloneAddr(addr).host);
+  }
+
+  /** The user asked from a terminals page to show a port of the machine `addr` is on, or to stop. */
+  changePort(addr: string, port: number, action: 'forward' | 'close'): Promise<void> {
+    return this.forwards.change(parseCloneAddr(addr).host, port, action);
   }
 
   /** The page let go of the terminal `sid` (left, or hidden): I looked at its checkout until now. */

@@ -10,7 +10,7 @@
 // not draw: `<tmux-term>` is a custom element (public/terminal.ts) that opens
 // the stream named in its attributes and hands the bytes to xterm.js.
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type Attention, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
+import { parseCloneAddr, rowKey, type Attention, type PortForward, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, ctxFor, href, inlineActions, jsString, promptGear, rowSlot } from './row-render.ts';
 import { terminalArtifactBlocks, terminalBar } from './artifact-view.ts';
 import { addItem, checklistRows, checklistToggle, CHECKLIST_CSS, stepId, TERMINALS_PAGE } from './checklist-view.ts';
@@ -58,6 +58,8 @@ export interface TerminalDialog {
   attention: Attention;
   /** The checkout's TODO, when it has a checklist: the header's TODOs button unfolds it. */
   todo: Todo | undefined;
+  /** The ports the checkout shows the user (`scripts/ports`), and where each opens here. */
+  ports: PortForward[];
   /** Whether the dialog keeps its row current over a stream of its own. Off where a page must go quiet to be measured. */
   live: boolean;
   /**
@@ -178,7 +180,7 @@ function lostWork(sessions: number, log: boolean): string {
  * another branch ends them, and the user gets to look at what they are doing
  * before agreeing.
  */
-export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention, todo }: TerminalDialog): string {
+export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention, todo, ports }: TerminalDialog): string {
   const { sessions, install } = list;
   const blocks = terminalArtifactBlocks(terminalArtifacts, artifactsOrigin, query);
   const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? terminalBar(session.id, [], artifactsOrigin, query);
@@ -194,6 +196,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
     : dashboardButton(query)
         + `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(shown)}</span>`
         + todoView(todo, query)
+        + portsView(addr, ports, query)
         + attentionView(attention, query, vscode);
   // Bottom right, where the eye lands after the terminals: a new terminal, or the yes to the question. The VS Code button is the row's.
   const actions = confirm ? confirmButton(addr, confirm, query)
@@ -314,6 +317,14 @@ export function terminalConnecting(attempt: number, lastReason: string): string 
 }
 
 /** An attach that failed or dropped, why, and when it is made again. */
+/** In place of a terminals view the browser has no connection left for: why, and what to do. */
+export const tooManyViews = (most: number): string =>
+  `<div id="term-modal" class="term-modal term-modal-small" data-testid="term-modal">`
+    + `<p class="term-refused" data-testid="term-too-many-views"><b>Too many views of this checkout.</b> `
+    + `This browser already has ${most} of them open, maybe in background tabs, and they use up the connections it gives this checkout: `
+    + `keys typed in one more would never arrive. Close one, then reload this page.</p>`
+  + `</div>`;
+
 export function terminalRetry(attempt: number, reason: string, waitMs: number): string {
   return `<div class="term-note-error" data-ghd-error title="Click to copy">${escapeHtml(reason)}</div>`
     + `<div>Retrying in ${Math.round(waitMs / 1000)}s <span class="term-note-count">(retry ${attempt})</span></div>`;
@@ -351,6 +362,37 @@ export function todoView(todo: Todo | undefined, query: string): string {
       + `</div>`
     + `</span>`
   );
+}
+
+/** A port's link: where it opens on this machine, or why not yet. */
+function portLink(port: PortForward, cls: string): string {
+  const title = `${port.port} on the checkout's machine${port.url ? `, opens at ${port.url}` : ''}; asked by ${port.by}${port.error ? ` — ${port.error}` : ''}`;
+  const label = port.url && port.url !== `http://localhost:${port.port}` ? `:${port.port} → ${new URL(port.url).port}` : `:${port.port}`;
+  return port.state === 'open' && port.url
+    ? `<a class="${cls}" data-testid="term-port-link" href="${attr(port.url)}" target="_blank" rel="noopener" title="${attr(title)}">${escapeHtml(label)} ↗</a>`
+    : `<span class="${cls} term-port-${port.state}" data-testid="term-port-link" title="${attr(title)}">${escapeHtml(label)} ${port.state === 'opening' ? '…' : '✕'}</span>`;
+}
+
+/** The ✕ that stops showing a port. */
+function portClose(addr: string, port: PortForward, query: string): string {
+  return `<span class="term-port-x" data-testid="term-port-close" title="Stop forwarding ${port.port}" data-on:click="@post('${href('/api/terminals/ports', { clonePath: addr, port: String(port.port), action: 'close' }, query)}')">×</span>`;
+}
+
+/** The field a port is typed into; Enter forwards it. */
+function portAdd(addr: string, query: string): string {
+  return `<input class="term-port-input" data-testid="term-port-input" placeholder="+ port" title="Forward a port of the checkout here: type it, then Enter" inputmode="numeric" size="7" data-bind:_port-new`
+    + ` data-on:keydown="${attr(`evt.key === 'Enter' && $_portNew.trim() ? (@post('${href('/api/terminals/ports', { clonePath: addr, action: 'forward' }, query)}', {filterSignals: {include: /^_portNew$/, exclude: /^$/}}), $_portNew = '') : null`)}">`;
+}
+
+/**
+ * The ports the checkout shows the user (`scripts/ports`, or typed here): each
+ * a link to where it opens on this machine — forwarded over ssh from a host —,
+ * a ✕ to stop it, and a field to ask for one more. Patched whole by the row's
+ * stream as agents ask for ports and their tunnels open.
+ */
+export function portsView(addr: string, ports: PortForward[], query: string): string {
+  const chips = ports.map((port) => `<span class="term-port-chip">${portLink(port, 'term-port')}${portClose(addr, port, query)}</span>`).join('');
+  return `<span id="term-ports" class="term-ports" data-testid="term-ports" data-signals__ifmissing="{_portNew: ''}">${chips}${portAdd(addr, query)}</span>`;
 }
 
 /**
@@ -428,6 +470,16 @@ export const TERMINAL_CSS = `
         .term-path:has(+ .term-todo) { flex:0 1 auto; }
         .term-todo { margin-right:auto; }
         .term-todo .term-back { cursor:pointer;font:inherit; }
+        .term-ports { display:flex;align-items:center;gap:6px; }
+        .term-port-chip { display:inline-flex;align-items:center;gap:4px;background:#21262d;border:1px solid #30363d;border-radius:6px;padding:2px 4px 2px 8px; }
+        .term-port { color:#58a6ff;text-decoration:none;white-space:nowrap; }
+        .term-port:hover { text-decoration:underline; }
+        .term-port-opening { color:#8b949e; }
+        .term-port-failed { color:#f85149; }
+        .term-port-x { cursor:pointer;color:#8b949e;padding:0 4px; }
+        .term-port-x:hover { color:#f85149; }
+        .term-port-input { font:inherit;color:#e6edf3;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:2px 6px; }
+        .term-port-input:focus { border-color:#58a6ff;outline:none; }
         .term-todo-table { border-collapse:collapse;width:100%; }
         .term-todo-table td { padding:4px 8px; }${CHECKLIST_CSS}
         .term-list { flex:1;min-height:0;display:flex;gap:8px;overflow-x:auto; }
@@ -443,6 +495,7 @@ export const TERMINAL_CSS = `
         .term-name { flex:0 1 auto;min-width:0;color:#e6edf3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
         .term-kill, .term-kill:hover { color:#f85149;border-color:#f85149;background:#2d1517; }
         .term-empty { margin:auto;color:#8b949e;text-align:center; }
+        .term-refused { margin:20px;color:#f85149;font-size:15px;line-height:1.5; }
         .term-question { color:#e6edf3;font-weight:600; }
         .term-foot { display:flex;align-items:flex-end;gap:12px; }
         .term-row-box { flex:1;min-width:0;height:100px;display:flex;flex-direction:column;overflow:hidden; }

@@ -39,8 +39,9 @@ import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes }
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
-import { attentionView, terminalsTabTitle, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
+import { attentionView, portsView, terminalsTabTitle, tooManyViews, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
+import { HeldViews, VIEWS_PER_CHECKOUT } from './lib/held-views.ts';
 import * as artifacts from './data/artifacts.ts';
 import { answerDialog, artifactMime, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
@@ -178,11 +179,12 @@ function tvView(req: http.IncomingMessage): TvView {
 }
 
 /** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
-function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'terminalArtifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention' | 'todo'> {
+function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'terminalArtifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention' | 'todo' | 'ports'> {
   return {
     checkout: githubService.checkoutOf(addr), shown: githubService.shownOf(addr), repoColors: githubService.repoColors,
     terminalArtifacts: githubService.terminalArtifacts(addr), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
     columnLayouts: columnLayoutFor(req).all(), attention: githubService.attention(hostsOf(req), todosOf(req)), todo: githubService.checkoutTodo({ addr }),
+    ports: githubService.portsOf(addr),
   };
 }
 
@@ -275,6 +277,8 @@ const otherMainVersion = (): string | null => {
 };
 /** Requests passed to the main and not finished: cut when it stops answering, or a sleeping main holds them forever. */
 const atMain = new Set<http.ClientRequest>();
+/** The terminals views each browser holds open, per checkout host name (the row streams). */
+const heldViews = new HeldViews();
 if (mainLink) mainLink.onDown = () => { for (const upstream of atMain) upstream.destroy(new Error(`main host ${DISPLAY!.main} stopped answering`)); };
 let restarting = false;
 function restartAs(why: string): void {
@@ -1300,6 +1304,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // an artifact attached. Compared as drawn, so nothing that changes it is missed.
     requireLocal(req);
     const addr = githubService.cloneAddr(param(req, 'clonePath'));
+    // One view of the checkout, for as long as this stream is open; the view a browser has no connection left for is told so.
+    const letGo = heldViews.take(`${req.headers['x-ghd-viewer'] ?? 'here'} ${req.headers.host}`);
+    if (!letGo) { void sendPatches(req, res, (patch) => { patch.patchElements(tooManyViews(VIEWS_PER_CHECKOUT)); }); return; }
+    res.on('close', letGo);
     sendPatches(req, res, async (patch) => {
       let open = true;
       req.on('close', () => { open = false; });
@@ -1309,6 +1317,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sentActivity = '';
       let sentAttention = '';
       let sentTodo = '';
+      let sentPorts = '';
       let sentNames = '';
       let sentTitle = '';
       const sentArts = new Map<string, string>();
@@ -1329,6 +1338,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const todo = todoView(drawn.todo, drawn.query);
         if (todo !== sentTodo) patch.patchElements(todo);
         sentTodo = todo;
+        // The ports, as agents ask for them and their tunnels open.
+        const ports = portsView(addr, drawn.ports, drawn.query);
+        if (ports !== sentPorts) patch.patchElements(ports);
+        sentPorts = ports;
         // The tmux buttons' turning circle and snowflake, on the row and in the "require action" list, as terminals work and go still.
         const activity = JSON.stringify(terminalActivitySignals(githubService.terminalActivity(hostsOf(req))));
         if (activity !== sentActivity) patch.patchSignals(activity);
@@ -1370,6 +1383,17 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       }
       const list = await githubService.terminals(addr, false);
       return sendPatches(req, res, (patch) => { patch.patchElements(terminalsDialog(req, { addr, list, tabTitle: githubService.tabTitleOffer() })); });
+    });
+  } else if (pathname === '/api/terminals/ports' && req.method === 'POST') {
+    // Show a port of the checkout here (over ssh from a host), or stop: the same ports.md the agents' `scripts/ports` writes.
+    handlePost(req, res, async (data) => {
+      requireLocal(req);
+      const addr = githubService.cloneAddr(param(req, 'clonePath'));
+      const action = param(req, 'action') === 'close' ? 'close' : 'forward';
+      const port = Number(action === 'close' ? param(req, 'port') : String(data._portNew ?? '').trim());
+      await githubService.changePort(addr, port, action);
+      const drawn = checkoutFor(req, addr);
+      return sendPatches(req, res, (patch) => { patch.patchElements(portsView(addr, drawn.ports, drawn.query)); });
     });
   } else if (pathname === '/api/vscode-tab-title' && req.method === 'POST') {
     // The terminals page's one-time question: it edits this machine's editor settings, so this machine only.

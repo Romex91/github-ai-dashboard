@@ -966,3 +966,20 @@ export interface SkillDecision {
   picks?: HunkPick[][];
 }
 
+
+/**
+ * A port a checkout asked to show the user (`scripts/ports`): where the user's
+ * browser opens it. On an ssh host it is forwarded (ssh -L) to a port of this
+ * machine, the same number when that one is free.
+ */
+export interface PortForward {
+  /** The port on the checkout's machine. */
+  port: number;
+  /** Who asked: an agent's name, or `user`. */
+  by: string;
+  /** Where this machine's browser opens it; null while it is not open. */
+  url: string | null;
+  /** `open`; `opening` while ssh connects; `failed` with why, tried again at the next round. */
+  state: 'open' | 'opening' | 'failed';
+  error?: string;
+}

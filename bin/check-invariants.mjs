@@ -251,7 +251,7 @@ const claudeSpawners = ['server/data', 'server/lib', 'server/render'].flatMap((d
   .concat('server/server.ts')
   .filter((f) => f !== 'server/data/claude.ts' && /\(\s*'claude'|\['claude'/.test(readFileSync(f, 'utf8')));
 check('every claude call asks for JSON and logs its cost, tokens and reason on a `claude $` line',
-  /const args = \['-p', '--model', model, '--output-format', 'json', \.\.\.flags\];/.test(read('server/data/claude.ts'))
+  /const args = \['-p', '--model', model, '--output-format', 'json', \.\.\.PLAIN, \.\.\.\(flags\.includes\('--tools'\) \? \[\] : \['--tools', ''\]\), \.\.\.flags\];/.test(read('server/data/claude.ts'))
   && /claude \$\$\{cost\.toFixed\(4\)\}/.test(read('server/data/claude.ts'))
   // A resumed session reports its running total: the call's own cost is the difference.
   && /const cost = total - \(kept \? sessionCosts\.get\(kept\) \?\? 0 : 0\);/.test(read('server/data/claude.ts')),
@@ -275,6 +275,25 @@ check('the Decisions hooks also act in a background claude session attached in a
   && /'dashboard-terminal'\), input\.session_id \?\? ''\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/ask-hook'))
   && /pgrep -P "\$pid" -f "claude attach \$id"/.test(read('skills/github-ai-dashboard-superpowers/scripts/dashboard-terminal')),
   'an agent in a background session ends every turn unchecked: questions answered only in the chat, choices left in prose');
+// Three views of one checkout took the six connections a browser gives its host name: the keys typed in them never left (linux-fast, 2026-12-10).
+check('a terminals view the browser has no connection left for says so instead of taking keys it cannot send',
+  /const letGo = heldViews\.take\(`\$\{req\.headers\['x-ghd-viewer'\] \?\? 'here'\} \$\{req\.headers\.host\}`\);\n    if \(!letGo\) \{[^\n]*tooManyViews\(VIEWS_PER_CHECKOUT\)/.test(read('server/server.ts'))
+  && /export const VIEWS_PER_CHECKOUT = 2;/.test(read('server/lib/held-views.ts')),
+  'terminals that show their screens and silently drop every key');
+// Each call loaded ~120k tokens of the user's own setup, and the Stop hook made a row judge write reports.
+check('every claude the dashboard asks runs plain: no CLAUDE.md, skills, plugins, hooks or MCP, low effort, no tools unless named',
+  /const PLAIN = \['--safe-mode', '--effort', 'low'\];/.test(read('server/data/claude.ts')),
+  'a dashboard question that pays for the user\'s whole setup, or an agent\'s hook taking it over');
+// A forward handed to the shared ssh master outlived the dashboard; one under -N outlives it too when the dashboard is killed.
+{
+  const fwd = read('server/data/port-forwards.ts');
+  const portsScript = read('skills/github-ai-dashboard-superpowers/scripts/ports');
+  check('a forwarded port is one ssh of its own, bound to loopback, that ends with the dashboard, and the skill and reader share one ports.md per machine',
+    /'-o', 'ControlPath=none'/.test(fwd) && /`127\.0\.0\.1:\$\{local\}:localhost:\$\{ask\.port\}`/.test(fwd) && /'cat >\/dev\/null'/.test(fwd)
+      && /asked="\$dir\/ports\.md"/.test(portsScript) && /const PORTS_DIR = '"\$HOME\/\.local\/state\/github-ai-dashboard"';/.test(fwd) && /dir="\$HOME\/\.local\/state\/github-ai-dashboard"/.test(portsScript)
+      && /'scripts\/ports'/.test(read('server/data/skill-install.ts')),
+    'a tunnel left holding a port after the dashboard stops, one open to the LAN, or agents asking where nobody reads');
+}
 check('claude is started only by server/data/claude.ts',
   /export async function askClaude\(/.test(read('server/data/claude.ts')) && claudeSpawners.length === 0,
   `files that start claude themselves: ${claudeSpawners.join(', ')}`);
@@ -1545,9 +1564,9 @@ const termEl = read('public/terminal.ts');
 // shell for anyone who can reach the port.
 const termRoutes = srv.split("} else if (pathname").filter((branch) => /^[^\n]*'\/api\/terminals/.test(branch));
 check('every terminal route answers this machine only',
-  termRoutes.length === 6 && termRoutes.every((branch) => /requireLocal\(req\)/.test(branch))
+  termRoutes.length === 7 && termRoutes.every((branch) => /requireLocal\(req\)/.test(branch))
   && /req\.socket\.remoteAddress/.test(srv) && /req\.headers\.origin/.test(srv),
-  termRoutes.length !== 6 ? `expected 6 terminal routes, found ${termRoutes.length}, so this proved nothing`
+  termRoutes.length !== 7 ? `expected 7 terminal routes, found ${termRoutes.length}, so this proved nothing`
     : 'a terminal route without requireLocal() serves a shell to the network');
 // The tray never scans, so a PR row drew a checkout's buttons but not its path.
 // And a checkout made from one row of a PR left its other rows (a notification's,
@@ -1861,11 +1880,11 @@ check('the settings gist is secret, and an A/B container never syncs',
 {
   const inst = read('server/data/skill-install.ts');
   check('every machine gets the ask-hook and the stop-hook: no question to the user without a fresh report, in the prompt tool or in plain text',
-    /'scripts\/ask-hook', 'scripts\/stop-hook', 'scripts\/dashboard-terminal', 'assets\/report\.html'/.test(inst)
+    /'scripts\/ask-hook', 'scripts\/stop-hook', 'scripts\/dashboard-terminal', 'scripts\/ports', 'assets\/report\.html'/.test(inst)
       && /'GHD_NPX_DIR=\$\(dirname "\$npx"\); export GHD_NPX_DIR',\n\s*askHookScript\(\),/.test(inst)
       && /permissionDecision: 'deny'/.test(read('skills/github-ai-dashboard-superpowers/scripts/ask-hook'))
       // and its other half: a question left in plain text at the end of a turn sends the agent back.
-      && /register\('Stop', 'stop-hook'/.test(inst) && /'scripts\/ask-hook', 'scripts\/stop-hook', 'scripts\/dashboard-terminal'\]/.test(inst)
+      && /register\('Stop', 'stop-hook'/.test(inst) && /'scripts\/ask-hook', 'scripts\/stop-hook', 'scripts\/dashboard-terminal', 'scripts\/ports'\]/.test(inst)
       && /if \(process\.env\.GHD_STOP_HOOK\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
       // and the hook does not loop on a decision it judged once: after a block, only the questions are checked again.
       && /const needs = again \? '' :/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
@@ -2175,7 +2194,7 @@ check('a display starts no work, sends every route but its own few to the main, 
     'uncommitted work on the receiving machine replaced by the sender\'s files');
   const terminalSrc = readFileSync(new URL('../public/terminal.ts', import.meta.url), 'utf8');
   const { terminalDialog } = await import('../server/render/terminal-view.ts');
-  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: { rows: [], idle: null, voice: false } });
+  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: { rows: [], idle: null, voice: false }, ports: [] });
   check('the back/forward keys setting reaches every terminal, and only xterm\'s handling of those keys changes',
     / history-keys/.test(termWith(true)) && !/history-keys/.test(termWith(false))
       && /if \(this\.hasAttribute\('history-keys'\)\) \{\n\s*term\.attachCustomKeyEventHandler/.test(terminalSrc)

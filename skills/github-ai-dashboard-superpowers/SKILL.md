@@ -290,6 +290,18 @@ sh <skill dir>/scripts/terminals show twin-checkout-upgrade 300  # its screen an
 
 Read-only: it types nothing into another terminal. To have another agent do something, write it in the cooperation log.
 
+# Ports
+
+Started a dev server, a preview, anything the user should open in a browser? Ask the dashboard to show its port. A port is the machine's, not the checkout's: the terminals page of every checkout on this machine links it, and on an ssh host the dashboard forwards it to the user's machine.
+
+```sh
+sh <skill dir>/scripts/ports forward 3000 <your agent name>   # once; it stays until closed
+sh <skill dir>/scripts/ports list                             # each port and the URL the user opens it at
+sh <skill dir>/scripts/ports close 3000                       # the server is gone
+```
+
+Give the user the URL `ports list` prints, not `localhost:<port>` of the host: the local port can differ when the user's own is taken. Close a port when its server stops.
+
 # Decisions
 
 When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds. When the user asks YOU a question, you answer it with `scripts/question` ("Questions", below). **Every question you ask with your prompt tool is such a choice and gets its report**, no exceptions: a review's scope, a work mode, "want a deep review?" too.

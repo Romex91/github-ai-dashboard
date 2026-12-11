@@ -49,12 +49,21 @@ export interface Reply {
 const sessionCosts = new Map<string, number>();
 
 /**
+ * What every question the dashboard asks runs without: the user's CLAUDE.md,
+ * skills, plugins, hooks and MCP servers (`--safe-mode`) — they cost about
+ * 120k tokens a call and the answer needs none of them; a hook even turned a
+ * row's verdict into an agent writing reports. At low effort. And with no
+ * tools, unless the caller names the ones it reads with (the in-depth judge).
+ */
+const PLAIN = ['--safe-mode', '--effort', 'low'];
+
+/**
  * Ask claude one question and hand back its reply. Every call asks for JSON,
  * which carries the call's cost, and logs one `claude $` line: the date, the
  * dollars, the tokens and the reason, so the log can rank the AI calls by cost.
  */
 export async function askClaude({ model, prompt, reason = '', timeout = CLAUDE_TIMEOUT, checkout, flags = [] }: Question): Promise<Reply> {
-  const args = ['-p', '--model', model, '--output-format', 'json', ...flags];
+  const args = ['-p', '--model', model, '--output-format', 'json', ...PLAIN, ...(flags.includes('--tools') ? [] : ['--tools', '']), ...flags];
   const options = { stdin: prompt, timeout, reason };
   const raw = await (() => {
     if (!checkout) return runCmd('claude', args, { ...options, env: claudeEnv() });
@@ -134,7 +143,7 @@ export function overLimit(texts: [string, string | undefined][], limit: number):
 export async function askJson<T>({ model, prompt, schema, reason, timeout }: { model: ModelName; prompt: string; schema: object; reason: string; timeout?: number }): Promise<T> {
   const reply = await askClaude({
     model, prompt, reason, timeout,
-    flags: ['--tools', '', '--no-session-persistence', '--json-schema', JSON.stringify(schema)],
+    flags: ['--no-session-persistence', '--json-schema', JSON.stringify(schema)],
   });
   if (reply.structured_output === undefined) throw new Error(`${reason}: ${model} gave no usable answer: ${String(reply.result).slice(0, 500)}`);
   return reply.structured_output as T;

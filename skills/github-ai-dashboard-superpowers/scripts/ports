@@ -1,0 +1,60 @@
+#!/bin/sh
+# ports — show the user a port of this machine: a dev server, a preview,
+# anything with a URL. A port is the machine's, not a checkout's: every
+# checkout here shows it on its terminals page. On an ssh host the GitHub AI
+# Dashboard forwards it to the user's machine (ssh -L); on the user's own
+# machine it only links it.
+#
+#   ports forward <port> [your-name]   ask for it (once is enough: it stays until closed)
+#   ports close <port>                 stop forwarding it
+#   ports list                         the ports asked for, and the URL the user opens each at
+#
+# The ports live in ~/.local/state/github-ai-dashboard/ports.md, one per line:
+# <port> TAB <who asked> TAB <when, epoch s>. The dashboard reads it
+# (server/data/port-forwards.ts) and writes back ports-open.md next to it:
+# <port> TAB <URL on the user's machine, or -> TAB <state>.
+# Change the two sides together.
+set -eu
+dir="$HOME/.local/state/github-ai-dashboard"
+asked="$dir/ports.md"
+opened="$dir/ports-open.md"
+
+valid() {
+  case "$1" in ''|*[!0-9]*) echo "ports: '$1' is not a port number" >&2; exit 1 ;; esac
+  [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || { echo "ports: $1 is not a port (1-65535)" >&2; exit 1; }
+}
+
+case "${1:-}" in
+  forward)
+    port=${2:-}; valid "$port"
+    mkdir -p "$dir"
+    if [ -f "$asked" ] && cut -f1 "$asked" | grep -qx "$port"; then
+      echo "port $port is already asked for"
+    else
+      printf '%s\t%s\t%s\n' "$port" "${3:-agent}" "$(date +%s)" >> "$asked"
+      echo "port $port asked for: the dashboard opens it within about 20 seconds (ports list says where)"
+    fi
+    ;;
+  close)
+    port=${2:-}; valid "$port"
+    [ -f "$asked" ] && cut -f1 "$asked" | grep -qx "$port" || { echo "port $port was not asked for"; exit 0; }
+    grep -v "^$port	" "$asked" > "$asked.new" || true
+    mv "$asked.new" "$asked"
+    echo "port $port closed"
+    ;;
+  list)
+    [ -f "$asked" ] && [ -s "$asked" ] || { echo "no ports asked for on this machine"; exit 0; }
+    cut -f1 "$asked" | while read -r port; do
+      line=$( [ -f "$opened" ] && grep "^$port	" "$opened" || true)
+      if [ -n "$line" ]; then
+        printf '%s\t%s\t%s\n' "$port" "$(echo "$line" | cut -f2)" "$(echo "$line" | cut -f3)"
+      else
+        printf '%s\t-\tnot opened yet\n' "$port"
+      fi
+    done
+    ;;
+  *)
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+    ;;
+esac
