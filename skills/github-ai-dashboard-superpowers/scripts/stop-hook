@@ -87,7 +87,7 @@ for (let waited = 0; !talk.ended && waited < WAIT_MS; waited += EVERY_MS) {
 const answered = run('question', ['list']).trim();
 
 // The goal, not a list of phrasings: a list misses the next way an agent writes the same thing.
-const prompt = `THE GOAL. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE question in the prompt tool, after a report that shows the options. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
+const prompt = `THE GOAL. An insightful dashboard: every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE question in the prompt tool, after a report that shows the options. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
 
 An agent is about to end its turn. Answer with JSON only:
 {"unanswered": ["<question>", …], "needs": "<what the last message needs from the user>"}
@@ -137,10 +137,7 @@ if (unanswered.length) {
     + '\n\nThe dashboard shows the answer to the user. Then go on with what you were doing: if you were waiting on a prompt-tool question, ask it again.');
 }
 if (needs) {
-  steps.push(`Your last message needs something from the user (${needs}), and leaves them to find it in the text. Turn it into a decision instead — blocked included: options that resolve it, never "waiting on you":\n`
-    + `1) node ${SKILL}/report new --report <name> --kind decision --title "<the question>", one "report option" per way forward ("Keep current behavior" first, your pick --recommended), with what shows each;\n`
-    + `2) node ${SKILL}/report attach --report <name> --artifact-title "Decide: <the question in a few words>";\n`
-    + '3) AskUserQuestion, the question starting "Report <name>.html.", the same options.\n'
+  steps.push(`Your last message needs something from the user (${needs}), and leaves them to find it in the text. Ask it with AskUserQuestion, the question starting "Report <name>.html.". The goal is an insightful dashboard, not getting past this hook: name a report you attached that already shows the choice; build a decision report (SKILL.md, "Decisions") only when none does. `
     + 'Leave the message itself to what was done and found.');
 }
 if (steps.length) process.stdout.write(JSON.stringify({ decision: 'block', reason: steps.join('\n\n') }));

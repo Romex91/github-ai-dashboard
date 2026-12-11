@@ -17,7 +17,6 @@
     "summary"         at most 30 words
     "pr"              null, or { "url", "repo", "sha" }: line numbers link to GitHub
     "options"         decision only: [{ "key": "A", "name", "summary", "recommended": true }]
-    "recommendation"  decision only, at most 60 words
     "sections"        in reading order, each with an "id":
 
     "sides"           change: [{ "name" (text in `backticks` is copied with a click), "url", "color": "green"|"red"|"grey" }] × 2, left then right
@@ -53,7 +52,6 @@
 <style>
   :root { --good: #1b7f3b; --bad: #c8102e; --ink: #14171a; --muted: #5b6470; --line: #d0d7de; --add: #e6ffec; --add-strong: #abf2bc; --del: #ffebe9; --del-strong: #ffc1ba; }
   body { margin: 0; padding: 20px 10px 48px; background: #fff; color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  .kind { display: inline-block; padding: 5px 12px; background: var(--ink); color: #fff; font-weight: 700; border-radius: 6px; }
   h1 { font-size: 28px; line-height: 1.2; margin: 12px 0 6px; }
   .summary { font-size: 17px; margin: 0 0 10px; }
   .problem { font-size: 15px; margin: 6px 0 4px; padding: 6px 10px; border-left: 3px solid #f0883e; background: rgba(240,136,62,.08); }
@@ -61,12 +59,15 @@
   a { color: #0969da; }
   button.copy, button.tool { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   button.copy:hover, button.tool:hover { background: #f5f7f9; }
+  /* The checkout's terminals on the dashboard, above everything else. */
+  .top { display: flex; justify-content: flex-end; }
+  a.terminals { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; }
+  a.terminals:hover { background: #f5f7f9; }
   .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 0 0 18px; }
   .option { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
   .option.rec { border: 2px solid var(--good); } .option b { font-size: 17px; }
   .key { display: inline-block; min-width: 24px; padding: 0 6px; margin-right: 6px; text-align: center; color: #fff; background: var(--ink); border-radius: 5px; font: 700 13px/1.6 ui-monospace, Menlo, monospace; }
   .rec-chip { margin-left: 6px; padding: 1px 8px; color: #fff; background: var(--good); border-radius: 10px; font-size: 12px; font-weight: 700; }
-  .recommendation { margin: 0 0 18px; padding: 12px 16px; background: #f0f7f2; border-left: 5px solid var(--good); border-radius: 0 8px 8px 0; font-size: 16px; }
   .nav { position: sticky; top: 0; z-index: 3; display: flex; gap: 8px; align-items: center; padding: 8px 0; margin: 0 0 12px; background: #fff; border-bottom: 1px solid var(--line); overflow-x: auto; }
   .nav button { flex: 0 0 auto; padding: 5px 12px; font: 600 13px/1.2 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 16px; cursor: pointer; }
   .section { position: relative; margin: 0 0 28px; padding: 16px 8px; border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 56px; }
@@ -232,12 +233,15 @@
   // A side's link is its name's text; what is in backticks stays a chip beside it.
   const sideHead = (side) => `<span class="sidehead ${TONE[side.color]}">${side.name.split('`').map((part, i) => (i % 2 ? rich(`\`${part}\``) : part.trim() && side.url ? part.replace(/\S(.*\S)?/, (text) => `<a href="${esc(side.url)}" target="_blank" rel="noopener">${esc(text)}</a>`) : esc(part))).join('')}</span>`;
 
-  // ---- head: what it is, where the question waits, and the copy button
+  // ---- head: the problem, the title, the summary and the copy button
   const head = document.getElementById('head');
   try {
     if (!KINDS[R.kind]) throw new Error(`"kind" is "change" or "decision", not ${JSON.stringify(R.kind)}`);
-    head.append(el('span', 'kind', KINDS[R.kind]));
     limit('the title', R.title, R.kind === 'decision' ? 25 : 8); limit('the summary', R.summary, 30);
+    // On the dashboard's artifacts server (/<checkout>/<artifact>/<file>), a link to the checkout's terminals page:
+    // the server sends /<checkout>/__terminals on to it (TERMINALS_LINK, server/render/artifact-view.ts). Opened as a file, none.
+    const checkout = location.protocol.startsWith('http') ? location.pathname.split('/')[1] : '';
+    if (checkout) head.append(el('div', 'top', `<a class="terminals" data-testid="report-terminals" href="/${esc(checkout)}/__terminals" title="This checkout's terminals on the dashboard">Terminals</a>`));
     if (!R.problem) throw new Error('"problem" is missing: every report says what problem it is about (report set --what-problem)');
     limit('the problem', R.problem, 30);
     head.append(el('p', 'problem', `<b>Problem:</b> ${rich(R.problem)}`));
@@ -260,10 +264,8 @@
         box.append(el('div', `option${o.recommended ? ' rec' : ''}`,
           `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div>${rich(o.summary)}</div>`));
       }
-      limit('the recommendation', R.recommendation, 60);
     } catch (err) { fail(box, err); }
     choice.append(box);
-    if (R.recommendation) choice.append(el('div', 'recommendation', `<b>Recommendation.</b> ${rich(R.recommendation)}`));
   }
 
   // ---- GitHub links: a PR's diff view, anchored by the sha256 of the path
@@ -1199,7 +1201,6 @@
     const out = [`## ${R.title}`, `**Problem:** ${R.problem}`];
     if (R.summary) out.push(R.summary);
     for (const o of R.options || []) out.push(`- **${o.key}: ${o.name}**${o.recommended ? ' (recommended)' : ''} — ${o.summary}`);
-    if (R.recommendation) out.push(`**Recommendation.** ${R.recommendation}`);
     for (const s of inOrder(SECTIONS.filter((x) => !x.parent))) {
       out.push(`${s.parent ? '####' : '###'} ${s.title || s.type}`);
       if (s.type === 'shots') out.push('_(paste the copied image here)_');

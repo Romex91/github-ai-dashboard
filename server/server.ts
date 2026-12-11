@@ -33,17 +33,19 @@ import { lanAddresses, lanName } from './data/lan-address.ts';
 import { VERSION } from './data/self-update.ts';
 import { PEER_PORT, Peering, lookAround, mainOf, tell } from './data/peer.ts';
 import { MainLink, PauseStore, PeerLinkStore, holdReverse, type Paused, type PeerLink } from './data/peer-link.ts';
+import { DisplayPorts } from './data/display-ports.ts';
+import type { DisplayPort } from './data/port-forwards.ts';
 import { mainDown, mainDownPage, otherVersion, otherVersionPage, pickMainPage, type PeerView } from './render/peer-view.ts';
 import { cloneAddr, parseCheckoutId, type DashItem, type Todo, type ModelPick, type RowKind, type HostSkills, type BranchLeave, type HunkPick, type LeaveWork, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
-import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, type RowCtx } from './render/row-render.ts';
+import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, href, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
 import { attentionView, portsView, terminalsTabTitle, tooManyViews, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import { HeldViews, VIEWS_PER_CHECKOUT } from './lib/held-views.ts';
 import * as artifacts from './data/artifacts.ts';
-import { answerDialog, artifactMime, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage } from './render/artifact-view.ts';
+import { answerDialog, artifactMime, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage, TERMINALS_LINK } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -184,7 +186,7 @@ function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDial
     checkout: githubService.checkoutOf(addr), shown: githubService.shownOf(addr), repoColors: githubService.repoColors,
     terminalArtifacts: githubService.terminalArtifacts(addr), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
     columnLayouts: columnLayoutFor(req).all(), attention: githubService.attention(hostsOf(req), todosOf(req)), todo: githubService.checkoutTodo({ addr }),
-    ports: githubService.portsOf(addr),
+    ports: githubService.portsOf(addr, viewerOf(req)),
   };
 }
 
@@ -215,6 +217,8 @@ const peering = new Peering(() => ({
   // A display runs no walk: what it can reach is its main, when it holds the link itself.
   connects: DISPLAY ? (DISPLAY.alias ? [DISPLAY.main] : []) : githubService.connectedNames(),
   paused: !!PAUSED,
+  // A main's ports, for its displays to hold tunnels to (display-ports.ts). A display opens none of its own.
+  ports: DISPLAY ? [] : githubService.portsOpenHere(),
 }));
 githubService.onPeer = (host, json) => peering.seen(host, json);
 /**
@@ -270,6 +274,17 @@ async function meet(other: string, alias: string | null, port: number): Promise<
 }
 // The main became another machine's display: follow the new main, rather than show it through the old one.
 if (mainLink) mainLink.onMoved = (main) => { if (main !== githubService.machine) void becomeDisplayOf(main); };
+/**
+ * The main's ports, held on this display's loopback too, so a port link on a page here opens what it names
+ * (display-ports.ts). Where each opens is told to the main, which draws this display's pages with it.
+ */
+const displayPorts = DISPLAY && mainLink ? new DisplayPorts(DISPLAY.main, DISPLAY.alias, async (ports) => {
+  const answer = await fetch(`http://127.0.0.1:${mainLink.dashboardPort}/api/peer/ports`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ viewer: githubService.machine, ports }),
+  });
+  if (!answer.ok) throw new Error(`${DISPLAY.main} answered ${answer.status}: ${await answer.text()}`);
+}) : null;
+if (mainLink && displayPorts) mainLink.onPorts = (ports) => displayPorts.want(ports);
 /** The main's version, when the display knows it and it is not this machine's: then the display shows nothing of the main's. */
 const otherMainVersion = (): string | null => {
   const version = mainLink?.status().version ?? null;
@@ -575,9 +590,10 @@ function movedTo(req: http.IncomingMessage, pathname: string): string | null {
   const host = req.headers.host ?? '';
   const port = /:\d+$/.exec(host)?.[0] ?? '';
   if (pathname === '/' && TERMINALS_HOST.test(host)) return `http://localhost${port}${req.url}`;
-  if (pathname !== '/terminals' || !LOCAL_HOST.test(host)) return null;
+  // From plain localhost, or from another checkout's terminals page: a link there is relative, and stayed on that checkout's host.
+  if (pathname !== '/terminals' || !(LOCAL_HOST.test(host) || TERMINALS_HOST.test(host))) return null;
   const name = githubService.terminalsHostOf(githubService.cloneAddr(param(req, 'clonePath')));
-  return name ? `http://${name}${port}${req.url}` : null;
+  return name && `${name}${port}` !== host ? `http://${name}${port}${req.url}` : null;
 }
 
 function requireThisMachine(req: http.IncomingMessage, what: string): void {
@@ -895,7 +911,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (load !== sentLoad) patch.patchSignals(load);
         sentLoad = load;
         // The heading's "require action" button and its list, as statuses turn red and green.
-        const attention = attentionView(githubService.attention(hosts, todosOf(req)), requestQuery(req), githubService.vscode);
+        const attention = attentionView(githubService.attention(hosts, todosOf(req)), requestQuery(req), githubService.vscode, artifactsOriginOf(req));
         if (attention !== sentAttention) patch.patchElements(attention);
         sentAttention = attention;
         const triage = triageFor(req);
@@ -976,6 +992,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       if (main === githubService.machine) { pauses.clear(); restartAs('the user picked this machine as the main host'); }
       else await becomeDisplayOf(main, PAUSED);
       return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/peer/ports' && req.method === 'POST') {
+    // A display says where it holds each of this machine's ports (display-ports.ts): its pages link there.
+    handleRaw(req, res, async () => {
+      requireThisMachine(req, 'Display ports');
+      const { viewer, ports } = JSON.parse((await bodyOf(req)).toString('utf8')) as { viewer: string; ports: DisplayPort[] };
+      githubService.displayPortsSaid(viewer, ports);
+      res.writeHead(204).end();
     });
   } else if (pathname === '/api/peer/meet' && req.method === 'POST') {
     // Another main host found this one over ssh, and wrote the pick into the gist: this one pauses too.
@@ -1191,13 +1215,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // The heading's offer when nothing requires action: a PR waiting on me, checked out on a machine with no terminal open.
     handlePost(req, res, async () => {
       await githubService.checkoutForTodo(param(req, 'subject'), githubService.cloneAddr(param(req, 'to')));
-      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), githubService.vscode)); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), githubService.vscode, artifactsOriginOf(req))); });
     });
   } else if (pathname === '/api/voice' && req.method === 'POST') {
     // The heading's speaker: checkouts that turn red said out loud on this machine, or muted.
     handlePost(req, res, () => {
       githubService.voice.set(param(req, 'on') === '1');
-      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), githubService.vscode)); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), githubService.vscode, artifactsOriginOf(req))); });
     });
   } else if (pathname === '/api/todo-manual-done' && req.method === 'POST') {
     // A step done by hand ticked: "Review PR manually", "Reply to @…" and the like.
@@ -1331,7 +1355,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (title !== sentTitle) patch.patchSignals(JSON.stringify({ _tabTitle: title }));
         sentTitle = title;
         // The head's "require action" button and its list, as statuses turn red and green.
-        const attention = attentionView(drawn.attention, drawn.query, drawn.vscode);
+        const attention = attentionView(drawn.attention, drawn.query, drawn.vscode, drawn.artifactsOrigin);
         if (attention !== sentAttention) patch.patchElements(attention);
         sentAttention = attention;
         // The head's TODOs button and its checklist, as the judge or an agent changes the list.
@@ -1762,6 +1786,12 @@ http.createServer((req, res) => {
     const [checkout = '', id = '', ...path] = reqUrl(req).pathname.split('/').slice(1).map(decodeURIComponent);
     // A checkout id (machine:path), which any dashboard makes the same: resolved to how THIS one reaches it.
     const addr = githubService.cloneAddr(githubService.addrOf(Buffer.from(checkout, 'base64url').toString()));
+    // A report's "Terminals" button: the checkout's terminals page on the dashboard, one port down. No artifact is read.
+    if (id === TERMINALS_LINK && !path.length) {
+      res.writeHead(302, { Location: `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${PORT}${href('/terminals', { clonePath: addr }, '')}` });
+      res.end();
+      return;
+    }
     const headers = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
     // The user opened an artifact (the browser loads it as a page, not as a part of one): one moment of work on its checkout.
     // Only the opening: what they do on the page after is not reported.

@@ -42,10 +42,7 @@ if (questions.length !== 1) deny(`One question per call (${RULES}). Ask the firs
 const text = String(questions[0].question ?? '');
 const named = /^Report ([A-Za-z0-9._-]+)\.html\./.exec(text);
 if (!named) {
-  deny(`Every question to the user is a decision and gets its report first (${RULES}), a follow-up or a "quick clarification" too. Do this now: `
-    + `1) node ${SKILL}/report new --report <name> --kind decision --title "<the question>"; one "report option" per choice, then its screenshots, texts or code; `
-    + `2) node ${SKILL}/report attach --report <name> --artifact-title "Decide: <the question in a few words>"; `
-    + '3) call AskUserQuestion again with the question starting "Report <name>.html." and the same options as the report.');
+  deny(`Every question to the user names the attached report that shows its choice (${RULES}): start it with "Report <name>.html.". The goal is an insightful dashboard, not getting past this hook: name a report you attached that already shows the choice; build a decision report only when none does.`);
 }
 const file = `${named[1]}.html`;
 

@@ -167,7 +167,8 @@ hash of the skill's files.
 
 That skill, `github-ai-dashboard-superpowers`, is the ONE place for everything an
 agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
-`cooperation.md` of the checkout's folder), and the checkout's status line (`scripts/status`). Do not
+`cooperation.md` of the checkout's folder), the checkout's status line (`scripts/status`) and the VS Code terminal picker
+(`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
 add a skill for a new need; add a section. The two exceptions, each asked
 for by the user as a skill of its own: `github-ai-dashboard-deep-review`, the
 user's way of reviewing code with an agent (superpowers' "Code review" section
@@ -180,7 +181,7 @@ skill and the server, so change both sides together:
   checkout lives in `~/.local/state/github-ai-dashboard/checkouts/<its top
   folder, every / as %>/` on its machine, never in the project
   (`scripts/checkout-dir` prints it, `server/data/checkout-dir.ts` builds it);
-- a session's checkout is its `@ghs_checkout` tag (`tmux.ts` sets it);
+- a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it);
 - the cooperation log's path (`scripts/coop` writes it, `server/data/cooperation.ts` deletes it
   and writes `[agent-name] left the room.` when a terminal of the checkout ends);
 - a session's agent name is the `[name]` at the start of its `@ghs_status` (`scripts/coop` sets it, `tmux.ts` reads it);

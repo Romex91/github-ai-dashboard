@@ -92,6 +92,8 @@ export type StatusClass = 'good' | 'bad';
 export interface ActionRow {
   row: DashItem;
   since: number;
+  /** What its agents attached — reports, answers —, newest first: the list shows them in the Checkouts tab's Artifacts cell. */
+  artifacts: ArtifactRow[];
 }
 
 /**

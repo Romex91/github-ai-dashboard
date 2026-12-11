@@ -12,7 +12,7 @@
 import { ago, escapeHtml } from '../lib/helpers.ts';
 import { parseCloneAddr, rowKey, type Attention, type PortForward, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, ctxFor, href, inlineActions, jsString, promptGear, rowSlot } from './row-render.ts';
-import { terminalArtifactBlocks, terminalBar } from './artifact-view.ts';
+import { artifactsCell, terminalArtifactBlocks, terminalBar } from './artifact-view.ts';
 import { addItem, checklistRows, checklistToggle, CHECKLIST_CSS, stepId, TERMINALS_PAGE } from './checklist-view.ts';
 
 /**
@@ -197,7 +197,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(shown)}</span>`
         + todoView(todo, query)
         + portsView(addr, ports, query)
-        + attentionView(attention, query, vscode);
+        + attentionView(attention, query, vscode, artifactsOrigin);
   // Bottom right, where the eye lands after the terminals: a new terminal, or the yes to the question. The VS Code button is the row's.
   const actions = confirm ? confirmButton(addr, confirm, query)
     : install ? '' : `<span class="inline-action" data-testid="term-new" data-on:click="@post('${href('/api/terminals/new', { clonePath: addr }, query)}')">+ new terminal</span>`;
@@ -354,7 +354,8 @@ export function todoView(todo: Todo | undefined, query: string): string {
   const view = { query: query ? `${TERMINALS_PAGE}&${query}` : TERMINALS_PAGE };
   const open = `$_todoOpen.t${stepId(todo.subject, '')}`;
   return (
-    `<span id="term-todo" class="term-todo" data-testid="term-todo">`
+    // A click anywhere outside the button and its list folds the list.
+    `<span id="term-todo" class="term-todo" data-testid="term-todo" data-on:click__outside="${attr(`${open} = false`)}">`
       + checklistToggle(todo, todo.checklist, 'term-back', 'TODOs: ')
       + `<div class="term-attn-panel" data-testid="term-todo-panel" data-show="${attr(open)}" style="display:none">`
         + `<div class="term-attn-close">${closeCross('term-todo-close', `${open} = false`)}</div>`
@@ -408,23 +409,26 @@ export function terminalsTabTitle(checkout: DashItem | null, addr: string, nickn
   return `${checkout?.ai?.statusClass === 'bad' ? '🔴 ' : ''}${project}:${task}`;
 }
 
-export function attentionView({ rows, idle, voice }: Attention, query: string, vscode: boolean): string {
+export function attentionView({ rows, idle, voice }: Attention, query: string, vscode: boolean, artifactsOrigin: string): string {
   const n = rows.length;
   const now = Date.now();
   // Only while nothing needs me: unmuted, the dashboard says out loud (say / spd-say) when something comes to need me. Muted by default.
   const speaker = n || idle ? '' : `<button class="term-voice" data-testid="term-voice" title="${voice ? 'Nothing needs you. You will hear when something does. Click to mute' : 'Nothing needs you. Muted: click to hear when something does'}"`
     + ` data-on:click="@post('${href('/api/voice', { on: voice ? '0' : '1' }, query)}')">${voice ? '🔊' : '🔇'}</button>`;
   return (
-    `<span id="term-attn" class="term-attn-wrap" data-signals__ifmissing="{_attnOpen: false}">`
+    // A click anywhere outside the button and its list folds the list.
+    `<span id="term-attn" class="term-attn-wrap" data-signals__ifmissing="{_attnOpen: false}" data-on:click__outside="$_attnOpen = false">`
       + speaker
       + (n ? `<button class="term-attn" data-testid="term-attn" data-on:click="$_attnOpen = !$_attnOpen">${n} checkout${n === 1 ? ' requires' : 's require'} action</button>`
         + `<div class="term-attn-panel" data-testid="term-attn-panel" data-show="$_attnOpen" style="display:none">`
           + `<div class="term-attn-close">${closeCross('term-attn-close', '$_attnOpen = false')}</div>`
           + `<table class="term-attn-table">`
-            + rows.map(({ row, since }) => (
+            + rows.map(({ row, since, artifacts }) => (
               `<tr data-testid="term-attn-row">`
                 + `<td class="term-attn-where">${escapeHtml(row._checkoutDisplayPath ?? row._checkoutPath ?? '')}<div class="term-attn-branch">${escapeHtml(row._checkoutBranch ?? '')}</div></td>`
                 + `<td class="status-bad term-attn-status">${escapeHtml(row.ai!.statusText)}</td>`
+                // The Checkouts tab's Artifacts cell, as it is. Without an id: that tab's stream patches its own by id.
+                + artifactsCell(artifacts, artifactsOrigin, query)
                 + `<td class="term-attn-ago">${ago(now - since)}</td>`
                 + `<td class="term-attn-actions">${inlineActions({ query, vscode }, row._checkoutPath!)}</td>`
               + `</tr>`
@@ -453,7 +457,8 @@ export const TERMINAL_CSS = `
         .term-idle { color:#3fb950;background:#21262d;border:1px solid #3fb950;border-radius:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;font:inherit; }
         .term-attn-table { border-collapse:collapse;width:100%;table-layout:fixed; }
         .term-attn-table td { padding:6px 8px;border-top:1px solid #30363d;vertical-align:top; }
-        .term-attn-where { width:32%;overflow-wrap:anywhere;color:#e6edf3; }
+        .term-attn-where { width:24%;overflow-wrap:anywhere;color:#e6edf3; }
+        .term-attn-table .artifacts-col { width:26%;overflow-wrap:anywhere; }
         .term-attn-branch { color:#8b949e; }
         .term-attn-ago { width:72px;color:#8b949e;white-space:nowrap; }
         .term-attn-actions { width:190px;white-space:nowrap; }

@@ -187,7 +187,7 @@ sh <skill dir>/scripts/artifact rm 20261130-101502-4242
 
 `add` prints the new artifact's id. That is the whole API: `add`, `list`, `rm`.
 
-**A report with screenshots or code is built with `scripts/report`, never by hand.** One call per piece: `report new` (its `--what-problem` is required: what goes wrong today, for whom, before any solution; the page opens with it), then `pair` / `screenshots` / `console` for screenshots, `mark` for each arrow, `steps` for the reproduction steps (a section of their own), `code` and `note` for a diff, `measure` for numbers on both sides. Every argument is a named flag. Any section can go inside another with `--under <id>`: it is drawn there, after what that one holds. Every call prints the report's outline with the section ids the next call takes as `--section` and `--under`; `report help` lists every command with an example. You never write its JSON or HTML.
+**A report with screenshots or code is built with `scripts/report`, never by hand, unless the skill you follow makes its own (a QA skill's `reproduction-steps-*.html`, shaka-perf's `full-report.html`): then build that one and attach it.** One call per piece: `report new` (its `--what-problem` is required: what goes wrong today, for whom, before any solution; the page opens with it), then `pair` / `screenshots` / `console` for screenshots, `mark` for each arrow, `steps` for the reproduction steps (a section of their own), `code` and `note` for a diff, `measure` for numbers on both sides. Every argument is a named flag. Any section can go inside another with `--under <id>`: it is drawn there, after what that one holds. Every call prints the report's outline with the section ids the next call takes as `--section` and `--under`; `report help` lists every command with an example. You never write its JSON or HTML.
 
 ```sh
 R="node <skill dir>/scripts/report"
@@ -304,9 +304,9 @@ Give the user the URL `ports list` prints, not `localhost:<port>` of the host: t
 
 # Decisions
 
-When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds. When the user asks YOU a question, you answer it with `scripts/question` ("Questions", below). **Every question you ask with your prompt tool is such a choice and gets its report**, no exceptions: a review's scope, a work mode, "want a deep review?" too.
+When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds. When the user asks YOU a question, you answer it with `scripts/question` ("Questions", below). **Every question you ask with your prompt tool is such a choice and names the report that shows it.** The goal is an insightful dashboard, not getting past the hooks: every report you made is attached there, never only named in your message, and none repeats one already attached.
 
-1. **Show the options first, as a decision report.** A subagent builds it with `scripts/report` (`--kind decision`) and attaches it with `report attach --report <name> --artifact-title "Decide: <the question in a few words>"`. **The report is the question you will ask, whole:** its `--title` is the prompt tool's question word for word (without the leading `Report <name>.html.`), and its options are the prompt tool's options, the same names in the same order. The pairs, triages and quartets that explain the options come below them.
+1. **Show the options first.** When a report you attached already shows them (a regression next to the behavior to restore), ask about that one. Otherwise build a decision report (`--kind decision`): its `--title` is the question, its options the prompt tool's, in the same order; attach it with `report attach --report <name> --artifact-title "Decide: <the question in a few words>"`.
 2. **Ask with your prompt tool** (in Claude Code: AskUserQuestion), from this same terminal, never only in prose: `Report <name>.html.`, then the report's title, and its options as the report lists them. The option that changes nothing comes first: "Approve" in a review, "Keep current behavior" for an idea of your own. In any other question, your recommended option comes first. Mark "(Recommended)" where it sits, never on "Approve": your change is already what you stand by.
 3. **Show, then ask.** Ask only once the report is on the dashboard, never about one still being built. While it builds, say in one line what you are about to ask, so a watching user knows what is coming.
 4. **Make the row red** while you wait: `status ask <name> "Decide: <question> — answer in terminal <tmux session name>"`. The session name is `tmux display -p '#S'`. `status set` once they decided.
@@ -317,7 +317,7 @@ When the next step is the user's choice between options — two designs, two fix
 
 9. **The user decides; they never read to find out what you need.** Whatever you need from them — a pick, a yes, an answer, a fix or a permission only they can give, a way past what blocks you — is a decision: a report of the ways forward, then the prompt tool. Blocked is no exception: never end on "waiting on you"; show the options that unblock you. A message only says what was done and found.
 
-The hooks hold this: a prompt-tool question without a fresh report is refused; a turn whose last message needs anything from the user, or that leaves a question of theirs not answered through `scripts/question`, is sent back with what to run.
+The hooks hold this: a prompt-tool question that names no attached report is refused; a turn whose last message needs anything from the user, or that leaves a question of theirs not answered through `scripts/question`, is sent back with what to run.
 
 Good and bad, from real turns:
 
@@ -338,7 +338,6 @@ Good and bad, from real turns:
 $R new --report pick-layout --kind decision --title "Which layout for the settings page?"
 $R option --report pick-layout --letter A --name "One long page" --summary "Every setting on one scrolling page" --recommended --color green
 $R option --report pick-layout --letter B --name "Tabs" --summary "Settings grouped in four tabs"
-$R set --report pick-layout --recommendation "A: …"
 $R option --report pick-layout --letter C --name "Wizard" --summary "One setting per step" --color red
 $R screenshots --report pick-layout --title "First screen" --image a.png --image b.png --image c.png
 $R mark --report pick-layout --section s1 --label "Save button" --position above \

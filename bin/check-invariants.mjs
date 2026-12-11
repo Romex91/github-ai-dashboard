@@ -289,10 +289,23 @@ check('every claude the dashboard asks runs plain: no CLAUDE.md, skills, plugins
   const fwd = read('server/data/port-forwards.ts');
   const portsScript = read('skills/github-ai-dashboard-superpowers/scripts/ports');
   check('a forwarded port is one ssh of its own, bound to loopback, that ends with the dashboard, and the skill and reader share one ports.md per machine',
-    /'-o', 'ControlPath=none'/.test(fwd) && /`127\.0\.0\.1:\$\{local\}:localhost:\$\{ask\.port\}`/.test(fwd) && /'cat >\/dev\/null'/.test(fwd)
+    /'-o', 'ControlPath=none'/.test(fwd) && /`127\.0\.0\.1:\$\{local\}:localhost:\$\{remote\}`/.test(fwd) && /'cat >\/dev\/null'/.test(fwd)
       && /asked="\$dir\/ports\.md"/.test(portsScript) && /const PORTS_DIR = '"\$HOME\/\.local\/state\/github-ai-dashboard"';/.test(fwd) && /dir="\$HOME\/\.local\/state\/github-ai-dashboard"/.test(portsScript)
       && /'scripts\/ports'/.test(read('server/data/skill-install.ts')),
     'a tunnel left holding a port after the dashboard stops, one open to the LAN, or agents asking where nobody reads');
+}
+// 2026-12-11: a port link opened on linux-fast (a display) reached linux-fast's own server on 3000: the tunnel was the
+// main's. A display holds its own tunnel to each port the main opens, learned from /api/peer, and the main draws its pages with them.
+{
+  const srv = read('server/server.ts');
+  check('a port link on a display opens the port it names: the display holds a tunnel to each of the main\'s ports, and its pages link there',
+    /await openTunnel\(this\.alias, remote, remote, localPorts\(this\.held\.values\(\)\)/.test(read('server/data/display-ports.ts'))
+      && /ports: DISPLAY \? \[\] : githubService\.portsOpenHere\(\),/.test(srv)
+      && /ports: githubService\.portsOf\(addr, viewerOf\(req\)\),/.test(srv)
+      && /mainLink\.onPorts = \(ports\) => displayPorts\.want\(ports\)/.test(srv)
+      && /else this\.onPorts\(info\.ports \?\? \[\]\);/.test(read('server/data/peer-link.ts'))
+      && /return viewer === this\.machine \? ports : this\.forwards\.forDisplay\(ports, viewer\);/.test(read('server/data/github-service.ts')),
+    'a port link on a display that opens whatever that machine serves on the same number');
 }
 check('claude is started only by server/data/claude.ts',
   /export async function askClaude\(/.test(read('server/data/claude.ts')) && claudeSpawners.length === 0,
@@ -639,8 +652,8 @@ check('a checkout\'s checklist is its prompt\'s "- [ ]" lines, then the items ad
   'a checklist that ignores the prompt the user edited, or a typed item that leaks into every TODO\'s box');
 
 check('the terminals page counts the red checkouts with a terminal open and lists them, the latest red first, kept current by the row\'s stream',
-  /needingAction\(hosts: string\[\]\): ActionRow\[\] \{\s*return this\.checkoutRows\(hosts\)\.filter\(\(row\) => row\.ai\?\.statusClass === 'bad' && this\.withTerminals\.has\(row\._checkoutPath!\)\)[\s\S]{0,160}\.sort\(\(a, b\) => b\.since - a\.since\)/.test(svc)
-  && /const attention = attentionView\(drawn\.attention, drawn\.query, drawn\.vscode\);\s*if \(attention !== sentAttention\) patch\.patchElements\(attention\);/.test(read('server/server.ts'))
+  /needingAction\(hosts: string\[\]\): Omit<ActionRow, 'artifacts'>\[\] \{\s*return this\.checkoutRows\(hosts\)\.filter\(\(row\) => row\.ai\?\.statusClass === 'bad' && this\.withTerminals\.has\(row\._checkoutPath!\)\)[\s\S]{0,160}\.sort\(\(a, b\) => b\.since - a\.since\)/.test(svc)
+  && /const attention = attentionView\(drawn\.attention, drawn\.query, drawn\.vscode, drawn\.artifactsOrigin\);\s*if \(attention !== sentAttention\) patch\.patchElements\(attention\);/.test(read('server/server.ts'))
   && /ai\.statusAt = line\.at;/.test(svc) && /ai\.statusAt = deep\.at;/.test(svc),
   'a list in another order than the time each status turned red, one that goes stale while the page is open, or one that lists checkouts nobody has a terminal in');
 
@@ -674,17 +687,17 @@ check('an item taken off a checklist stays off: the judge cannot add it back, an
   'a removed item the judge re-adds on its next run, or a removed list that outlives its PR');
 
 check('the dashboard heading has the same "require action" button as the terminals page, kept current by the page\'s stream',
-  /\$\{attentionView\(attention, query, vscode\)\}/.test(read('server/render/dashboard-html.ts'))
+  /\$\{attentionView\(attention, query, vscode, artifactsOrigin\)\}/.test(read('server/render/dashboard-html.ts'))
   && /attention: githubService\.attention\(hosts, todosOf\(req\)\),/.test(read('server/server.ts'))
-  && /const attention = attentionView\(githubService\.attention\(hosts, todosOf\(req\)\), requestQuery\(req\), githubService\.vscode\);/.test(read('server/server.ts')),
+  && /const attention = attentionView\(githubService\.attention\(hosts, todosOf\(req\)\), requestQuery\(req\), githubService\.vscode, artifactsOriginOf\(req\)\);/.test(read('server/server.ts')),
   'a button only on the terminals page, or one that stays as it was drawn');
 
 {
   const { attentionView } = await import('../server/render/terminal-view.ts');
   const todo = { group: 'review', subject: 'https://github.com/o/repo/pull/12', url: 'https://github.com/o/repo/pull/12', repo: 'o/repo', title: 't', state: 'none', steps: [], done: [], checkoutTo: { addr: 'ssh://h/~/repo', host: 'h', path: '~/repo' } };
-  const offered = attentionView({ rows: [], idle: todo, voice: false }, '', false);
+  const offered = attentionView({ rows: [], idle: todo, voice: false }, '', false, '');
   check('nothing requires action: the heading offers a PR to check out on a machine with no terminal; the voice, muted by default, shows only while nothing needs me, speaks only when that ends, and never on the twins',
-    /data-testid="term-idle"[^>]*@post\('\/api\/idle-checkout\?subject=/.test(offered) && />Review repo#12 on h</.test(offered) && !/term-voice/.test(offered) && /🔇/.test(attentionView({ rows: [], idle: null, voice: false }, '', false))
+    /data-testid="term-idle"[^>]*@post\('\/api\/idle-checkout\?subject=/.test(offered) && />Review repo#12 on h</.test(offered) && !/term-voice/.test(offered) && /🔇/.test(attentionView({ rows: [], idle: null, voice: false }, '', false, ''))
     && /if \(was !== true \|\| this\.quiet\) return;/.test(svc)
     && /const idle = rows\.length \? null :/.test(svc)
     && /readJson<\{ on: boolean \}>\(PATH, \{ on: false \}\)/.test(read('server/data/voice.ts'))
@@ -1619,12 +1632,22 @@ check('the terminals dialog draws its checkout as the Checkouts tab does minus t
   'a dialog whose row drifts from the Checkouts tab, a stream that outlives its dialog, or a dialog drawn without its row');
 // A terminals tab keeps its row stream open in the background (its title turns red there). Chrome gives one host six
 // connections, so on 2026-12-10 a few background tabs on localhost left none for the keys typed in another: each repo's
-// terminals page lives at its own host name instead, one per checkout.
+// terminals page lives at its own host name instead, one per checkout. A link on one terminals page to another checkout's
+// is relative, so it is moved too (2026-12-11: they all piled up on one checkout's host).
 check('a terminals tab open in the background never takes the connections another tab types through',
   /openWhenHidden: true/.test(read('server/render/terminal-view.ts'))
-  && /if \(pathname !== '\/terminals' \|\| !LOCAL_HOST\.test\(host\)\) return null;/.test(read('server/server.ts'))
+  && /if \(pathname !== '\/terminals' \|\| !\(LOCAL_HOST\.test\(host\) \|\| TERMINALS_HOST\.test\(host\)\)\) return null;/.test(read('server/server.ts'))
+  && /return name && `\$\{name\}\$\{port\}` !== host \? /.test(read('server/server.ts'))
   && /return label \? `\$\{label\}\.localhost` : null;/.test(read('server/data/github-service.ts')),
   'typing that hangs for good in one terminals tab because others sit open in the background');
+// 2026-12-11: a report had no way back to its checkout's terminals, and the "require action" list did not show what
+// the red checkouts' agents had put up to look at.
+check('a report links its checkout\'s terminals, and the "require action" list shows each red checkout\'s fresh reports',
+  /href="\/\$\{esc\(checkout\)\}\/__terminals"/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+  && /export const TERMINALS_LINK = '__terminals';/.test(read('server/render/artifact-view.ts'))
+  && /if \(id === TERMINALS_LINK && !path\.length\) \{\s*res\.writeHead\(302, \{ Location: `[^`]*\$\{href\('\/terminals', \{ clonePath: addr \}, ''\)\}` \}\);/.test(read('server/server.ts'))
+  && /\+ artifactsCell\(artifacts, artifactsOrigin, query\)\n/.test(read('server/render/terminal-view.ts')),
+  'a report the user cannot leave for its terminals but by hand, or a red checkout listed without the reports it waits on');
 // Typing is addressed by a hold's id and by nothing else — never by a session
 // name or a path, which another page could guess.
 check('keys reach a terminal only through the id its stream was given',
@@ -1977,11 +2000,23 @@ check('an unreachable host is walked again by itself, and an open page sees its 
     'one of the two ways to change a branch leaves the old branch\'s artifacts, terminals or log behind');
 }
 
-// --- no VS Code terminal picker: VS Code terminals are plain shells ----------
-check('nothing attaches a VS Code terminal to tmux: no picker script, no rc line, no session list read back',
-  !existsSync('skills/github-ai-dashboard-superpowers/scripts/tmux-picker.sh')
-    && !/tmux-picker|RC_MARK|vscode-terminals|inVscode/.test(read('server/data/skill-install.ts') + read('server/data/tmux.ts') + read('server/data/github-service.ts') + read('server/data/cooperation.ts') + read('shared/types.ts')),
-  'every VS Code terminal opens inside tmux with the mouse on, and a drag no longer copies');
+// --- the VS Code terminal picker: a VS Code terminal in a checkout is one of its tmux sessions ----------
+// Removed on 2026-12-09 by mistake (the user meant their old interactive-tmux-picker), restored on 2026-12-11.
+{
+  const picker = read('skills/github-ai-dashboard-superpowers/scripts/tmux-picker.sh');
+  const install = read('server/data/skill-install.ts');
+  const agentVars = (read('server/lib/vscode.ts').match(/const AGENT_VARS = \[([^\]]+)\]/)?.[1].match(/[A-Z_]+/g)) || [];
+  check('the VS Code picker tracks terminals by PID under a lock in the checkout\'s folder, tags its sessions as the dashboard does, and stays out of agent shells',
+    /until mkdir "\$_ghd_dir\/lock"/.test(picker) && /kill -0 "\$_ghd_pid"/.test(picker) && /> "\$_ghd_dir\/\$\$"/.test(picker)
+    && /_ghd_dir="\$\(sh "\$HOME\/\.claude\/skills\/github-ai-dashboard-superpowers\/scripts\/checkout-dir"\)\/vscode-terminals"/.test(picker)
+    && /set-option -t "\$_ghd_session" @ghs_checkout "\$_ghd_top"/.test(picker) && /set-option -t "\$_ghd_session" mouse on/.test(picker)
+    && agentVars.length > 0 && agentVars.every((name) => new RegExp(`\\b${name}\\b`).test(picker.match(/for _ghd_var in ([A-Z_ \\\n]+); do/)?.[1] ?? ''))
+    && /\[ "\$\{TERM_PROGRAM:-\}" = vscode \]/.test(picker) && /\[ -z "\$\{TMUX:-\}" \]/.test(picker)
+    && /_ghd_tmux\(\) \{ sh "\$HOME\/\.claude\/skills\/github-ai-dashboard-superpowers\/scripts\/tmux" "\$@"; \}/.test(picker)
+    && /grep -qF \$\{shq\(RC_MARK\)\} "\$rc" && continue/.test(install) && install.includes("'scripts/tmux-picker.sh'")
+    && /GHD_TMUX_PICKER_DISABLE=1 "\$\{SHELL:-sh\}" -ic/.test(install),
+    'a VS Code terminal that is a plain shell again, two restored at once sharing a session, an agent shell hanging inside tmux, or every install adding another rc line');
+}
 
 // --- the checkout's folder: the dashboard's files never go into a project ----
 {

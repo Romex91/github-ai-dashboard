@@ -82,6 +82,8 @@ export class MainLink {
   onDown: () => void = () => undefined;
   /** Run when the main says another machine is the main host now: this display follows it, rather than show it through the old one. */
   onMoved: (main: string) => void = () => undefined;
+  /** Run each time the main says what it is: the ports it opens (URLs there), for the display to hold tunnels to. */
+  onPorts: (ports: string[]) => void = () => undefined;
 
   constructor(link: PeerLink, myPort: number) {
     this.link = link;
@@ -94,6 +96,8 @@ export class MainLink {
     const info = JSON.parse(json) as PeerInfo;
     this.state.version = info.version;
     if (info.main !== this.link.main) this.onMoved(info.main);
+    // Every time, changed or not: a main that restarted said the same and forgot what this display told it.
+    else this.onPorts(info.ports ?? []);
   }
 
   get dashboardPort(): number { return this.myPort + 2; }

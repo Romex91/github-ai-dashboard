@@ -36,7 +36,7 @@ import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
 import { createSession, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
 import { NEW_LINES_SHOWN, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type StatusLine } from './checkout-status.ts';
-import { PortForwards } from './port-forwards.ts';
+import { PortForwards, type DisplayPort } from './port-forwards.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines, userEntered } from './cooperation.ts';
 import { clearArtifacts, clearWork } from './checkout-dir.ts';
@@ -1352,7 +1352,9 @@ export class GithubService {
    * machine; and whether the voice is on.
    */
   attention(hosts: string[], todos: Todo[] | null): Attention {
-    const rows = this.needingAction(hosts);
+    const needing = this.needingAction(hosts);
+    const attached = needing.length ? this.artifactRows(hosts) : [];
+    const rows = needing.map((action) => ({ ...action, artifacts: attached.filter((artifact) => artifact.addr === action.row._checkoutPath) }));
     const busy = new Set([...this.withTerminals].map((addr) => parseCloneAddr(addr).host));
     const idle = rows.length ? null : todos?.find((todo) => todo.checkoutTo && !busy.has(parseCloneAddr(todo.checkoutTo.addr).host)) ?? null;
     if (!rows.length && idle?.subject !== this.offered?.subject) { this.offered = idle; this.attentionMoved(); }
@@ -1360,7 +1362,7 @@ export class GithubService {
   }
 
   /** The checkouts with a terminal open whose status is red, the latest to turn red first. */
-  needingAction(hosts: string[]): ActionRow[] {
+  needingAction(hosts: string[]): Omit<ActionRow, 'artifacts'>[] {
     return this.checkoutRows(hosts).filter((row) => row.ai?.statusClass === 'bad' && this.withTerminals.has(row._checkoutPath!))
       .map((row) => ({ row, since: row.ai!.statusAt ?? row.ai!.at })).sort((a, b) => b.since - a.since);
   }
@@ -1377,9 +1379,20 @@ export class GithubService {
     this.shownSids.add(sid);
   }
 
-  /** The ports of the machine `addr` is on, which every checkout there shows, and where each opens here. */
-  portsOf(addr: string): PortForward[] {
-    return this.forwards.of(parseCloneAddr(addr).host);
+  /** The ports of the machine `addr` is on, which every checkout there shows, and where each opens on `viewer`'s machine: this one, or a display. */
+  portsOf(addr: string, viewer: string): PortForward[] {
+    const ports = this.forwards.of(parseCloneAddr(addr).host);
+    return viewer === this.machine ? ports : this.forwards.forDisplay(ports, viewer);
+  }
+
+  /** Every port this machine opens, as the URL it opens at here: what its displays hold tunnels to. */
+  portsOpenHere(): string[] {
+    return this.forwards.openHere();
+  }
+
+  /** The display `viewer` says where it holds each of this machine's ports. */
+  displayPortsSaid(viewer: string, ports: DisplayPort[]): void {
+    this.forwards.displaySaid(viewer, ports);
   }
 
   /** The user asked from a terminals page to show a port of the machine `addr` is on, or to stop. */

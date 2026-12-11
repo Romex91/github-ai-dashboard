@@ -263,6 +263,12 @@ function viewPath(artifact: Artifact): string {
 /** Where the artifacts server keeps the page that shows a non-HTML file: `<artifact>/__frame/<path of the file>`. */
 export const FRAME_DIR = '__frame';
 
+/**
+ * `/<checkout>/__terminals` on the artifacts server: where a report's "Terminals" button goes
+ * (skills/github-ai-dashboard-superpowers/assets/report.html spells it too). Sent on to the checkout's terminals page.
+ */
+export const TERMINALS_LINK = '__terminals';
+
 /** How the artifacts server shows a non-HTML file (framePage), by its type: Markdown rendered, text as text, an image as an image, the rest (a PDF, a video) as the browser embeds it. */
 export function frameKind(file: string): 'markdown' | 'text' | 'image' | 'embed' {
   if (/\.(md|markdown)$/i.test(file)) return 'markdown';

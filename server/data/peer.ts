@@ -22,6 +22,8 @@ export interface PeerInfo {
   connects: string[];
   /** It met another main host and waits for the user to pick one of the two: it is no one's main until then. */
   paused?: boolean;
+  /** The ports a main opens on its machine, as URLs there (port-forwards.ts openHere): its displays hold a tunnel to each (display-ports.ts). */
+  ports?: string[];
 }
 
 /** The main host another dashboard is part of, when that is not `me`: itself if it is a main, its main if it is a display. Null for a paused one. */

@@ -20,8 +20,12 @@ import { models } from './models.ts';
 import { prompts } from './prompts.ts';
 import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
 
-/** tmux exits 1 with one of these when there is simply no session anywhere. Anything else is a real failure. */
-const NO_SERVER = /no server running|error connecting to [^\n]*\((?:No such file or directory|Connection refused)\)/;
+/**
+ * tmux exits 1 with one of these when there is simply no session anywhere. Anything else is a real failure.
+ * "no current target": a server still up with no session left (kept alive by a client attached to a session
+ * that has ended) answers every listing with it (tmux 3.6a).
+ */
+const NO_SERVER = /no server running|no current target|error connecting to [^\n]*\((?:No such file or directory|Connection refused)\)/;
 /** How much of a terminal the judge and the namer read. */
 const LOG_LINES = 80;
 /** How far back a terminal on the page can be scrolled when it is opened. What is printed after that adds to it. */

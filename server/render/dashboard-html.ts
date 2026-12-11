@@ -365,7 +365,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             + `GitHub AI Dashboard - ${date} `
             + `${behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : ''} `
             + `${ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : ''} `
-            + `${attentionView(attention, query, vscode)} `
+            + `${attentionView(attention, query, vscode, artifactsOrigin)} `
             + `<span class="header-links">`
               + ` <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
               + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a> `
