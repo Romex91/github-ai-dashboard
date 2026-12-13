@@ -3,6 +3,7 @@
 import { existsSync } from 'node:fs';
 import { runCmd } from './helpers.ts';
 import { parseCloneAddr } from '../../shared/types.ts';
+import { machineName } from '../data/machine-name.ts';
 
 /** VS Code is installed: its `code` command is on PATH, or (macOS) its app is in /Applications — a GUI-only install has no shim. */
 export async function hasVsCode(): Promise<boolean> {
@@ -48,7 +49,7 @@ export async function desktopEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.Process
     .split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)] as const)
     .filter(([name]) => DESKTOP_VARS.includes(name)));
   if (!session.DISPLAY && !session.WAYLAND_DISPLAY) {
-    throw new Error('No desktop to open VS Code on: neither this server nor the user\'s session (systemctl --user show-environment) has DISPLAY or WAYLAND_DISPLAY. Log in to this machine\'s desktop first.');
+    throw new Error(`No desktop to open VS Code on: neither this server nor the user's session (systemctl --user show-environment) has DISPLAY or WAYLAND_DISPLAY. Log in to ${machineName()}'s desktop first.`);
   }
   return session;
 }

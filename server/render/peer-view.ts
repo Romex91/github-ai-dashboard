@@ -31,13 +31,15 @@ const post = (path: string, params: Record<string, string>, query: string) => `@
 export function peerSetting({ me, main, displays }: PeerView): string {
   const shown = [...new Set([...displays, ...(me === main ? [] : [me])])];
   const body = me === main
-    ? `<p>Main host: <b>${escapeHtml(main)}</b> (this machine).${shown.length ? ` Shown on: ${shown.map(escapeHtml).join(', ')}.` : ''}</p>`
-    : `<p>Main host: <b>${escapeHtml(main)}</b>. This machine shows its dashboard.</p>`;
+    ? `<p>Main host: <b>${escapeHtml(main)}</b> ${shown.length ? ` Shown on: ${shown.map(escapeHtml).join(', ')}.` : ''}</p>`
+    : `<p>Main host: <b>${escapeHtml(main)}</b>. <b>${escapeHtml(me)}</b> shows its dashboard.</p>`;
   return `<div id="peer-setting" data-testid="peer-setting">${body}</div>`;
 }
 
 /** A display whose main host does not answer, as its own page shows it. */
 export interface MainDownView {
+  /** The display: the machine this page is drawn by. */
+  me: string;
   main: string;
   attempts: number;
   /** When it stopped answering, in ms; null while it is answering. */
@@ -49,11 +51,11 @@ export interface MainDownView {
 export const OFFER_AFTER = 6;
 
 /** What the waiting page shows, by id: the retry count, then the choice to become main. */
-export function mainDown({ main, attempts, downSince, query }: MainDownView): string {
+export function mainDown({ me, main, attempts, downSince, query }: MainDownView): string {
   const since = downSince ? new Date(downSince).toTimeString().slice(0, 5) : '';
   const head = `<p data-testid="main-down">Main host <b>${escapeHtml(main)}</b> unreachable${since ? ` since ${since}` : ''} — retrying (attempt ${attempts + 1})…</p>`;
   const offer = attempts < OFFER_AFTER ? '' : `<div class="peer-card" data-testid="become-main-dialog">`
-    + `<p>${escapeHtml(main)} hasn't answered since ${escapeHtml(since)}. Become the main host? This machine takes every setting from the settings gist and does the work; ${escapeHtml(main)} shows this machine's dashboard once it is back.</p>`
+    + `<p>${escapeHtml(main)} hasn't answered since ${escapeHtml(since)}. Make ${escapeHtml(me)} the main host? ${escapeHtml(me)} takes every setting from the settings gist and does the work; ${escapeHtml(main)} shows ${escapeHtml(me)}'s dashboard once it is back.</p>`
     + `<div class="peer-choices">`
       + `<button class="peer-recommended" data-testid="become-main" data-on:click="${attr(post('/api/display/become-main', {}, query))}">Become the main host</button>`
       + `<button data-testid="keep-waiting" data-on:click="$_waiting = true">Keep waiting</button>`
@@ -67,7 +69,7 @@ export function mainDownPage(view: MainDownView & { title: string }): string {
 }
 
 /** A display on another version than its main's: it shows nothing of the main's until it is updated. */
-export interface OtherVersionView { main: string; mine: string; theirs: string; query: string }
+export interface OtherVersionView { me: string; main: string; mine: string; theirs: string; query: string }
 
 /** Whether version `a` (1.2.3) comes after `b`. */
 const later = (a: string, b: string): boolean => {
@@ -77,11 +79,11 @@ const later = (a: string, b: string): boolean => {
 };
 
 /** The older of the two is the one to update: this machine has a button for itself, the main is named. */
-export function otherVersion({ main, mine, theirs, query }: OtherVersionView): string {
-  const said = `<p>The main host <b>${escapeHtml(main)}</b> runs dashboard ${escapeHtml(theirs)}; this machine runs ${escapeHtml(mine)}. It shows ${escapeHtml(main)}'s dashboard once both run the same version.</p>`;
+export function otherVersion({ me, main, mine, theirs, query }: OtherVersionView): string {
+  const said = `<p>The main host <b>${escapeHtml(main)}</b> runs dashboard ${escapeHtml(theirs)}; ${escapeHtml(me)} runs ${escapeHtml(mine)}. It shows ${escapeHtml(main)}'s dashboard once both run the same version.</p>`;
   const act = later(mine, theirs)
     ? `<p data-testid="update-main">Update ${escapeHtml(main)}: it runs the older version.</p>`
-    : `<div class="peer-choices"><button class="peer-recommended" data-testid="update-display" data-on:click="${attr(post('/api/display/install-update', {}, query))}">Update this machine</button></div>`;
+    : `<div class="peer-choices"><button class="peer-recommended" data-testid="update-display" data-on:click="${attr(post('/api/display/install-update', {}, query))}">Update ${escapeHtml(me)}</button></div>`;
   return `<div id="main-down"><div class="peer-card" data-testid="other-version">${said}${act}</div></div>`;
 }
 
@@ -97,7 +99,7 @@ export function pickMainPage({ me, other, query, title }: PickMainView): string 
   const pick = (name: string, label: string, testid: string) => `<button data-testid="${testid}" data-on:click="${attr(post('/api/pick-main', { main: name }, query))}">${escapeHtml(label)}</button>`;
   return page(title, query, `<div class="peer-card" data-testid="pick-main">`
     + `<p><b>${escapeHtml(me)}</b> and <b>${escapeHtml(other)}</b> are both main hosts. Keep one:</p>`
-    + `<div class="peer-choices">${pick(me, `${me} (this machine)`, 'pick-this')}${pick(other, other, 'pick-other')}</div>`
+    + `<div class="peer-choices">${pick(me, me, 'pick-this')}${pick(other, other, 'pick-other')}</div>`
     + `<p>Both are paused until you pick. The other one will show its dashboard.</p>`
     + `</div>`, '/api/paused-live');
 }

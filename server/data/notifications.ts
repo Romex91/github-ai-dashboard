@@ -109,7 +109,7 @@ export class Notifications {
     const question = this.waiting.shift();
     this.asking = !!question;
     if (!question) return;
-    const judged = await judgeEvent(question.prompt, question.data, question.what).catch((err: unknown): EventJudgement => {
+    const judged = await judgeEvent(question.key, question.prompt, question.data, question.what).catch((err: unknown): EventJudgement => {
       console.error(`Notification about ${question.what} shown without its AI reading:`, err);
       return { prompt: question.prompt, important: true, text: '', thread: [], failed: true };
     });

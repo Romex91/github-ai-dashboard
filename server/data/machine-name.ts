@@ -46,3 +46,9 @@ export async function sshAliasNamed(name: string, hosts: string[]): Promise<{ al
 export async function thisMachineName(): Promise<string> {
   return (await runCmd('sh', ['-c', MACHINE_NAME_SH], { reason: 'machine name' })).trim();
 }
+
+let known = '';
+/** Set once at start (GithubService.init): what a message names this machine by. */
+export function setMachineName(name: string): void { known = name; }
+/** This machine's name for a message: a page may be looked at on another machine, so never "this machine". */
+export function machineName(): string { return known || 'the dashboard\'s machine'; }

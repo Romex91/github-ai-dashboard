@@ -36,7 +36,7 @@ import { MainLink, PauseStore, PeerLinkStore, holdReverse, type Paused, type Pee
 import { DisplayPorts } from './data/display-ports.ts';
 import type { DisplayPort } from './data/port-forwards.ts';
 import { mainDown, mainDownPage, otherVersion, otherVersionPage, pickMainPage, type PeerView } from './render/peer-view.ts';
-import { cloneAddr, parseCheckoutId, type DashItem, type Todo, type ModelPick, type RowKind, type HostSkills, type BranchLeave, type HunkPick, type LeaveWork, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
+import { cloneAddr, parseCheckoutId, type DashItem, type Todo, type RowKind, type HostSkills, type BranchLeave, type HunkPick, type LeaveWork, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, href, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
@@ -53,7 +53,7 @@ import { repoPicker } from './render/repo-picker-view.ts';
 import { notificationsJson } from './render/notification-view.ts';
 import { buildTrayHtml, todoOrderSetting, trayLive, type TrayView } from './render/tray-html.ts';
 import { promptDialog, promptMeta, promptPreview } from './render/prompt-view.ts';
-import { badDialog, badPending } from './render/bad-output-view.ts';
+import { badAsk, badDialog, badPending } from './render/bad-output-view.ts';
 import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
 import { skillBar, skillDialogBody, skillDialogLooking, skillDecisions, skillDone, skillHunkPicks } from './render/skills-view.ts';
 
@@ -313,7 +313,7 @@ async function becomeDisplayOf(main: string, way: { alias: string | null; port: 
   const found = way?.alias ? way : seen ? { alias: seen, port: peering.other(main)!.port } : null;
   peerLinks.write({ main, alias: found?.alias ?? null, port: found?.port ?? Number(PEER_PORT) });
   pauses.clear();
-  restartAs(`${main} is the main host: this machine becomes its display`);
+  restartAs(`${main} is the main host: ${githubService.machine} becomes its display`);
 }
 /** The main's links onto its displays that cannot reach it themselves (holdReverse), by alias. */
 const reverses = new Map<string, () => void>();
@@ -342,6 +342,16 @@ const LAN_NAME = await lanName();
  * stale page — a row that left the lists, or a restart under an open tab — and
  * the honest answer is to reload.
  */
+/** What a `bad` sits next to, from its request: the place to name again in the next step, and the answer kept there. */
+function badAt(req: http.IncomingMessage) {
+  const given = (name: string): string | undefined => param(req, name) || undefined;
+  const of = { id: given('id'), key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event'), plugin: given('plugin'), span: given('span') };
+  const onPlugin = pluginAt(req);
+  if (onPlugin) return { of, found: githubService.pluginBadOutput(onPlugin) };
+  const item = of.key ? requireRow(req) : of.url ? githubService.rowOfUrl(of.url) : undefined;
+  return { of, found: githubService.badOutput(of.id ? promptId(of.id) : undefined, item, of.session ? { addr: of.clonePath ?? '', id: of.session } : undefined, of.event ? githubService.event(of.event) : undefined) };
+}
+
 function requireRow(req: http.IncomingMessage): DashItem {
   // The checkout dialog sends its row in a header — see pickerGet.
   const header = req.headers['x-row-key'];
@@ -510,8 +520,29 @@ const PAUSED_LOCAL = new Set(['/api/peer', '/api/peer/meet', '/api/peer/picked',
  * stream, a terminal and the main's own checks (requireOwnPage, the Host the
  * artifacts origin is made from) all work as they do there.
  */
-function toMain(req: http.IncomingMessage, res: http.ServerResponse, port: number): void {
-  if (!mainLink!.status().up || otherMainVersion()) { mainIsDown(req, res); return; }
+/**
+ * How long a display holds a page's GET while its main does not answer. A
+ * restart (restart.sh restarts the main, then each display) is over in
+ * seconds; sent to the waiting page instead, a terminals page went there and
+ * back once per machine restarted. Longer, the waiting page says so.
+ */
+const HOLD_FOR_MAIN_MS = 20_000;
+
+/** A GET the main did not take: forwarded once the link is up again, or the waiting page after HOLD_FOR_MAIN_MS. */
+function holdForMain(req: http.IncomingMessage, res: http.ServerResponse, port: number): void {
+  void mainLink!.whenUp(HOLD_FOR_MAIN_MS).then((up) => {
+    // The page went meanwhile (a tab closed, a stream given up): nothing to answer.
+    if (res.destroyed || res.writableEnded) return;
+    if (up) toMain(req, res, port, true);
+    else mainIsDown(req, res);
+  });
+}
+
+/** `held`: already waited for the main once (holdForMain); a second failure goes to the waiting page. */
+function toMain(req: http.IncomingMessage, res: http.ServerResponse, port: number, held = false): void {
+  if (otherMainVersion()) { mainIsDown(req, res); return; }
+  const hold = req.method === 'GET' && !held;
+  if (!mainLink!.status().up) { if (hold) holdForMain(req, res, port); else mainIsDown(req, res); return; }
   let closed = false;
   const headers = { ...req.headers, 'x-ghd-viewer': githubService.machine, 'x-ghd-artifacts-port': String(ARTIFACTS_PORT) };
   const upstream = http.request({ host: '127.0.0.1', port, method: req.method, path: req.url, headers }, (answer) => {
@@ -524,12 +555,15 @@ function toMain(req: http.IncomingMessage, res: http.ServerResponse, port: numbe
     if (closed) return;
     mainLink!.failed();
     if (res.headersSent) res.destroy();
+    else if (hold) holdForMain(req, res, port);
     else mainIsDown(req, res);
   });
   atMain.add(upstream);
   upstream.on('close', () => atMain.delete(upstream));
   res.on('close', () => { closed = true; upstream.destroy(); });
-  req.pipe(upstream);
+  // A GET has no body, and one forwarded after a hold was read to its end already: piped again, it would never end.
+  if (req.method === 'GET') upstream.end();
+  else req.pipe(upstream);
 }
 
 /** The main does not answer, or runs another version: a page gets the waiting or update page, a page's request a reload (which reaches it), anything else a 502. */
@@ -540,13 +574,13 @@ function mainIsDown(req: http.IncomingMessage, res: http.ServerResponse): void {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     const title = 'GitHub AI Dashboard';
     res.end(theirs
-      ? otherVersionPage({ main: DISPLAY!.main, mine: VERSION, theirs, query: requestQuery(req), title })
-      : mainDownPage({ main: DISPLAY!.main, ...link, query: requestQuery(req), title }));
+      ? otherVersionPage({ me: githubService.machine, main: DISPLAY!.main, mine: VERSION, theirs, query: requestQuery(req), title })
+      : mainDownPage({ me: githubService.machine, main: DISPLAY!.main, ...link, query: requestQuery(req), title }));
   } else if (req.headers['datastar-request']) {
     void sendPatches(req, res, (patch) => signals(patch, { _reload: true }));
   } else {
     res.writeHead(502, { 'Content-Type': 'text/plain' });
-    res.end(theirs ? `Main host ${DISPLAY!.main} runs dashboard ${theirs}, this machine ${VERSION}: update this machine.` : `Main host ${DISPLAY!.main} unreachable.`);
+    res.end(theirs ? `Main host ${DISPLAY!.main} runs dashboard ${theirs}, ${githubService.machine} ${VERSION}: update ${githubService.machine}.` : `Main host ${DISPLAY!.main} unreachable.`);
   }
 }
 
@@ -564,7 +598,7 @@ async function displayAddr(mainAddr: string): Promise<string> {
   // The main holds the link, or the checkout is on a third machine: one of this machine's own ssh hosts may still be it.
   const { alias, failures } = await sshAliasNamed(name, new SshHosts(DATA_DIR).connected());
   if (alias) return cloneAddr(alias, path);
-  throw new Error(`This machine cannot open ${name}'s checkouts in VS Code: none of its ssh hosts is ${name}.${failures.length ? ` Not reached: ${failures.join('; ')}` : ''}`);
+  throw new Error(`${githubService.machine} cannot open ${name}'s checkouts in VS Code: none of its ssh hosts is ${name}.${failures.length ? ` Not reached: ${failures.join('; ')}` : ''}`);
 }
 
 /**
@@ -723,7 +757,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   // The server listens on every interface, for a TV on the wifi. That device gets the TV page and nothing else:
   // turned away here, before any route, and not as an error — a device on the network asking is not a failure here.
   if (!fromThisMachine(req) && !(req.method === 'GET' && NETWORK_PATHS.has(pathname))) {
-    res.writeHead(403, { 'Content-Type': 'text/plain' }).end(`Only this machine is served here. A TV on the network opens /tv.`);
+    res.writeHead(403, { 'Content-Type': 'text/plain' }).end(`Only ${githubService.machine} itself is served here. A TV on the network opens /tv.`);
     return;
   }
   // Every button on the page is a POST, and none of them asks who is pressing.
@@ -791,24 +825,28 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       patch.patchElements(promptDialog(doc, { ...at, ...onPlugin }, requestQuery(req)));
     });
   } else if (pathname === '/api/bad-output' && req.method === 'GET') {
-    // A `bad` next to a gear: the dialog is up at once, opus's guess follows on the same response.
-    sendPatches(req, res, async (patch) => {
-      const given = (name: string): string | undefined => param(req, name) || undefined;
-      const at = { key: given('key'), url: given('url'), clonePath: given('clonePath'), session: given('session'), event: given('event') };
-      const onPlugin = pluginAt(req);
-      // Its prompt quotes what the gear's own does: a terminal's screen, a checkout's terminals.
-      requireLocal(req);
-      const item = at.key ? requireRow(req) : at.url ? githubService.rowOfUrl(at.url) : undefined;
-      const pending = (name: string, picked: ModelPick): void => { patch.patchElements(badPending(name, picked.model)); signals(patch, { _promptOpen: true }); };
-      const { id, title, guesser, rule } = onPlugin ? await githubService.pluginBadRule(onPlugin, pending) : await githubService.badRule(
-        param(req, 'id') ? promptId(param(req, 'id')) : undefined, item,
-        at.session ? { addr: at.clonePath ?? '', id: at.session } : undefined,
-        pending,
-        at.event ? githubService.event(at.event) : undefined,
-      );
-      // The draft first: the editor binds to it the moment it is on the page.
-      signals(patch, { _badRule: rule });
-      patch.patchElements(badDialog(id, title, guesser, requestQuery(req)));
+    // A `bad` next to a gear: the answer as it was given, and "what's wrong?".
+    // Its prompt quotes what the gear's own does: a terminal's screen, a checkout's terminals.
+    requireLocal(req);
+    const { of, found } = badAt(req);
+    sendPatches(req, res, (patch) => {
+      signals(patch, { _badWhy: '', _promptOpen: true });
+      patch.patchElements(badAsk(of, found.output.title, found.output.label, found.output.text, found.at, requestQuery(req)));
+    });
+  } else if (pathname === '/api/bad-rule' && req.method === 'POST') {
+    // What the user said is wrong, as a rule with a BAD and a GOOD example, up for approval.
+    requireLocal(req);
+    handlePost(req, res, (data) => {
+      const { found } = badAt(req);
+      if (found.at !== undefined && String(found.at) !== param(req, 'at')) throw new Error('A newer answer came since this dialog opened. Close it and press "bad" again.');
+      const why = data._badWhy;
+      if (typeof why !== 'string') throw new Error('No "what\'s wrong" in the request.');
+      return sendPatches(req, res, async (patch) => {
+        const { guesser, rule } = await githubService.badRule(found.output, why, (picked) => patch.patchElements(badPending(found.output.title, picked.model)));
+        // The draft first: the editor binds to it the moment it is on the page.
+        signals(patch, { _badRule: rule });
+        patch.patchElements(badDialog(found.id, found.output.title, guesser, requestQuery(req)));
+      });
     });
   } else if (pathname === '/api/new-comments' && req.method === 'GET') {
     // Once per page load: anything archived or judged unimportant that has been
@@ -958,8 +996,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const theirs = otherMainVersion();
         if (link.up && !theirs) { signals(patch, { _reload: true }); return; }
         const html = theirs
-          ? otherVersion({ main: DISPLAY!.main, mine: VERSION, theirs, query: requestQuery(req) })
-          : mainDown({ main: DISPLAY!.main, ...link, query: requestQuery(req) });
+          ? otherVersion({ me: githubService.machine, main: DISPLAY!.main, mine: VERSION, theirs, query: requestQuery(req) })
+          : mainDown({ me: githubService.machine, main: DISPLAY!.main, ...link, query: requestQuery(req) });
         if (html !== sent) patch.patchElements(html);
         sent = html;
         await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
@@ -969,17 +1007,17 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // A display becomes the main host, only while its main does not answer: every setting from the gist, the gist names it,
     // and it does the work. Should the old main come back, the two meet in the settings gist and the user picks one.
     handlePost(req, res, async () => {
-      if (!DISPLAY) throw new Error('This machine is the main host already.');
+      if (!DISPLAY) throw new Error(`${githubService.machine} is the main host already.`);
       if (mainLink!.status().up) throw new Error(`${DISPLAY.main} answers: it stays the main host.`);
       await settingsSync.takeOver();
       peerLinks.clear();
-      restartAs('the user made this machine the main host');
+      restartAs(`the user made ${githubService.machine} the main host`);
       return sendPatches(req, res);
     });
   } else if (pathname === '/api/pick-main' && req.method === 'POST') {
     // Two main hosts met, and the user picked one: the gist names it; this machine works if it is the one, else shows it.
     handlePost(req, res, async () => {
-      if (!PAUSED) throw new Error('This machine is not waiting for a pick.');
+      if (!PAUSED) throw new Error(`${githubService.machine} is not waiting for a pick.`);
       const main = param(req, 'main');
       if (main !== githubService.machine && main !== PAUSED.other) throw new Error(`${main} is not one of the two main hosts.`);
       await settingsSync.decide(main);
@@ -989,7 +1027,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
           console.error(`${PAUSED.other} could not be told of the pick (it reads it from the settings gist within 30 s) —`, err.message);
         });
       }
-      if (main === githubService.machine) { pauses.clear(); restartAs('the user picked this machine as the main host'); }
+      if (main === githubService.machine) { pauses.clear(); restartAs(`the user picked ${githubService.machine} as the main host`); }
       else await becomeDisplayOf(main, PAUSED);
       return sendPatches(req, res);
     });
@@ -1467,6 +1505,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       tmux.typeInto(param(req, 'sid'), bytes, (terminal, line) => githubService.entered(addr, terminal, line));
       res.writeHead(204).end();
     });
+  } else if (pathname === '/api/terminals/file' && req.method === 'POST') {
+    // A file pasted or dropped onto a terminal: kept on the terminal's machine; the answer is its path, which the page pastes.
+    requireLocal(req);
+    handleRaw(req, res, async () => {
+      const path = await tmux.pasteFile(param(req, 'sid'), param(req, 'name'), await bodyOf(req));
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(path);
+    });
   } else if (pathname === '/api/terminals/resize' && req.method === 'POST') {
     requireLocal(req);
     tmux.resize(param(req, 'sid'), Number(param(req, 'cols')), Number(param(req, 'rows')));
@@ -1499,6 +1544,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         patchClones(patch, item, ctx);
         signals(patch, { _dialogOpen: false });
       });
+    });
+  } else if (pathname === '/api/new-project' && req.method === 'POST') {
+    // The Checkouts tab's "+ new project": the table gets the new checkout from the page's live stream.
+    handlePost(req, res, async (data) => {
+      await githubService.newProject(String(data.projectHost ?? '') || null, String(data.projectName ?? ''));
+      return sendPatches(req, res, (patch) => signals(patch, { _projectOpen: false, projectName: '' }));
     });
   } else if (pathname === '/api/repo-scan' && req.method === 'POST') {
     handlePost(req, res, async () => {
@@ -1627,7 +1678,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const ready = githubService.readyHostSkills(host);
       if (ready) show(ready);
       else {
-        patch.patchElements(skillDialogLooking(host));
+        patch.patchElements(skillDialogLooking(host, githubService.machine));
         signals(patch, { _skillOpen: true });
       }
       const changed = await githubService.changedHostSkills(host, ready);
@@ -1651,7 +1702,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // The dialog stays open and says what was done, over what is left to decide; the buttons under the tabs count again.
       const left = await githubService.hostSkills(host);
       return sendPatches(req, res, (patch) => {
-        patch.patchElements(skillDialogBody(left, requestQuery(req), decisions.map(({ skill, action }) => skillDone(host, skill, action))));
+        patch.patchElements(skillDialogBody(left, requestQuery(req), decisions.map(({ skill, action }) => skillDone(left, skill, action))));
         patch.patchElements(skillBar(githubService.skillDifferences(hostsOf(req)), requestQuery(req)));
         signals(patch, { _skillDo: null, _skillHunk: null });
         signals(patch, { _skillDo: skillDecisions(left), _skillHunk: skillHunkPicks(left) });
@@ -1836,7 +1887,7 @@ else if (PAUSED) {
   askPick = settingsSync.waitForPick((main) => {
     if (main !== githubService.machine) { void becomeDisplayOf(main, PAUSED); return; }
     // Picked on the other machine's page: this one was the main the user kept, and takes every setting as the gist has it.
-    void settingsSync.takeOver().then(() => { pauses.clear(); restartAs('the user picked this machine as the main host'); });
+    void settingsSync.takeOver().then(() => { pauses.clear(); restartAs(`the user picked ${githubService.machine} as the main host`); });
   });
 } else {
   // A machine with ssh hosts looks at each once before any work: another main host there, or a display of one,

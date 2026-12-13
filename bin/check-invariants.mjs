@@ -47,7 +47,7 @@ const sharedTs = read('ab-tests/shared.ts');
 const proxy = read('twin-servers/host-cmd-proxy.mjs');
 const sshView = read('server/render/ssh-view.ts');
 const skillsView = read('server/render/skills-view.ts');
-const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts') + read('server/render/artifact-view.ts') + skillsView + read('server/render/prompt-view.ts') + read('server/render/checkout-actions-view.ts') + read('server/render/host-view.ts');
+const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts') + read('server/render/artifact-view.ts') + skillsView + read('server/render/prompt-view.ts') + read('server/render/checkout-actions-view.ts') + read('server/render/host-view.ts') + read('server/render/new-project-view.ts');
 
 // --- a dead request must be LOUD on failure, SILENT on navigation ----------
 // A non-2xx on an SSE endpoint is fatal and Datastar's retry:'auto' does NOT
@@ -264,15 +264,15 @@ check('every report states its problem: report new refuses one without --what-pr
   && /head\.append\(el\('p', 'problem', `<b>Problem:<\/b> \$\{rich\(R\.problem\)\}`\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'a report the user reads without learning what it is for');
 check('the Decisions hooks act only in a terminal the dashboard opened',
-  ['ask-hook', 'stop-hook'].every((hook) => /dashboard-terminal/.test(read(`skills/github-ai-dashboard-superpowers/scripts/${hook}`)))
+  /sh\('dashboard-terminal', \[input\.session_id\], input\.cwd\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts'))
+  && ['ask-hook', 'stop-hook'].every((hook) => /const context = loadContext\(input\);\nif \(!context\) process\.exit\(0\);|let context = loadContext\(input\);\nif \(!context\) process\.exit\(0\);/.test(read(`skills/github-ai-dashboard-superpowers/scripts/hooks/${hook}.ts`)))
   && /#\{@ghs_checkout\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/dashboard-terminal'))
   && /'scripts\/dashboard-terminal'/.test(read('server/data/skill-install.ts')),
   'a hook that reaches every claude session turns the dashboard\'s JSON questions into agents building reports');
 // A background claude session (`claude attach <id>` in the pane) runs its hooks in claude's daemon, with no
 // TMUX_PANE: the hooks pass the session id, and the pane is found by its `claude attach` (romex-ubuntu, 2026-12-10).
 check('the Decisions hooks also act in a background claude session attached in a dashboard terminal',
-  /run\('dashboard-terminal', \[input\.session_id \?\? ''\]\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
-  && /'dashboard-terminal'\), input\.session_id \?\? ''\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/ask-hook'))
+  /sh\('dashboard-terminal', \[input\.session_id\], input\.cwd\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts'))
   && /pgrep -P "\$pid" -f "claude attach \$id"/.test(read('skills/github-ai-dashboard-superpowers/scripts/dashboard-terminal')),
   'an agent in a background session ends every turn unchecked: questions answered only in the chat, choices left in prose');
 // Three views of one checkout took the six connections a browser gives its host name: the keys typed in them never left (linux-fast, 2026-12-10).
@@ -462,7 +462,7 @@ check('warm-cache lifts BOTH visreg gates, not just the ratio',
 // bundle's default `exclude: /(^|\.)_/` is the ONLY thing that keeps a signal in
 // the browser. A bare name is a checked exception: bare ONLY if the server
 // reads it back, and both directions are asserted.
-const BARE_OK = ['clonePath', 'sshHost', 'coBranch'];
+const BARE_OK = ['clonePath', 'sshHost', 'coBranch', 'projectName', 'projectHost'];
 const sigDecl = (dashboard.match(/<body data-signals="\{([\s\S]*?)\}"`/) || [])[1] || '';
 const rootKeys = [...sigDecl.matchAll(/(?:^|,)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map((m) => m[1]);
 const leaked = rootKeys.filter((k) => !k.startsWith('_') && !BARE_OK.includes(k));
@@ -475,7 +475,8 @@ check('every bare (uploaded) signal is actually read by the server',
   `allowlisted as bare but nothing reads it, so it should be _-prefixed: ${unreadBare.join(', ')}`);
 // The server can patch a signal no expression reads, and it fails just as
 // quietly: the store updates, the page does not move.
-const unreadSignals = rootKeys.filter((name) => allMarkup.split(`$${name}`).length - 1 === 0);
+// A `data-bind` reads its signal too: the input shows it.
+const unreadSignals = rootKeys.filter((name) => allMarkup.split(`$${name}`).length - 1 === 0 && !allMarkup.includes(`data-bind="${name}"`));
 check('every declared signal is read by at least one expression',
   rootKeys.length >= 10 && unreadSignals.length === 0,
   `declared and patched but never read, so writing them does nothing: ${unreadSignals.join(', ')}`);
@@ -782,7 +783,7 @@ const promptDocs = read('server/data/prompt-docs.ts');
 check('the fixed text a prompt dialog shows is built by the function that builds the real prompt',
   /if \(of\) return assemble\(id, of\.username, of\.context, slot\);/.test(aiStatus) && /return assemble\(id, '‹your GitHub username›', data, slot\);/.test(aiStatus)
   && /export function deepFrame[\s\S]{0,900}return assemble\(\{/.test(deep) && /const parts: Parts = \{[\s\S]{0,160}\.\.\.await deepData\(ai, clone, progress, history, review, activity, since\),/.test(deep) && /const prompt = resume \? patches\(last\.parts, live\) : assemble\(parts\);/.test(deep)
-  && /return namePrompt\(slot, /.test(read('server/data/tmux.ts')) && /prompt: namePrompt\(prompts\.text\('terminalName'\)/.test(read('server/data/tmux.ts'))
+  && /return namePrompt\(slot, /.test(read('server/data/tmux.ts')) && /const prompt = namePrompt\(prompts\.text\('terminalName'\)/.test(read('server/data/tmux.ts'))
   && /const shown = frame\(id, data\)\.replace\(/.test(promptDocs) && /shown\.replace\([^\n]*\.split\(SLOT\)\.map\(parts\)/.test(promptDocs)
   && /<pre class="prompt-fixed"/.test(settingsView) && !/<textarea[^>]*prompt-(before|after)/.test(settingsView),
   'a dialog showing a frame nobody sends, or a fixed part that can be typed into');
@@ -861,17 +862,25 @@ check('a prompt draft is uploaded only by its own Save',
     fixed.length === 0, `a model spelled out at a call: ${fixed.join(', ')}`);
 }
 // The `bad` button: its own prompt is built in (no gear, no PROMPT_IDS entry),
-// what it reads is as private as the gear's dialog, and its rule is appended as
-// a new version — only the rule's draft goes up with that request.
+// what it reads is as private as the gear's dialog, it judges the prompt as it
+// was SENT (sent-prompts.ts), not rebuilt at the click, it asks what is wrong
+// before any model runs, and its rule is appended as a new version — only the
+// draft each step takes goes up with that step's request.
 {
   const bad = srv.slice(srv.indexOf("pathname === '/api/bad-output'"), srv.indexOf("pathname === '/api/new-comments'"));
   const badView = read('server/render/bad-output-view.ts');
-  check('"bad" asks a built-in prompt, this machine only, and appends its rule to the prompt as a new version',
-    /requireLocal\(req\)/.test(bad) && !/'bad/.test(read('shared/types.ts').match(/PROMPT_IDS = \[[^\]]*\]/)[0])
-    && /models\.pick\('badRule'\)/.test(read('server/data/github-service.ts')) && /await askJson<\{ rule: string \}>\(\{ model, prompt: assemble\(doc, output\), schema: ANSWER/.test(read('server/data/bad-output.ts'))
+  const service = read('server/data/github-service.ts');
+  const badOutput = service.slice(service.indexOf('  badOutput('), service.indexOf('  pluginBadOutput('));
+  const remembered = ['ai-status.ts', 'deep-judge.ts', 'tmux.ts', 'event-judge.ts'].filter((file) => !/rememberSent\(sentSubject\./.test(read(`server/data/${file}`)));
+  check('"bad" asks what is wrong, then a built-in prompt about the answer as it was sent, this machine only, and appends its rule as a new version',
+    (bad.match(/requireLocal\(req\)/g) ?? []).length === 2 && !/'bad/.test(read('shared/types.ts').match(/PROMPT_IDS = \[[^\]]*\]/)[0])
+    && /models\.pick\('badRule'\)/.test(service) && /await askJson<\{ rule: string \}>\(\{ model, prompt: assemble\(output, why\), schema: ANSWER/.test(read('server/data/bad-output.ts'))
+    && /sentFor\(subject\)/.test(badOutput) && !/promptFor\(|screenOf\(|deepData\(/.test(badOutput) && remembered.length === 0
+    && !/badRule\(/.test(bad.slice(0, bad.indexOf("pathname === '/api/bad-rule'")))
     && /prompts\.save\(id, `\$\{prompts\.text\(id\)\.trimEnd\(\)\}/.test(srv)
-    && /filterSignals: \{include: \/\^_badRule\$\/, exclude: \/\^\$\/\}/.test(badView) && /href\('\/api\/bad-output', of, query\)/.test(read('server/render/row-render.ts')),
-    'a "bad" that a remote page can trigger, a rule that overwrites the prompt, or a draft uploaded with every request');
+    && /filterSignals: \{include: \/\^_badWhy\$\/, exclude: \/\^\$\/\}/.test(badView) && /filterSignals: \{include: \/\^_badRule\$\/, exclude: \/\^\$\/\}/.test(badView)
+    && /href\('\/api\/bad-output', of, query\)/.test(read('server/render/row-render.ts')),
+    `a "bad" that a remote page can trigger, rebuilds the prompt at the click, guesses before the user says what is wrong, overwrites the prompt, or uploads a draft with every request${remembered.length ? `; answers not kept in: ${remembered.join(', ')}` : ''}`);
 }
 // History is append-only: the store has no way to change or drop a version.
 check('a prompt version is never overwritten or deleted',
@@ -1023,7 +1032,7 @@ check('the "N changed" chip follows a commit, by the index only, and the dashboa
   const scan = read('server/data/repo-scan.ts');
   check('an ignored checkout is never walked, here or on a host, from the first walk on',
     /const ignored = \(path: string, machine: string\): boolean =>\n\s*ignoredPieces\.some\(\(\{ machine: only, piece \}\) => \(!only \|\| only === machine\) && path\.includes\(piece\)\);/.test(scan)
-    && /if \(ignored\(full, thisMachine\)\) continue;/.test(scan) && /pieces\.map\(\(\{ piece \}\) => `-o -path '\*\$\{piece\}\*'`\)/.test(scan)
+    && /if \(ignored\(full, machineName\(\)\)\) continue;/.test(scan) && /pieces\.map\(\(\{ piece \}\) => `-o -path '\*\$\{piece\}\*'`\)/.test(scan)
     // A `name:` piece is that machine's only: a host's find script picks its own by the name it prints.
     && /case "\$\(\$\{MACHINE_NAME_SH\}\)" in/.test(scan) && /if \(ignored\(parseCloneAddr\(clone\.path\)\.path, machine\)\) return;/.test(scan)
     && /gits=\$\(\$\{hostFindGits\(\)\}\)/.test(read('server/data/host-watch.ts')) && /ssh\.stdin!\.end\(script\(\)\);/.test(read('server/data/host-watch.ts'))
@@ -1120,7 +1129,7 @@ check('CLAUDE.md is backed up before it is written or deleted, written through a
 // One button per host, in a row of its own under the tabs: beside them, long
 // buttons squeezed the tab labels onto two lines.
 const { skillBar, skillDialogBody } = await import('../server/render/skills-view.ts');
-const hostSkills = { host: 'm1', skills: [
+const hostSkills = { host: 'm1', here: 'mac', skills: [
   { skill: 'both', here: true, there: true, newer: 'there', recommended: 'pull', files: [{ path: 'SKILL.md', here: 1, there: 2, diff: [{ kind: '-', text: 'a' }, { kind: '+', text: 'b' }] }], signature: 's1' },
   { skill: 'mine', here: true, there: false, newer: 'here', recommended: 'push', files: [{ path: 'SKILL.md', here: 1, there: null, diff: [{ kind: '+', text: 'a' }] }], signature: 's2' },
 ] };
@@ -1128,18 +1137,18 @@ const barHtml = skillBar([hostSkills], '');
 const text = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
 const dialogText = text(skillDialogBody(hostSkills, ''));
 check('one resolver per ssh host, and its options say in plain words what they do',
-  barHtml.includes('Resolve 2 differing skills between this machine and m1') && skillBar([], '') === '<span id="skill-bar"></span>'
+  barHtml.includes('Resolve 2 differing skills between mac and m1') && skillBar([], '') === '<span id="skill-bar"></span>'
   && /navTab\('checkouts', `Checkouts \([^\n]*\n[\s\S]{0,800}?\n\s*\+ `<\/div>`\n\s*\+ skillBar\(skillHosts, query\)/.test(dashboard)
-  && ['copy skill from this machine to m1', 'copy skill from m1 to this machine', 'delete skill on this machine', 'ignore the difference in this skill'].every((label) => dialogText.includes(label))
+  && ['copy skill from mac to m1', 'copy skill from m1 to mac', 'delete skill on mac', 'ignore the difference in this skill'].every((label) => dialogText.includes(label))
   // A skill the host does not have cannot be copied from it; a delete is offered only for a skill one side lacks.
-  && dialogText.split('copy skill from m1 to this machine').length === 2 && dialogText.split('delete skill on this machine').length === 2
+  && dialogText.split('copy skill from m1 to mac').length === 2 && dialogText.split('delete skill on mac').length === 2
   && /decision\.action\.startsWith\('delete'\) && difference\.here && difference\.there\) throw new Error/.test(skillSync)
-  && dialogText.includes('copy skill from m1 to this machine (Recommended: newest)') && dialogText.includes('copy skill from this machine to m1 (Recommended: m1 does not have it)')
-  && dialogText.includes('delete skill on this machine (removes the only copy)') && /order: order|\{ host, order \}/.test(skillsView),
+  && dialogText.includes('copy skill from m1 to mac (Recommended: newest)') && dialogText.includes('copy skill from mac to m1 (Recommended: m1 does not have it)')
+  && dialogText.includes('delete skill on mac (removes the only copy)') && /order: order|\{ host, order \}/.test(skillsView),
   barHtml + dialogText);
 
 check('an Apply in the skills dialog answers in the dialog: what was done, what is left, and the buttons under the tabs counted again',
-  /patch\.patchElements\(skillDialogBody\(left, requestQuery\(req\), decisions\.map\(\(\{ skill, action \}\) => skillDone\(host, skill, action\)\)\)\)/.test(read('server/server.ts'))
+  /patch\.patchElements\(skillDialogBody\(left, requestQuery\(req\), decisions\.map\(\(\{ skill, action \}\) => skillDone\(left, skill, action\)\)\)\)/.test(read('server/server.ts'))
     && /patch\.patchElements\(skillBar\(githubService\.skillDifferences\(hostsOf\(req\)\), requestQuery\(req\)\)\)/.test(read('server/server.ts'))
     && /data-testid="skill-done" role="status"/.test(skillsView),
   'the user clicks Apply and cannot tell whether anything happened');
@@ -1576,10 +1585,17 @@ const termEl = read('public/terminal.ts');
 // of them has to refuse the network by itself; one that forgets is a remote
 // shell for anyone who can reach the port.
 const termRoutes = srv.split("} else if (pathname").filter((branch) => /^[^\n]*'\/api\/terminals/.test(branch));
+// A page may be looked at on another machine (a display): "this machine" there names the wrong one.
+{
+  const said = (path) => read(path).split('\n').filter((line) => !/^\s*(\/\/|\/?\*)/.test(line) && /this machine/i.test(line.replace(/\/\*.*?\*\/|\/\/ .*$/g, '')));
+  const files = ['server/server.ts', ...readdirSync('server/render').map((f) => `server/render/${f}`), ...readdirSync('server/data').filter((f) => f.endsWith('.ts')).map((f) => `server/data/${f}`), 'server/lib/vscode.ts'];
+  const found = files.flatMap((path) => said(path).map((line) => `${path}: ${line.trim().slice(0, 80)}`));
+  check('no text the user reads says "this machine": it names the machine', found.length === 0, `"this machine" on a display's screen means the wrong one: ${found.join(' | ')}`);
+}
 check('every terminal route answers this machine only',
-  termRoutes.length === 7 && termRoutes.every((branch) => /requireLocal\(req\)/.test(branch))
+  termRoutes.length === 8 && termRoutes.every((branch) => /requireLocal\(req\)/.test(branch))
   && /req\.socket\.remoteAddress/.test(srv) && /req\.headers\.origin/.test(srv),
-  termRoutes.length !== 7 ? `expected 7 terminal routes, found ${termRoutes.length}, so this proved nothing`
+  termRoutes.length !== 8 ? `expected 8 terminal routes, found ${termRoutes.length}, so this proved nothing`
     : 'a terminal route without requireLocal() serves a shell to the network');
 // The tray never scans, so a PR row drew a checkout's buttons but not its path.
 // And a checkout made from one row of a PR left its other rows (a notification's,
@@ -1823,7 +1839,7 @@ check('the artifacts prompt is the user\'s part of the installed skill, edited f
   && /replace\(ARTIFACTS_SLOT, \(\) => prompts\.text\('artifacts'\)\.trim\(\)\)/.test(skillInstall)
   && /function installScript\(\): string \{\s*const files = skillFiles\(\);/.test(skillInstall)
   && /if \(id === 'artifacts'\) return artifactsSection\(SLOT\);/.test(read('server/data/prompt-docs.ts'))
-  && /if \(id === 'artifacts'\) \{\s*this\.skillsEdited\(\);/.test(svc)
+  && /if \(id === 'artifacts' \|\| id === 'askHook' \|\| id === 'stopHook'\) \{\s*this\.skillsEdited\(\);/.test(svc)
   && /'artifacts-col': \{ label: `Artifacts \$\{promptGear\(\{ id: 'artifacts' \}, query\)\}`, sorts: false \}/.test(dashboard),
   'a saved prompt that never reaches the installed skill changes nothing an agent reads');
 check('the in-depth judge reads the artifacts, and they are not part of its cache key',
@@ -1868,7 +1884,7 @@ check('the cooperation log ends only when a checkout SEEN with a terminal has no
 check('only the row button starts a terminal, and a machine without tmux gets the command instead of an error',
   /const list = await githubService\.terminals\(addr, param\(req, 'start'\) === '1'\);/.test(flowSrv)
   && (flowSrv.match(/githubService\.terminals\(addr, false\)/g) || []).length === 2
-  && /if \(install\) return \{ sessions: \[\], install \};/.test(flowSvc) && /if \(!await installed\(host\)\) return \[\];/.test(flowTmux),
+  && /if \(install\) return \{ sessions: \[\], install: \{ command: install, dashboard: this\.machine \} \};/.test(flowSvc) && /if \(!await installed\(host\)\) return \[\];/.test(flowTmux),
   'typing exit in the last terminal starts a new one for ever, or a host without tmux breaks checkout and the dialog');
 
 // --- settings in a gist -------------------------------------------------------
@@ -1899,34 +1915,46 @@ check('the settings gist is secret, and an A/B container never syncs',
     && /if \(mainLink\) mainLink\.start\(\);\nelse if \(TWIN_SERVERS\) startWork\(\);\nelse if \(PAUSED\) \{/.test(srv),
   'a container syncing would write test fixtures into the real account\'s settings through the gh proxy');
 
-// The Decisions rules, held by the harness: the installer registers ask-hook on every machine, with the node it found.
+// The Decisions rules, held by the harness: the installer registers both hooks on every machine, with the node it found.
 {
   const inst = read('server/data/skill-install.ts');
-  check('every machine gets the ask-hook and the stop-hook: no question to the user without a fresh report, in the prompt tool or in plain text',
-    /'scripts\/ask-hook', 'scripts\/stop-hook', 'scripts\/dashboard-terminal', 'scripts\/ports', 'assets\/report\.html'/.test(inst)
-      && /'GHD_NPX_DIR=\$\(dirname "\$npx"\); export GHD_NPX_DIR',\n\s*askHookScript\(\),/.test(inst)
-      && /permissionDecision: 'deny'/.test(read('skills/github-ai-dashboard-superpowers/scripts/ask-hook'))
-      // and its other half: a question left in plain text at the end of a turn sends the agent back.
-      && /register\('Stop', 'stop-hook'/.test(inst) && /'scripts\/ask-hook', 'scripts\/stop-hook', 'scripts\/dashboard-terminal', 'scripts\/ports'\]/.test(inst)
-      && /if \(process\.env\.GHD_STOP_HOOK\) process\.exit\(0\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
-      // and the hook does not loop on a decision it judged once: after a block, only the questions are checked again.
-      && /const needs = again \? '' :/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
-    'an agent asks a follow-up "quick clarification" with no report, and nothing stops it');
+  const hooks = 'skills/github-ai-dashboard-superpowers/scripts/hooks/';
+  const stop = read(`${hooks}stop-hook.ts`);
+  const ask = read(`${hooks}ask-hook.ts`);
+  const context = read(`${hooks}context.ts`);
+  check('every machine gets the ask-hook and the stop-hook, each held to its rules file, which is the text of its prompt in use',
+    /'scripts\/hooks\/context\.ts', 'scripts\/hooks\/rules\.ts', 'scripts\/hooks\/claude\.ts', 'scripts\/hooks\/ask-hook\.ts', 'scripts\/hooks\/stop-hook\.ts', 'scripts\/hooks\/stop-prompt\.ts', 'rules\/ask\.md', 'rules\/stop\.md'/.test(inst)
+      && /const RULES: Record<string, PromptId> = \{ 'rules\/ask\.md': 'askHook', 'rules\/stop\.md': 'stopHook' \};/.test(inst)
+      && /'GHD_NPX_DIR=\$\(dirname "\$npx"\); export GHD_NPX_DIR',\n\s*hooksScript\(\),/.test(inst)
+      && /register\('PreToolUse', 'ask-hook'/.test(inst) && /register\('Stop', 'stop-hook'/.test(inst)
+      && /permissionDecision: 'deny'/.test(ask)
+      // a question asked again is judged by what the user said since the previous one (a "redo" after a rejection lets it through)
+      && /const since = context\.said\.filter\(\(one\) => one\.at > previous\.at\);/.test(ask)
+      && /if \(process\.env\.GHD_STOP_HOOK\) process\.exit\(0\);/.test(stop)
+      // and the hook does not loop on a decision it judged: after a block, "needs the user" is judged again only once the user spoke.
+      && /const judgeNeeds = !input\.stop_hook_active \|\| readTranscript\(input\.transcript_path\)\.heard;/.test(stop),
+    'an agent asks a follow-up "quick clarification" with no report, or ends on a recommendation after the user answered, and nothing stops it');
   // An unanswered question is never let through, however often the agent was sent back, and whenever the user typed it.
   check('the stop-hook checks the user\'s questions at every stop, after a block too, and reads what they typed while the agent worked',
-    !/stop_hook_active\) process\.exit/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook'))
-      && /entry\.attachment\?\.type === 'queued_command'/.test(read('skills/github-ai-dashboard-superpowers/scripts/stop-hook')),
+    !/stop_hook_active\) process\.exit/.test(stop)
+      && /entry\.attachment\?\.type === 'queued_command'/.test(context),
     'the user answers a prompt-tool question with a question, or types one mid-turn, the agent answers it in prose, and the hook lets the turn end (2026-12-10)');
-  // The user's questions are answered through the Questions API, and the stop-hook reads the answers back from it, not from the chat.
-  const stop = read('skills/github-ai-dashboard-superpowers/scripts/stop-hook');
+  // The user's questions are answered through the Questions API, and the hooks read the answers back from the checkout's folder, not from the chat.
   const question = read('skills/github-ai-dashboard-superpowers/scripts/question');
-  check('every machine gets scripts/question, an answer is an artifact that names its question, and the stop-hook checks the user\'s questions against `question list`',
-    /'scripts\/question', 'scripts\/terminals', 'scripts\/ask-hook'/.test(inst) && /commands: \['scripts\/artifact', 'scripts\/question', 'scripts\/terminals',/.test(inst)
+  check('every machine gets scripts/question, an answer is an artifact that names its question, and the hooks read the answers from the artifacts',
+    /commands: \['scripts\/artifact', 'scripts\/question', 'scripts\/terminals',/.test(inst)
       && /ARTIFACT_QUESTION=\$question sh "\$here\/artifact" add/.test(question)
       && /\[ -n "\$\{ARTIFACT_QUESTION:-\}" \] && printf 'question=%s\\n'/.test(read('skills/github-ai-dashboard-superpowers/scripts/artifact'))
-      && /const answered = run\('question', \['list'\]\)/.test(stop)
+      && /kind: m\.question \? 'answer'/.test(context)
       && /question: text\('question'\)/.test(read('server/data/artifacts.ts')),
     'an answer the agent gave never reaches the Questions column, or the stop-hook trusts the chat and an unanswered question slips through');
+  // The hooks' rules are prompts like the others: edited from a gear, their built-in text the readable rules files, a save installs again.
+  check('the hooks\' rules are prompts, edited from the Questions column\'s gears; the stop judge\'s frame is written once',
+    /if \(id === 'artifacts' \|\| id === 'askHook' \|\| id === 'stopHook'\) \{\s*this\.skillsEdited\(\);/.test(read('server/data/github-service.ts'))
+      && /'questions-col': \{ label: `Questions \$\{promptGear\(\{ id: 'askHook' \}, query\)\}\$\{promptGear\(\{ id: 'stopHook' \}, query\)\}`/.test(read('server/render/dashboard-html.ts'))
+      && /if \(id === 'stopHook'\) return judgePrompt\(SLOT, NO_TURN\);/.test(read('server/data/prompt-docs.ts'))
+      && /const verdict = judge\(judgePrompt\(rules\.text, turnText\(context\)\)\);/.test(stop),
+    'a saved rule that never reaches the hooks, or an editor that shows a prompt the hook does not send');
 }
 
 // --- dragged column widths -------------------------------------------------
@@ -2022,7 +2050,7 @@ check('an unreachable host is walked again by itself, and an open page sees its 
 {
   const dirSrc = read('server/data/checkout-dir.ts');
   const dirScript = read('skills/github-ai-dashboard-superpowers/scripts/checkout-dir');
-  const scripts = ['coop', 'status', 'todo', 'artifact', 'report', 'ask-hook'].map((f) => read(`skills/github-ai-dashboard-superpowers/scripts/${f}`));
+  const scripts = ['coop', 'status', 'todo', 'artifact', 'report', 'hooks/context.ts'].map((f) => read(`skills/github-ai-dashboard-superpowers/scripts/${f}`));
   const server = ['artifacts.ts', 'cooperation.ts', 'checkout-status.ts', 'tmux.ts', 'home-watch.ts', 'host-watch.ts'].map((f) => read(`server/data/${f}`));
   check('the skill and the dashboard keep a checkout\'s files in ONE folder outside the project, and a branch change deletes it only when the path is known',
     /\.local\/state\/github-ai-dashboard\/checkouts\/%s\\n' "\$HOME" "\$\(printf %s "\$top" \| sed 's\|\/\|%\|g'\)"/.test(dirScript)
@@ -2117,7 +2145,10 @@ check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidde
     && !/become-main/.test(read('server/render/peer-view.ts').split('export function mainDown(')[0])
     // A link's own ssh options win over the shared master's: ssh keeps the first value of an option.
     && /spawn\('ssh', \[\.\.\.extra, \.\.\.SSH_OPTIONS,/.test(read('server/lib/helpers.ts'))
-    && /if \(!mainLink!\.status\(\)\.up \|\| otherMainVersion\(\)\) \{ mainIsDown\(req, res\); return; \}/.test(srv)
+    // Another version is refused at once; a main that does not answer is waited for (a restart), then the waiting page.
+    && /if \(otherMainVersion\(\)\) \{ mainIsDown\(req, res\); return; \}/.test(srv)
+    && /if \(!mainLink!\.status\(\)\.up\) \{ if \(hold\) holdForMain\(req, res, port\); else mainIsDown\(req, res\); return; \}/.test(srv)
+    && /if \(up\) toMain\(req, res, port, true\);\s*else mainIsDown\(req, res\);/.test(srv)
     && /await settingsSync\.takeOver\(\);\n\s*peerLinks\.clear\(\);/.test(srv)
     // Found through the watch already open to the host, by a GET only.
     && /peer=\$\(curl -sf -m 2 http:\/\/localhost:\$\{PEER_PORT\}\/api\/peer /.test(hostWatch) && !/curl[^\n]*-X POST/.test(hostWatch),
@@ -2232,7 +2263,8 @@ check('a display starts no work, sends every route but its own few to the main, 
   const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: { rows: [], idle: null, voice: false }, ports: [] });
   check('the back/forward keys setting reaches every terminal, and only xterm\'s handling of those keys changes',
     / history-keys/.test(termWith(true)) && !/history-keys/.test(termWith(false))
-      && /if \(this\.hasAttribute\('history-keys'\)\) \{\n\s*term\.attachCustomKeyEventHandler/.test(terminalSrc)
+      // Without the setting, the handler lets every key through but Ctrl+Shift+V, which the clipboard read takes (a copied image).
+      && /const historyKeys = this\.hasAttribute\('history-keys'\);/.test(terminalSrc) && /\n\s*if \(!historyKeys\) return true;/.test(terminalSrc)
       && /'terminal-keys\.json'/.test(readFileSync(new URL('../server/data/settings-sync.ts', import.meta.url), 'utf8')),
     'Alt+← in a terminal taken by the shell, so the keyboard cannot go back to the dashboard');
   check('the update popup installs with one press, through href()',
@@ -2318,6 +2350,11 @@ let failed = 0;
     && /await shOn\(host, MACHINE_NAME_SH, /.test(named) && /if \(answer === name\) \{/.test(named),
     'a display that cannot open its main\'s checkouts in VS Code because the main, not it, opened the link');
 }
+// On 2026-12-11 the judge removed six items the user had added a minute before,
+// though its prompt said they stand: the code refuses it, not the prompt alone.
+check('an AI may tick an item the user added, never remove or rename it',
+  /if \(auto && verb !== 'done' && this\.progress\.addedBy\(subject, item\) === 'me'\) \{/.test(read('server/data/github-service.ts')),
+  'the user adds an item to not forget a request, and the judge takes it off the list');
 // The red "There are errors in dev console" line covered parts of the page; the
 // popup says what failed, in words, so it is the only thing a failure shows.
 check('a failure shows the popup only: no page has the "errors in dev console" banner',

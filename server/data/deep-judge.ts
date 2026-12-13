@@ -21,6 +21,7 @@ import { DEFAULT_LIMIT, limits } from './limits.ts';
 import { readCacheEntry, writeCacheEntry } from './ai-cache.ts';
 import { guarded, prompts } from './prompts.ts';
 import { models } from './models.ts';
+import { rememberSent, sentSubject } from './sent-prompts.ts';
 import { terminalLogs } from './tmux.ts';
 import { logLines } from './cooperation.ts';
 import { runIn } from '../lib/helpers.ts';
@@ -214,9 +215,9 @@ skill), each as {verb, item, to}:
   not a milestone (see the checklist's rules on keeping it tidy).
 "item" is an open item word for word as it stands above (for add, the new
 item); "to" is '' for done and remove. Change only what the evidence calls for:
-most of the time, nothing. An item I added or reworded stands unless it is
-done or plainly no longer applies. One an agent added or reworded is like
-your own.
+most of the time, nothing. An item I added you only mark done: never remove
+or rename it. One I reworded stands unless it is done or plainly no longer
+applies. One an agent added or reworded is like your own.
 - "detail": what exactly I do now for the first item still open once your
   changes are made: the file, the person, the command, and what you found that
   it should look at. At most ${limits.of('deepJudge')} characters. With no item open, say what is left, if anything.
@@ -269,7 +270,7 @@ commit than the local HEAD may be out of date.
 
 ${artifacts}
 ${skills ? `
-# Skills and commands on this machine
+# Skills and commands on the checkout's machine
 
 What an agent in this checkout can be asked to run: Claude Code skills (\`/name\`)
 and commands, the machine's own and the repository's, each with what it is for.
@@ -427,8 +428,8 @@ const PLACEHOLDERS: DeepData = {
   skills: '‹the Claude Code skills and commands on the checkout\'s machine and in its repository, each with its description›',
 };
 
-/** Ask opus, from inside `clone`. Answers from the cache when this exact question was asked before. */
-export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean, activity: string, since: number): Promise<DeepVerdict> {
+/** Ask opus, from inside `clone`, about `subject` (deepSubject). Answers from the cache when this exact question was asked before. */
+export async function deepJudge(subject: string, key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean, activity: string, since: number): Promise<DeepVerdict> {
   const cached = readCacheEntry(key);
   if (cached?.checklist) return { statusText: cached.statusText, statusClass: cached.statusClass, ...cached.checklist, at: Date.parse(cached.timestamp ?? '') || 0 };
   const parts: Parts = {
@@ -469,6 +470,8 @@ export async function deepJudge(key: string, ai: AiVerdict, clone: Clone, userna
     throw err;
   });
   if (SESSIONS) sessions.set(clone.path, { id: session, frame, parts: live });
+  // The whole picture, even when only patches to it went: a `bad` reads it without the session.
+  rememberSent(sentSubject.deep(subject), assemble(parts), [`[${answer.statusClass}] ${answer.statusText}`, ...answer.todo.map((change) => `${change.verb} ${change.item}${change.to ? ` → ${change.to}` : ''}`), answer.detail].join('\n'));
   const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, todo: answer.todo, detail: answer.detail, at: Date.now() };
   writeCacheEntry(key, { statusText: verdict.statusText, statusClass: verdict.statusClass, checklist: { todo: verdict.todo, detail: verdict.detail }, timestamp: new Date(verdict.at).toISOString() });
   return verdict;

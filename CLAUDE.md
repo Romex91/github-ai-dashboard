@@ -236,6 +236,33 @@ Consequences worth knowing before you change something:
   buttons point at.
 - `bin/check-invariants.mjs` asserts these and a dozen other silent traps. Run it.
 
+## The hooks' rules: BAD and GOOD, on the user's word
+
+The two Decisions hooks (`skills/github-ai-dashboard-superpowers/scripts/hooks/`)
+hold every agent to the rules in `rules/ask.md` and `rules/stop.md` of the same
+skill. Those files are the built-in text of the `askHook` and `stopHook`
+prompts (the two gears on the Questions column), and the installer puts the
+text in use on every machine. `context.ts` is all a hook knows: what the user
+said, the terminal's artifacts (a report as its `report.md`), answers, the
+TODO list and the cooperation log.
+
+When the user says something an agent did is bad, and a hook let it through
+or told the agent the wrong thing, propose a rule for that hook in the `bad`
+button's shape:
+
+```
+# <the rule in one sentence>
+BAD <what>: <the real bad output, or one in its spirit>
+GOOD <what>: <how it should have read>
+```
+
+Show it as a decision report (`report code` of the rules file as it is, and
+with the rule added) and ask; on approval add it to the rule it sharpens,
+after what that rule says and before its `Refusal:` line (everything after
+that line is what the agent is told, not what the judge reads). The stop hook's judge reads every word of `rules/stop.md`.
+The ask hook's checks are code: a rule there changes what the agent is told,
+and a new kind of check is a code change too.
+
 ## Plugins
 
 Code that is not this project's lives outside it, as a plugin: a folder in

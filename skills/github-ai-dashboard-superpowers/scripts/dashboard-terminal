@@ -1,7 +1,8 @@
 #!/bin/sh
 # dashboard-terminal [<claude session id>] — succeeds when it runs in a
 # terminal the GitHub AI Dashboard opened: its tmux session carries
-# @ghs_checkout (server/data/tmux.ts sets it). Fails anywhere else. The
+# @ghs_checkout (server/data/tmux.ts sets it), and prints that pane's id.
+# Fails anywhere else. The
 # Decisions hooks (ask-hook, stop-hook) act only there: every other claude
 # session — VS Code, a plain terminal, the dashboard's own `claude -p`
 # questions — stays as claude is.
@@ -24,3 +25,4 @@ fi
 [ -n "$pane" ] || exit 1
 tag=$(sh "$here/tmux" display-message -p -t "$pane" '#{@ghs_checkout}' 2>/dev/null) || exit 1
 [ -n "$tag" ]
+echo "$pane"

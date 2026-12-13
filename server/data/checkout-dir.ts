@@ -42,3 +42,17 @@ export async function clearArtifacts(addr: string): Promise<void> {
   const reason = `delete the artifacts of ${addr}`;
   await runIn(addr, 'sh', ['-c', `${DIR} && rm -rf ${ARTIFACT_PARTS.map((part) => `"$d/${part}"`).join(' ')}`], { reason, display: reason });
 }
+
+/**
+ * A file pasted or dropped onto one of the checkout's terminals, kept in
+ * `pasted/` of its folder on ITS machine: the program in the terminal (Claude
+ * Code) runs there, and reads the file by its path. The file's path, which the
+ * page pastes into the terminal. `name` is the browser's, made safe for a path.
+ */
+export async function keepPasted(addr: string, name: string, bytes: Buffer): Promise<string> {
+  const safe = name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+/, '').slice(-80) || 'pasted';
+  const file = `${new Date().toISOString().replace(/[:.]/g, '-')}-${safe}`;
+  const reason = `keep a pasted file in ${addr}`;
+  // As base64 on stdin: the command runners carry text, and an ssh host is reached the same way.
+  return (await runIn(addr, 'sh', ['-c', `${DIR} && mkdir -p "$d/pasted" && f="$d/pasted/${file}" && base64 -d > "$f" && printf %s "$f"`], { reason, display: reason, stdin: bytes.toString('base64') })).trim();
+}

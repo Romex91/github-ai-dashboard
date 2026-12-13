@@ -24,6 +24,7 @@ import { createServer } from 'node:net';
 import type { ChildProcess } from 'node:child_process';
 import { shOn, spawnSsh } from '../lib/helpers.ts';
 import type { PortForward } from '../../shared/types.ts';
+import { machineName } from './machine-name.ts';
 
 /** The dashboard's state folder on every machine: ports.md and ports-open.md are in it. */
 const PORTS_DIR = '"$HOME/.local/state/github-ai-dashboard"';
@@ -93,7 +94,7 @@ export async function openTunnel(alias: string, remote: number, want: number, ta
   for (let port = want; port < want + SEARCH && port <= 65535; port++) {
     if (!taken.has(port) && await free(port)) { local = port; break; }
   }
-  if (!local) return { url: null, state: 'failed', error: `no free port on this machine from ${want} to ${want + SEARCH - 1}`, child: null };
+  if (!local) return { url: null, state: 'failed', error: `no free port on ${machineName()} from ${want} to ${want + SEARCH - 1}`, child: null };
   const child = spawnSsh(alias, [
     '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
     // Its own connection: a forward handed to the shared master would outlive this child.

@@ -191,22 +191,30 @@ export function artifactsCell(rows: ArtifactRow[], origin: string, query: string
 /** What a list holds: files attached, or answered questions. Each draws its own line and says "older …" of its own. */
 type Listed = 'artifacts' | 'questions';
 
-/** `rows` in one group per terminal, each headed by its name: the Artifacts and Questions cells, and the ended terminals' block of a terminals page. */
-function artifactGroups(rows: ArtifactRow[], origin: string, query: string, listed: Listed): string {
+/** `rows` by the terminal they came from, in the order each terminal first shows up. */
+function perTerminal(rows: ArtifactRow[]): ArtifactRow[][] {
   const groups = new Map<string, ArtifactRow[]>();
   for (const row of rows) groups.set(row.artifact.terminalId, [...(groups.get(row.artifact.terminalId) ?? []), row]);
+  return [...groups.values()];
+}
+
+/** A group's heading: the terminal's name, and once it ended "(terminated)" with the one button that clears its artifacts and questions alike. */
+function groupHead(group: ArtifactRow[], query: string): string {
+  const { group: name, terminated, checkout, artifact } = group[0]!;
+  // An ended terminal's artifacts go all at once: its work is over.
+  const clear = ` <span class="inline-action art-clear" data-testid="art-clear-all" title="Clear every artifact and question of this ended terminal: they are listed no more"`
+    + ` data-on:click="${attr(`@post('${href('/api/artifact-hide', { checkout, terminal: artifact.terminalId }, query)}')`)}">clear all</span>`;
+  return `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ` <span class="art-ended">(terminated)</span>${clear}` : ''}</div>`;
+}
+
+/** `rows` in one group per terminal, each headed by its name: the Artifacts and Questions cells. */
+function artifactGroups(rows: ArtifactRow[], origin: string, query: string, listed: Listed): string {
   // The gear closes the last fresh artifact: the rules the agents attached by.
   const lastFresh = rows.filter((row) => row.fresh).pop();
-  return [...groups.values()].map((group) => {
-    const { group: name, terminated, checkout, artifact } = group[0]!;
-    // An ended terminal's artifacts go all at once: its work is over.
-    const clear = ` <span class="inline-action art-clear" data-testid="art-clear-all" title="Clear every artifact and question of this ended terminal: they are listed no more"`
-      + ` data-on:click="${attr(`@post('${href('/api/artifact-hide', { checkout, terminal: artifact.terminalId }, query)}')`)}">clear all</span>`;
-    return `<div class="art-group" data-testid="art-group">`
-        + `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ` <span class="art-ended">(terminated)</span>${clear}` : ''}</div>`
-        + artifactLines(group, origin, query, listed, lastFresh)
-      + `</div>`;
-  }).join('');
+  return perTerminal(rows).map((group) => `<div class="art-group" data-testid="art-group">`
+      + groupHead(group, query)
+      + artifactLines(group, origin, query, listed, lastFresh)
+    + `</div>`).join('');
 }
 
 /** One terminal's artifacts or questions: the fresh ones, then the rest folded under "older …". The artifacts' rules gear closes the last fresh artifact. */
@@ -230,9 +238,13 @@ function artifactLines(rows: ArtifactRow[], origin: string, query: string, liste
 export function terminalArtifactBlocks({ byTerminal, ended }: TerminalArtifacts, origin: string, query: string): Record<string, string> {
   const blocks: Record<string, string> = {};
   for (const [session, rows] of Object.entries(byTerminal)) blocks[`term-arts-${session.replace(/\W/g, '')}`] = terminalBar(session, rows, origin, query);
+  // One group per ended terminal, its name once: its artifacts, then its questions.
   blocks['term-arts-ended'] = `<div class="term-arts-ended" id="term-arts-ended" data-testid="term-arts-ended">`
-      + artifactGroups(ended.filter((row) => !isQuestion(row)), origin, query, 'artifacts')
-      + artifactGroups(ended.filter(isQuestion), origin, query, 'questions')
+      + perTerminal(ended).map((group) => `<div class="art-group" data-testid="art-group">`
+          + groupHead(group, query)
+          + artifactLines(group.filter((row) => !isQuestion(row)), origin, query, 'artifacts')
+          + artifactLines(group.filter(isQuestion), origin, query, 'questions')
+        + `</div>`).join('')
     + `</div>`;
   return blocks;
 }
@@ -352,6 +364,8 @@ export const ARTIFACT_CSS = `
         .art-older summary:hover { color:#e6edf3;border-color:#8b949e; }
         .art-older summary::-webkit-details-marker { display:none; }
         .art-older[open] { opacity:.8; }
+        /* Chrome's find-in-page searches a closed <details> and opens it on a match; display:none keeps the older ones out of the search. */
+        .art-older:not([open]) > :not(summary) { display:none; }
         .questions-col { width:16%;font-size:11px;vertical-align:top; }
         /* A question in bold, the start of its answer under it in grey, cut to three lines: a click opens the whole answer in a dialog. */
         .q-row { margin-bottom:6px;display:flex;align-items:flex-start;gap:6px; }

@@ -7,6 +7,7 @@ import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-vie
 import { attentionView, terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { answerDialogHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 import { sshBar, sshDialog, sshHostList, SSH_CSS } from './ssh-view.ts';
+import { newProjectButton, newProjectDialog, NEW_PROJECT_CSS } from './new-project-view.ts';
 import { skillBar, skillDialogHost, SKILLS_CSS } from './skills-view.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
@@ -104,7 +105,7 @@ function dashHeadings(kind: RowKind, query: string): Record<string, Heading> {
     'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: kind === 'Checkout' ? 'PR' : 'Title', sorts: true },
     'path-col': { label: 'Path', sorts: true }, 'branch-col': { label: 'Branch', sorts: true },
     'status-col': { label: 'AI-Status', sorts: true }, 'artifacts-col': { label: `Artifacts ${promptGear({ id: 'artifacts' }, query)}`, sorts: false },
-    'questions-col': { label: 'Questions', sorts: false },
+    'questions-col': { label: `Questions ${promptGear({ id: 'askHook' }, query)}${promptGear({ id: 'stopHook' }, query)}`, sorts: false },
     'ci-col': kind === 'Issue' ? { label: '', sorts: false } : { label: 'CI', sorts: true }, 'days-col': { label: 'Days', sorts: true },
   };
 }
@@ -135,7 +136,7 @@ export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts
   const color = (repo: string) => repoColors[repo.split('/').pop() ?? repo] || '#8b949e';
   return (
     `<div id="checkouts-panel">`
-      + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)}</h1>`
+      + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)} ${newProjectButton()}</h1>`
       + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
       + dashTable('repos', checkouts.map((item) => checkoutWithArtifacts(item, rowCtx(item, query, vscode, columnLayouts), color(item.repo), artifacts, artifactsOrigin, true)), query, columnLayouts)
     + `</div>`
@@ -301,7 +302,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
         + ` data-effect="localStorage.setItem('tab', $_tab); localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
@@ -357,6 +358,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + promptHost()
         + columnsMenuHost() + columnsMenuReopen(query)
         + sshDialog(sshHosts, query)
+        + newProjectDialog(sshHosts, query)
         + skillDialogHost()
         + (updateHtml || '')
         + `<div class="sticky-header">`
@@ -513,5 +515,5 @@ ${ROW_CSS}
 ${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
 ${TERMINAL_CSS}
 ${ARTIFACT_CSS}
-${SSH_CSS}
+${SSH_CSS}${NEW_PROJECT_CSS}
     `;

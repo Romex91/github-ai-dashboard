@@ -496,7 +496,7 @@ export function buildTrayHtml(view: TrayView): string {
             + trayTodos(view)
           + `</div>`
           + `<div id="settings" data-testid="settings" data-show="$_pane === 'settings'" style="display:none">`
-            + `<p class="settings-machine" data-testid="settings-machine">This machine: <b>${escapeHtml(view.machine)}</b> · dashboard ${escapeHtml(view.version)}</p>`
+            + `<p class="settings-machine" data-testid="settings-machine">Dashboard machine: <b>${escapeHtml(view.machine)}</b> · version ${escapeHtml(view.version)}</p>`
             + peerSetting(view.peer)
             + `<p class="settings-gap">Show and notify about:</p>`
             + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')

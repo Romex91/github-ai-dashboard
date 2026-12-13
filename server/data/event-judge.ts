@@ -16,6 +16,7 @@ import { askJson, askWithin, overLimit } from './claude.ts';
 import { limits } from './limits.ts';
 import { models } from './models.ts';
 import { guarded, prompts } from './prompts.ts';
+import { rememberSent, sentSubject } from './sent-prompts.ts';
 import type { EventJudgement } from '../../shared/types.ts';
 
 export type EventPrompt = EventJudgement['prompt'];
@@ -99,8 +100,8 @@ ${guarded(rules)}
 Answer with JSON: "important" (true or false), "reason", and "thread" — for a comment or a review the conversation it belongs to, each entry {"author", "text", "url"}; empty otherwise. The reason and each thread text at most ${limit} characters: a hard limit, an answer over it is thrown away, never cut.`;
 }
 
-/** Ask `id` about one event. Throws when the model fails or keeps breaking the length limit. */
-export async function judgeEvent(id: EventPrompt, of: EventData, what: string): Promise<EventJudgement> {
+/** Ask `id` about the event kept under `key`. Throws when the model fails or keeps breaking the length limit. */
+export async function judgeEvent(key: string, id: EventPrompt, of: EventData, what: string): Promise<EventJudgement> {
   const prompt = eventFrame(id, prompts.fill(id, { username: of.username }), of);
   const model = models.of(id);
   const limit = limits.of(id);
@@ -108,10 +109,12 @@ export async function judgeEvent(id: EventPrompt, of: EventData, what: string): 
     const { reason } = await askWithin(prompt,
       (asked) => askJson<{ reason: string }>({ model, prompt: asked, schema: REASON_SHAPE, reason: `review reason: ${what}` }),
       (answer) => overLimit([['reason', answer.reason]], limit), what);
+    rememberSent(sentSubject.event(key), prompt, `Review requested because ${reason.trim()}`);
     return { prompt: id, important: true, text: reason.trim(), thread: [] };
   }
   const answer = await askWithin(prompt,
     (asked) => askJson<{ important: boolean; reason: string; thread: { author: string; text: string; url?: string }[] }>({ model, prompt: asked, schema: TRIAGE_SHAPE, reason: `does it need me: ${what}` }),
     (reply) => overLimit([['reason', reply.reason], ...reply.thread.map((entry, n): [string, string] => [`thread[${n}].text`, entry.text])], limit), what);
+  rememberSent(sentSubject.event(key), prompt, [`${answer.important ? 'IMPORTANT' : 'NOT IMPORTANT'}: ${answer.reason.trim()}`, 'Thread:', ...answer.thread.map((entry) => `@${entry.author}: ${entry.text}`)].join('\n'));
   return { prompt: id, important: answer.important, text: answer.reason.trim(), thread: answer.thread.map((entry) => ({ author: entry.author.replace(/^@/, ''), text: entry.text, ...(entry.url && { url: entry.url }) })) };
 }

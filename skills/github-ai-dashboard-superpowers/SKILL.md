@@ -278,6 +278,7 @@ sh <skill dir>/scripts/question list     # the questions this terminal answered
 - **The answer in Markdown**: what, why, and how you know. Find out first, then write it; a guess says it is one.
 - **Then go on with what you were doing.** No pause, no waiting for a "go on": the answer is on the dashboard. A question asked in place of an answer in the prompt tool: answer it, then ask that same question again.
 - A request worded as a question ("can you fix the test?") is an order: do it.
+- A request to find something out is a question, however it is worded ("check the hook failure in …", "look into why …"): what you found is its answer, through `scripts/question`.
 
 # Terminals
 
@@ -306,7 +307,7 @@ Give the user the URL `ports list` prints, not `localhost:<port>` of the host: t
 
 When the next step is the user's choice between options — two designs, two fixes, keep or drop — you ask in a way they can answer in seconds. When the user asks YOU a question, you answer it with `scripts/question` ("Questions", below). **Every question you ask with your prompt tool is such a choice and names the report that shows it.** The goal is an insightful dashboard, not getting past the hooks: every report you made is attached there, never only named in your message, and none repeats one already attached.
 
-1. **Show the options first.** When a report you attached already shows them (a regression next to the behavior to restore), ask about that one. Otherwise build a decision report (`--kind decision`): its `--title` is the question, its options the prompt tool's, in the same order; attach it with `report attach --report <name> --artifact-title "Decide: <the question in a few words>"`.
+1. **Show the options first.** When a report you attached already shows them, ask about that one: "Keep current behavior" first, then each fix it shows. Otherwise build a decision report (`--kind decision`): its `--title` is the question, its options the prompt tool's, in the same order; attach it with `report attach --report <name> --artifact-title "Decide: <the question in a few words>"`.
 2. **Ask with your prompt tool** (in Claude Code: AskUserQuestion), from this same terminal, never only in prose: `Report <name>.html.`, then the report's title, and its options as the report lists them. The option that changes nothing comes first: "Approve" in a review, "Keep current behavior" for an idea of your own. In any other question, your recommended option comes first. Mark "(Recommended)" where it sits, never on "Approve": your change is already what you stand by.
 3. **Show, then ask.** Ask only once the report is on the dashboard, never about one still being built. While it builds, say in one line what you are about to ask, so a watching user knows what is coming.
 4. **Make the row red** while you wait: `status ask <name> "Decide: <question> — answer in terminal <tmux session name>"`. The session name is `tmux display -p '#S'`. `status set` once they decided.
@@ -317,7 +318,7 @@ When the next step is the user's choice between options — two designs, two fix
 
 9. **The user decides; they never read to find out what you need.** Whatever you need from them — a pick, a yes, an answer, a fix or a permission only they can give, a way past what blocks you — is a decision: a report of the ways forward, then the prompt tool. Blocked is no exception: never end on "waiting on you"; show the options that unblock you. A message only says what was done and found.
 
-The hooks hold this: a prompt-tool question that names no attached report is refused; a turn whose last message needs anything from the user, or that leaves a question of theirs not answered through `scripts/question`, is sent back with what to run.
+The hooks hold this: a prompt-tool question that names no attached report is refused; a turn whose last message needs anything from the user, or that leaves a question of theirs not answered through `scripts/question`, is sent back with what to run. Their rules, in words, are `rules/ask.md` and `rules/stop.md` in this skill's directory; the stop hook's judge reads your artifacts too, a report as its `report.md`.
 
 Good and bad, from real turns:
 

@@ -76,6 +76,8 @@ export class MainLink {
   private state: LinkState = { up: false, attempts: 0, downSince: Date.now(), version: null };
   /** With its own ssh the script says `down` every round; a try is counted on the same backoff as the other way. */
   private countAt = 0;
+  /** Requests waiting for the link to be up again (whenUp). */
+  private readonly waiting = new Set<() => void>();
   private readonly link: PeerLink;
   private readonly myPort: number;
   /** Run when the main stops answering: requests still waiting on it are cut, so their pages show the waiting page. */
@@ -104,6 +106,17 @@ export class MainLink {
   get artifactsPort(): number { return this.myPort + 3; }
   status(): LinkState { return { ...this.state }; }
 
+  /** True once the link is up, false after `ms` without: a main that restarts is back within seconds. */
+  whenUp(ms: number): Promise<boolean> {
+    if (this.state.up) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const done = (up: boolean): void => { clearTimeout(timer); this.waiting.delete(wake); resolve(up); };
+      const wake = (): void => done(true);
+      const timer = setTimeout(() => done(false), ms);
+      this.waiting.add(wake);
+    });
+  }
+
   start(): void { this.attempt(); }
 
   /** A request through the link failed to connect: the link is down until it is seen up again. */
@@ -126,6 +139,7 @@ export class MainLink {
   private up(): void {
     if (!this.state.up) console.log(`main host ${this.link.main}: connected`);
     this.state = { up: true, attempts: 0, downSince: null, version: this.state.version };
+    for (const wake of [...this.waiting]) wake();
   }
 
   private schedule(): void {

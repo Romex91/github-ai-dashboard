@@ -20,14 +20,16 @@ import { readFileSync, watch } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { shOn, shq } from '../lib/helpers.ts';
 import { prompts } from './prompts.ts';
+import type { PromptId } from '../../shared/types.ts';
+import { machineName } from './machine-name.ts';
 
 export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 /** Every skill the dashboard installs, its files, and which of them run as commands. They install together, under one version. */
 const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
   {
     name: SKILL_NAME,
-    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/question', 'scripts/terminals', 'scripts/ask-hook', 'scripts/stop-hook', 'scripts/dashboard-terminal', 'scripts/ports', 'assets/report.html', 'assets/console-screenshot.html'],
-    commands: ['scripts/artifact', 'scripts/question', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/ask-hook', 'scripts/stop-hook', 'scripts/dashboard-terminal', 'scripts/ports'],
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/question', 'scripts/terminals', 'scripts/hooks/context.ts', 'scripts/hooks/rules.ts', 'scripts/hooks/claude.ts', 'scripts/hooks/ask-hook.ts', 'scripts/hooks/stop-hook.ts', 'scripts/hooks/stop-prompt.ts', 'rules/ask.md', 'rules/stop.md', 'scripts/dashboard-terminal', 'scripts/ports', 'assets/report.html', 'assets/console-screenshot.html'],
+    commands: ['scripts/artifact', 'scripts/question', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/dashboard-terminal', 'scripts/ports'],
   },
   { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
   { name: 'github-ai-dashboard-suggest-improvements', files: ['SKILL.md'], commands: [] },
@@ -76,10 +78,9 @@ export function agentLineScript(): string {
 }
 
 /**
- * Registers the Decisions hooks in ~/.claude/settings.json: scripts/ask-hook on
- * AskUserQuestion (a question without a fresh report is refused) and
- * scripts/stop-hook on Stop (a turn that leaves the user's question unanswered
- * by scripts/question, or a decision in plain text, is sent back with what to run). Held by the harness, not left to an
+ * Registers the Decisions hooks in ~/.claude/settings.json: scripts/hooks/ask-hook.ts on
+ * AskUserQuestion and scripts/hooks/stop-hook.ts on Stop, each held to its
+ * rules/<hook>.md (the `askHook` and `stopHook` prompts). Held by the harness, not left to an
  * agent's memory of the Decisions rules. Run with
  * each new version, in a login shell with npx's folder first, as the install
  * itself: a version manager's node is a shim that works only there. The hook
@@ -87,17 +88,17 @@ export function agentLineScript(): string {
  * has. Every other setting stays as it is; a
  * settings.json that does not parse is not touched, and the install says so.
  */
-export function askHookScript(): string {
+export function hooksScript(): string {
   const merge = [
     "const fs = require('fs');",
     "const f = process.env.HOME + '/.claude/settings.json';",
     "const text = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '{}';",
     'let s;',
-    "try { s = JSON.parse(text || '{}'); } catch (e) { console.error(f + ' does not parse, so the ask-hook is not registered: ' + e.message); process.exit(1); }",
-    `const command = (name) => JSON.stringify(process.execPath) + ' "$HOME/.claude/skills/${SKILL_NAME}/scripts/' + name + '"';`,
+    "try { s = JSON.parse(text || '{}'); } catch (e) { console.error(f + ' does not parse, so the hooks are not registered: ' + e.message); process.exit(1); }",
+    `const command = (name) => JSON.stringify(process.execPath) + ' "$HOME/.claude/skills/${SKILL_NAME}/scripts/hooks/' + name + '.ts"';`,
     's.hooks = s.hooks || {};',
-    // An earlier install's entry is replaced, not added again: the node it names may have moved.
-    "const register = (event, name, entry) => { s.hooks[event] = [...(s.hooks[event] || []).filter((m) => !(m.hooks || []).some((h) => String(h.command).includes('/scripts/' + name))), entry]; };",
+    // An earlier install's entry is replaced, not added again: the node it names may have moved, and so may the hook.
+    "const register = (event, name, entry) => { s.hooks[event] = [...(s.hooks[event] || []).filter((m) => !(m.hooks || []).some((h) => String(h.command).includes(name))), entry]; };",
     "register('PreToolUse', 'ask-hook', { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: command('ask-hook') }] });",
     // An Opus call: give it a minute, past the 50 s the script allows the call.
     "register('Stop', 'stop-hook', { hooks: [{ type: 'command', command: command('stop-hook'), timeout: 60 }] });",
@@ -133,15 +134,21 @@ export function artifactsSection(slot: string): string {
   return section.replace(ARTIFACTS_SLOT, () => slot);
 }
 
-/** Each skill's files as they are installed NOW: the superpowers SKILL.md carries the artifacts prompt in use. */
+/** The hooks' rules: each file is the text of its prompt in use, edited from the gears on the Questions column. */
+const RULES: Record<string, PromptId> = { 'rules/ask.md': 'askHook', 'rules/stop.md': 'stopHook' };
+
+/** Each skill's files as they are installed NOW: the superpowers SKILL.md carries the artifacts prompt in use, the rules the hooks' prompts. */
 function skillFiles(): { skill: string; name: string; bytes: Buffer }[] {
-  return SKILLS.flatMap(({ name: skill, files }) => files.map((name) => ({
-    skill,
-    name,
-    bytes: skill === SKILL_NAME && name === 'SKILL.md'
-      ? Buffer.from(source(name).toString('utf8').replace(ARTIFACTS_SLOT, () => prompts.text('artifacts').trim()))
-      : source(name, skill),
-  })));
+  return SKILLS.flatMap(({ name: skill, files }) => files.map((name) => {
+    const rules = skill === SKILL_NAME ? RULES[name] : undefined;
+    return {
+      skill,
+      name,
+      bytes: rules ? Buffer.from(`${prompts.text(rules).trim()}\n`)
+        : skill === SKILL_NAME && name === 'SKILL.md' ? Buffer.from(source(name).toString('utf8').replace(ARTIFACTS_SLOT, () => prompts.text('artifacts').trim()))
+          : source(name, skill),
+    };
+  }));
 }
 
 /**
@@ -184,7 +191,7 @@ function installScript(): string {
     'runs "$npx" || npx=$(GHD_TMUX_PICKER_DISABLE=1 "${SHELL:-sh}" -ic \'command -v npx\' </dev/null 2>/dev/null | tail -n 1 || true)',
     'runs "$npx" || { echo "no npx that runs on $(hostname): install node, or put npx and its node on the PATH of a login or an interactive shell" >&2; exit 127; }',
     'GHD_NPX_DIR=$(dirname "$npx"); export GHD_NPX_DIR',
-    askHookScript(),
+    hooksScript(),
     ...SKILLS.flatMap(({ name: skill, commands }) => [
       `rm -rf ${stage(skill)}`,
       `mkdir -p ${[...new Set(files.filter((file) => file.skill === skill).map((file) => `${stage(skill)}/${file.name}`.replace(/\/[^/]*$/, '')))].join(' ')}`,
@@ -216,7 +223,7 @@ export class SkillInstaller {
       (err: Error) => {
         this.errors.set(host, err.message);
         this.runs.delete(host);
-        console.error(`dashboard skill: could not install ${host ? `on ${host}` : 'on this machine'} —`, err.message);
+        console.error(`dashboard skill: could not install ${host ? `on ${host}` : `on ${machineName()}`} —`, err.message);
       },
     );
     this.runs.set(host, run);

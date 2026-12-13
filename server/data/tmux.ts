@@ -14,10 +14,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { runCmd, shOn, shq, spawnSsh, ssh } from '../lib/helpers.ts';
+import { runCmd, runIn, shOn, shq, spawnSsh, ssh } from '../lib/helpers.ts';
 import { askClaude } from './claude.ts';
 import { models } from './models.ts';
 import { prompts } from './prompts.ts';
+import { keepPasted } from './checkout-dir.ts';
+import { rememberSent, sentSubject } from './sent-prompts.ts';
 import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
 
 /**
@@ -116,7 +118,7 @@ export async function installCommand(addr: string): Promise<string | null> {
   // A login shell: brew is on nobody's bare ssh PATH.
   const probe = `exec "\${SHELL:-sh}" -lc ${shq(`for m in ${INSTALL.map(([manager]) => manager).join(' ')}; do command -v "$m" >/dev/null 2>&1 && { echo "$m"; exit 0; }; done; echo none`)}`;
   const manager = (await shOn(host, probe, { reason: 'which package manager' })).trim().split('\n').pop();
-  return INSTALL.find(([name]) => name === manager)?.[1] ?? 'install tmux with this machine\'s package manager';
+  return INSTALL.find(([name]) => name === manager)?.[1] ?? 'install tmux with its package manager';
 }
 
 /**
@@ -380,14 +382,12 @@ export async function nameSession(addr: string, id: string): Promise<void> {
   const session = await requireSession(addr, id);
   // The AI's own earlier name, which the prompt keeps while it fits: not a placeholder, nor a name the user typed and took off.
   const current = session.placeholder || session.typed ? null : session.name;
-  const raw = (await askClaude({
-    model: models.of('terminalName'),
-    prompt: namePrompt(prompts.text('terminalName'), await screenOf(addr, id), current),
-    reason: `name terminal ${session.name}`,
-  })).result ?? '';
+  const prompt = namePrompt(prompts.text('terminalName'), await screenOf(addr, id), current);
+  const raw = (await askClaude({ model: models.of('terminalName'), prompt, reason: `name terminal ${session.name}` })).result ?? '';
   // tmux itself refuses "." and ":" in a session name.
   const wanted = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   if (!wanted) throw new Error(`claude gave no usable name for terminal ${session.name}: ${raw.slice(0, 200)}`);
+  rememberSent(sentSubject.terminal(addr, id), prompt, wanted);
   if (wanted === session.name && !session.placeholder && !session.typed) return;
   // Naming takes seconds: a terminal ended meanwhile (its × pressed) has nothing left to name.
   if (!(await sessions(addr)).some((entry) => entry.id === id)) return;
@@ -474,7 +474,8 @@ const size = (cols: number, rows: number): string =>
 class Attached {
   readonly sid = randomUUID();
   private readonly child: ChildProcess;
-  private readonly pane: string;
+  /** The tmux pane it shows (`%3`). */
+  readonly pane: string;
   /** The session's name when this attached: what the cooperation log calls the terminal. */
   private readonly name: string;
   /** What to do with each command's reply, in the order the commands were sent — replies come back in that order. */
@@ -735,3 +736,21 @@ export const typeInto = (sid: string, data: Buffer, entered: (terminal: string, 
 /** The checkout a page's terminal belongs to. */
 export const checkoutOfTerminal = (sid: string): string => { held(sid); return checkouts.get(sid)!; };
 export const resize = (sid: string, cols: number, rows: number): void => held(sid).resize(cols, rows);
+
+/**
+ * A file pasted or dropped onto the page's terminal `sid`: kept on the
+ * terminal's machine (keepPasted), and attached as an artifact of that
+ * terminal, so it shows in the terminal's artifacts and the checkout's and
+ * opens from there. The skill's own `artifact` script writes it, run as from
+ * inside the terminal (its TMUX and TMUX_PANE): the one writer of artifacts.
+ * The file's path, which the page pastes into the terminal.
+ */
+export async function pasteFile(sid: string, name: string, bytes: Buffer): Promise<string> {
+  const pane = held(sid).pane;
+  const addr = checkouts.get(sid)!;
+  const path = await keepPasted(addr, name, bytes);
+  const skill = '"$HOME/.claude/skills/github-ai-dashboard-superpowers/scripts"';
+  const reason = `attach a pasted file in ${addr}`;
+  await runIn(addr, 'sh', ['-c', `TMUX="$(sh ${skill}/tmux display-message -p -t ${shq(pane)} '#{socket_path}'),0,0" TMUX_PANE=${shq(pane)} sh ${skill}/artifact add ${shq(path)} ${shq(`Pasted: ${name}`)}`], { reason, display: reason });
+  return path;
+}

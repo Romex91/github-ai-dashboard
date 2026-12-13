@@ -470,9 +470,9 @@ export type PromptAt = { key?: string; url?: string; clonePath?: string; session
  * its status is the service's to say.
  */
 export function promptGear(of: { id?: string } & PromptAt, query: string): string {
-  // Next to an output — a row, a TODO, a terminal — a `bad` too: opus guesses what is wrong with it (bad-output-view.ts).
+  // Next to an output — a row, a TODO, a terminal — a `bad` too: the user says what is wrong, opus words it as a rule (bad-output-view.ts).
   const bad = of.key || of.url || of.session || of.event || of.plugin
-    ? `<span class="prompt-bad" data-testid="prompt-bad" role="button" title="This AI output is bad: let opus guess why, and add a rule against it to the prompt"`
+    ? `<span class="prompt-bad" data-testid="prompt-bad" role="button" title="This AI output is bad: say what is wrong with it, and add a rule against it to the prompt"`
       + ` data-on:click="@get('${href('/api/bad-output', of, query)}')">bad</span>`
     : '';
   // One unbreakable piece, glued to the end of the text before it: the word

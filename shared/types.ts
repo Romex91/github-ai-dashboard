@@ -645,7 +645,7 @@ export const MANUAL_REVIEW = 'Review PR manually';
  * - `needsMe`: whether a notification expects an action from me
  * - `reviewReason`: why my review was asked for, in a review request's notification
  */
-export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'needsMe', 'reviewReason'] as const;
+export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'askHook', 'stopHook', 'needsMe', 'reviewReason'] as const;
 export type PromptId = typeof PROMPT_IDS[number];
 /** A prompt a plugin declared (shared/plugin.ts): `plugin_<plugin>_<its id>`, letters, digits and `_` only, so it is a signal key like the others. */
 export type PluginPromptId = `plugin_${string}`;
@@ -814,8 +814,8 @@ export interface CheckoutBranches {
 
 export interface TerminalList {
   sessions: TmuxSession[];
-  /** The checkout's machine has no tmux: the one command that installs it there. Null when it has. */
-  install: string | null;
+  /** The checkout's machine has no tmux: the one command that installs it there, and the dashboard's machine by name. Null when it has. */
+  install: { command: string; dashboard: string } | null;
 }
 
 /** A tmux session that belongs to a checkout, as the terminals page lists it. */
@@ -947,6 +947,8 @@ export interface SkillDifference {
 /** Every skill that differs between this machine and one ssh host: what one resolver dialog is about. */
 export interface HostSkills {
   host: string;
+  /** The dashboard's own machine, by name: the other side of every difference. */
+  here: string;
   skills: SkillDifference[];
 }
 

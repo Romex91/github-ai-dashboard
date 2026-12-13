@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { runCmd, runIn, shOn, shq, ssh } from '../lib/helpers.ts';
-import { MACHINE_NAME_SH } from './machine-name.ts';
+import { MACHINE_NAME_SH, machineName } from './machine-name.ts';
 import { cloneAddr, parseCloneAddr, shownPath, type Clone, type CloneIndex, type DivergeStatus, type Scan, type ScannedClone } from '../../shared/types.ts';
 
 /** A checkout on one of these has no PR to summarise, and nothing to diff against. */
@@ -113,7 +113,7 @@ function findGitRepos(dir: string, skipDirs: Set<string>, gitDirs: string[]): vo
   for (const e of entries) {
     if (!e.isDirectory() || e.name.startsWith('.') || skipDirs.has(e.name)) continue;
     const full = join(dir, e.name);
-    if (ignored(full, thisMachine)) continue;
+    if (ignored(full, machineName())) continue;
     if (existsSync(join(full, '.git'))) gitDirs.push(full);
     else findGitRepos(full, skipDirs, gitDirs);
   }
@@ -143,9 +143,6 @@ let ignoredPieces: readonly Piece[] = [pieceOf(IGNORED_MARK)];
 const ignored = (path: string, machine: string): boolean =>
   ignoredPieces.some(({ machine: only, piece }) => (!only || only === machine) && path.includes(piece));
 
-/** This machine's name (machine-name.ts): which `name:` pieces are its own. Set once at start. */
-let thisMachine = '';
-export function setMachineName(name: string): void { thisMachine = name; }
 
 /**
  * A character that means something to `find -path` or to the shell's single
@@ -194,7 +191,7 @@ async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clon
   const saved = changedFiles.slice(0, EDITED_FILES).map((line) => statSync(join(dir, line.slice(3).split(' -> ').pop()!), { throwIfNoEntry: false })?.mtimeMs ?? 0);
   const clone: Clone = {
     path: dir,
-    shown: shownPath(thisMachine, homedir(), dir),
+    shown: shownPath(machineName(), homedir(), dir),
     originUrl,
     currentBranch,
     dirty: !!status,
@@ -238,9 +235,9 @@ const nestedIn = (index: CloneIndex, path: string): boolean =>
  * A directory with no `.git` left leaves the index.
  */
 export async function rereadClones(index: CloneIndex, dirs: string[]): Promise<void> {
-  const wanted = [...new Set(dirs)].filter((dir) => !ignored(dir, thisMachine) && !nestedIn(index, dir));
+  const wanted = [...new Set(dirs)].filter((dir) => !ignored(dir, machineName()) && !nestedIn(index, dir));
   const found = await Promise.all(wanted.filter((dir) => existsSync(join(dir, '.git'))).map(readClone));
-  replaceClones(index, wanted, found, thisMachine);
+  replaceClones(index, wanted, found, machineName());
 }
 
 export async function buildCloneIndex(): Promise<CloneIndex> {
@@ -253,7 +250,7 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
 
   // Awaited in walk order, so the index lists a repo's clones in that order.
   const found = await Promise.all(dirs.map(readClone));
-  for (const repo of found) addClone(index, repo.remoteRepo, repo.clone, thisMachine);
+  for (const repo of found) addClone(index, repo.remoteRepo, repo.clone, machineName());
 
   console.log(`Clone index: ${dirs.length} repos scanned, ${index.size} unique remotes`);
   return index;

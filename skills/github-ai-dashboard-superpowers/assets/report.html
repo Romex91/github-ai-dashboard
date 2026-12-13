@@ -59,8 +59,8 @@
   a { color: #0969da; }
   button.copy, button.tool { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   button.copy:hover, button.tool:hover { background: #f5f7f9; }
-  /* The checkout's terminals on the dashboard, above everything else. */
-  .top { display: flex; justify-content: flex-end; }
+  /* The checkout's terminals on the dashboard, above everything else, on the left. */
+  .top { display: flex; justify-content: flex-start; }
   a.terminals { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; }
   a.terminals:hover { background: #f5f7f9; }
   .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 0 0 18px; }
@@ -1138,7 +1138,6 @@
   // A section is drawn with the ones under it inside, after what it holds; only the top ones are in the nav.
   const SECTIONS = R.sections || [];
   const under = (id) => SECTIONS.filter((x) => x.parent === id);
-  const inOrder = (list) => list.flatMap((s) => [s, ...inOrder(under(s.id))]);
   const draw = (s, i, parent) => {
     const card = el('section', parent ? 'section sub' : 'section');
     card.id = s.id || `s${i + 1}`;
@@ -1196,24 +1195,7 @@
   addEventListener('resize', () => { if (innerWidth !== lastWidth) { lastWidth = innerWidth; drawAll(); } });
   document.title = `${broken.length ? 'BROKEN — ' : ''}${KINDS[R.kind] || 'Report'}: ${R.title}`;
 
-  // ---- the copy buttons: the report as markdown, a screenshot stage as one PNG (pasted separately)
-  function markdown() {
-    const out = [`## ${R.title}`, `**Problem:** ${R.problem}`];
-    if (R.summary) out.push(R.summary);
-    for (const o of R.options || []) out.push(`- **${o.key}: ${o.name}**${o.recommended ? ' (recommended)' : ''} — ${o.summary}`);
-    for (const s of inOrder(SECTIONS.filter((x) => !x.parent))) {
-      out.push(`${s.parent ? '####' : '###'} ${s.title || s.type}`);
-      if (s.type === 'shots') out.push('_(paste the copied image here)_');
-      else if (s.type === 'steps') {
-        out.push(s.steps.map((step, i) => `${i + 1}. ${step}`).join('\n'));
-        out.push(s.outcomes.map((o, i) => `- **${SIDES[i].name}:** ${o}${SIDES[i].color === 'green' ? ' ✓' : SIDES[i].color === 'red' ? ' ✗' : ''}`).join('\n'));
-      } else if (s.type === 'custom') out.push(`_You asked: “${s.asked}”_`, s.text ?? '_(see the report)_');
-      else if (s.type === 'code') out.push(s.files.map((f) => `- \`${f.path}\``).join('\n'));
-      else if (s.type === 'texts') out.push(s.texts.map((t, i) => `**${SIDES[i].name}**\n\n${t}`).join('\n\n'));
-      else if (s.type === 'measure') out.push(`Measured: ${s.how}`, s.rows.map((r) => `- ${r.label}: ${r.values.map((v, i) => `${SIDES[i].name} ${v}${s.unit ? ` ${s.unit}` : ''}${i ? `, ${delta(v, r.values[0], s.unit)}` : ''}`).join('; ')}`).join('\n'));
-    }
-    return out.join('\n\n') + '\n';
-  }
+  // ---- the copy buttons: the report as markdown (scripts/report wrote it), a screenshot stage as one PNG (pasted separately)
   const loadImage = (src) => new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = src; });
   async function stageToBlob(stage) {
     await document.fonts.ready;
@@ -1256,7 +1238,7 @@
     const label = btn.textContent;
     try {
       if (btn.stage) await navigator.clipboard.write([new ClipboardItem({ 'image/png': await stageToBlob(btn.stage) })]);
-      else await navigator.clipboard.writeText(markdown());
+      else await navigator.clipboard.writeText(R.markdown);
       btn.textContent = 'Copied';
     } catch (err) {
       console.error(err);

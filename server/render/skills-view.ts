@@ -15,7 +15,6 @@ import { escapeHtml } from '../lib/helpers.ts';
 import { GLOBAL_INSTRUCTIONS, type DiffLine, type HostSkills, type SkillAction, type SkillDifference, type SkillFileDifference, type SkillSegment } from '../../shared/types.ts';
 import { attr, closeCross, dayAndTime, href } from './row-render.ts';
 
-const HERE = 'this machine';
 /** A machine's name the way a command would spell it. */
 const name = (host: string): string => `<code>${escapeHtml(host)}</code>`;
 
@@ -39,9 +38,9 @@ export function skillBar(hosts: HostSkills[], query: string): string {
   if (!hosts.length) return '<span id="skill-bar"></span>';
   return (
     `<span id="skill-bar" class="skill-bar" data-testid="skill-bar">`
-      + hosts.map(({ host, skills }) => (
+      + hosts.map(({ host, here, skills }) => (
         `<button class="skill-btn" data-testid="skill-host" data-on:click="${attr(openDialog(host, query))}">`
-          + `Resolve ${differing(skills)} between ${HERE} and ${escapeHtml(host)}`
+          + `Resolve ${differing(skills)} between ${escapeHtml(here)} and ${escapeHtml(host)}`
         + `</button>`
       )).join('')
     + `</span>`
@@ -59,11 +58,11 @@ export function skillDialogHost(): string {
 }
 
 /** The dialog while a host's skills are looked at for the first time: nothing from an earlier scan is ready. */
-export function skillDialogLooking(host: string): string {
+export function skillDialogLooking(host: string, here: string): string {
   return (
     `<div id="skill-dialog-body">`
       + closeCross('skill-close', '$_skillOpen = false', { corner: true })
-      + `<div class="dlg-title" data-testid="skill-title">Skills and ${GLOBAL_INSTRUCTIONS} that differ between ${HERE} and ${name(host)}</div>`
+      + `<div class="dlg-title" data-testid="skill-title">Skills and ${GLOBAL_INSTRUCTIONS} that differ between ${name(here)} and ${name(host)}</div>`
       + `<div class="dlg-subtitle" data-testid="skill-summary">Looking at both machines…</div>`
     + `</div>`
   );
@@ -137,7 +136,7 @@ function diffRows(lines: DiffLine[]): DiffRow[] {
  * red, lines only this machine has green, and inside a changed line the words
  * that changed.
  */
-function diffBlock(file: SkillFileDifference, host: string): string {
+function diffBlock(file: SkillFileDifference, host: string, here: string): string {
   if (!file.diff) return `<div class="skill-diff-none">Not text, or too large to compare here.</div>`;
   const side = (cell: DiffRow['left'], tone: 'del' | 'add'): string => (
     `<td class="diff-n${attr(cell?.changed ? ` diff-${tone}` : cell ? '' : ' diff-none')}">${cell ? String(cell.n) : ''}</td>`
@@ -155,7 +154,7 @@ function diffBlock(file: SkillFileDifference, host: string): string {
       + `<table>`
         /* The table is fixed-layout, so the columns are sized here and not by the two-cell header. */
         + `<colgroup><col class="diff-n-col"/><col/><col class="diff-n-col"/><col/></colgroup>`
-        + `<thead><tr>${head(name(host), file.there, false)}${head(HERE, file.here, true)}</tr></thead>`
+        + `<thead><tr>${head(name(host), file.there, false)}${head(name(here), file.here, true)}</tr></thead>`
         + `<tbody>`
           + diffRows(file.diff).map((row) => row.gap !== undefined
             ? `<tr class="diff-gap"><td colspan="4">⋯ ${row.gap} unchanged line${row.gap === 1 ? '' : 's'}</td></tr>`
@@ -179,30 +178,30 @@ interface Option {
  * deleting the other copy on offer: it is the other way to make the two sides
  * agree. Two copies that differ are settled by copying.
  */
-function options(skill: SkillDifference, host: string): Option[] {
+function options(skill: SkillDifference, host: string, here: string): Option[] {
   const what = kind(skill.skill);
   // Why the recommended choice is the recommended one.
   const why = !skill.there ? `Recommended: ${name(host)} does not have it`
-    : !skill.here ? `Recommended: ${HERE} does not have it`
+    : !skill.here ? `Recommended: ${name(here)} does not have it`
       : skill.recommended === 'manual' ? (skill.changed === 'both' ? 'Recommended: both changed it since they last agreed' : 'Recommended: no record of which side changed it')
         : skill.changed === 'both' ? 'Recommended: both changed it, in different lines'
-          : skill.changed ? `Recommended: only ${skill.changed === 'here' ? HERE : name(host)} changed it since they last agreed`
+          : skill.changed ? `Recommended: only ${skill.changed === 'here' ? name(here) : name(host)} changed it since they last agreed`
             : 'Recommended: newest';
   const recommended = (action: SkillAction): Pick<Option, 'hint'> => (skill.recommended === action ? { hint: { text: why, tone: 'good' } } : {});
   const lastCopy: Pick<Option, 'hint'> = { hint: { text: 'removes the only copy', tone: 'danger' } };
   // A copy over a side that changed it too throws that side's edit away.
-  const loses = (side: 'here' | 'there'): Pick<Option, 'hint'> => (skill.changed === 'both' ? { hint: { text: `loses what ${side === 'here' ? HERE : name(host)} changed`, tone: 'danger' } } : {});
+  const loses = (side: 'here' | 'there'): Pick<Option, 'hint'> => (skill.changed === 'both' ? { hint: { text: `loses what ${side === 'here' ? name(here) : name(host)} changed`, tone: 'danger' } } : {});
   const merge = skill.merge;
   const all: (Option | false)[] = [
-    skill.here && { action: 'push', label: `copy ${what} from ${HERE} to ${name(host)}`, ...loses('there'), ...recommended('push') },
-    skill.there && { action: 'pull', label: `copy ${what} from ${name(host)} to ${HERE}`, ...loses('here'), ...recommended('pull') },
+    skill.here && { action: 'push', label: `copy ${what} from ${name(here)} to ${name(host)}`, ...loses('there'), ...recommended('push') },
+    skill.there && { action: 'pull', label: `copy ${what} from ${name(host)} to ${name(here)}`, ...loses('here'), ...recommended('pull') },
     // Hunk by hunk: every file of it has to be text both sides could be read for.
     skill.here && skill.there && skill.files.every((file) => file.hunks) && { action: 'manual', label: 'resolve manually: pick each differing part, see the result', ...recommended('manual') },
     // Where only one side changed it, a merge is that side's copy: not offered twice.
     !!merge?.clean && skill.changed !== 'here' && skill.changed !== 'there' && { action: 'merge', label: `merge both into one, on both machines`,
       ...(merge.guessed ? { hint: { text: 'no record of their last agreed copy: keeps every line either side has', tone: 'danger' } } : {}), ...recommended('merge') },
     !skill.here && { action: 'delete-there', label: `delete ${what} on ${name(host)}`, ...lastCopy },
-    !skill.there && { action: 'delete-here', label: `delete ${what} on ${HERE}`, ...lastCopy },
+    !skill.there && { action: 'delete-here', label: `delete ${what} on ${name(here)}`, ...lastCopy },
     { action: 'ignore', label: `ignore the difference in this ${what}` },
     { action: '', label: 'decide later' },
   ];
@@ -210,11 +209,11 @@ function options(skill: SkillDifference, host: string): Option[] {
 }
 
 /** In a few words, how the two copies differ. */
-function brief(skill: SkillDifference, host: string): string {
-  if (!skill.there) return `only on ${HERE}`;
+function brief(skill: SkillDifference, host: string, here: string): string {
+  if (!skill.there) return `only on ${name(here)}`;
   if (!skill.here) return `only on ${name(host)}`;
   const count = skill.files.length;
-  const side = (which: 'here' | 'there'): string => (which === 'here' ? HERE : name(host));
+  const side = (which: 'here' | 'there'): string => (which === 'here' ? name(here) : name(host));
   const who = skill.changed === 'both' ? 'changed on both since they last agreed'
     : skill.changed ? `changed on ${side(skill.changed)} since they last agreed`
       : `newer on ${side(skill.newer)}`;
@@ -231,7 +230,7 @@ const HUNK_CONTEXT = 3;
  * each hunk; each hunk is one row whose result column shows what its pick
  * keeps, as the pick changes (`$_skillHunk.s<n>.f<k>.h<j>`).
  */
-function hunkTable(parts: SkillSegment[], n: number, k: number, host: string): string {
+function hunkTable(parts: SkillSegment[], n: number, k: number, host: string, here: string): string {
   // A side with no lines in a hunk says so, plainly: the other side added them.
   const lines = (run: string[], tone = ''): string => (run.length
     ? `<td class="${attr(`hunk-text${tone}`)}">${run.map(escapeHtml).join('\n')}</td>`
@@ -268,7 +267,7 @@ function hunkTable(parts: SkillSegment[], n: number, k: number, host: string): s
     `<div class="skill-diff hunk-table">`
       + `<table>`
         + `<colgroup><col/><col class="hunk-picks-col"/><col/><col/></colgroup>`
-        + `<thead><tr><th>${name(host)}</th><th></th><th>${HERE}</th><th>result</th></tr></thead>`
+        + `<thead><tr><th>${name(host)}</th><th></th><th>${name(here)}</th><th>result</th></tr></thead>`
         + `<tbody>${rows}</tbody>`
       + `</table>`
     + `</div>`
@@ -276,20 +275,20 @@ function hunkTable(parts: SkillSegment[], n: number, k: number, host: string): s
 }
 
 /** One skill: its name and how it differs — click to unfold the diff of every file — and the decisions under it. */
-function skillRow(skill: SkillDifference, n: number, host: string): string {
+function skillRow(skill: SkillDifference, n: number, host: string, here: string): string {
   return (
     `<div class="skill-row" data-testid="skill-row">`
       + `<details>`
-        + `<summary data-testid="skill-expand"><span class="skill-name">${escapeHtml(itemName(skill.skill))}</span> <span class="skill-brief">${brief(skill, host)}</span></summary>`
+        + `<summary data-testid="skill-expand"><span class="skill-name">${escapeHtml(itemName(skill.skill))}</span> <span class="skill-brief">${brief(skill, host, here)}</span></summary>`
         + skill.files.map((file) => (
           `<div class="skill-file" data-testid="skill-file">`
             + `<div class="skill-path">${escapeHtml(file.path)}</div>`
-            + diffBlock(file, host)
+            + diffBlock(file, host, here)
           + `</div>`
         )).join('')
       + `</details>`
       + `<div class="skill-options">`
-        + options(skill, host).map(({ action, label, hint }) => (
+        + options(skill, host, here).map(({ action, label, hint }) => (
           `<label class="${attr(action.startsWith('delete') ? 'skill-danger' : '')}">`
             + `<input type="radio" name="skill-do-${n}" value="${attr(action)}" data-testid="skill-do-${attr(action || 'later')}" data-bind="_skillDo.s${n}"/>`
             + ` ${label}${(hint && ` <span class="skill-hint skill-hint-${attr(hint.tone)}">(${hint.text})</span>`) || ''}`
@@ -299,7 +298,7 @@ function skillRow(skill: SkillDifference, n: number, host: string): string {
       // Shown while "resolve manually" is the decision: every file, hunk by hunk.
       + (skill.files.every((file) => file.hunks)
         ? `<div class="skill-manual" data-testid="skill-manual" style="display:none" data-show="${attr(`$_skillDo.s${n} === 'manual'`)}">`
-          + skill.files.map((file, k) => `<div class="skill-file"><div class="skill-path">${escapeHtml(file.path)}</div>${hunkTable(file.hunks!, n, k, host)}</div>`).join('')
+          + skill.files.map((file, k) => `<div class="skill-file"><div class="skill-path">${escapeHtml(file.path)}</div>${hunkTable(file.hunks!, n, k, host, here)}</div>`).join('')
           + `</div>`
         : '')
     + `</div>`
@@ -307,17 +306,17 @@ function skillRow(skill: SkillDifference, n: number, host: string): string {
 }
 
 /** What one carried-out decision did, in words: the dialog says it after an Apply. */
-export function skillDone(host: string, skill: string, action: SkillAction): string {
+export function skillDone({ host, here }: Pick<HostSkills, 'host' | 'here'>, skill: string, action: SkillAction): string {
   // Plain text, escaped where it is drawn: not name(), which is markup.
   const there = host;
   const it = itemName(skill);
   switch (action) {
-    case 'push': return `Copied ${it} from ${HERE} to ${there}.`;
-    case 'pull': return `Copied ${it} from ${there} to ${HERE}.`;
-    case 'manual': return `Resolved ${it} by hand: ${HERE} and ${there} now both have the result.`;
-    case 'merge': return `Merged ${it}: ${HERE} and ${there} now both have both sides' changes (the copies before are in ~/.claude/skills-backup).`;
+    case 'push': return `Copied ${it} from ${here} to ${there}.`;
+    case 'pull': return `Copied ${it} from ${there} to ${here}.`;
+    case 'manual': return `Resolved ${it} by hand: ${here} and ${there} now both have the result.`;
+    case 'merge': return `Merged ${it}: ${here} and ${there} now both have both sides' changes (the copies before are in ~/.claude/skills-backup).`;
     case 'delete-there': return `Deleted ${it} on ${there} (a copy is in ~/.claude/skills-backup there).`;
-    case 'delete-here': return `Deleted ${it} on ${HERE} (a copy is in ~/.claude/skills-backup).`;
+    case 'delete-here': return `Deleted ${it} on ${here} (a copy is in ~/.claude/skills-backup).`;
     case 'ignore': return `Left ${it} as it is on both, and stopped asking about this difference.`;
   }
 }
@@ -327,19 +326,19 @@ export function skillDone(host: string, skill: string, action: SkillAction): str
  * decide about. After an Apply, `done` says what it did, at the top: the
  * dialog stays open on what is left, so the user sees the answer.
  */
-export function skillDialogBody({ host, skills }: HostSkills, query: string, done: string[] = []): string {
+export function skillDialogBody({ host, here, skills }: HostSkills, query: string, done: string[] = []): string {
   const only = '{filterSignals: {include: /^_skill(Do|Hunk)\\./, exclude: /^$/}}';
   // Which skill each `s<n>` is, and the difference it was decided about: the decisions name positions.
   const order = skills.map((skill) => `${skill.skill}:${skill.signature}`).join(',');
   return (
     `<div id="skill-dialog-body">`
       + closeCross('skill-close', '$_skillOpen = false', { corner: true })
-      + `<div class="dlg-title" data-testid="skill-title">Skills and ${GLOBAL_INSTRUCTIONS} that differ between ${HERE} and ${name(host)}</div>`
+      + `<div class="dlg-title" data-testid="skill-title">Skills and ${GLOBAL_INSTRUCTIONS} that differ between ${name(here)} and ${name(host)}</div>`
       + (done.length ? `<div class="skill-done" data-testid="skill-done" role="status"><b>Done.</b>${done.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div>` : '')
       + `<div class="dlg-subtitle" data-testid="skill-summary">`
         + (skills.length ? 'Where there is a recommended decision, it is selected. Change the ones you disagree with, then apply once. Click a row to see what differs. A copy makes the receiving side identical to the sending one; a merge gives both sides both sets of changes.' : 'Everything is the same on both now.')
       + `</div>`
-      + skills.map((skill, n) => skillRow(skill, n, host)).join('')
+      + skills.map((skill, n) => skillRow(skill, n, host, here)).join('')
       + `<div class="dlg-subtitle">Whatever a machine has now is copied to ~/.claude/skills-backup there first, before a copy and before a delete.</div>`
       + `<div class="dlg-footer">`
         + `<button class="dlg-btn dlg-btn-primary" data-testid="skill-apply" data-indicator="_skillBusy"`

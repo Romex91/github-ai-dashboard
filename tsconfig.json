@@ -31,6 +31,7 @@
     "server/**/*.ts",
     "public/**/*.ts",
     "bin/**/*.ts",
+    "skills/**/*.ts",
     "*.ts"
   ],
   "exclude": [

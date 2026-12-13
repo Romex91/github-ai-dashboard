@@ -7,7 +7,8 @@ import { checkDivergence } from './repo-scan.ts';
 import { guarded, prompts } from './prompts.ts';
 import { happeningsOf, type DatedDetails, type Me } from './happenings.ts';
 import { models } from './models.ts';
-import type { AiVerdict, CiState, CommentStamp, DashItem, DivergeStatus, FailingCheck, PromptId, Section } from '../../shared/types.ts';
+import { rememberSent, sentSubject } from './sent-prompts.ts';
+import { rowKey, type AiVerdict, type CiState, type CommentStamp, type DashItem, type DivergeStatus, type FailingCheck, type PromptId, type Section } from '../../shared/types.ts';
 
 /**
  * The GitHub payload for one row: a deep GraphQL response that nothing here
@@ -411,9 +412,13 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
 
   // `RESPONDED.` wins over whatever claude said, once I have replied.
   const responded = iResponded && !entry.statusText.startsWith('RESPONDED.');
+  const statusText = responded ? 'RESPONDED. ' + entry.statusText : entry.statusText;
+  const statusClass = responded ? 'good' : entry.statusClass;
+  // A cached answer is the answer to this very prompt: the key is its hash.
+  rememberSent(sentSubject.status(rowKey(item)), prompt, [`[${statusClass}] ${statusText}`, ...(entry.correspondence ?? []).map((quote) => `@${quote.author}: ${quote.text}`)].join('\n'));
   return {
-    statusText: responded ? 'RESPONDED. ' + entry.statusText : entry.statusText,
-    statusClass: responded ? 'good' : entry.statusClass,
+    statusText,
+    statusClass,
     correspondence: entry.correspondence ?? null,
     autoArchive: entry.autoArchive || false,
     lastCommentAt,

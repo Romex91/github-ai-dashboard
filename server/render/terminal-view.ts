@@ -121,7 +121,7 @@ function card(addr: string, session: TmuxSession, query: string, historyKeys: bo
       + `<tmux-term id="tmux-term-${domId(session)}" data-ignore-morph`
         + ` stream="${href('/api/terminals/stream', { clonePath: addr }, query)}" session="${attr(session.id)}"`
         + ` input="${href('/api/terminals/input', {}, query)}"${historyKeys ? ' history-keys' : ''}`
-        + ` resize="${href('/api/terminals/resize', {}, query)}"><div class="term-note" data-testid="term-note">Loading...</div></tmux-term>`
+        + ` resize="${href('/api/terminals/resize', {}, query)}" file="${href('/api/terminals/file', {}, query)}"><div class="term-note" data-testid="term-note">Loading...</div></tmux-term>`
       // What this terminal attached and answered, under it, in a bar its grip resizes.
       + ARTS_GRIP + artifacts
     + `</div>`
@@ -148,14 +148,14 @@ function dashboardButton(query: string): string {
  * over ssh (`-t`: sudo asks for a password, and needs a terminal to ask in).
  * The dashboard cannot run it, for the same password.
  */
-function installHint(addr: string, command: string): string {
+function installHint(addr: string, { command, dashboard }: { command: string; dashboard: string }): string {
   const { host } = parseCloneAddr(addr);
-  // Only a command the model named is wrapped; "install tmux with this machine's package manager" is advice.
+  // Only a command the model named is wrapped; "install tmux with its package manager" is advice.
   const runnable = /^(sudo|brew) /.test(command);
   const line = host && runnable ? `ssh -t ${host} ${command}` : command;
   return (
     `<div class="term-empty" data-testid="term-install">`
-      + `<p>tmux is not installed on <b>${escapeHtml(host ?? 'this machine')}</b>. ${host && runnable ? 'Run this in a terminal here' : 'Run this there'}, then click <b>tmux terminals</b> again:</p>`
+      + `<p>tmux is not installed on <b>${escapeHtml(host ?? dashboard)}</b>. ${host && runnable ? `Run this in a terminal on ${escapeHtml(dashboard)}` : 'Run this there'}, then click <b>tmux terminals</b> again:</p>`
       + `<code class="term-install-cmd" data-testid="term-install-cmd" title="Click to copy"`
         + ` data-on:click="navigator.clipboard.writeText(el.textContent).then(() => { el.classList.add('copied'); setTimeout(() => el.classList.remove('copied'), 1500) })">${escapeHtml(line)}</code>`
     + `</div>`
@@ -198,9 +198,11 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + todoView(todo, query)
         + portsView(addr, ports, query)
         + attentionView(attention, query, vscode, artifactsOrigin);
-  // Bottom right, where the eye lands after the terminals: a new terminal, or the yes to the question. The VS Code button is the row's.
-  const actions = confirm ? confirmButton(addr, confirm, query)
-    : install ? '' : `<span class="inline-action" data-testid="term-new" data-on:click="@post('${href('/api/terminals/new', { clonePath: addr }, query)}')">+ new terminal</span>`;
+  // Bottom right, where the eye lands after the terminals: the yes to the question. The VS Code button is the row's.
+  const actions = confirm ? confirmButton(addr, confirm, query) : '';
+  // A new terminal: a tall box right after the last one, where the next card will stand.
+  const newBox = confirm || install ? ''
+    : `<div class="term-new" data-testid="term-new" role="button" title="Open a new terminal in this checkout" data-on:click="@post('${href('/api/terminals/new', { clonePath: addr }, query)}')">+ new terminal</div>`;
   // The artifacts' question shows the artifacts, as the terminals' shows the terminals.
   const body = confirm?.ask === 'artifacts' ? Object.values(blocks).join('')
     : install ? installHint(addr, install)
@@ -219,6 +221,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
       // --terms: how many cards share the width at first, each at most 1000px or the window. Then each card's right edge drags (CSS resize).
       + `<div id="term-list" class="term-list" data-testid="term-list" style="--terms: ${Math.max(sessions.length, 1)}" data-signals="{_termRenaming: '', _termName: ''}">`
         + body
+        + newBox
         // What the terminals that ended attached: a column of its own, right of the cards, there only while it holds something.
         + (confirm?.ask === 'artifacts' ? '' : blocks['term-arts-ended'])
       + `</div>`
@@ -488,7 +491,7 @@ export const TERMINAL_CSS = `
         .term-todo-table { border-collapse:collapse;width:100%; }
         .term-todo-table td { padding:4px 8px; }${CHECKLIST_CSS}
         .term-list { flex:1;min-height:0;display:flex;gap:8px;overflow-x:auto; }
-        .term-card { flex:0 0 auto;width:min(1000px, 100%, max(600px, calc(100% / var(--terms, 1) - 8px)));min-width:300px;resize:horizontal;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117; }
+        .term-card { flex:0 0 auto;width:min(1000px, 100%, max(600px, calc((100% - 52px) / var(--terms, 1) - 8px)));min-width:300px;resize:horizontal;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117; }
         .term-title { display:flex;align-items:center;gap:6px;padding:4px 8px;background:#161b22;border-bottom:1px solid #30363d; }
         .term-label { display:flex;align-items:center;gap:6px;min-width:0;margin-right:auto; }
         .term-name-input { flex:1;min-width:0;margin-right:auto;font:inherit;color:#e6edf3;background:#0d1117;border:1px solid #58a6ff;border-radius:3px;padding:1px 4px; }
@@ -548,6 +551,8 @@ export const TERMINAL_CSS = `
         tmux-term { display:block;flex:1;min-height:0;padding:4px;overflow:hidden;position:relative; }
         .term-arts { flex:0 0 auto;height:30%;overflow-y:auto;padding:4px 8px;border-top:1px solid #30363d;font-size:12px; }
         .term-arts-ended:empty { display:none; }
+        .term-new { flex:0 0 44px;align-self:stretch;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;border:1px solid #30363d;border-radius:6px;background:#21262d;color:#8b949e;font-size:12px;cursor:pointer;user-select:none; }
+        .term-new:hover { color:#e6edf3;border-color:#8b949e;background:#30363d; }
         .term-arts-grip { flex:0 0 6px;cursor:row-resize;touch-action:none;border-top:1px solid #30363d;background:#161b22; }
         .term-arts-grip:hover { background:#30363d; }
         /* Artifacts and questions side by side, each scrolling on its own; the grip between them shares the room. */
@@ -559,9 +564,12 @@ export const TERMINAL_CSS = `
         .term-arts-split:hover { border-left-color:#8b949e; }
         .term-arts-ended { flex:0 0 320px;overflow-y:auto;padding:8px;border:1px solid #30363d;border-radius:6px;font-size:12px;background:#0d1117; }
         /* The cards share what the column leaves. */
-        .term-list:has(> .term-arts-ended:not(:empty)) .term-card { width:min(1000px, 100%, max(600px, calc((100% - 328px) / var(--terms, 1) - 8px))); }
+        /* The cards share what the + new terminal box (44px) and the ended column (320px) leave, each with its 8px gap. */
+        .term-list:has(> .term-arts-ended:not(:empty)) .term-card { width:min(1000px, 100%, max(600px, calc((100% - 380px) / var(--terms, 1) - 8px))); }
         /* Over the terminal until its screen comes (terminal.ts hides it): Loading..., or why it is still empty and when it tries again.
            Clicks go through to the terminal, but not on an error: that one copies itself (error-banner.ts). */
+        /* Over a terminal's top right while a pasted or dropped file goes up (public/terminal.ts). */
+        .term-upload-cover { position:absolute;inset:0;z-index:21;display:flex;align-items:center;justify-content:center;background:rgba(13,17,23,0.8);color:#58a6ff;font-size:16px;pointer-events:none; }
         .term-note { position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;text-align:center;background:#0d1117;color:#8b949e;pointer-events:none; }
         .term-note[hidden] { display:none; }
         .term-note-error { color:#f85149;max-width:80%;overflow-wrap:anywhere;pointer-events:auto; }

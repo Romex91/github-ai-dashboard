@@ -15,6 +15,7 @@
 // READ-ONLY: /proc, vm_stat, sysctl, iostat, df.
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { MachineLoad } from '../../shared/types.ts';
+import { machineName } from './machine-name.ts';
 
 /** Between two looks at this machine. */
 const LOCAL_SECONDS = 5;
@@ -69,7 +70,7 @@ export function watchLocalLoad(onLoad: (load: MachineLoad) => void): ChildProces
       if (load) onLoad(load);
     }
   });
-  sh.on('close', (code) => console.error(`this machine's load: the look ended (${code}); the dialogs keep the last one`));
+  sh.on('close', (code) => console.error(`${machineName()}'s load: the look ended (${code}); the dialogs keep the last one`));
   sh.stdin!.end(`cd "$HOME" || exit 1\nwhile :; do\n${LOAD_SNIPPET}\nsleep ${LOCAL_SECONDS}\ndone\n`);
   sh.unref();
   return sh;

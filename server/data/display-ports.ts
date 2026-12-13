@@ -15,6 +15,7 @@
 // Only a display that holds its link itself (an ssh alias of the main) can;
 // one whose link the main holds (`-R`) says each port failed, and why.
 import { closeTunnel, localPorts, openTunnel, type DisplayPort, type Tunnel } from './port-forwards.ts';
+import { machineName } from './machine-name.ts';
 
 export class DisplayPorts {
   /** By the port's URL on the main. */
@@ -50,7 +51,7 @@ export class DisplayPorts {
       if (held) closeTunnel(held);
       const remote = Number(new URL(at).port);
       if (!this.alias) {
-        this.held.set(at, { url: null, state: 'failed', error: `${this.main} holds this display's link, so this machine has no ssh to ${this.main} to forward its ports through`, child: null });
+        this.held.set(at, { url: null, state: 'failed', error: `${this.main} holds this display's link, so ${machineName()} has no ssh to ${this.main} to forward its ports through`, child: null });
         continue;
       }
       let tunnel: Tunnel | null = null;

@@ -5,12 +5,13 @@
 //
 // The fixed part is not written down twice. Each caller builds its real prompt
 // and this view of it with the same function (haikuFrame, deepFrame, nameFrame,
-// artifactsSection),
+// artifactsSection, judgePrompt),
 // so what the dialog shows cannot drift from what is sent.
 import { haikuFrame, type HaikuData } from './ai-status.ts';
 import { DEEP_FORMAT, deepFrame, type DeepData } from './deep-judge.ts';
 import { nameFrame } from './tmux.ts';
 import { artifactsSection } from './skill-install.ts';
+import { judgePrompt, NO_TURN } from '../../skills/github-ai-dashboard-superpowers/scripts/hooks/stop-prompt.ts';
 import { eventFrame, type EventData } from './event-judge.ts';
 import { describe, isPluginPrompt, prompts, USER_PROMPT_END, USER_PROMPT_START } from './prompts.ts';
 import { jobOf, models } from './models.ts';
@@ -33,6 +34,9 @@ function frame(id: PromptId, of: PromptData): string {
   if (id === 'terminalName') return nameFrame(SLOT, of.screen);
   // Not a prompt this server sends: the part of the installed skill the user's text sits in.
   if (id === 'artifacts') return artifactsSection(SLOT);
+  // Sent by the stop hook on each machine, not by this server; the ask hook sends nothing: it only checks.
+  if (id === 'stopHook') return judgePrompt(SLOT, NO_TURN);
+  if (id === 'askHook') return SLOT;
   if (id === 'needsMe' || id === 'reviewReason') return eventFrame(id, SLOT, of.event);
   return haikuFrame(id, SLOT, of.haiku);
 }

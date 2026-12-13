@@ -15,10 +15,10 @@
 
 import { spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
-import { gh, daysSince, retryUnreachable, runCmd, runIn } from '../lib/helpers.ts';
+import { gh, daysSince, retryUnreachable, runCmd, runIn, shOn } from '../lib/helpers.ts';
 import { forgetReach, onReach, reachOf } from '../lib/ssh-reach.ts';
-import { thisMachineName } from './machine-name.ts';
-import { clonePaths, ignoreCheckouts, setMachineName, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, isLocalOnly, type HostWalk } from './repo-scan.ts';
+import { machineName, setMachineName, thisMachineName } from './machine-name.ts';
+import { clonePaths, ignoreCheckouts, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, isLocalOnly, type HostWalk } from './repo-scan.ts';
 import { watchHome } from './home-watch.ts';
 import { TodoProgress } from './todo-progress.ts';
 import { watchHost, type HostWatch } from './host-watch.ts';
@@ -31,7 +31,8 @@ import { checkForUpdates, installUpdates } from './self-update.ts';
 import { deepData, deepJudge, deepKey, defaultChecklist, type DeepVerdict, type Progress } from './deep-judge.ts';
 import { promptDoc } from './prompt-docs.ts';
 import { isPluginPrompt, prompts } from './prompts.ts';
-import { guessRule, type BadOutput } from './bad-output.ts';
+import { sentPrompt, writeRule, type BadOutput } from './bad-output.ts';
+import { sentFor, sentSubject } from './sent-prompts.ts';
 import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
 import { createSession, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
@@ -720,7 +721,7 @@ export class GithubService {
         this.walked.add(host);
         if (!this.remotes.has(host)) return;
         // A checkout is named by its machine (checkoutId): two machines of one name would be one. Refused, and said.
-        const twin = found.name === this.machine ? 'this machine' : [...this.remotes.values()].find((other) => other.host !== host && other.name === found.name)?.host;
+        const twin = found.name === this.machine ? `${this.machine}, the dashboard's machine` : [...this.remotes.values()].find((other) => other.host !== host && other.name === found.name)?.host;
         this.remotes.set(host, twin
           ? emptyRemote(host, `${host} is named "${found.name}", the same as ${twin}. Rename one (System Settings › General › Sharing on a Mac, hostnamectl elsewhere).`)
           : { ...found, error: null });
@@ -983,20 +984,20 @@ export class GithubService {
 
   /** Per connected host that has any: the skills that are not the same there and on this machine. No command runs. */
   skillDifferences(hosts: string[]): HostSkills[] {
-    return hosts.map((host) => ({ host, skills: this.skillSync.differences(host) })).filter((entry) => entry.skills.length > 0);
+    return hosts.map((host) => ({ host, here: this.machine, skills: this.skillSync.differences(host) })).filter((entry) => entry.skills.length > 0);
   }
 
   /** One host's, looked at again right now and with the diff of every file. */
   async hostSkills(host: string): Promise<HostSkills> {
     this.requireConnected(`ssh://${host}/`);
-    return { host, skills: await this.skillSync.detail(host) };
+    return { host, here: this.machine, skills: await this.skillSync.detail(host) };
   }
 
   /** One host's as the last scan left them, worked out already: null when there is nothing ready. No command runs. */
   readyHostSkills(host: string): HostSkills | null {
     this.requireConnected(`ssh://${host}/`);
     const skills = this.skillSync.ready(host);
-    return skills && { host, skills };
+    return skills && { host, here: this.machine, skills };
   }
 
   /** One host's looked at again (hostSkills), or null when they are what `shown` already says. */
@@ -1518,7 +1519,7 @@ export class GithubService {
   async terminals(clonePath: string, start: boolean): Promise<TerminalList> {
     const addr = this.cloneAddr(clonePath);
     const install = await installCommand(addr);
-    if (install) return { sessions: [], install };
+    if (install) return { sessions: [], install: { command: install, dashboard: this.machine } };
     let sessions = await terminalsOf(addr);
     if (start && !sessions.length) {
       await createSession(addr);
@@ -1856,7 +1857,7 @@ export class GithubService {
     return this.deepLanes[lane] = this.deepLanes[lane]!
       // The statuses so far are read when the run starts, like the terminals.
       // The cooperation log since its last answer: what the agents did, their changes to the list among it.
-      .then(() => deepJudge(key, ai, clone, this.username, progress, this.historyOf(clone.path), review, this.activityOf(clone.path), known?.verdict?.at ?? 0))
+      .then(() => deepJudge(url, key, ai, clone, this.username, progress, this.historyOf(clone.path), review, this.activityOf(clone.path), known?.verdict?.at ?? 0))
       .then(
         (verdict) => {
           // The judge keeps the list, with the verbs the agents use.
@@ -1928,6 +1929,8 @@ export class GithubService {
       return;
     }
     if (!open.includes(item)) { console.error(`TODO ${verb} by ${by}: "${item}" is not an open item of ${subject}`); return; }
+    // An item I added is mine: an AI may find it done, never take it off or reword it (on 2026-12-11 the judge removed six of them a minute after I added them).
+    if (auto && verb !== 'done' && this.progress.addedBy(subject, item) === 'me') { console.log(`TODO ${verb} by ${by} refused: "${item}" was added by the user`); return; }
     if (verb === 'done') this.progress.markDone(subject, item, auto);
     else if (verb === 'remove') this.progress.remove(subject, item, auto);
     else if (to) this.progress.rename(subject, item, to, auto);
@@ -2279,17 +2282,36 @@ export class GithubService {
   }
 
   /**
-   * The `bad` button next to a gear: the same prompt the gear opens, the output
-   * it sits next to, and opus's guess at a rule against what is wrong with it.
-   * `found` hears which prompt it is before opus is asked, so the dialog can name it while opus reads.
+   * The answer a `bad` next to a gear sits next to: its prompt, what that
+   * prompt was sent and what it answered, as kept the moment it answered — not
+   * the prompt rebuilt from the data of now.
    */
-  async badRule(id: AnyPromptId | undefined, item: DashItem | undefined, terminal: { addr: string; id: string } | undefined, found: (title: string, guesser: ModelPick) => void, event?: DashEvent): Promise<{ id: AnyPromptId; title: string; guesser: ModelPick; rule: string }> {
+  badOutput(id: AnyPromptId | undefined, item: DashItem | undefined, terminal: { addr: string; id: string } | undefined, event?: DashEvent): { id: AnyPromptId; output: BadOutput; at: number } {
     if (id && isPluginPrompt(id)) throw new Error('A "bad" on a plugin\'s prompt needs the row it is on. Reload the page.');
-    const doc = await this.promptFor(id, item, terminal, event);
-    const output = event ? eventOutput(event) : await this.outputOf(doc.id, item, terminal);
+    if (!id && !item) throw new Error('A "bad" needs a prompt id or a row.');
+    const wanted = id ?? this.promptOf(item!);
+    const subject = event ? sentSubject.event(event.key)
+      : wanted === 'terminalName' ? terminal && sentSubject.terminal(terminal.addr, terminal.id)
+        : wanted === 'deepJudge' || wanted === 'nextSteps' || wanted === 'reviewSteps' ? item && sentSubject.deep(deepSubject(item))
+          : item && sentSubject.status(rowKey(item));
+    if (!subject) throw new Error(`Nothing to call bad next to the ${wanted} prompt. Reload the page.`);
+    const sent = sentFor(subject);
+    return { id: wanted, output: { title: promptDoc(wanted).title, label: BAD_LABELS[wanted as PromptId], prompt: sent.prompt, text: sent.answer }, at: sent.at };
+  }
+
+  /** A `bad` on a plugin's row: the output the plugin kept with the row, around the prompt it was sent with. */
+  pluginBadOutput(at: { plugin: string; span: string }): { id: AnyPromptId; output: BadOutput; at?: number } {
+    const doc = this.pluginPrompt(at);
+    const output = this.plugins.output(at.plugin, at.span);
+    return { id: doc.id, output: { title: doc.title, label: output.label, prompt: sentPrompt(doc), text: output.text } };
+  }
+
+  /** The rule against what the user says (`why`) is wrong with `output`, for them to approve. `found` hears the model before it is asked. */
+  async badRule(output: BadOutput, why: string, found: (guesser: ModelPick) => void): Promise<{ guesser: ModelPick; rule: string }> {
+    if (!why.trim()) throw new Error('Say what is wrong with the answer first.');
     const guesser = models.pick('badRule');
-    found(doc.title, guesser);
-    return { id: doc.id, title: doc.title, guesser, rule: await guessRule(doc, output, guesser.model) };
+    found(guesser);
+    return { guesser, rule: await writeRule(output, why.trim(), guesser.model) };
   }
 
   /** The tabs the plugins hold now. */
@@ -2308,31 +2330,6 @@ export class GithubService {
     return promptDoc(pluginPromptId(at.plugin, output.prompt), { plugin: output });
   }
 
-  /** A `bad` on a plugin's row: as badRule(), with the output the plugin kept with the row. */
-  async pluginBadRule(at: { plugin: string; span: string }, found: (title: string, guesser: ModelPick) => void): Promise<{ id: AnyPromptId; title: string; guesser: ModelPick; rule: string }> {
-    const doc = this.pluginPrompt(at);
-    const output = this.plugins.output(at.plugin, at.span);
-    const guesser = models.pick('badRule');
-    found(doc.title, guesser);
-    return { id: doc.id, title: doc.title, guesser, rule: await guessRule(doc, { label: output.label, text: output.text }, guesser.model) };
-  }
-
-  /** What the agent behind `id` answered, for the row or terminal a `bad` sat next to. */
-  private async outputOf(id: AnyPromptId, item?: DashItem, terminal?: { addr: string; id: string }): Promise<BadOutput> {
-    if (id === 'terminalName') {
-      const session = terminal && (await terminalsOf(terminal.addr)).find((entry) => entry.id === terminal.id);
-      if (!session) throw new Error('That terminal is gone. Reload the page.');
-      return { label: 'terminal name', text: session.name };
-    }
-    const ai = item?.ai;
-    if (!ai) throw new Error('This row has no AI answer yet. Wait for it, then press "bad" again.');
-    if (id === 'nextSteps' || id === 'reviewSteps') {
-      if (!ai.nextSteps?.length) throw new Error('This PR has no TODO steps yet.');
-      return { label: 'TODO item', text: ai.nextSteps.map((step, at) => `${at + 1}. ${step.title}\n   ${step.detail}`).join('\n') };
-    }
-    const quotes = (ai.correspondence ?? []).map((entry) => `@${entry.author}: ${entry.text}`);
-    return { label: 'status', text: [`[${ai.statusClass}] ${ai.statusText}`, ...quotes].join('\n') };
-  }
 
   /**
    * A prompt was edited: every verdict it produced is now the answer to a
@@ -2353,8 +2350,8 @@ export class GithubService {
     if (id === 'terminalName') return;
     // Nor from the notifications' two: the next notification is read with the new text, and one already shown keeps its answer.
     if (id === 'needsMe' || id === 'reviewReason') return;
-    // No verdict was computed from this one either: it is part of the skill the agents read, so that is installed again.
-    if (id === 'artifacts') {
+    // No verdict was computed from these either: they are part of the skill the agents and the hooks read, so that is installed again.
+    if (id === 'artifacts' || id === 'askHook' || id === 'stopHook') {
       this.skillsEdited();
       return;
     }
@@ -2497,6 +2494,20 @@ export class GithubService {
     this.setClones(item, [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, shown: this.shownOf(clonePath), dirty: false, changedFiles: [], divergeStatus: null }]);
   }
 
+  /**
+   * A new git project: the folder `name` in the home of `host` (null: this
+   * machine), made and `git init`ed there, then read like any checkout so the
+   * table lists it. A folder that exists already is left alone and refused.
+   */
+  async newProject(host: string | null, name: string): Promise<void> {
+    const folder = name.trim();
+    if (!/^[\w][\w.-]*$/.test(folder)) throw new Error(`"${name}" is not a folder name: letters, digits, "." "_" "-", not starting with "." or "-".`);
+    if (host) this.requireConnected(cloneAddr(host, '/'));
+    const reason = `new project ${folder}${host ? ` on ${host}` : ''}`;
+    const path = await shOn(host, `d="$HOME/${folder}"; if [ -e "$d" ]; then echo "$d exists already" >&2; exit 1; fi; mkdir "$d" && git -C "$d" init -q && printf %s "$d"`, { reason, display: reason });
+    await this.rereadCheckout(cloneAddr(host, path));
+  }
+
   /** The address of a clone a command may be run in for a page — a terminal, its artifacts: one of an ssh host this server is connected to, or a local one. */
   cloneAddr(clonePath: string): string {
     if (!clonePath) throw new Error('No clone path provided.');
@@ -2523,7 +2534,7 @@ export class GithubService {
 
   /** VS Code on this machine, at `addr` as this machine reaches it: what a display does with its main's button (server.ts). */
   async openVsCodeAt(clonePath: string): Promise<void> {
-    if (!this.vscode) throw new Error('VS Code is not installed on this machine.');
+    if (!this.vscode) throw new Error(`VS Code is not installed on ${machineName()}.`);
     const env = { ...vscodeEnv(process.env), ...await desktopEnv(process.env) };
     // `code` hands the folder to VS Code and exits: its failure, and what it said, is the button's. One that has
     // not exited after VS_CODE_WAIT_MS is left to run on: the window is on its way.
@@ -2688,13 +2699,9 @@ function reportFailure(err: Error): void {
 
 export const githubService = new GithubService();
 
-/** What a notification's AI answered, for the `bad` next to it. */
-function eventOutput(event: DashEvent): BadOutput {
-  const judged = event.judged;
-  if (!judged || judged.failed) throw new Error('No AI read this notification, so there is no answer to call bad.');
-  if (judged.prompt === 'reviewReason') return { label: 'review request reason', text: `Review requested because ${judged.text}` };
-  return {
-    label: 'notification triage',
-    text: [`${judged.important ? 'IMPORTANT' : 'NOT IMPORTANT'}: ${judged.text}`, 'Thread:', ...judged.thread.map((entry) => `@${entry.author}: ${entry.text}`)].join('\n'),
-  };
-}
+/** What each kind of answer is called, to the model that writes a rule against it. */
+const BAD_LABELS: Record<PromptId, string> = {
+  prStatus: 'status', prCorrespondence: 'status', issueStatus: 'status', issueCorrespondence: 'status', deepJudge: 'status',
+  nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopHook: 'refusal',
+  needsMe: 'notification triage', reviewReason: 'review request reason',
+};

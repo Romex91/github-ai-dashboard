@@ -21,6 +21,9 @@
 //   session — which tmux session this element shows
 //   input   — POST what was typed, with ?sid=
 //   resize  — POST ?sid=&cols=&rows= the ELEMENT's size, when it changes
+//   file    — POST ?sid=&name= a file pasted or dropped onto the terminal; the
+//             answer is where the server kept it, on the terminal's machine,
+//             and that path is pasted into the terminal
 // A hidden page holds no stream (see `visibilitychange` below): it lets go of
 // its terminals, and takes them up again, from a clean screen, when shown.
 // A terminal that ends says so with a bubbling `term-exit` event, which the
@@ -158,14 +161,19 @@ class TmuxTerm extends HTMLElement {
     // they are the browser's (tray Settings): xterm leaves them alone and the
     // browser goes back or forward. No browser API names its own shortcuts, so
     // these are the usual ones: Alt+arrow elsewhere, Cmd+arrow or Cmd+[ ] on a Mac.
-    if (this.hasAttribute('history-keys')) {
-      term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
-        const only = (held: boolean): boolean => held && [event.altKey, event.metaKey, event.ctrlKey, event.shiftKey].filter(Boolean).length === 1;
-        const history = (only(event.altKey) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))
-          || (only(event.metaKey) && ['ArrowLeft', 'ArrowRight', '[', ']'].includes(event.key));
-        return !history;
-      });
-    }
+    const historyKeys = this.hasAttribute('history-keys');
+    const IS_MAC = /Mac/.test(navigator.platform);
+    term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
+      // Ctrl+Shift+V is the browser's own paste as plain text, so text only: an image comes by Ctrl+V, Cmd+V or a drop, which need no clipboard permission (reading the clipboard here asked for one on every checkout's host name).
+      if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'v') return false;
+      // Ctrl+V off a Mac is the browser's paste too (a Mac pastes with Cmd+V): left to xterm it is the ^V byte, which Claude Code takes for its own image paste.
+      if (!IS_MAC && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'v') return false;
+      if (!historyKeys) return true;
+      const only = (held: boolean): boolean => held && [event.altKey, event.metaKey, event.ctrlKey, event.shiftKey].filter(Boolean).length === 1;
+      const history = (only(event.altKey) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))
+        || (only(event.metaKey) && ['ArrowLeft', 'ArrowRight', '[', ']'].includes(event.key));
+      return !history;
+    });
     term.open(this);
     // The up-and-down wheel belongs to the terminal while the pointer is on it.
     // xterm scrolls its own lines; at the top or the bottom it lets the event
@@ -275,6 +283,53 @@ class TmuxTerm extends HTMLElement {
     });
 
     term.onData((data: string) => post('input', {}, data));
+
+    // A file pasted or dropped here — a screenshot above all — goes to the
+    // terminal's machine, and its path is pasted: Claude Code there attaches an
+    // image pasted as its path. Its own image paste reads the clipboard of the
+    // machine IT runs on, which is not this browser's when the terminal is on
+    // another machine. Text is left to xterm.
+    const listening = new AbortController();
+    // What is going on, over the whole terminal (dimmed) from the first moment until it is done: a big screenshot over ssh takes seconds.
+    const busy = async (text: string, work: (shown: HTMLElement) => Promise<void>): Promise<void> => {
+      const shown = Object.assign(document.createElement('div'), { className: 'term-upload-cover', textContent: text });
+      this.append(shown);
+      try {
+        await work(shown);
+      } finally {
+        // Gone whether it worked or not; a failure goes on to the error popup.
+        shown.remove();
+      }
+    };
+    const send = async (files: File[], shown: HTMLElement): Promise<void> => {
+      const paths: string[] = [];
+      for (const [n, file] of files.entries()) {
+        shown.textContent = `Uploading ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)${files.length > 1 ? ` — ${n + 1} of ${files.length}` : ''}…`;
+        const target = url('file', { sid, name: file.name });
+        const res = await fetch(target, { method: 'POST', body: file });
+        if (!res.ok) throw new Error(`${target} answered ${res.status}: ${await res.text()}`);
+        paths.push(await res.text());
+      }
+      term.paste(`${paths.join(' ')} `);
+    };
+    // Capturing, so xterm's own paste on its textarea never sees it.
+    this.addEventListener('paste', (event) => {
+      const files = [...(event.clipboardData?.files ?? [])];
+      if (!files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void busy('Uploading…', (shown) => send(files, shown));
+    }, { capture: true, signal: listening.signal });
+    this.addEventListener('dragover', (event) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    }, { signal: listening.signal });
+    this.addEventListener('drop', (event) => {
+      const files = [...(event.dataTransfer?.files ?? [])];
+      if (!files.length) return;
+      event.preventDefault();
+      void busy('Uploading…', (shown) => send(files, shown));
+    }, { signal: listening.signal });
+
     const observer = new ResizeObserver(layout);
     observer.observe(this);
     term.focus();
@@ -282,6 +337,7 @@ class TmuxTerm extends HTMLElement {
     this.stop = () => {
       stopped = true;
       observer.disconnect();
+      listening.abort();
       if (!ended) hub.leave(session);
       term.dispose();
     };

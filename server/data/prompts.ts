@@ -17,7 +17,7 @@
 // verdict (GithubService.rows), so the prompt behind it cannot differ by page.
 import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
-import { normalized, promptsAsDefaults, writeBuiltIn } from './prompt-defaults.ts';
+import { BUILT_IN_FILES, builtInFile, normalized, promptsAsDefaults, writeBuiltIn } from './prompt-defaults.ts';
 import { PROMPT_IDS, type AnyPromptId, type PluginPromptId, type PromptId, type PromptVersion } from '../../shared/types.ts';
 
 /**
@@ -304,7 +304,7 @@ The detail of the open item:
     title: 'What agents attach as artifacts',
     usedBy: 'every AI agent working in a checkout — it is part of the github-ai-dashboard-superpowers skill they read, and decides what turns up in the Artifacts column',
     placeholders: [],
-    onSave: 'Saving installs the skill again, on this machine and on every connected ssh host. Agents read it when they next load the skill.',
+    onSave: 'Saving installs the skill again, on the dashboard machine and on every connected ssh host. Agents read it when they next load the skill.',
     builtIn: `Attach at least one artifact before you end a task in a git checkout. Attach more
 when there is more than one thing to look at.
 
@@ -325,6 +325,21 @@ Use plain markdown instead only when nothing changed — a plan, an investigatio
 - One artifact per thing. A final report and a screenshot are two artifacts.
 - Say what is NOT done and what you could not verify. The judge plans the next step from it.
 - \`rm\` is for a mistake — an artifact that should never have been attached. Something merely out of date is updated by adding its next version.`,
+  },
+  askHook: {
+    title: 'Rules of the ask hook',
+    usedBy: 'every AskUserQuestion an agent asks in a dashboard terminal: the first rule it breaks refuses it. Each "## heading" is a rule the hook checks, and its "Refusal:" is what the agent is told',
+    placeholders: [],
+    onSave: 'Saving installs the skill again, on the dashboard machine and on every connected ssh host. The next question is checked with the new text.',
+    // Read each time: an edit to the file is the text the next install puts on every machine.
+    get builtIn() { return builtInFile('askHook'); },
+  },
+  stopHook: {
+    title: 'Rules of the stop hook',
+    usedBy: 'every turn an agent ends in a dashboard terminal: Opus judges it by these rules, and the agent is sent back while one is broken. Each "## heading" is a rule, and its "Refusal:" is what the agent is told',
+    placeholders: [],
+    onSave: 'Saving installs the skill again, on the dashboard machine and on every connected ssh host. The next turn is judged with the new text.',
+    get builtIn() { return builtInFile('stopHook'); },
   },
 };
 
@@ -387,7 +402,8 @@ export class PromptStore {
     // A plugin's built-in text is the plugin's own: never written here.
     if (!isPluginPrompt(id) && promptsAsDefaults() && normalized(text) !== DEFINITIONS[id].builtIn) {
       writeBuiltIn(id, normalized(text));
-      DEFINITIONS[id].builtIn = normalized(text);
+      // A built-in text that is a file of its own is read from it, now written.
+      if (!(id in BUILT_IN_FILES)) DEFINITIONS[id].builtIn = normalized(text);
     }
     const versions = this.versions(id);
     const current = versions.at(-1)!;

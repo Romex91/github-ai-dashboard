@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HELP = `report — build a report for the user one call at a time, then attach it.
 A report is a change (two sides: before and after) or a decision (options to
@@ -543,8 +543,52 @@ function built(slug, r) {
     }),
   };
 }
+/**
+ * The report in words: what every section shows, its marks and notes
+ * included. Written as report.md next to report.html, where the dashboard's
+ * hooks and judge read it, and what the page's "Copy markdown" copies.
+ */
+function markdownOf(r) {
+  const names = sideNames(r);
+  const colors = r.kind === 'decision' ? r.options.map((o) => o.color) : r.sides.map((x) => x.color);
+  const tick = (i) => (colors[i] === 'green' ? ' ✓' : colors[i] === 'red' ? ' ✗' : '');
+  /** One mark or note: its label, then what each side shows there. */
+  const mark = (label, bySide) => `- **${label}:** ${bySide.filter(([, note]) => note).map(([i, note]) => `${names[i]}: ${note}`).join('; ')}`;
+  const marks = (s) => (s.annotations || []).map((m) => mark(m.label,
+    m.targets ? m.targets.map((t) => [t.shot ?? t.side, t.note]) : [[0, m.left?.note], [1, m.right?.note]]));
+  const fence = (text) => `\`\`\`\n${String(text).trimEnd()}\n\`\`\``;
+  const delta = (v, first, unit) => {
+    const decimals = Math.max(...[v, first].map((n) => (String(n).split('.')[1] || '').length));
+    const diff = Number((v - first).toFixed(decimals));
+    const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±');
+    const pct = first ? Math.round((v - first) / first * 1000) / 10 : null;
+    return `${sign(diff)}${Math.abs(diff)}${unit ? ` ${unit}` : ''}${pct != null ? ` (${sign(pct)}${Math.abs(pct)}%)` : ''}`;
+  };
+  const body = (s) => {
+    if (s.type === 'shots' && s.console) return [`\`$ ${s.command}\``, ...s.shots.map((shot, i) => `**${names[i]}:**\n\n${fence(shot.output)}`), ...marks(s)];
+    if (s.type === 'shots') return [`_One screenshot per side: ${names.join(', ')}._`, ...marks(s)];
+    if (s.type === 'texts') return [...s.texts.map((t, i) => `**${names[i]}**\n\n${t}`), ...marks(s)];
+    if (s.type === 'steps') return [s.steps.map((step, i) => `${i + 1}. ${step}`).join('\n'), s.outcomes.map((o, i) => `- **${names[i]}:** ${o}${tick(i)}`).join('\n')];
+    if (s.type === 'custom') return [`_You asked: “${s.asked}”_`, s.text ?? '_(see the report)_'];
+    if (s.type === 'measure') return [`Measured: ${s.how}`, s.rows.map((row) => `- ${row.label}: ${row.values.map((v, i) => `${names[i]} ${v}${s.unit ? ` ${s.unit}` : ''}${i ? `, ${delta(v, row.values[0], s.unit)}` : ''}`).join('; ')}`).join('\n')];
+    if (s.type === 'code') return s.files.map((f) => [`- \`${f.path}\``, ...(f.notes || []).map((n) => `  ${mark(n.label,
+      n.targets ? n.targets.map((t) => [t.side, t.note]) : [[0, n.oldNote], [1, n.newNote]])}`)].join('\n'));
+    return [];
+  };
+  const out = [`## ${r.title}`, `**Problem:** ${r.problem}`];
+  if (r.summary) out.push(r.summary);
+  if (r.kind === 'decision') for (const o of r.options) out.push(`- **${o.key}: ${o.name}**${o.recommended ? ' (recommended)' : ''} — ${o.summary}`);
+  else out.push(`Sides: ${names.join(' → ')}`);
+  const section = (s, depth) => {
+    out.push(`${'#'.repeat(depth)} ${s.title || s.type}`, ...body(s));
+    for (const child of r.sections.filter((x) => x.parent === s.id)) section(child, depth + 1);
+  };
+  for (const s of r.sections.filter((x) => !x.parent)) section(s, 3);
+  return out.join('\n\n') + '\n';
+}
 function build(slug, r) {
-  const data = built(slug, r);
+  const data = { ...built(slug, r), markdown: markdownOf(r) };
+  writeFileSync(join(dirOf(slug), 'report.md'), data.markdown);
   const template = readFileSync(join(ASSETS, 'report.html'), 'utf8');
   const at = template.search(/<script type="application\/json" id="report">/);
   if (at < 0) cannot('assets/report.html has no report data block');
@@ -573,7 +617,7 @@ function headless(args) {
 }
 function redBoxes(file) {
   // --virtual-time-budget: Chrome runs the page's timers, frames and image decoding before it prints the page.
-  const r = headless(['--window-size=1500,1000', '--virtual-time-budget=10000', '--dump-dom', `file://${file}`]);
+  const r = headless(['--window-size=1500,1000', '--virtual-time-budget=10000', '--dump-dom', pathToFileURL(file).href]);
   if (!r.stdout) cannot(`Chrome printed nothing for ${file}: not checked. ${r.stderr.slice(-400)}`);
   const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
   const boxes = [...r.stdout.matchAll(/<div class="broken">([^<]*)/g)].map((m) => unescape(m[1]).replace(/^This is broken: /, ''));
@@ -616,7 +660,7 @@ function consoleShot(slug, label, command, outputFile, what) {
   const rows = output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 50)), 2);
   const height = Math.max(160, Math.min(4000, 56 + rows * 18));
   const png = join(dir, 'shot.png');
-  const r = headless(['--window-size=390,' + height, '--hide-scrollbars', '--virtual-time-budget=3000', `--screenshot=${png}`, `file://${join(dir, 'page.html')}`]);
+  const r = headless(['--window-size=390,' + height, '--hide-scrollbars', '--virtual-time-budget=3000', `--screenshot=${png}`, pathToFileURL(join(dir, 'page.html')).href]);
   if (!existsSync(png)) cannot(`Chrome made no console screenshot: ${r.stderr.slice(-400)}`);
   const name = keepImage(slug, png);
   rmSync(dir, { recursive: true, force: true });
@@ -684,9 +728,14 @@ const COMMANDS = {
   console(a, r, slug) {
     twoSided(r, 'report console');
     const command = need('--command', a.one('command'));
-    const shots = ['left', 'right'].map((s, i) => ({ image: consoleShot(slug, sideNames(r)[i], command, a.one(`${s}-output-file`), `--${s}-output-file`) }));
+    const shots = ['left', 'right'].map((s, i) => {
+      const file = a.one(`${s}-output-file`);
+      // The output's text too: report.md says what the screenshot shows.
+      return { image: consoleShot(slug, sideNames(r)[i], command, file, `--${s}-output-file`), output: readFileSync(file, 'utf8') };
+    });
     const made = shotsSection(a, r, shots);
     made.console = true;
+    made.command = command;
     return made;
   },
   mark(a, r, slug) {
@@ -960,7 +1009,7 @@ function shotsSection(a, r, items, slug) {
     const shown = crop ? Math.min(crop.height, size.h - crop.top) : size.h;
     if (shown < MIN_SHOT_HEIGHT) refuse(`screenshot ${i + 1} shows ${shown} px from top to bottom; a screenshot shows at least ${MIN_SHOT_HEIGHT}: take it with a viewport at least ${MIN_SHOT_HEIGHT} px tall, and never cut it narrower (${crop ? '--crop-height' : 'a cropped file'})`);
   }
-  const shots = items.map((x) => ({ image: x.image, ...(crop ? { crop } : {}) }));
+  const shots = items.map(({ image, output }) => ({ image, ...(output === undefined ? {} : { output }), ...(crop ? { crop } : {}) }));
   return addSection(r, { type: 'shots', title: need('--title', a.one('title')), shots, annotations: [] });
 }
 

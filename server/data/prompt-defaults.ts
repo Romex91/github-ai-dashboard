@@ -1,5 +1,5 @@
 // Development only: a prompt saved in its dialog also becomes its BUILT-IN
-// text, written into prompts.ts itself — so experimenting with a prompt on the
+// text, written into prompts.ts itself (or the file BUILT_IN_FILES names) — so experimenting with a prompt on the
 // page is editing the default the next release ships.
 //
 // Off unless this checkout's data/dev.json says `{"promptsAsDefaults": true}`.
@@ -17,6 +17,19 @@ import type { PromptId } from '../../shared/types.ts';
 
 const FLAG = new URL('../../data/dev.json', import.meta.url).pathname;
 const SOURCE = new URL('./prompts.ts', import.meta.url).pathname;
+
+/**
+ * The prompts whose built-in text is a file of its own, not a literal in
+ * prompts.ts: the hooks' rules, which the hooks read from the skill on every
+ * machine and the user reads as markdown.
+ */
+export const BUILT_IN_FILES = {
+  askHook: new URL('../../skills/github-ai-dashboard-superpowers/rules/ask.md', import.meta.url).pathname,
+  stopHook: new URL('../../skills/github-ai-dashboard-superpowers/rules/stop.md', import.meta.url).pathname,
+} as const satisfies Partial<Record<PromptId, string>>;
+
+/** The built-in text a file holds. */
+export const builtInFile = (id: keyof typeof BUILT_IN_FILES): string => readFileSync(BUILT_IN_FILES[id], 'utf8').trimEnd();
 
 /** Whether a save becomes the built-in text. Read on every save: the switch needs no restart. */
 export function promptsAsDefaults(): boolean {
@@ -40,6 +53,10 @@ function literal(text: string): string {
  * Throws, and leaves the file as it was, when either fails.
  */
 export function writeBuiltIn(id: PromptId, text: string): void {
+  if (id in BUILT_IN_FILES) {
+    writeFileSync(BUILT_IN_FILES[id as keyof typeof BUILT_IN_FILES], `${text.trimEnd()}\n`);
+    return;
+  }
   const source = readFileSync(SOURCE, 'utf8');
   const head = `\n  ${id}: {\n`;
   const at = source.indexOf(head);

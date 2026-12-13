@@ -34,6 +34,7 @@ import { runCmd, shOn, shq } from '../lib/helpers.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { fullDiff, lineDiff, lines } from '../lib/line-diff.ts';
 import { GLOBAL_INSTRUCTIONS, HUNK_PICKS, SKILL_ACTIONS, type HunkPick, type SkillChange, type SkillDecision, type SkillDifference, type SkillFileDifference, type SkillSegment } from '../../shared/types.ts';
+import { machineName } from './machine-name.ts';
 
 const ABSENT = 'absent';
 /** This machine, as a machine name. */
@@ -234,7 +235,7 @@ export class SkillSync {
       (out) => { this.scans.set(machine, parseScan(out)); },
       (err: Error) => {
         this.scans.delete(machine);
-        console.error(`skills: could not list them ${machine ? `on ${machine}` : 'on this machine'} —`, err.message);
+        console.error(`skills: could not list them ${machine ? `on ${machine}` : `on ${machineName()}`} —`, err.message);
       },
     )));
     await this.agree();
@@ -605,16 +606,16 @@ GHD_PACKED`;
    */
   async apply(host: string, decisions: SkillDecision[]): Promise<void> {
     await this.scan([HERE, host]);
-    if (!this.scans.has(HERE) || !this.scans.has(host)) throw new Error(`Could not list the skills on ${this.scans.has(HERE) ? host : 'this machine'}; nothing was changed. See the server log.`);
+    if (!this.scans.has(HERE) || !this.scans.has(host)) throw new Error(`Could not list the skills on ${this.scans.has(HERE) ? host : machineName()}; nothing was changed. See the server log.`);
     const todo = decisions.map((decision) => {
       if (!SAFE_NAME.test(decision.skill) && decision.skill !== GLOBAL_INSTRUCTIONS) throw new Error(`Not a skill name: ${decision.skill}`);
       if (!SKILL_ACTIONS.includes(decision.action)) throw new Error(`Not something to do with a skill: ${decision.action}`);
       const difference = this.compare(decision.skill, host);
       const what = named(decision.skill);
-      if (difference?.signature !== decision.signature) throw new Error(`${what} changed on this machine or on ${host} since this dialog opened. Nothing was changed. Close it and open it again.`);
+      if (difference?.signature !== decision.signature) throw new Error(`${what} changed on ${machineName()} or on ${host} since this dialog opened. Nothing was changed. Close it and open it again.`);
       // A delete is for a skill only one side has. Two copies that differ are settled by copying one over the other.
-      if (decision.action.startsWith('delete') && difference.here && difference.there) throw new Error(`Both this machine and ${host} have ${what}; copy it one way instead of deleting it.`);
-      if ((decision.action === 'push' || decision.action === 'delete-here') && !difference.here) throw new Error(`This machine does not have ${what}.`);
+      if (decision.action.startsWith('delete') && difference.here && difference.there) throw new Error(`Both ${machineName()} and ${host} have ${what}; copy it one way instead of deleting it.`);
+      if ((decision.action === 'push' || decision.action === 'delete-here') && !difference.here) throw new Error(`${machineName()} does not have ${what}.`);
       if ((decision.action === 'pull' || decision.action === 'delete-there') && !difference.there) throw new Error(`${host} does not have ${what}.`);
       if ((decision.action === 'merge' || decision.action === 'manual') && !(difference.here && difference.there)) throw new Error(`Only one side has ${what}: copy it instead.`);
       return { ...decision, difference };
