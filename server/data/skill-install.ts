@@ -11,6 +11,11 @@
 // machine and runs it, once per version: the installed copy carries a VERSION
 // file, and a machine that already has this one is left alone.
 //
+// Only once the user said yes (agent-setup.ts): a fresh dashboard writes
+// nothing into an agent's files. Said no after a yes, it takes everything out
+// again, on every machine (uninstallScript), and a host that is away then
+// loses it when it connects.
+//
 // While the dashboard runs it also watches skills/ in its own checkout: an edit
 // to the skill there is installed as it is saved, on this machine and on every
 // ssh host connected now, so every agent reads the new text in its next
@@ -22,15 +27,16 @@ import { shOn, shq } from '../lib/helpers.ts';
 import { prompts } from './prompts.ts';
 import { RULES_FILES } from './prompt-defaults.ts';
 import type { PromptId } from '../../shared/types.ts';
-import { machineName } from './machine-name.ts';
+import { MACHINE_NAME_SH, machineName } from './machine-name.ts';
+import { ARTIFACTS_PORT } from '../lib/ports.ts';
 
 export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 /** Every skill the dashboard installs, its files, and which of them run as commands. They install together, under one version. */
 const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
   {
     name: SKILL_NAME,
-    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/question', 'scripts/terminals', 'rules/ask.md', 'scripts/dashboard-terminal', 'scripts/ports', 'assets/report.html', 'assets/console-screenshot.html'],
-    commands: ['scripts/artifact', 'scripts/question', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/dashboard-terminal', 'scripts/ports'],
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/question', 'scripts/updates', 'scripts/terminals', 'rules/ask.md', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/agents/README', 'scripts/agents/who.sh', 'scripts/agents/name.sh', 'scripts/agents/names.awk', 'assets/report.html', 'assets/console-screenshot.html'],
+    commands: ['scripts/artifact', 'scripts/question', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/updates'],
   },
   { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
   { name: 'github-ai-dashboard-suggest-improvements', files: ['SKILL.md'], commands: [] },
@@ -54,27 +60,42 @@ const OLD_NAMES = ['dashboard-artifacts', 'github-ai-dashboard-diff-by-diff-revi
  */
 export const AGENT_LINE = `Before doing any work in a git checkout, read ~/.claude/skills/${SKILL_NAME}/SKILL.md in full and follow it. This is mandatory. (line added by github-ai-dashboard)`;
 /**
- * Where each agent keeps the instructions it reads in every project, from the
- * home directory. Claude Code's is always written — its folder is where the
- * skill goes. Another agent's only when that agent is there: its folder exists.
+ * Claude Code's instead: an import, so SKILL.md is in every session's
+ * instructions from its start, with nothing for the agent to decide (2026-12-15:
+ * "Import instead of imperative of loading"). The other agents read no imports.
  */
-const AGENT_FILES = ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md', '.config/opencode/AGENTS.md', '.config/amp/AGENTS.md', '.copilot/copilot-instructions.md'];
+export const CLAUDE_IMPORT = `@~/.claude/skills/${SKILL_NAME}/SKILL.md`;
+/**
+ * Where each agent keeps the instructions it reads in every project, from the
+ * home directory, and the line it gets. Claude Code's is always written — its
+ * folder is where the skill goes. Another agent's only when that agent is there: its folder exists.
+ */
+const AGENT_FILES: [file: string, line: string][] = [
+  ['.claude/CLAUDE.md', CLAUDE_IMPORT],
+  ...['.codex/AGENTS.md', '.gemini/GEMINI.md', '.config/opencode/AGENTS.md', '.config/amp/AGENTS.md', '.copilot/copilot-instructions.md'].map((file): [string, string] => [file, AGENT_LINE]),
+];
 
 /**
- * Appends AGENT_LINE to each of AGENT_FILES that does not hold it yet. Appends
- * and nothing else: what the user wrote there stays as it is, byte for byte,
- * and `>>` writes through a link instead of replacing it.
+ * Appends its line to each of AGENT_FILES that does not hold it yet. Then takes
+ * AGENT_LINE out of Claude Code's file, which the import replaced: that exact
+ * line and nothing else. What the user wrote there stays as it is, byte for byte,
+ * and `>>` and `cat >` write through a link instead of replacing it.
  */
 export function agentLineScript(): string {
+  const claude = '"$HOME/.claude/CLAUDE.md"';
   return [
     'mkdir -p "$HOME/.claude"',
-    `for f in ${AGENT_FILES.map((file) => `"$HOME/${file}"`).join(' ')}; do`,
-    '  [ -d "$(dirname "$f")" ] || continue',
-    `  grep -qxF ${shq(AGENT_LINE)} "$f" 2>/dev/null && continue`,
-    // A file whose last line has no newline would get the line glued onto it.
-    '  [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf \'\\n\' >> "$f"',
-    `  printf '%s\\n' ${shq(AGENT_LINE)} >> "$f"`,
-    'done',
+    ...AGENT_FILES.flatMap(([file, line]) => [
+      `f="$HOME/${file}"`,
+      `if [ -d "$(dirname "$f")" ] && ! grep -qxF ${shq(line)} "$f" 2>/dev/null; then`,
+      // A file whose last line has no newline would get the line glued onto it.
+      '  [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf \'\\n\' >> "$f"',
+      `  printf '%s\\n' ${shq(line)} >> "$f"`,
+      'fi',
+    ]),
+    `if grep -qxF ${shq(AGENT_LINE)} ${claude} 2>/dev/null; then`,
+    `  grep -vxF ${shq(AGENT_LINE)} ${claude} > ${claude.slice(0, -1)}.ghd-tmp"; cat ${claude.slice(0, -1)}.ghd-tmp" > ${claude}; rm -f ${claude.slice(0, -1)}.ghd-tmp"`,
+    'fi',
   ].join('\n');
 }
 
@@ -98,13 +119,18 @@ export function hooksScript(): string {
     "try { s = JSON.parse(text || '{}'); } catch (e) { console.error(f + ' does not parse, so the hooks are not registered: ' + e.message); process.exit(1); }",
     `const command = (name) => JSON.stringify(process.execPath) + ' "$HOME/.claude/skills/${SKILL_NAME}/scripts/hooks/' + name + '.ts"';`,
     's.hooks = s.hooks || {};',
-    // An earlier install's entry is replaced, not added again: the node it names may have moved, and so may the hook.
-    "const register = (event, name, entry) => { s.hooks[event] = [...(s.hooks[event] || []).filter((m) => !(m.hooks || []).some((h) => String(h.command).includes(name))), entry]; };",
+    // Every entry an earlier install made goes first, the registered ones come back below: the node it names may have moved,
+    // and a hook renamed or removed since (coop-notice.ts) would otherwise fail on every prompt.
+    `const ours = (m) => (m.hooks || []).some((h) => String(h.command).includes('/skills/${SKILL_NAME}/scripts/hooks/'));`,
+    "for (const event of Object.keys(s.hooks)) { s.hooks[event] = s.hooks[event].filter((m) => !ours(m)); if (!s.hooks[event].length) delete s.hooks[event]; }",
+    "const register = (event, name, entry) => { s.hooks[event] = [...(s.hooks[event] || []), entry]; };",
     "register('PreToolUse', 'ask-hook', { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: command('ask-hook') }] });",
     // Its checks run at once, each an Opus call of at most 400 s (200 s, tried twice): 900 s holds them, so a slow call is never cut off.
     "register('Stop', 'stop-hook', { hooks: [{ type: 'command', command: command('stop-hook'), timeout: 900 }] });",
     // Each session's turn, for the status line (turn-state.ts): started, interrupted, idle a minute after its end, gone.
-    "for (const [event, matcher] of [['UserPromptSubmit'], ['PreToolUse'], ['Interrupt'], ['Notification', 'idle_prompt'], ['SessionEnd']]) register(event, 'turn-state', { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: command('turn-state') }] });",
+    "for (const [event, matcher] of [['SessionStart'], ['UserPromptSubmit'], ['PreToolUse'], ['Interrupt'], ['Notification', 'idle_prompt'], ['SessionEnd']]) register(event, 'turn-state', { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: command('turn-state') }] });",
+    // What reached the agent from outside since it last heard (other agents' log lines, the user's replies to its answers): told at a turn's start and after each tool (notices.ts).
+    "for (const event of ['UserPromptSubmit', 'PostToolUse']) register(event, 'notices', { hooks: [{ type: 'command', command: command('notices') }] });",
     "fs.writeFileSync(f, JSON.stringify(s, null, 2) + '\\n');",
   ].join(' ');
   return `"\${SHELL:-sh}" -lc ${shq(`PATH="$GHD_NPX_DIR:$PATH" node -e ${shq(merge)}`)}`;
@@ -176,6 +202,10 @@ function installScript(): string {
   const add = (skill: string): string => `PATH="$GHD_NPX_DIR:$PATH" DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add ${stage(skill)} --global --agent claude-code --skill ${skill} --copy --yes`;
   return [
     'set -e',
+    // What an agent's links are built from (scripts/artifact url): this machine's name as every dashboard names it, and
+    // the port the dashboard serves artifacts at. Before the version check: a port or a name can change without a new skill.
+    'mkdir -p "$HOME/.local/state/github-ai-dashboard"',
+    `printf '{"machine":"%s","artifactsPort":${ARTIFACTS_PORT}}\\n' "$(${MACHINE_NAME_SH})" > "$HOME/.local/state/github-ai-dashboard/dashboard.json"`,
     // The picker's line goes FIRST in the rc file: an rc that ends by opening a
     // menu or another tmux would get there before a line at the bottom. Only
     // rc files that exist, plus the one of the login shell. Written through
@@ -192,13 +222,7 @@ function installScript(): string {
     // Every skill has this version, or every skill is installed again.
     `${SKILLS.map(({ name }) => `[ "$(cat "$HOME/.claude/skills/${name}/VERSION" 2>/dev/null)" = ${version} ]`).join(' && ')} && exit 0`,
     ...OLD_NAMES.map((name) => `rm -rf "$HOME/.claude/skills/${name}"`),
-    // An npx that runs as the install runs it — in a login shell, its folder first on the PATH: one a package
-    // manager left behind without its node is passed over; a version manager's shim, which needs the login PATH, is not.
-    'runs() { [ -x "$1" ] && "${SHELL:-sh}" -lc \'PATH="$(dirname "$0"):$PATH" "$0" --version\' "$1" </dev/null >/dev/null 2>&1; }',
-    'npx=$("${SHELL:-sh}" -lc \'command -v npx\' </dev/null 2>/dev/null || true)',
-    'runs "$npx" || npx=$(GHD_TMUX_PICKER_DISABLE=1 "${SHELL:-sh}" -ic \'command -v npx\' </dev/null 2>/dev/null | tail -n 1 || true)',
-    'runs "$npx" || { echo "no npx that runs on $(hostname): install node, or put npx and its node on the PATH of a login or an interactive shell" >&2; exit 127; }',
-    'GHD_NPX_DIR=$(dirname "$npx"); export GHD_NPX_DIR',
+    ...FIND_NPX,
     hooksScript(),
     ...SKILLS.flatMap(({ name: skill, commands }) => [
       `rm -rf ${stage(skill)}`,
@@ -212,30 +236,120 @@ function installScript(): string {
   ].join('\n');
 }
 
+/**
+ * An npx that runs, as the install and the uninstall run it — in a login shell, its folder first on the PATH: one a package
+ * manager left behind without its node is passed over; a version manager's shim, which needs the login PATH, is not.
+ * Leaves its folder in GHD_NPX_DIR, where node is too.
+ */
+const FIND_NPX = [
+  'runs() { [ -x "$1" ] && "${SHELL:-sh}" -lc \'PATH="$(dirname "$0"):$PATH" "$0" --version\' "$1" </dev/null >/dev/null 2>&1; }',
+  'npx=$("${SHELL:-sh}" -lc \'command -v npx\' </dev/null 2>/dev/null || true)',
+  'runs "$npx" || npx=$(GHD_TMUX_PICKER_DISABLE=1 "${SHELL:-sh}" -ic \'command -v npx\' </dev/null 2>/dev/null | tail -n 1 || true)',
+  'runs "$npx" || { echo "no npx that runs on $(hostname): install node, or put npx and its node on the PATH of a login or an interactive shell" >&2; exit 127; }',
+  'GHD_NPX_DIR=$(dirname "$npx"); export GHD_NPX_DIR',
+];
+
+/**
+ * Everything the install put on a machine, taken out again, as one POSIX shell
+ * script: the skills' folders and their entries in the skills CLI's lock, the
+ * hooks in ~/.claude/settings.json, the line in each agent's instructions file,
+ * the picker's line in the rc files, and dashboard.json. Each of the user's
+ * files loses exactly the lines the install added, and nothing else; a
+ * symlinked one stays a link. A machine with nothing of it left is not
+ * touched: node is looked for only when settings.json or the lock still
+ * names the skills, so a machine without node that never had them is fine.
+ */
+export function uninstallScript(): string {
+  const names = [...SKILLS.map(({ name }) => name), ...OLD_NAMES];
+  const unhook = [
+    "const fs = require('fs');",
+    "const home = process.env.HOME;",
+    `const names = ${JSON.stringify(names)};`,
+    "const f = home + '/.claude/settings.json';",
+    'if (fs.existsSync(f)) {',
+    "  let s; try { s = JSON.parse(fs.readFileSync(f, 'utf8') || '{}'); } catch (e) { console.error(f + ' does not parse, so the hooks are still in it: ' + e.message); process.exit(1); }",
+    `  const ours = (h) => String(h.command).includes('/.claude/skills/${SKILL_NAME}/scripts/hooks/');`,
+    '  for (const [event, matchers] of Object.entries(s.hooks || {})) {',
+    '    const kept = matchers.map((m) => ({ ...m, hooks: (m.hooks || []).filter((h) => !ours(h)) })).filter((m) => m.hooks.length);',
+    '    if (kept.length) s.hooks[event] = kept; else delete s.hooks[event];',
+    '  }',
+    '  if (s.hooks && !Object.keys(s.hooks).length) delete s.hooks;',
+    "  fs.writeFileSync(f, JSON.stringify(s, null, 2) + '\\n');",
+    '}',
+    "const lock = home + '/.agents/.skill-lock.json';",
+    'if (fs.existsSync(lock)) {',
+    "  let l; try { l = JSON.parse(fs.readFileSync(lock, 'utf8')); } catch (e) { console.error(lock + ' does not parse, so the skills are still listed in it: ' + e.message); process.exit(1); }",
+    '  for (const name of names) delete (l.skills || {})[name];',
+    "  fs.writeFileSync(lock, JSON.stringify(l, null, 2) + '\\n');",
+    '}',
+  ].join(' ');
+  const files = [...new Set(AGENT_FILES.map(([file]) => `"$HOME/${file}"`))].join(' ');
+  return [
+    'set -e',
+    // Exactly the line, wherever it is; grep exits 1 when no line is left, which is no failure.
+    'drop() { [ -f "$2" ] && grep -qxF "$1" "$2" || return 0; { grep -vxF "$1" "$2" || [ $? -eq 1 ]; } > "$2.ghd-tmp"; cat "$2.ghd-tmp" > "$2"; rm -f "$2.ghd-tmp"; }',
+    `for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do drop ${shq(RC_LINE)} "$rc"; done`,
+    `for f in ${files}; do drop ${shq(AGENT_LINE)} "$f"; drop ${shq(CLAUDE_IMPORT)} "$f"; done`,
+    'rm -f "$HOME/.local/state/github-ai-dashboard/dashboard.json"',
+    `if grep -qF ${shq(`/.claude/skills/${SKILL_NAME}/scripts/hooks/`)} "$HOME/.claude/settings.json" 2>/dev/null || grep -qE ${shq(`"(${names.join('|')})"`)} "$HOME/.agents/.skill-lock.json" 2>/dev/null; then`,
+    ...FIND_NPX.map((line) => `  ${line}`),
+    `  "\${SHELL:-sh}" -lc ${shq(`PATH="$GHD_NPX_DIR:$PATH" node -e ${shq(unhook)}`)}`,
+    'fi',
+    `rm -rf ${names.flatMap((name) => [`"$HOME/.claude/skills/${name}"`, `"$HOME/.agents/skills/${name}"`]).join(' ')}`,
+  ].join('\n');
+}
+
+/** What the dashboard last did, or does now, to a machine's agent files. */
+export type SetupState = 'working' | 'installed' | 'removed' | 'failed';
+
 /** Which machines have the skill, as far as this process knows. `null` is this machine. */
 export class SkillInstaller {
   private runs = new Map<string | null, Promise<void>>();
   private errors = new Map<string | null, string>();
+  private states = new Map<string | null, SetupState>();
+  /** Each failure, when it happened: an open page shows each one once, in its error popup. */
+  private failures: { at: number; text: string }[] = [];
+
+  /** `wanted`: what the user said — install (true), take out (false), or not asked yet (null: nothing is touched). */
+  private readonly wanted: () => boolean | null;
+  constructor(wanted: () => boolean | null) { this.wanted = wanted; }
 
   /**
-   * Make sure `host` has this version of the skill. Never rejects: a machine
-   * without node still has its clones listed, and says why it has no skill.
-   * A machine that failed is tried again the next time it is asked for.
+   * Make sure `host` is as the user wants it: this version of the skills and
+   * hooks, or none of them. Never rejects: a machine without node still has
+   * its clones listed, and says why. A machine that failed is tried again the
+   * next time it is asked for.
    */
   ensure(host: string | null): Promise<void> {
     const running = this.runs.get(host);
     if (running) return running;
-    const options = { timeout: INSTALL_TIMEOUT, reason: 'install the dashboard skill', display: `install the ${SKILL_NAME} skill${host ? ` on ${host}` : ''}` };
-    const run = shOn(host, installScript(), options).then(
-      () => { this.errors.delete(host); },
+    const on = this.wanted();
+    if (on === null) return Promise.resolve();
+    const where = host ? `on ${host}` : `on ${machineName()}`;
+    const what = on ? `install the agent skills and hooks ${where}` : `take the agent skills and hooks out ${where}`;
+    this.states.set(host, 'working');
+    const run = shOn(host, on ? installScript() : uninstallScript(), { timeout: INSTALL_TIMEOUT, reason: what, display: what }).then(
+      () => { this.errors.delete(host); this.states.set(host, on ? 'installed' : 'removed'); },
       (err: Error) => {
         this.errors.set(host, err.message);
+        this.states.set(host, 'failed');
         this.runs.delete(host);
-        console.error(`dashboard skill: could not install ${host ? `on ${host}` : `on ${machineName()}`} —`, err.message);
+        this.failures.push({ at: Date.now(), text: `Could not ${what}: ${err.message}` });
+        console.error(`agent skills: could not ${what} —`, err.message);
       },
     );
     this.runs.set(host, run);
     return run;
+  }
+
+  /** What was last done to `host`'s agent files, or is being done; null when nothing yet in this run. */
+  state(host: string | null): SetupState | null {
+    return this.states.get(host) ?? null;
+  }
+
+  /** The failures since `since` (ms), oldest first: for the error popup of a page open meanwhile. */
+  failedSince(since: number): string[] {
+    return this.failures.filter((failure) => failure.at > since).map((failure) => failure.text);
   }
 
   /**
@@ -252,7 +366,7 @@ export class SkillInstaller {
   }
 
   /**
-   * The skills' text changed: what `host` was given is old. With `now`, it is
+   * The skills' text changed, or what the user wants did: what `host` was given is old. With `now`, it is
    * installed again at once; without (a host that is away), the next ensure
    * installs it. Either waits for the install running there — two at once
    * would write the same staging folder — and a save that changes nothing ends

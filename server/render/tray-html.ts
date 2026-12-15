@@ -8,8 +8,9 @@
 // interaction a data-* expression, and the A/B suite captures it at the
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { peerSetting, type PeerView } from './peer-view.ts';
+import { agentSetupSetting, AGENT_SETUP_CSS } from './agent-setup-view.ts';
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type ArtifactRow, type ColumnLayouts, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type AgentSetupView, type ArtifactRow, type ColumnLayouts, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
 import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, stackLabel, terminalActivitySignals, type RowCtx, ESC_CLOSES } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
@@ -22,6 +23,8 @@ import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-m
 import { hostLoadValue, hostStyle, type PageHosts } from './host-view.ts';
 
 export interface TrayView {
+  /** The coding agents' skills and hooks: the switch in Settings. */
+  agentSetup: AgentSetupView;
   /** The machines, for their colours and the load line of the checkout dialogs. */
   pageHosts: PageHosts;
   /** What waits on me, in the order to show it; null until the lists are read. */
@@ -433,7 +436,7 @@ const unimportantCount = (view: TrayView): string => `<span id="unimportant-coun
  * data-class / data-show state the page owns, which a patch would reset.
  */
 export function trayLive(view: TrayView): string {
-  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${hiddenCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}${hiddenCheckoutsSetting(view)}${peerSetting(view.peer)}`;
+  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${hiddenCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}${hiddenCheckoutsSetting(view)}${peerSetting(view.peer)}${agentSetupSetting(view.agentSetup, view.query)}`;
 }
 
 const PANES = ['feed', 'todo', 'settings'];
@@ -448,7 +451,7 @@ export function buildTrayHtml(view: TrayView): string {
         + `<meta charset="UTF-8"/>`
         + `<meta name="viewport" content="width=device-width, initial-scale=1"/>`
         + `<title>GitHub AI Dashboard</title>`
-        + `<style>${TRAY_CSS}</style>`
+        + `<style>${TRAY_CSS}${AGENT_SETUP_CSS}</style>`
         + hostStyle(view.pageHosts)
         + columnWidthStyle(view.columnWidths)
       + `</head>`
@@ -500,6 +503,8 @@ export function buildTrayHtml(view: TrayView): string {
             + peerSetting(view.peer)
             + `<p class="settings-gap">Show and notify about:</p>`
             + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')
+            + `<p class="settings-gap">Coding agents:</p>`
+            + agentSetupSetting(view.agentSetup, view.query)
             + historyKeysSwitch(view.historyKeys, view.query)
             + `<p class="settings-gap">TODO order, the first group on top:</p>`
             + todoOrderSetting(view.todoOrder, view.query)

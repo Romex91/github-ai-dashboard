@@ -48,5 +48,24 @@ case "$cmd" in
       printf '%s\t%s\n' "$(sed -n 's/^created=//p' "$meta")" "$q"
     done | sort -r | awk -F '\t' '!seen[$2]++'   # each question once, at its newest answer
     ;;
+  notice)
+    # For the hook (hooks/notices.ts): the replies the user typed in the threads of this terminal's answers on the
+    # dashboard (`followups/<ms>.md` of an answer's folder) that it was not told of yet; each told once (`followups/.told`).
+    [ -n "${TMUX:-}" ] && git rev-parse --git-dir >/dev/null 2>&1 || exit 0
+    store="$(sh "$here/checkout-dir")/artifacts"
+    set -- "$store"/*/followups/*.md
+    [ -f "$1" ] || exit 0
+    session=$(sh "$here/tmux" display-message -p -t "${TMUX_PANE:-}" '#{session_id}')
+    terminal_id="$session@$(sh "$here/tmux" display-message -p -t "$session" '#{session_created}')"
+    for f in "$@"; do
+      d=${f%/followups/*}
+      [ "$(sed -n 's/^terminal_id=//p' "$d/meta")" = "$terminal_id" ] || continue
+      at=${f##*/}; at=${at%.md}
+      [ "$at" -gt "$(cat "$d/followups/.told" 2>/dev/null || echo 0)" ] || continue
+      q=$(sed -n 's/^question=//p' "$d/meta")
+      printf 'The user replied on the dashboard to your answer to "%s":\n\n%s\n\nAnswer it in the same thread: sh %s answer "%s" - (the answer piped in)\n\n' "$q" "$(cat "$f")" "$0" "$q"
+      echo "$at" > "$d/followups/.told"
+    done
+    ;;
   *) usage ;;
 esac

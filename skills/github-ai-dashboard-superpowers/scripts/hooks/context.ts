@@ -29,6 +29,8 @@ export interface Said {
 
 /** An artifact this terminal attached: the newest version of each file. */
 export interface Artifact {
+  /** Its folder's name under the checkout's artifacts: what `scripts/artifact url` builds its link from. */
+  id: string;
   title: string;
   file: string;
   /** ISO time of this version. */
@@ -42,6 +44,8 @@ export interface Artifact {
   answer?: string;
   /** When that answer came, in ms: the user's last interaction may be a pick on the dashboard. */
   answeredAt?: number;
+  /** An answer's replies, typed in its thread on the dashboard (`followups/<ms>.md` of its folder), oldest first. */
+  replies?: { at: number; text: string }[];
 }
 
 export interface TodoItem {
@@ -63,6 +67,12 @@ export interface HookContext {
   lastMessage: string;
   /** The agent's last `report ask` and the chat since (Transcript.reportAttempt). */
   reportAttempt: Transcript['reportAttempt'];
+  /** The background shells still running (Transcript.running). */
+  running: string[];
+  /** The agent's tool calls since its last `coop log` (Transcript.unlogged). */
+  unlogged: string[];
+  /** The reports a background `report ask` is checking (Transcript.asking). */
+  asking: string[];
   /** This terminal's artifacts, reports and answers to the user's questions among them. */
   artifacts: Artifact[];
   /** The checkout's TODO list, in order. */
@@ -74,9 +84,18 @@ export interface HookContext {
 const SCRIPTS = join(dirname(new URL(import.meta.url).pathname), '..');
 const sh = (script: string, args: string[], cwd: string): string =>
   execFileSync('sh', [join(SCRIPTS, script), ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+/** An artifact's link on the dashboard, as `scripts/artifact url` builds it; why it could not, said in the throw. */
+export const linkOf = (id: string, cwd: string): string =>
+  execFileSync('sh', [join(SCRIPTS, 'artifact'), 'url', id], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const TEXT_FILE = /\.(md|txt|log|json|diff|patch|csv)$/i;
 const TEXT_LIMIT = 4000;
 const COOPERATION_LINES = 40;
+
+/** `log` with each agent under the name its terminal has now: scripts/agents/names.awk, for a hook. */
+function named(dir: string, log: string[]): string[] {
+  const names = new Map(lines(join(dir, 'agents.tsv')).map((line) => [line.slice(0, line.indexOf('\t')), line.slice(line.indexOf('\t') + 1)]));
+  return log.map((line) => line.replace(/\{agent:([^}]*)\}/g, (_, key: string) => names.get(key) ?? 'a-terminal'));
+}
 
 /**
  * The hook's context, or null outside a terminal the dashboard opened in a
@@ -96,7 +115,7 @@ export function loadContext(input: HookInput): HookContext | null {
       const [, mark, text] = /^- \[( |x)\] (.*)$/.exec(line) ?? [];
       return text === undefined ? [] : [{ done: mark === 'x', text }];
     }),
-    cooperation: lines(join(dir, 'cooperation.md')).slice(-COOPERATION_LINES),
+    cooperation: named(dir, lines(join(dir, 'cooperation.md')).slice(-COOPERATION_LINES)),
   };
 }
 
@@ -134,6 +153,7 @@ function artifacts(store: string, terminalId: string): Artifact[] {
     const body = report ? join(dirname(m.source), 'report.md') : join(store, id, 'file', m.file);
     // Every answer, each version: the same question asked twice is answered twice. Of anything else, the newest version.
     newest.set(m.question ? id : m.file, {
+      id,
       title: m.title,
       file: m.file,
       created: m.created,
@@ -141,6 +161,10 @@ function artifacts(store: string, terminalId: string): Artifact[] {
       text: (report || TEXT_FILE.test(m.file)) && existsSync(body) ? readFileSync(body, 'utf8').slice(0, TEXT_LIMIT) : '',
       waiting: waits(join(store, id)),
       ...(existsSync(join(store, id, 'answer')) && { answer: readFileSync(join(store, id, 'answer'), 'utf8').trim(), answeredAt: statSync(join(store, id, 'answer')).mtimeMs }),
+      ...(m.question && existsSync(join(store, id, 'followups')) && {
+        replies: readdirSync(join(store, id, 'followups')).filter((name) => /^\d+\.md$/.test(name)).sort()
+          .map((name) => ({ at: Number(name.slice(0, -3)), text: readFileSync(join(store, id, 'followups', name), 'utf8').trim() })),
+      }),
     });
   }
   return [...newest.values()];
@@ -155,6 +179,11 @@ function waits(folder: string): boolean {
 }
 
 /** The session's transcript, as far as Claude Code has written it. */
+/** A heredoc's body: text a command writes, not a command. */
+const HEREDOC = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\1(?=\n|$)/g;
+/** Tools that only read: nothing they do can affect another agent. */
+const READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'ToolSearch', 'TaskOutput', 'ListAgents', 'AskUserQuestion']);
+
 export interface Transcript {
   said: Said[];
   lastMessage: string;
@@ -172,12 +201,18 @@ export interface Transcript {
    * every word of the user's and every message of the agent's after it, in order. Null: it never ran one.
    */
   reportAttempt: { answer: string; since: string[] } | null;
+  /** The background shells this session started and that have not ended yet: what each was started to do. */
+  running: string[];
+  /** The agent's tool calls since its last `coop log` (all of them when it never logged), one line each. */
+  unlogged: string[];
+  /** The reports a background `report ask` is checking right now, by the title they will be attached under. */
+  asking: string[];
 }
 
 /** A shell command that sends something off with `&`: not `&&`, `2>&1`, `&>` or `|&`. */
 const sendsOff = (command: string): boolean => /&(\s|$)/.test(command.replace(/&&|[0-9]?>&[0-9]?|&>|\|&/g, ''));
 
-const pick = ({ said, lastMessage, reportAttempt }: Transcript): Pick<HookContext, 'said' | 'lastMessage' | 'reportAttempt'> => ({ said, lastMessage, reportAttempt });
+const pick = ({ said, lastMessage, reportAttempt, running, unlogged, asking }: Transcript): Pick<HookContext, 'said' | 'lastMessage' | 'reportAttempt' | 'running' | 'unlogged' | 'asking'> => ({ said, lastMessage, reportAttempt, running, unlogged, asking });
 
 export function readTranscript(transcript: string): Transcript {
   const said: Said[] = [];
@@ -187,6 +222,13 @@ export function readTranscript(transcript: string): Transcript {
   let reportAttempt: Transcript['reportAttempt'] = null;
   /** Since the user last spoke, by report name: whether its latest `report ask` was sent off untracked. */
   const asks = new Map<string, boolean>();
+  /** Background shells: tool call id -> what it does, then task id -> what it does, until its end notice. */
+  const described = new Map<string, string>();
+  const running = new Map<string, string>();
+  /** Background `report ask` calls: tool call id -> title, then task id -> title until they end. */
+  const askTitles = new Map<string, string>();
+  const asking = new Map<string, string>();
+  let unlogged: string[] = [];
   const spoke = (one: Omit<Said, 'at'>, at: string): void => {
     said.push({ ...one, at: Date.parse(at) }); lastMessage = ''; heard = true; asks.clear();
     reportAttempt?.since.push(one.how === 'typed' ? `USER: ${one.text}` : `USER, in the prompt tool, to "${one.asked}": ${one.text}`);
@@ -207,6 +249,12 @@ export function readTranscript(transcript: string): Transcript {
         if (part.type !== 'tool_result') continue;
         const answer = typeof part.content === 'string' ? part.content : (part.content ?? []).map((one: { text?: string }) => one.text ?? '').join('\n');
         if (/: NOT asked: |waiting for the user's pick on the dashboard/.test(answer)) reportAttempt = { answer: answer.slice(0, 4000), since: [] };
+        const started = /^Command running in background with ID: (\w+)/.exec(answer);
+        if (started) running.set(started[1]!, described.get(part.tool_use_id) ?? 'a background shell');
+        if (started && askTitles.has(part.tool_use_id)) asking.set(started[1]!, askTitles.get(part.tool_use_id)!);
+        // Stopped by the agent: no end notice follows.
+        const stopped = /Successfully stopped task: (\w+)/.exec(answer);
+        if (stopped) { running.delete(stopped[1]!); asking.delete(stopped[1]!); }
       }
     }
     // Typed while the agent was working: Claude Code hands it over mid-turn, as an attachment.
@@ -217,6 +265,8 @@ export function readTranscript(transcript: string): Transcript {
       lastMessage = '';
       ended = false;
     }
+    // A background shell's end notice, queued the moment it ends (it reaches the agent later, as a user entry).
+    if (entry.type === 'queue-operation' || entry.type === 'user') for (const [, id] of String(entry.content ?? (typeof content === 'string' ? content : '')).matchAll(/<task-id>(\w+)<\/task-id>/g)) { running.delete(id!); asking.delete(id!); }
     if (entry.type === 'attachment' && entry.attachment?.type === 'hook_blocking_error' && entry.attachment.hookEvent === 'Stop') heard = false;
     if (entry.type === 'assistant' && Array.isArray(content)) {
       const text = content.filter((part: { type: string }) => part.type === 'text').map((part: { text: string }) => part.text).join('\n').trim();
@@ -224,13 +274,25 @@ export function readTranscript(transcript: string): Transcript {
       if (text) lastMessage = text;
       if (text) reportAttempt?.since.push(`AGENT: ${text}`);
       for (const part of content) {
+        if (part.type === 'tool_use' && part.input?.run_in_background === true) {
+          described.set(part.id, String(part.input.description ?? part.input.command ?? ''));
+          const ask = /report ask\b[^\n]*?--report[ =]['"]?([\w.-]+)(?:[^\n]*?--artifact-title[ =](?:"([^"]+)"|'([^']+)'))?/.exec(String(part.input.command ?? ''));
+          if (ask) askTitles.set(part.id, ask[2] ?? ask[3] ?? ask[1]!);
+        }
         // What a heredoc writes is text, not a call: a script about `report ask` does not run one.
-        const command = part.type === 'tool_use' && part.name === 'Bash' ? String(part.input?.command ?? '').replace(/<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\1(?=\n|$)/g, '') : '';
+        // Read-only tools affect no one; a shell command, the check judges.
+        if (part.type === 'tool_use' && !READ_ONLY.has(part.name)) {
+          const input = part.input ?? {};
+          // A command that logs covers what it does, and everything before it; a heredoc that mentions `coop log` does not log.
+          if (/scripts\/coop log\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged = [];
+          else unlogged.push(`${part.name}: ${String(input.command ?? input.file_path ?? JSON.stringify(input)).replace(/\s+/g, ' ')}`);
+        }
+        const command = part.type === 'tool_use' && part.name === 'Bash' ? String(part.input?.command ?? '').replace(HEREDOC, '') : '';
         for (const [, name] of command.matchAll(/report ask\b[^\n]*?--report[ =]['"]?([\w.-]+)/g)) asks.set(name!, sendsOff(command) && part.input?.run_in_background !== true);
       }
     }
   }
-  return { said, lastMessage, ended, heard, untracked: [...asks].filter(([, off]) => off).map(([name]) => name), reportAttempt };
+  return { said, lastMessage, ended, heard, untracked: [...asks].filter(([, off]) => off).map(([name]) => name), reportAttempt, running: [...running.values()], unlogged, asking: [...asking.values()] };
 }
 
 // `node context.ts <hook input as JSON>`: print the context a hook would get.

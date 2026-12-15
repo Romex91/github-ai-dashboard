@@ -84,7 +84,7 @@ The report's first section is the checkout's terminals, folded or expanded; the 
 - **Decided — the section is the terminals page itself** (user: "the entire Terminals view should be rendered as it is rendered on the terminal page. Foldable", "it should be the topmost element"): the report's topmost section frames the checkout's terminals page (no shell opened by looking), its fold button left of the title (▾ open, ▸ folded). The report's own Terminals button is gone.
 - **Decided — closing a report** (user's answer on `back-terminals`: "add a cross button that would close the report view (open pure terminals view)"): a × at the page's top right opens the checkout's terminals page in the tab. Every link inside the Terminals section takes the whole tab too: a report never opens inside another.
 - **Decided — Open Dashboard inside a report** (user picked C on `back-link`): it takes the whole tab; Back returns to the report.
-- **Decided — the asker stands out** (user: "in terminals render green border of the terminal that is asking the question"): the terminal of the agent waiting on this report has a green border.
+- **Withdrawn — the asker stands out** (2026-12-15, user: "Remove the active terminal selection logic (highlighted green rectangle is a leftover of old logic)"): no terminal has a green border.
 
 ### 5. Skill compression (item 5)
 
@@ -190,7 +190,7 @@ User on `ports-section`: "C + imperative to open ports + a special hook policing
 | 1. Status | `terminal-activity.ts` (clocks: 15 min promptless, 30 min frozen), `deep-judge.ts` (split: stall check for checkouts with terminals, deep judge for those without), `github-service.ts` (`deepen` triggers), `checkout-status.ts`, row renderers (red only when the user is needed) |
 | 2. Ask API | `scripts/report` (`ask`: attach, wait, print the pick), the report's answer file in the checkout's folder, `server/data/artifacts.ts` (pending or closed), `ask-hook.ts` (moves to `report ask` or goes), `rules/ask.md` |
 | 3. Report page | the report's HTML: Pick button, a text box per option card, one free text box, spinner, Next; a POST route on the dashboard port for the pick (`requireOwnPage()`); SSE for the next question |
-| 4. Terminals in reports | the report page's first section: all terminals live, the asker's with a green border, one fold state, stall reports always open; `<tmux-term>` on the artifacts origin is new and needs the same proof as any third `public/` file |
+| 4. Terminals in reports | the report page's first section: all terminals live, one fold state, stall reports always open; `<tmux-term>` on the artifacts origin is new and needs the same proof as any third `public/` file |
 | 5. Skill and hooks | `SKILL.md`, `rules/stop.md`, `stop-prompt.ts`, `stop-hook.ts` (four tiers, budget, basic policing), `claude.ts` (`askJson` takes a model) |
 | 6. Decisions | the require-action button becomes Decisions: a table ordered by the user's latest touch, rows open reports as pages |
 | 7. Ports | `port-forwards.ts` (pick a free port when busy, record who opened it), `scripts/ports`, `scripts/report` (a URL section by port), the report page (per-machine URL), `rules/stop/ports.md` |

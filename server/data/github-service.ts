@@ -40,12 +40,14 @@ import { createSession, installCommand, killAll, newLines, renameAutoNamed, scre
 import { NEW_LINES_SHOWN, sessionStates, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type SessionState, type StatusLine } from './checkout-status.ts';
 import { PortForwards, type DisplayPort } from './port-forwards.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
-import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines, userEntered } from './cooperation.ts';
+import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines, named as namedAgents, userEntered, type Agent } from './cooperation.ts';
 import { clearArtifacts, clearWork } from './checkout-dir.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
-import { answer as answerArtifact, count as countArtifacts, file as artifactFile, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
+import { AgentSetup } from './agent-setup.ts';
+import { Focus } from './focus.ts';
+import { answer as answerArtifact, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import type { SystemEvent } from '../../shared/plugin.ts';
 import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
@@ -55,8 +57,9 @@ import { loadRepoNicknames, updateRepoNicknames, type RepoNicknames } from './re
 import { Voice } from './voice.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow, type Attention,
-  checkoutId, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  checkoutId, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type QuestionThread, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type ModelPick, type PeriodValue, type PortForward, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StatusClass, type PickState, type NextAsk, type Artifact, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
+  type AgentSetupView,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -414,6 +417,8 @@ export class GithubService {
   private readonly forwards = new PortForwards();
   /** Says a checkout that turns red out loud, when unmuted. */
   readonly voice = new Voice();
+  /** The projects I am told about (focus.ts). */
+  private readonly focus = new Focus();
   /** Whether nothing needed me when last looked (attentionMoved): no checkout required action and no PR was offered. Null before the first look, so a start says nothing. */
   private quiet: boolean | null = null;
   /** The PR the heading last offered to check out (attention), for attentionMoved: what it offers depends on the page's TODO list. */
@@ -437,7 +442,8 @@ export class GithubService {
   private deepLanes: Promise<void>[] = Array.from({ length: DEEP_LANES }, () => Promise.resolve());
   private deepTurn = 0;
   /** Which machines have the artifacts skill — see skill-install.ts. */
-  private skills = new SkillInstaller();
+  private agentSetup = new AgentSetup(new URL('../../data/', import.meta.url).pathname);
+  private skills = new SkillInstaller(() => this.agentSetup.wanted());
   /** Whether this machine's home directory is watched (home-watch.ts): then its skills and checkouts are not looked for again on a timer or a click. */
   private watchingHome = false;
   /** The watch kept on each connected ssh host (host-watch.ts). While one is connected, that host is not walked on a click either. */
@@ -940,8 +946,30 @@ export class GithubService {
    * it connects again.
    */
   private skillsEdited(): void {
-    if (!INSTALL_SKILL) return;
+    if (!INSTALL_SKILL || this.agentSetup.wanted() !== true) return;
     for (const host of [null, ...this.allHosts]) this.skills.outdated(host, host === null || this.watchedHosts.includes(host));
+  }
+
+  /**
+   * The user said whether the dashboard keeps its skills and hooks for coding
+   * agents: this machine and every connected host get it, or lose it, now; a
+   * host that is away when it connects again.
+   */
+  setAgentSetup(on: boolean): void {
+    this.agentSetup.decide(on);
+    if (INSTALL_SKILL) for (const host of [null, ...this.allHosts]) this.skills.outdated(host, host === null || this.watchedHosts.includes(host));
+  }
+
+  /** The offer, and the setting with each machine's state. */
+  agentSetupView(): AgentSetupView {
+    const on = this.agentSetup.wanted();
+    const machine = (host: string | null, name: string): AgentSetupView['machines'][number] => ({ machine: name, state: this.skills.state(host), error: this.skills.error(host) });
+    return { on, offer: INSTALL_SKILL && on === null, machines: [machine(null, this.machine), ...this.watchedHosts.map((host) => machine(host, host))] };
+  }
+
+  /** The agent setup's failures since `since` (ms): each open page shows each one once, in its error popup. */
+  agentSetupFailedSince(since: number): string[] {
+    return this.skills.failedSince(since);
   }
 
   /**
@@ -1263,7 +1291,10 @@ export class GithubService {
     const heads = (terminals: Present[] | undefined): string => (terminals ?? []).map((terminal) => `${terminal.key}=${terminal.session}`).join('\n');
     if (heads(was) !== heads(now)) this.artifactsAt.set(addr, Date.now());
     const gone = (was ?? []).filter((terminal) => !now.some((still) => still.id === terminal.id));
-    if (gone.length) await leftTheRoom(addr, gone.map((terminal) => terminal.name));
+    // An agent is called what its terminal is: a terminal renamed, or not seen named before, renames its agent's lines.
+    const renamed = now.filter((terminal) => was?.find((before) => before.key === terminal.key)?.session !== terminal.session);
+    await namedAgents(addr, renamed.map((terminal) => ({ key: terminal.key, name: terminal.session })));
+    if (gone.length) await leftTheRoom(addr, gone.map((terminal) => ({ key: terminal.key, name: terminal.session })));
     for (const terminal of gone) this.happened(addr, { kind: 'terminal-ended', terminal: terminal.session });
   }
 
@@ -1287,7 +1318,7 @@ export class GithubService {
    * red row now, not at the next look; and the agents read the line in the
    * cooperation log, Claude or no Claude in that terminal.
    */
-  entered(addr: string, terminal: string, line: string): void {
+  entered(addr: string, terminal: Agent, line: string): void {
     this.noteAnswer(addr, Date.now());
     this.touchedAt.set(addr, Date.now());
     if (line) void userEntered(addr, terminal, line).catch(reportFailure);
@@ -1421,7 +1452,7 @@ export class GithubService {
     const states = this.sessions.get(addr);
     return (this.present.get(addr) ?? []).flatMap((terminal) => {
       const state = states?.get(terminal.key);
-      return state ? [{ name: terminal.name, key: terminal.key, state }] : [];
+      return state ? [{ name: terminal.session, key: terminal.key, state }] : [];
     });
   }
 
@@ -1519,15 +1550,31 @@ export class GithubService {
     const rows = this.needingAction(hosts).map((action) => ({ ...action,
       asks: this.askedDecisions(action.row._checkoutPath!).map((artifact) => this.nextAsk(action.row._checkoutPath!, artifact)) }));
     const busy = new Set([...this.withTerminals].map((addr) => parseCloneAddr(addr).host));
-    const idle = rows.length ? null : todos?.find((todo) => todo.checkoutTo && !busy.has(parseCloneAddr(todo.checkoutTo.addr).host)) ?? null;
+    const idle = rows.length ? null : todos?.find((todo) => todo.checkoutTo && this.focus.watches(todo.repo) && !busy.has(parseCloneAddr(todo.checkoutTo.addr).host)) ?? null;
     if (!rows.length && idle?.subject !== this.offered?.subject) { this.offered = idle; this.attentionMoved(); }
-    return { rows, idle, voice: this.voice.unmuted };
+    return { rows, idle, voice: this.voice.unmuted, focus: this.focusOn(hosts) };
+  }
+
+  /** Every project with a checkout on `hosts`, by name, with how many checkouts and whether I am told about it. */
+  private focusOn(hosts: string[]): Attention['focus'] {
+    const counts = new Map<string, number>();
+    for (const row of this.checkoutRows(hosts)) counts.set(row.repo, (counts.get(row.repo) ?? 0) + 1);
+    const projects = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([repo, checkouts]) => ({ repo, checkouts, watched: this.focus.watches(repo) }));
+    return { projects, all: this.focus.all };
+  }
+
+  /** I check or uncheck a project (null: all of them, "Watch all" or "Clear all"): Pending Decisions and the voice follow at once. */
+  setFocus(repo: string | null, on: boolean, hosts: string[]): void {
+    if (repo !== null) this.focus.set(repo, on);
+    else if (on) this.focus.watchAll();
+    else this.focus.ignoreAll(this.focusOn(hosts).projects.map((project) => project.repo));
+    this.attentionMoved();
   }
 
   /** The checkouts with a terminal open whose status is red: the ones I touched last first (docs/overhaul-spec.md, part 6), then the latest to turn red. */
   needingAction(hosts: string[]): Omit<ActionRow, 'asks'>[] {
     const touched = (row: DashItem) => this.touchedAt.get(row._checkoutPath!) ?? 0;
-    return this.checkoutRows(hosts).filter((row) => row.ai?.statusClass === 'bad' && this.withTerminals.has(row._checkoutPath!))
+    return this.checkoutRows(hosts).filter((row) => row.ai?.statusClass === 'bad' && this.withTerminals.has(row._checkoutPath!) && this.focus.watches(row.repo))
       .map((row) => ({ row, since: row.ai!.statusAt ?? row.ai!.at })).sort((a, b) => touched(b.row) - touched(a.row) || b.since - a.since);
   }
 
@@ -1674,12 +1721,6 @@ export class GithubService {
   /** Resolves once the artifacts were read since the start: before that, no decision report is known. */
   artifactsReady(): Promise<void> {
     return this.firstArtifactsRead;
-  }
-
-  /** The tmux session (`$3`) the artifact `id` of the checkout at `addr` was attached from, while it is still open; empty when not. */
-  askerOf(addr: string, id: string): string {
-    const artifact = this.artifacts.find((row) => row.addr === addr && row.artifact.id === id)?.artifact;
-    return (artifact && this.present.get(addr)?.find((terminal) => terminal.key === artifact.terminalId)?.id) ?? '';
   }
 
   watchPickState(checkout: string, id: string, key: string, send: (state: PickState) => void): () => void {
@@ -1889,11 +1930,32 @@ export class GithubService {
   }
 
   /** The user's question an artifact of a checkout answers; '' for any other artifact, or one no longer listed. */
-  /** A question the user asked and its whole answer, as the agent wrote it: Markdown. */
-  async answerOf(addr: string, id: string): Promise<{ row: ArtifactRow; answer: string }> {
-    const row = this.artifactOf(addr, id);
-    if (!row.artifact.question) throw new Error(`Artifact ${id} in ${addr} answers no question.`);
-    return { row, answer: (await artifactFile(addr, id, row.artifact.open)).toString('utf8') };
+  /**
+   * A question the user asked, as a thread: every answer its terminal gave it
+   * (each a version, in Markdown) and the user's replies between them, oldest
+   * first. The row is the newest answer's, the one a reply goes into.
+   */
+  async threadOf(addr: string, id: string): Promise<QuestionThread> {
+    const asked = this.artifactOf(addr, id).artifact;
+    if (!asked.question) throw new Error(`Artifact ${id} in ${addr} answers no question.`);
+    const versions = this.artifacts.filter((row) => row.addr === addr && row.artifact.question === asked.question && row.artifact.terminalId === asked.terminalId)
+      .map((row) => row.artifact).sort((a, b) => a.created.localeCompare(b.created));
+    const answers = await Promise.all(versions.map(async (each) => ({ who: 'agent' as const, at: Date.parse(each.created), version: each.version, text: (await artifactFile(addr, each.id, each.open)).toString('utf8') })));
+    const replies = (await artifactReplies(addr, versions.map((each) => each.id))).map((each) => ({ who: 'user' as const, ...each }));
+    return { row: this.artifactOf(addr, versions.at(-1)!.id), posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
+  }
+
+  /**
+   * The user's reply in a question's thread, kept with its newest answer,
+   * where the agent that answered finds it: its hooks while it works, its
+   * `updates wait` (the skill) while it is idle. Nothing is typed into its
+   * terminal: a typed line joined a draft of the user's there (2026-12-15).
+   */
+  async replyTo(addr: string, id: string, text: string): Promise<QuestionThread> {
+    if (!text.trim()) throw new Error('An empty reply.');
+    const { row } = await this.threadOf(addr, id);
+    await replyArtifact(addr, row.artifact.id, text.trim(), Date.now());
+    return this.threadOf(addr, row.artifact.id);
   }
 
   /** One artifact of a checkout, as the walks last read it. */

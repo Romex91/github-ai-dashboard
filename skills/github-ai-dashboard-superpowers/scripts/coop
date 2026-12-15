@@ -5,6 +5,7 @@
 #   coop log <your-name> "<what you are doing or did>"    add a line, stamped;
 #                                                         it also becomes your terminal's status bar
 #   coop read [lines]                                     the last lines (default 40)
+#   coop new                                              what the other agents logged since you last ran it
 #   coop monitor [lines]                                  the last lines (default 20), then every new one, until stopped
 #   coop path                                             where the file is
 #
@@ -17,18 +18,33 @@ set -eu
 # Every tmux call goes through the skill's resolver: the tmux that can talk to
 # the user's running server, whichever the PATH here finds first.
 tmux() { sh "$(dirname "$0")/tmux" "$@"; }
+. "$(dirname "$0")/agents/who.sh"
+# The log as it is shown: every agent under the name its terminal has now (agents/README).
+named() { awk -v map="$dir/agents.tsv" -f "$(dirname "$0")/agents/names.awk"; }
 
 usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
 # The dashboard's folder for this checkout, outside the project (checkout-dir says where).
+# `notice` runs from a hook after every tool, wherever the agent is: outside tmux or a git checkout there is nothing to tell.
+if [ "${1:-}" = notice ]; then [ -n "${TMUX:-}" ] && git rev-parse --git-dir >/dev/null 2>&1 || exit 0; fi
 dir=$(sh "$(dirname "$0")/checkout-dir") || exit 1
 log="$dir/cooperation.md"
 
 cmd=${1:-}
 [ $# -gt 0 ] && shift
+
+# In a tmux terminal: its id, `<session id>@<created>`, as its lines are logged ({agent:<id>}, who.sh). Empty outside one.
+key=''
+[ -n "${TMUX:-}" ] && key=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{session_id}@#{session_created}')
+# Where this terminal keeps how far into the log it has read (`new`) and been told of (`notice`): a line count each.
+marks="$dir/coop-seen/$(printf %s "$key" | tr -c 'A-Za-z0-9@_-' '_')"
+# The log's lines after line $1 that another agent wrote: not this terminal's, not the user's typing.
+others() { tail -n +"$(($1 + 1))" "$log" | awk -v me="[{agent:$key}]" '$3 != me && $3 != "[user]"'; }
+# A mark, or 0. Past the end of the log is 0 too: the dashboard deleted the log and it started again.
+mark() { _m=$(cat "$marks.$1" 2>/dev/null || echo 0); [ "$_m" -le "$(wc -l < "$log")" ] && echo "$_m" || echo 0; }
 
 case "$cmd" in
   log)
@@ -37,20 +53,22 @@ case "$cmd" in
     text=$(printf %s "$2" | tr '\n\r' '  ')
     [ -n "$name" ] && [ -n "$text" ] || usage
     mkdir -p "$dir"
+    who "$name"
     # One write per entry: two agents logging at once cannot interleave a line.
-    printf '%s [%s] %s\n' "$(date +"%Y-%m-%d %H:%M")" "$name" "$text" >> "$log"
+    printf '%s [%s] %s\n' "$(date +"%Y-%m-%d %H:%M")" "$who" "$text" >> "$log"
     # The same line, live, in the status bar of the tmux terminal this runs in:
     # the user sees what each terminal is doing without reading it. On this
     # session only; the default 10 columns would cut it after "[your-name".
     # `#` starts a tmux format; doubled, it is a plain character.
     if [ -n "${TMUX:-}" ]; then
-      shown=$(printf '[%s] %s' "$name" "$text" | sed 's/#/##/g')
-      tmux set-option status-left-length 160 \; set-option status-left "$shown  " \; set-option @ghs_status "[$name] $text"
+      # `#S`: the terminal's name as it is at each redraw, so a rename shows at once.
+      shown=$(printf %s "$text" | sed 's/#/##/g')
+      tmux set-option status-left-length 160 \; set-option status-left "[#S] $shown  " \; set-option @ghs_status "$text"
     fi
     ;;
   read)
     [ -f "$log" ] || { echo "coop: nothing logged in this checkout yet"; exit 0; }
-    tail -n "${1:-40}" "$log"
+    tail -n "${1:-40}" "$log" | named
     ;;
   monitor)
     # ONE tail from the last lines on: what is already there AND what comes
@@ -61,7 +79,34 @@ case "$cmd" in
     [ $# -le 1 ] || usage
     mkdir -p "$dir"
     touch "$log"
-    exec tail -n "${1:-20}" -F "$log" 2>&1
+    tail -n "${1:-20}" -F "$log" 2>&1 | named
+    ;;
+  new)
+    [ -f "$log" ] || { echo "coop: nothing logged in this checkout yet"; exit 0; }
+    # From where the first notice not yet read started counting, so `new` shows what the notices counted.
+    if [ -f "$marks.since" ]; then from=$(mark since); else from=$(mark read); fi
+    mkdir -p "$dir/coop-seen"
+    rm -f "$marks.since"
+    wc -l < "$log" | tr -d ' ' > "$marks.read"
+    out=$(others "$from" | named)
+    if [ -n "$out" ]; then printf '%s\n' "$out"; else echo "coop: nothing new from other agents"; fi
+    ;;
+  notice)
+    # For the hook (hooks/notices.ts): one line when another agent logged something this terminal has
+    # neither read (`new`) nor been told of; told once, then not again until something newer comes.
+    [ -n "$key" ] || exit 0
+    mkdir -p "$dir/coop-seen"
+    # No log yet: every line to come is news.
+    [ -f "$log" ] || { [ -f "$marks.told" ] || echo 0 > "$marks.told"; exit 0; }
+    # A terminal's first look: what is already there is not news (the agent reads the log when it starts).
+    if [ ! -f "$marks.read" ] && [ ! -f "$marks.told" ]; then wc -l < "$log" | tr -d ' ' > "$marks.told"; exit 0; fi
+    from=$(mark read); told=$(mark told)
+    [ "$told" -gt "$from" ] && from=$told
+    n=$(others "$from" | wc -l | tr -d ' ')
+    wc -l < "$log" | tr -d ' ' > "$marks.told"
+    [ "$n" -gt 0 ] && [ ! -f "$marks.since" ] && echo "$from" > "$marks.since"
+    [ "$n" -gt 0 ] && echo "New messages from other agents ($n) in the cooperation log: sh $0 new"
+    exit 0
     ;;
   path)
     printf '%s\n' "$log"

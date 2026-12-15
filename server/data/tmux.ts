@@ -22,6 +22,7 @@ import { keepPasted } from './checkout-dir.ts';
 import { rememberSent, sentSubject } from './sent-prompts.ts';
 import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
 import type { Look } from './terminal-activity.ts';
+import type { Agent } from './cooperation.ts';
 
 /**
  * tmux exits 1 with one of these when there is simply no session anywhere. Anything else is a real failure.
@@ -123,11 +124,10 @@ export async function installCommand(addr: string): Promise<string | null> {
 }
 
 /**
- * One line of `list-panes -a`: a session, where its active pane is, the
- * checkout it is tagged with, and the last line `coop log` was given in it
- * (`[agent-name] text`, the skill's scripts/coop sets `@ghs_status`).
+ * One line of `list-panes -a`: a session, where its active pane is, and the
+ * checkout it is tagged with.
  */
-interface Pane { id: string; name: string; created: string; pane: string; cwd: string; checkout: string; auto: string; cursorY: number; size: string; status: string; typed: number }
+interface Pane { id: string; name: string; created: string; pane: string; cwd: string; checkout: string; auto: string; cursorY: number; size: string; typed: number }
 
 /** Starts the lines of the second listing in the same tmux call: who is attached where, and when they last typed. */
 const CLIENT = 'client';
@@ -145,7 +145,7 @@ const ATTACH_SECONDS = 5;
  */
 async function panes(host: string | null): Promise<Pane[]> {
   if (!await installed(host)) return [];
-  const fields = ['#{session_id}', '#{session_name}', '#{session_created}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{cursor_y}', '#{pane_width}x#{pane_height}', '#{@ghs_input}', '#{@ghs_status}'];
+  const fields = ['#{session_id}', '#{session_name}', '#{session_created}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{cursor_y}', '#{pane_width}x#{pane_height}', '#{@ghs_input}'];
   const out = await tmux(host, [
     'list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t'),
     // Not the control-mode clients: those are the dashboard's own terminals (Attached), whose activity moves on every command it sends, typed or not.
@@ -159,8 +159,8 @@ async function panes(host: string | null): Promise<Pane[]> {
     // window reconnecting after sleep is not a keystroke. Only activity after those first seconds counts.
     if (kind === CLIENT && control !== '1' && Number(at) > Number(created) + ATTACH_SECONDS) clientTyped.set(session, Math.max(clientTyped.get(session) ?? 0, Number(at) || 0));
   }
-  return lines.filter(([kind]) => kind !== CLIENT).map(([id = '', name = '', created = '', pane = '', cwd = '', checkout = '', auto = '', cursorY = '', size = '', input = '', ...status]) =>
-    ({ id, name, created, pane, cwd, checkout, auto, cursorY: Number(cursorY) || 0, size, status: status.join('\t'), typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));
+  return lines.filter(([kind]) => kind !== CLIENT).map(([id = '', name = '', created = '', pane = '', cwd = '', checkout = '', auto = '', cursorY = '', size = '', input = '']) =>
+    ({ id, name, created, pane, cwd, checkout, auto, cursorY: Number(cursorY) || 0, size, typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));
 }
 
 /** Does this session belong to the checkout at `path`? Its tag decides; only an untagged one goes by where it is. */
@@ -172,7 +172,7 @@ export async function sessions(addr: string): Promise<TmuxSession[]> {
   const { host, path } = parseCloneAddr(addr);
   return (await panes(host))
     .filter((pane) => belongs(pane, path))
-    .map(({ id, name, pane, auto }) => ({ id, name, pane, placeholder: auto === '1', typed: auto === TYPED }))
+    .map(({ id, name, pane, auto }) => ({ id, name, pane, placeholder: auto === '1', typed: auto === TYPED, agentNamed: auto === AGENT_NAMED }))
     .sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
 }
 
@@ -201,7 +201,7 @@ export async function screens(host: string | null, paths: string[]): Promise<{ s
   for (const path of paths) {
     const mine = all.filter((pane) => belongs(pane, path));
     if (!mine.length) continue;
-    present.set(path, mine.map((pane) => ({ id: pane.id, key: `${pane.id}@${pane.created}`, session: pane.name, name: /^\[([^\]]+)\]/.exec(pane.status)?.[1] ?? pane.name })));
+    present.set(path, mine.map((pane) => ({ id: pane.id, key: `${pane.id}@${pane.created}`, session: pane.name })));
     // When the user last typed in any of them, in ms; 0 when never.
     typed.set(path, Math.max(...mine.map((pane) => pane.typed)) * 1000);
     // One tmux call per checkout, whatever the number of its terminals: their screens, then the cursor's line of the one typed in last.
@@ -250,7 +250,7 @@ export const typedLine = (line: string): string => {
  * (tmux reuses ids once its server restarts) — what `artifact add` records as
  * its `terminal_id`.
  */
-export interface Present { id: string; key: string; session: string; name: string }
+export interface Present { id: string; key: string; session: string }
 
 /** End every terminal of the checkout, and whatever runs in them. */
 export async function killAll(addr: string): Promise<void> {
@@ -399,6 +399,8 @@ export async function nameSession(addr: string, id: string): Promise<void> {
 
 /** `@ghs_autoname` of a terminal the user named by hand: the AI never names it again, until the user clears the name. */
 const TYPED = 'typed';
+/** `@ghs_autoname` of a terminal its agent named after itself (the skill's scripts/agents/who.sh): the AI namer leaves it alone. */
+const AGENT_NAMED = 'agent';
 
 /** The name the user typed for a terminal. tmux refuses "." and ":" in a session name, and two sessions with one name. */
 export async function renameSession(addr: string, id: string, typed: string): Promise<void> {
@@ -433,7 +435,7 @@ async function freeName(host: string | null, session: TmuxSession, wanted: strin
 export async function renameAutoNamed(addr: string): Promise<void> {
   const { host } = parseCloneAddr(addr);
   for (const session of await sessions(addr)) {
-    if (session.typed) continue;
+    if (session.typed || session.agentNamed) continue;
     if (session.placeholder && (await log(host, session)).split('\n').length < NAMEABLE_LINES) continue;
     await nameSession(addr, session.id);
   }
@@ -611,7 +613,7 @@ class Attached {
    * recalled or completed is there, and a password typed blind is not. Plus
    * the text sent WITH the Enter (a paste): the shell has not echoed it yet.
    */
-  write(data: Buffer, entered: (terminal: string, line: string) => void): void {
+  write(data: Buffer, entered: (terminal: Agent, line: string) => void): void {
     const enter = data.indexOf(0x0d);
     if (enter < 0) { this.send(data); } else {
       this.send(data.subarray(0, enter));
@@ -619,7 +621,10 @@ class Attached {
       let [x, y] = [0, -1];
       this.command(`display-message -p -t ${this.pane} '#{cursor_x} #{cursor_y}'`, (lines) => { [x = 0, y = -1] = (lines[0] ?? '').split(' ').map(Number); });
       const sentWith = data.subarray(0, enter).toString('utf8').replace(/\x1b\[[0-9;]*[~A-Za-z]/g, '').replace(/[\x00-\x1f\x7f]/g, '');
-      this.command(`capture-pane -p -t ${this.pane}`, (lines) => entered(this.name, typedLine((lines[y] ?? '').padEnd(x) + sentWith)));
+      // The terminal as it is now: renamed since this attached, its line still goes to its agent.
+      let terminal: Agent = { key: '', name: this.name };
+      this.command(`display-message -p -t ${this.pane} '#{session_id}@#{session_created}\t#S'`, (lines) => { const [key = '', name = this.name] = (lines[0] ?? '').split('\t'); terminal = { key, name }; });
+      this.command(`capture-pane -p -t ${this.pane}`, (lines) => entered(terminal, typedLine((lines[y] ?? '').padEnd(x) + sentWith)));
       this.send(data.subarray(enter));
     }
     // The user typed here: `artifact add` reads this to tell which artifacts
@@ -734,7 +739,7 @@ function held(sid: string): Attached {
   return hold;
 }
 
-export const typeInto = (sid: string, data: Buffer, entered: (terminal: string, line: string) => void): void => held(sid).write(data, entered);
+export const typeInto = (sid: string, data: Buffer, entered: (terminal: Agent, line: string) => void): void => held(sid).write(data, entered);
 /** The checkout a page's terminal belongs to. */
 export const checkoutOfTerminal = (sid: string): string => { held(sid); return checkouts.get(sid)!; };
 export const resize = (sid: string, cols: number, rows: number): void => held(sid).resize(cols, rows);

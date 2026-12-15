@@ -8,6 +8,7 @@
 // "Working..." because a third was printing (2026-12-15).
 //
 // Written on Claude Code's own events (hooks reference: code.claude.com/docs/en/hooks):
+//   SessionStart                      ended    (a session waits for its first prompt: idle, and alive)
 //   UserPromptSubmit                  working  (a prompt, a scheduled task, a subagent or session reporting back)
 //   PreToolUse, any tool              working  (a turn a background task's end started: no prompt event for it;
 //                                              ~0.2 s a tool call, and nothing written when it already says working)
@@ -42,6 +43,7 @@ if (import.meta.url === `file://${process.argv[1]}` && !process.env.GHD_STOP_HOO
   Object.assign(input, { cwd: input.cwd ?? process.cwd(), session_id: input.session_id ?? '' });
   const event = input.hook_event_name;
   if (event === 'UserPromptSubmit' || event === 'PreToolUse') writeTurnState(input, 'working');
-  else if (event === 'Interrupt' || (event === 'Notification' && input.notification_type === 'idle_prompt')) writeTurnState(input, 'ended');
+  // A session just started waits for its first prompt: idle, and alive, so a reply to an answer may be typed into it.
+  else if (event === 'SessionStart' || event === 'Interrupt' || (event === 'Notification' && input.notification_type === 'idle_prompt')) writeTurnState(input, 'ended');
   else if (event === 'SessionEnd') writeTurnState(input, null);
 }

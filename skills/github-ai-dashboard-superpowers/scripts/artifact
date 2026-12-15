@@ -6,6 +6,7 @@
 #   artifact add <path> "<title>"            attach a file, by its path
 #   artifact add - "<title>" [name.ext]      attach what is piped in (default name: note.md)
 #   artifact list                            what is attached to this checkout
+#   artifact url <id>                        its link on the dashboard: put it in your message
 #   artifact rm <id>                         take one back
 #
 # Artifacts belong to the tmux terminal they were attached from: the dashboard
@@ -100,6 +101,24 @@ if [ -n "${TMUX:-}" ]; then
   terminal_id="$session@$(tmux display-message -p -t "$session" '#{session_created}')"
 fi
 store="$checkout_dir/artifacts"
+# The link the dashboard opens artifact $1 at, the same as its own (artifactUrl and viewPath in
+# server/render/artifact-view.ts): the artifacts port of the dashboard's machine, the checkout as
+# <machine>:<top folder> in base64url, the id, and the file — a Markdown one through the page that
+# draws it. A decision's link is its page with the Pick bar. The dashboard writes the machine's
+# name and the port into dashboard.json when it installs this skill (server/data/skill-install.ts).
+url_of() {
+  # Next to the checkouts' folders (checkout-dir): the dashboard's own folder on this machine.
+  conf="${checkout_dir%/checkouts/*}/dashboard.json"
+  [ -f "$conf" ] || { echo "artifact: no $conf: the dashboard has not installed this skill on this machine since links came in" >&2; exit 1; }
+  [ -f "$store/$1/meta" ] || { echo "artifact: no artifact $1 in this checkout" >&2; exit 1; }
+  machine=$(sed -n 's/.*"machine":"\([^"]*\)".*/\1/p' "$conf")
+  port=$(sed -n 's/.*"artifactsPort":\([0-9]*\).*/\1/p' "$conf")
+  open=$(sed -n 's/^open=//p' "$store/$1/meta")
+  case "$open" in *.[mM][dD] | *.[mM][aA][rR][kK][dD][oO][wW][nN]) open="__frame/$open" ;; esac
+  top=$(git rev-parse --show-toplevel)
+  printf 'http://localhost:%s/%s/%s/%s\n' "$port" "$(printf %s "$machine:$top" | base64 | tr -d '\n=' | tr '+/' '-_')" "$1" \
+    "$(printf %s "$open" | sed 's/%/%25/g; s/ /%20/g; s/#/%23/g; s/?/%3F/g')"
+}
 
 case "$cmd" in
   add)
@@ -165,6 +184,11 @@ case "$cmd" in
       [ "$t" = "$terminal_id" ] && [ "$f" = "$name" ] && echo x
     done | wc -l | tr -d ' ')
     if [ "$version" -gt 1 ]; then echo "attached $id: $title (version $version of $name)"; else echo "attached $id: $title"; fi
+    echo "  link: $(url_of "$id")"
+    ;;
+  url)
+    [ $# -eq 1 ] || usage
+    url_of "$1"
     ;;
   list)
     [ -d "$store" ] || exit 0

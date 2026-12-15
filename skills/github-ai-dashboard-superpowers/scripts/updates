@@ -1,0 +1,36 @@
+#!/bin/sh
+# updates — what reaches this terminal's agent from outside, while it is idle.
+#
+#   updates wait    ends at the first of: a reply of the user's in the thread of one of your answers on the
+#                   dashboard, a line another agent wrote in the cooperation log. It prints what came and
+#                   what to do; run it again after.
+#
+# Run it in the background: Claude Code starts a turn when a background command ends, and nothing else
+# reaches an idle session. What it prints is what hooks/notices.ts would say (`question notice`, `coop
+# notice`), each told once. While it runs, `updates/<terminal>` in the checkout's folder holds its pid:
+# the stop hook reads it.
+set -eu
+
+here=$(dirname "$0")
+[ "${1:-}" = wait ] && [ $# -eq 1 ] || { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ -n "${TMUX:-}" ] || { echo "updates: not in a tmux terminal; nothing would reach you here" >&2; exit 2; }
+dir=$(sh "$here/checkout-dir")
+key=$(sh "$here/tmux" display-message -p -t "${TMUX_PANE:-}" '#{session_id}@#{session_created}')
+mkdir -p "$dir/updates"
+pid_file="$dir/updates/$(printf %s "$key" | tr -c 'A-Za-z0-9@_-' '_')"
+echo $$ > "$pid_file"
+trap 'rm -f "$pid_file"' EXIT
+check=1
+while :; do
+  # The notices ask tmux and git: only when the log or a reply is newer than the last look.
+  if [ "$check" = 1 ]; then
+    touch "$pid_file"
+    got=$( { sh "$here/question" notice; sh "$here/coop" notice; } )
+    [ -z "$got" ] || { printf '%s\n' "$got"; exit 0; }
+  fi
+  sleep 2
+  check=0
+  if [ "$dir/cooperation.md" -nt "$pid_file" ]; then check=1
+  elif [ -d "$dir/artifacts" ] && [ -n "$(find "$dir/artifacts" -path '*/followups/*.md' -newer "$pid_file" 2>/dev/null | head -n 1)" ]; then check=1
+  fi
+done

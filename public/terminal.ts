@@ -24,6 +24,9 @@
 //   file    — POST ?sid=&name= a file pasted or dropped onto the terminal; the
 //             answer is where the server kept it, on the terminal's machine,
 //             and that path is pasted into the terminal
+// Shown in a frame (a decision report waiting after a pick), the first key typed
+// tells the page around it, which then gives the frame the whole window: the
+// same terminals, never drawn again, so the typing goes on uninterrupted.
 // A hidden page holds no stream (see `visibilitychange` below): it lets go of
 // its terminals, and takes them up again, from a clean screen, when shown.
 // A terminal that ends says so with a bubbling `term-exit` event, which the
@@ -72,6 +75,14 @@ interface Member {
  * dialog's terminals, which all connect in one patch, open it once. Opening
  * again attaches every terminal anew; each starts from a clean screen.
  */
+
+/** In a frame, says once to the page around it that the user types here: it then gives the frame the whole window. */
+let toldTyping = false;
+function typingInFrame(): void {
+  if (toldTyping || window.parent === window) return;
+  toldTyping = true;
+  window.parent.postMessage({ ghd: 'typing' }, '*');
+}
 class Hub {
   private readonly members = new Map<string, Member>();
   private source: EventSource | null = null;
@@ -283,6 +294,8 @@ class TmuxTerm extends HTMLElement {
     });
 
     term.onData((data: string) => post('input', {}, data));
+    // A key pressed, not bytes the terminal answers by itself (onData carries those too): the user types.
+    term.onKey(typingInFrame);
 
     // A file pasted or dropped here — a screenshot above all — goes to the
     // terminal's machine, and its path is pasted: Claude Code there attaches an

@@ -259,7 +259,7 @@ check('every claude call asks for JSON and logs its cost, tokens and reason on a
 // The hooks once took over the dashboard's own `claude -p` row judges (13 turns, a report, no verdict).
 // "What problem are you trying to solve now?" — asked of a report that never said.
 check('every report states its problem: report new refuses one without --what-problem, and the page opens with it',
-  /problem: limit\('--what-problem', need\('--what-problem', a\.one\('what-problem'\), `: \$\{PROBLEM_HINT\}`\), 30\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+  /problem: limit\('--what-problem', need\('--what-problem', a\.one\('what-problem'\), `: \$\{PROBLEM_HINT\}`\), 45\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
   && /if \(!r\.problem\) out\.push\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
   && /head\.append\(el\('p', 'problem', `<b>Problem:<\/b> \$\{rich\(R\.problem\)\}`\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'a report the user reads without learning what it is for');
@@ -344,7 +344,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [], stacks: [{ repo: 'me/x', number: 7, base: 'main', prs: ['https://x/1'], conflicts: ['stack is missing locally'] }] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
+  period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: null, offer: true, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
 });
 
 // A plugin's tab: there only while a plugin holds one, drawn from its data, with a gear and `bad` on what an AI wrote.
@@ -358,7 +358,7 @@ const rendered = buildDashboardHtml({
   const withTab = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
+    period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
     pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }],
   });
   check('no plugin, no plugin tab: the page carries no trace of one',
@@ -656,7 +656,7 @@ check('a checkout\'s checklist is its prompt\'s "- [ ]" lines, then the items ad
   'a checklist that ignores the prompt the user edited, or a typed item that leaks into every TODO\'s box');
 
 check('the Decisions list holds the red checkouts with a terminal open, the ones I touched last first, then the latest red; a decision asked with report ask is a row of its own that opens its report; kept current by the row\'s stream',
-  /needingAction\(hosts: string\[\]\): Omit<ActionRow, 'asks'>\[\] \{\s*const touched = \(row: DashItem\) => this\.touchedAt\.get\(row\._checkoutPath!\) \?\? 0;\s*return this\.checkoutRows\(hosts\)\.filter\(\(row\) => row\.ai\?\.statusClass === 'bad' && this\.withTerminals\.has\(row\._checkoutPath!\)\)[\s\S]{0,160}\.sort\(\(a, b\) => touched\(b\.row\) - touched\(a\.row\) \|\| b\.since - a\.since\)/.test(svc)
+  /needingAction\(hosts: string\[\]\): Omit<ActionRow, 'asks'>\[\] \{\s*const touched = \(row: DashItem\) => this\.touchedAt\.get\(row\._checkoutPath!\) \?\? 0;\s*return this\.checkoutRows\(hosts\)\.filter\(\(row\) => row\.ai\?\.statusClass === 'bad' && this\.withTerminals\.has\(row\._checkoutPath!\) && this\.focus\.watches\(row\.repo\)\)[\s\S]{0,160}\.sort\(\(a, b\) => touched\(b\.row\) - touched\(a\.row\) \|\| b\.since - a\.since\)/.test(svc)
   && /noteActive\(checkout: string, kind: 'terminals' \| 'artifact', artifactId\?: string\): void \{\s*this\.touchedAt\.set\(checkout, Date\.now\(\)\);/.test(svc)
   && /\(asks\.length \? asks : \[null\]\)\.map\(\(ask\) =>[\s\S]{0,600}href="\$\{attr\(artifactUrl\(artifactsOrigin, ask\.checkout, ask\.id, ask\.open\)\)\}"/.test(read('server/render/terminal-view.ts'))
   && /const attention = attentionView\(drawn\.attention, drawn\.query, drawn\.artifactsOrigin\);\s*if \(attention !== sentAttention\) patch\.patchElements\(attention\);/.test(read('server/server.ts'))
@@ -667,10 +667,10 @@ check('a keystroke that answers a red status turns it green at once, with no AI,
   /if \(was !== undefined && at > was\) this\.noteAnswer\(clone\.path, at\);/.test(svc)
   && /if \(!this\.answers\(addr, at\)\) return;\s*this\.answeredAt\.set\(addr, at\);\s*this\.restatedAt\.set\(addr, Date\.now\(\)\);[\s\S]{0,160}this\.restate\(row\);\s*this\.hasNews\(addr\);/.test(svc)
   && /if \(answeredAt > judgedAt && answeredAt > \(line\?\.at \?\? 0\)\) \{[\s\S]{0,80}ai\.statusClass = 'good';/.test(svc)
-  && /entered\(addr: string, terminal: string, line: string\): void \{\s*this\.noteAnswer\(addr, Date\.now\(\)\);/.test(svc)
+  && /entered\(addr: string, terminal: Agent, line: string\): void \{\s*this\.noteAnswer\(addr, Date\.now\(\)\);/.test(svc)
   && /tmux\.typeInto\(param\(req, 'sid'\), bytes, \(terminal, line\) => githubService\.entered\(addr, terminal, line\)\);/.test(srv)
   // The line an Enter sends is read off the screen before the Enter lands, and cleaned as the watch cleans a line: one cleaner.
-  && /this\.command\(`capture-pane -p -t \$\{this\.pane\}`, \(lines\) => entered\(this\.name, typedLine\(\(lines\[y\] \?\? ''\)\.padEnd\(x\) \+ sentWith\)\)\);\s*this\.send\(data\.subarray\(enter\)\);/.test(read('server/data/tmux.ts'))
+  && /this\.command\(`capture-pane -p -t \$\{this\.pane\}`, \(lines\) => entered\(terminal, typedLine\(\(lines\[y\] \?\? ''\)\.padEnd\(x\) \+ sentWith\)\)\);\s*this\.send\(data\.subarray\(enter\)\);/.test(read('server/data/tmux.ts'))
   && /if \(at <= since \|\| this\.answered\.get\(addr\) === since\) return false;/.test(svc),
   'a status that stays red after I answered until an AI has read the whole checkout, or a judge run on every keystroke');
 
@@ -695,15 +695,15 @@ check('an item taken off a checklist stays off: the judge cannot add it back, an
 check('the dashboard heading has the same "require action" button as the terminals page, kept current by the page\'s stream',
   /\$\{attentionView\(attention, query, artifactsOrigin\)\}/.test(read('server/render/dashboard-html.ts'))
   && /attention: githubService\.attention\(hosts, todosOf\(req\)\),/.test(read('server/server.ts'))
-  && /const attention = attentionView\(githubService\.attention\(hosts, todosOf\(req\)\), requestQuery\(req\), artifactsOriginOf\(req\)\);/.test(read('server/server.ts')),
+  && /const attended = githubService\.attention\(hosts, todosOf\(req\)\);\s*const attention = attentionView\(attended, requestQuery\(req\), artifactsOriginOf\(req\)\);/.test(read('server/server.ts')),
   'a button only on the terminals page, or one that stays as it was drawn');
 
 {
   const { attentionView } = await import('../server/render/terminal-view.ts');
   const todo = { group: 'review', subject: 'https://github.com/o/repo/pull/12', url: 'https://github.com/o/repo/pull/12', repo: 'o/repo', title: 't', state: 'none', steps: [], done: [], checkoutTo: { addr: 'ssh://h/~/repo', host: 'h', path: '~/repo' } };
-  const offered = attentionView({ rows: [], idle: todo, voice: false }, '', false, '');
+  const offered = attentionView({ rows: [], idle: todo, voice: false, focus: { projects: [], all: true } }, '', false, '');
   check('nothing requires action: the heading offers a PR to check out on a machine with no terminal; the voice, muted by default, shows only while nothing needs me, speaks only when that ends, and never on the twins',
-    /data-testid="term-idle"[^>]*@post\('\/api\/idle-checkout\?subject=/.test(offered) && />Review repo#12 on h</.test(offered) && !/term-voice/.test(offered) && /🔇/.test(attentionView({ rows: [], idle: null, voice: false }, '', false, ''))
+    /data-testid="term-idle"[^>]*@post\('\/api\/idle-checkout\?subject=/.test(offered) && />Review repo#12 on h</.test(offered) && !/term-voice/.test(offered) && /🔇/.test(attentionView({ rows: [], idle: null, voice: false, focus: { projects: [], all: true } }, '', false, ''))
     && /if \(was !== true \|\| this\.quiet\) return;/.test(svc)
     && /const idle = rows\.length \? null :/.test(svc)
     && /readJson<\{ on: boolean \}>\(PATH, \{ on: false \}\)/.test(read('server/data/voice.ts'))
@@ -893,14 +893,17 @@ check('a prompt version is never overwritten or deleted',
   'a restore that rewrites history instead of adding to it');
 
 // A skill's description does not make an agent load it; a line in the agent's
-// global instructions does. The installer may only ADD that line.
-const { agentLineScript, AGENT_LINE } = await import('../server/data/skill-install.ts');
+// global instructions does: for Claude Code an import of SKILL.md (2026-12-15), for the others the imperative line.
+// The installer only ADDS its line; the one thing it takes out is the old imperative line from Claude Code's file.
+const { agentLineScript, AGENT_LINE, CLAUDE_IMPORT } = await import('../server/data/skill-install.ts');
 const lineScript = agentLineScript();
-check('the installer appends one line to each present agent\'s global instructions, once, and changes nothing else there',
-  /grep -qxF '[^']+' "\$f" 2>\/dev\/null && continue/.test(lineScript) && /\[ -d "\$\(dirname "\$f"\)" \] \|\| continue/.test(lineScript)
-  && !/[^>]> ?"\$f"|\brm\b|\bmv\b|\bsed\b/.test(lineScript) && (lineScript.match(/>> "\$f"/g) || []).length === 2
+check('the installer appends one line to each present agent\'s global instructions, once (Claude Code: an import of SKILL.md), takes the old line out of Claude Code\'s, and changes nothing else there',
+  /if \[ -d "\$\(dirname "\$f"\)" \] && ! grep -qxF '[^']+' "\$f" 2>\/dev\/null; then/.test(lineScript)
+  && !/\bsed\b|\bmv\b|rm -f "\$f"|[^>]> "\$f"/.test(lineScript)
+  && /grep -vxF '[^']+' "\$HOME\/\.claude\/CLAUDE\.md" > "\$HOME\/\.claude\/CLAUDE\.md\.ghd-tmp"; cat "\$HOME\/\.claude\/CLAUDE\.md\.ghd-tmp" > "\$HOME\/\.claude\/CLAUDE\.md"; rm -f "\$HOME\/\.claude\/CLAUDE\.md\.ghd-tmp"/.test(lineScript)
+  && CLAUDE_IMPORT === '@~/.claude/skills/github-ai-dashboard-superpowers/SKILL.md' && lineScript.includes(`printf '%s\\n' '${CLAUDE_IMPORT}' >> "$f"`)
   && !AGENT_LINE.includes('\n') && AGENT_LINE.includes('/SKILL.md')
-  && ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md', '.copilot/copilot-instructions.md'].every((file) => lineScript.includes(`"$HOME/${file}"`))
+  && ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md', '.copilot/copilot-instructions.md'].every((file) => lineScript.includes(`f="$HOME/${file}"`))
   && /agentLineScript\(\),\n(\s*\/\/[^\n]*\n)?\s*`\$\{SKILLS\.map\(\(\{ name \}\) => `\[ "\$\(cat "\$HOME\/\.claude\/skills\/\$\{name\}\/VERSION"/.test(read('server/data/skill-install.ts')),
   'an installer that rewrites the user\'s own instructions file, or adds the line again on every start');
 
@@ -978,7 +981,7 @@ check('a decision report takes a pick only while its report ask waits: then it c
     && /b\.hidden = pendingHere > 0;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     // a decision's screenshots zoom (the whole page together, its columns one width); a click on one zooms, it does not pick
     && /card\.append\(zoomControls\(stage\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-    && /input, \.shotstage img'\)\) return;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+    && /input, textarea, \.shotstage img'\)\) return;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'an agent waits for my pick and its report sits grey under "older"; or it stopped waiting and the page still takes a pick nobody reads (2026-12-14)');
 
 // The skills dialog opened on a fresh scan of both machines, file reads and a
@@ -995,8 +998,8 @@ check('the skills dialog shows the state worked out after the last scan before i
 
 // The AI names a terminal again as its work changes, keeping the old name
 // while it fits; a name the user typed is theirs and is never replaced.
-check('terminals the AI named are named again on status updates, with their old name offered; typed names stay',
-  /if \(session\.typed\) continue;/.test(read('server/data/tmux.ts'))
+check('terminals the AI named are named again on status updates, with their old name offered; typed names, and names an agent gave itself, stay',
+  /if \(session\.typed \|\| session\.agentNamed\) continue;/.test(read('server/data/tmux.ts'))
   && /const current = session\.placeholder \|\| session\.typed \? null : session\.name;/.test(read('server/data/tmux.ts'))
   && /# Its name now/.test(read('server/data/tmux.ts'))
   && /void renameAutoNamed\(addr\)\.then\(\(\) => this\.lookAgain\(addr\)\)\.catch/.test(svc),
@@ -1369,7 +1372,7 @@ check('an open tray page is patched as its lists change, and reloads when the se
 // A patch resets every attribute it carries, and a tab's class and a pane's
 // display are the page's own state.
 check('the tray stream patches the lists and the counts, never a tab or a pane',
-  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{hiddenCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}\$\{hiddenCheckoutsSetting\(view\)\}\$\{peerSetting\(view\.peer\)\}`;/.test(trayHtml)
+  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{hiddenCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}\$\{hiddenCheckoutsSetting\(view\)\}\$\{peerSetting\(view\.peer\)\}\$\{agentSetupSetting\(view\.agentSetup, view\.query\)\}`;/.test(trayHtml)
     // The hidden list's fold sits OUTSIDE the patched list: the list is patched, the fold's open state is the page's.
     && /<div data-show="\$_hiddenOpen" style="display:none">\$\{hiddenCheckoutsSetting\(view\)\}<\/div>/.test(trayHtml),
   'the open pane snaps back to the default every two seconds');
@@ -1516,6 +1519,69 @@ check('the A/B containers can only "ssh" to the fake host',
         && /if \(words\.length\) \{/.test(stopHook) && /return open\(turn, list\)\.map\(\(q\) => q\.text\);/.test(stopHook),
       'the agent told to answer 46 questions that all had answers');
   }
+  // The 'stalling' check reads no artifacts but the decisions waiting for the user, plus the background shells still
+  // running (the user, 2026-12-15): ~100 old artifact titles were 11,000 of its 13,000 characters, and it could not see a shell.
+  {
+    const { readTranscript } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts');
+    const { writeFileSync, rmSync } = await import('node:fs');
+    const file = `${(await import('node:os')).tmpdir()}/running-${process.pid}.jsonl`;
+    const start = (id, call, what) => [
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: call, name: 'Bash', input: { command: 'x', description: what, run_in_background: true } }] } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: call, content: `Command running in background with ID: ${id}. Output is being written to: f` }] } }),
+    ];
+    writeFileSync(file, [...start('a1', 't1', 'Build'), ...start('b2', 't2', 'Ask'), ...start('c3', 't3', 'Watch'),
+      JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content: '<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>' }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't4', content: 'Successfully stopped task: c3 (x)' }] } })].join('\n') + '\n');
+    const running = readTranscript(file).running;
+    rmSync(file, { force: true });
+    check('the stalling check reads the decisions waiting for the user and the shells still running, no other artifact',
+      running.join('|') === 'Ask' && /stalling: \{ id: 'stopStalling', title: 'Stalling', reads: \['pending-decisions', 'running-shells', 'last-message'\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts')),
+      'every artifact title, 13,000 characters, and no word of a shell still running');
+  }
+  // 'Needs the user' and 'reports attached' are told the titles a running background `report ask` is sending the user
+  // (the user, 2026-12-15): while it checks a report, both took it for unasked and unattached, 37 of 80 refusals that day.
+  {
+    const { readTranscript } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts');
+    const { writeFileSync, rmSync } = await import('node:fs');
+    const file = `${(await import('node:os')).tmpdir()}/asking-${process.pid}.jsonl`;
+    const start = (id, call, command) => [
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: call, name: 'Bash', input: { command, run_in_background: true } }] } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: call, content: `Command running in background with ID: ${id}. Output` }] } }),
+    ];
+    writeFileSync(file, [...start('k1', 't1', 'node scripts/report ask --report a --artifact-title "Decide: one"'), ...start('k2', 't2', 'node scripts/report ask --report b'),
+      ...start('k3', 't3', 'bash build.sh'), JSON.stringify({ type: 'queue-operation', content: '<task-id>k2</task-id>' })].join('\n') + '\n');
+    const asking = readTranscript(file).asking;
+    rmSync(file, { force: true });
+    const checks = read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts');
+    check('the needs and reports-attached checks are told what a running report ask is asking the user',
+      asking.join('|') === 'Decide: one' && /needs: \{ id: 'stopNeeds', title: 'Needs the user', reads: \['asking', 'last-message'\]/.test(checks)
+        && /reads: \['artifacts', 'asking', 'last-message'\]/.test(checks),
+      'both checks took a report still being checked for unasked and unattached: 37 of 80 refusals in one day');
+  }
+  // The stop hook hands a question to `question answer` as one shell word with its line breaks kept: quoted with
+  // JSON.stringify, a line break stayed `\n` inside the shell's quotes, the answer never matched, and it asked forever.
+  check('the stop hook quotes a question for the shell, never as JSON',
+    !/question answer \$\{JSON\.stringify/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
+      && /question answer \$\{shellQuote\(question\)\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
+    'a question with a line break could never be answered: the stop hook asked for it at every stop');
+  // The 'coop log written' check judges the agent's actions since its last `coop log` call, read-only tools dropped, and
+  // makes no call when there are none (the user, 2026-12-15): judging the last message missed a change it left out.
+  {
+    const { readTranscript } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts');
+    const { writeFileSync, rmSync } = await import('node:fs');
+    const file = `${(await import('node:os')).tmpdir()}/unlogged-${process.pid}.jsonl`;
+    const call = (name, input) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: name, name, input }] } });
+    writeFileSync(file, [call('Edit', { file_path: 'a.ts' }), call('Bash', { command: 'sh ~/.claude/skills/x/scripts/coop log me "edited a.ts"' }),
+      call('Read', { file_path: 'b.ts' }), call('Bash', { command: "python3 - <<'EOF'\nprint('scripts/coop log')\nEOF" }),
+      call('Bash', { command: 'node scripts/report ask --report r --reply "the coop log written check"' }), call('Write', { file_path: 'c.ts' })].join('\n') + '\n');
+    const unlogged = readTranscript(file).unlogged;
+    rmSync(file, { force: true });
+    check('the coop-log check judges the actions since the last coop log, read-only tools dropped, and makes no call when none',
+      unlogged.length === 3 && unlogged[2] === 'Write: c.ts' && !unlogged.some((one) => one.startsWith('Read'))
+        && /'coop-write': \{ id: 'stopCoopWrite', title: 'Cooperation log written', reads: \['unlogged-actions'\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts'))
+        && /\(name !== 'coop-write' \|\| context\.unlogged\.length > 0\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
+      'the last message judged against 40 log lines: a change it left out went unlogged');
+  }
   // The 'gave up' check reads only the chat since the agent's last `report ask`, and runs only when that was refused
   // (the user, 2026-12-15: "Give up is an absence of attached report"). It read every answer in full: 77,000 characters.
   {
@@ -1637,7 +1703,7 @@ check('the A/B containers can only "ssh" to the fake host',
     && !/cut -c/.test(statusScript) && /refused, \$length characters/.test(statusScript),
     'a status that ends in "…" mid-thought, or one that fills half the row');
   check('the status file is one contract: the skill writes it, the server reads it, and it ends with the stretch of work',
-    /printf '%s\\t%s\\t%s\\t%s\\n' "\$\(date \+%s\)" "\$cmd" "\$name" "\$text" >> "\$file"/.test(read('skills/github-ai-dashboard-superpowers/scripts/status'))
+    /printf '%s\\t%s\\t%s\\t%s\\n' "\$\(date \+%s\)" "\$cmd" "\$who" "\$text" >> "\$file"/.test(read('skills/github-ai-dashboard-superpowers/scripts/status'))
     && /const \[path = '', at = '', kind = '', by = '', \.\.\.text\] = line\.split\('\\t'\);/.test(cs)
     && /"\$d\/status\.md"/.test(read('server/data/cooperation.ts')) && /'scripts\/status'/.test(read('server/data/skill-install.ts')),
     'an agent\'s status the dashboard cannot read, or one from last week\'s branch on this week\'s row');
@@ -1781,16 +1847,22 @@ check('a terminals tab open in the background never takes the connections anothe
 // 2026-12-15: the Terminals section went; the report's top is the checkout's row alone (row=1), and × goes back to its terminals.
 check('a report\'s top is its checkout\'s row, from its terminals page in a frame that opens no shell; × opens that terminals page; a Pending Decisions row is its question, then where and how long ago, and nothing else',
   /document\.querySelector\('main'\)\.prepend\(row\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-  && /row\.src = `\$\{terminals\}&row=1`;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+  && /row\.src = `\$\{terminals\}\?row=1`;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
   && /close\.href = terminals;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
   && /rowOnly: param\(req, 'row'\) === '1'/.test(read('server/server.ts'))
   && /export const TERMINALS_LINK = '__terminals';/.test(read('server/render/artifact-view.ts'))
-  && /if \(id === TERMINALS_LINK && !path\.length\) \{\s*\/\/[^\n]*\n\s*const asker = req\.headers\['sec-fetch-dest'\] === 'document' \? '' : githubService\.askerOf\(addr, param\(req, 'artifact'\)\);\s*res\.writeHead\(302, \{ Location: `[^`]*\$\{href\('\/terminals', \{ clonePath: addr, start: 0, asker, \.\.\.\(param\(req, 'row'\) === '1' && \{ row: 1 \}\) \}, ''\)\}` \}\);/.test(read('server/server.ts'))
-  && /start: param\(req, 'start'\) !== '0', asker: param\(req, 'asker'\), rowOnly/.test(read('server/server.ts'))
+  && /if \(id === TERMINALS_LINK && !path\.length\) \{\s*res\.writeHead\(302, \{ Location: `[^`]*\$\{href\('\/terminals', \{ clonePath: addr, start: 0, \.\.\.\(param\(req, 'row'\) === '1' && \{ row: 1 \}\) \}, ''\)\}` \}\);/.test(read('server/server.ts'))
+  && /start: param\(req, 'start'\) !== '0', rowOnly/.test(read('server/server.ts'))
   && /\+ `<base target="_top"\/>`/.test(read('server/render/terminals-page-html.ts'))
   && /<div class="term-attn-where">\$\{escapeHtml\(row\._checkoutDisplayPath \?\? row\._checkoutPath \?\? ''\)\} · \$\{escapeHtml\(row\._checkoutBranch \?\? ''\)\} · \$\{ago\(now - since\)\}<\/div>/.test(read('server/render/terminal-view.ts'))
   && !/artifactsCell|inlineActions/.test(read('server/render/terminal-view.ts')),
   'a report without its checkout\'s row or a way back to its terminals, one that opens a shell by being looked at, a link in it that opens a report (or the dashboard) inside the report, or a Pending Decisions dialog that repeats every artifact of a checkout under each of its questions');
+// 2026-12-15: typing in a waiting decision's terminals gives them the whole window, without loading them again.
+check('typing in the terminals of a decision report that waits gives that frame the whole window, the same terminals',
+  /term\.onKey\(typingInFrame\);/.test(read('public/terminal.ts'))
+  && /window\.parent\.postMessage\(\{ ghd: 'typing' \}, '\*'\);/.test(read('public/terminal.ts'))
+  && /if \(e\.source === terminals\.contentWindow && e\.data\?\.ghd === 'typing'\) \{ nextStream\?\.close\(\); terminals\.classList\.add\('whole'\); \}/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'a terminal typed into through a narrow frame, or one that loads again (and drops what was typed) to show it whole');
 // 2026-12-14: with another decision already waiting, pick-next answered before its CORS headers: the page's EventSource
 // was refused and retried forever ("Waiting for this checkout's next question…" spinning).
 check('pick-next writes its headers before it can answer',
@@ -1927,9 +1999,9 @@ check('artifacts are a column of links in the Checkouts table, read with one com
       && !/artifactFrameHost|_artOpen/.test(pages.map(read).join('') + read('server/render/tv-html.ts'))
       // An answer: drawn by the dashboard (no frame), its cross a dialog's, so Esc closes it; every page with questions holds the dialog.
       && /evt\.target\.closest\('a'\) \|\| @get\('\$\{href\('\/api\/question'/.test(artView)
-      && /closeCross\('question-close', CLOSE_ANSWER\)/.test(artView) && /\$\{markdown\(answer\)\}/.test(artView)
+      && /closeCross\('question-close', CLOSE_ANSWER\)/.test(artView) && /\$\{markdown\(post\.text\)\}/.test(artView)
       && pages.every((page) => /\+ answerDialogHost\(\)/.test(read(page)) && /_qOpen: false/.test(read(page)))
-      && /githubService\.noteActive\(addr, 'artifact', row\.artifact\.id\);\n\s*patch\.patchElements\(answerDialog\(row, answer\)\);/.test(srv)
+      && /githubService\.noteActive\(addr, 'artifact', thread\.row\.artifact\.id\);\n\s*patch\.patchElements\(answerDialog\(thread, requestQuery\(req\)\)\);/.test(srv)
       && /if \(req\.headers\['sec-fetch-dest'\] === 'document'\) githubService\.noteActive\(addr, 'artifact', id\);/.test(srv)
       && /res\.end\(bytes\);/.test(srv)
       && /if \(param\(req, 'start'\) === '1'\) githubService\.noteActive\(addr, 'terminals'\);/.test(srv),
@@ -1948,6 +2020,12 @@ check('an attached artifact reaches an open page: the watches report it, and the
   && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
   && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);\n/.test(read('server/render/tray-html.ts')),
   'a new artifact shows only after a reload, or the tray draws two cells with one id');
+// A reply in a question's thread reaches an idle agent through its own `updates wait`, never as keys typed into
+// its terminal: a typed line joined the user's half-written draft there and went out with it (2026-12-15).
+check('a reply in a question\'s thread is never typed into a terminal; an agent stops only with its updates wait running',
+  !/typePrompt|send-keys', '-t', session\.pane, '-l'/.test(read('server/data/tmux.ts') + svc)
+  && /if \(!pid \|\| spawnSync\('kill', \['-0', pid\]\)\.status !== 0\) \{/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
+  'a reply typed into a terminal goes out with whatever the user was typing there, or an idle agent never hears of it');
 check('fresh is per terminal: the newest version of that terminal\'s latest work, measured from its newest artifact, unseen since the user typed THERE; a superseded version opens its own kept copy',
   // per terminal AND per list: answers and files each measured from their own newest, so a report never folds an answer away
   /const newest = all\.find\(\(each\) => each\.terminalId === artifact\.terminalId && !each\.question === !artifact\.question\)!;/.test(artifactsSrc)
@@ -1964,8 +2042,30 @@ check('the artifacts skill is installed by the skills CLI, with telemetry off, a
   /DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add /.test(skillInstall)
   && /const INSTALL_SKILL = process\.env\.TWIN_SERVERS !== 'true';/.test(svc) && /if \(INSTALL_SKILL\) for \(const host of hosts\) void this\.skills\.ensure\(host\);/.test(svc)
   && (svc.match(/this\.installSkill\(/g) || []).length === 4
-  && /private skillsEdited\(\): void \{\s*if \(!INSTALL_SKILL\) return;/.test(svc),
+  && /private skillsEdited\(\): void \{\s*if \(!INSTALL_SKILL \|\| this\.agentSetup\.wanted\(\) !== true\) return;/.test(svc),
   'an install from a container writes into the fake host and, through the proxy, nowhere real');
+// A question's dialog and a decision report's "Chat about it" are one view (2026-12-15): drawn by the dashboard, keyed as Claude Code's prompt.
+check('a question\'s dialog and a report\'s "Chat about it" draw the same conversation view',
+  (read('server/render/artifact-view.ts').match(/export function threadView\(/g) || []).length === 1
+  && /\+ threadView\(artifact\.question, posts, \{/.test(read('server/render/artifact-view.ts'))
+  && /threadView\(null, posts, pending \?/.test(read('server/render/report-chat-view.ts'))
+  && /thread\.src = `\$\{dash\}\/report-chat\?\$\{new URLSearchParams\(who\)\}`;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+  && !/const say = /.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'two conversation views that drift apart: other keys, other hints, other Markdown');
+// Nothing goes into an agent's files until the user says so (2026-12-15): a fresh dashboard offers it, once; a no takes it all out.
+{
+  const inst = read('server/data/skill-install.ts'), setup = read('server/data/agent-setup.ts'), srvSrc = read('server/server.ts');
+  const un = (await import('../server/data/skill-install.ts')).uninstallScript();
+  check('the agent skills and hooks are installed only after the user said yes, taken out again after a no, and every failure reaches the error popup',
+    /const on = this\.wanted\(\);\n\s*if \(on === null\) return Promise\.resolve\(\);/.test(inst) && /on \? installScript\(\) : uninstallScript\(\)/.test(inst)
+    // a dashboard from before the question had installed without asking: that machine said yes
+    && /existsSync\(`\$\{homedir\(\)\}\/\.claude\/skills\/\$\{SKILL_NAME\}\/VERSION`\)/.test(setup)
+    // the user's files lose exactly the lines the install added
+    && /grep -vxF "\$1" "\$2"/.test(un) && !/\bsed\b|\bmv\b/.test(un)
+    && (srvSrc.match(/for \(const failure of githubService\.agentSetupFailedSince\(since\)\) signals\(patch, \{ _streamError: failure \}\);/g) || []).length === 2
+    && /offer: INSTALL_SKILL && on === null/.test(read('server/data/github-service.ts')),
+    'a fresh dashboard that edits ~/.claude unasked, a "no" that leaves the hooks in, or a failed uninstall nobody sees');
+}
 // The user's rules for artifacts are a prompt like the others, but nobody here
 // sends it: it is a slot in the skill, filled at install, and a save installs again.
 check('the artifacts prompt is the user\'s part of the installed skill, edited from the column\'s gear',
@@ -2060,7 +2160,7 @@ check('the settings gist is secret, and an A/B container never syncs',
     /const hooks = \[\.\.\.folder\('scripts\/hooks', '\.ts'\), \.\.\.folder\('rules\/stop', '\.md'\), \.\.\.folder\('rules\/report', '\.md'\)\];/.test(inst) && /'rules\/ask\.md', /.test(inst)
       && /const RULES = Object\.fromEntries\(Object\.entries\(RULES_FILES\)\.map\(\(\[id, file\]\) => \[file, id as PromptId\]\)\);/.test(inst)
       && /\.\.\.Object\.fromEntries\(Object\.entries\(CHECKS\)\.map\(\(\[name, check\]\) => \[check\.id, checkFile\(name as CheckName\)\]\)\),/.test(read('server/data/prompt-defaults.ts'))
-      && /'GHD_NPX_DIR=\$\(dirname "\$npx"\); export GHD_NPX_DIR',\n\s*hooksScript\(\),/.test(inst)
+      && /'GHD_NPX_DIR=\$\(dirname "\$npx"\); export GHD_NPX_DIR',\n\];/.test(inst) && /\.\.\.FIND_NPX,\n\s*hooksScript\(\),/.test(inst)
       && /register\('PreToolUse', 'ask-hook'/.test(inst) && /register\('Stop', 'stop-hook'/.test(inst)
       && /permissionDecision: 'deny'/.test(ask)
       // in a dashboard checkout every built-in prompt is refused: the user answers on the dashboard, through report ask
@@ -2133,11 +2233,26 @@ check('column widths are saved, synced, and outlive a table being drawn again',
     'four terminals in one dialog and nothing typed reaches any of them');
 }
 
-// --- an agent whose terminal ended is announced in the cooperation log ------
-check('a terminal that ends is announced in its checkout\'s cooperation log, under the name its agent logged as',
-  /set-option @ghs_status "\[\$name\] \$text"/.test(read('skills/github-ai-dashboard-superpowers/scripts/coop'))
-    && /'#\{@ghs_status\}'/.test(read('server/data/tmux.ts'))
-    && /left the room\./.test(read('server/data/cooperation.ts'))
+// --- an agent IS its terminal: its lines hold the terminal's id, shown under the terminal's name now (2026-12-15) ---
+{
+  const sk = 'skills/github-ai-dashboard-superpowers/scripts/';
+  const coop = read(`${sk}coop`), status = read(`${sk}status`), coopSvc = read('server/data/cooperation.ts');
+  check('an agent is called what its terminal is called: its log lines and statuses hold the terminal\'s id, everything that shows them puts in the name it has now, and a rename is logged; no agent is told',
+    /who "\$name"\n[^\n]*\n\s*printf '%s \[%s\] %s\\n' "\$\(date \+"%Y-%m-%d %H:%M"\)" "\$who" "\$text" >> "\$log"/.test(coop)
+    && /tail -n "\$\{1:-40\}" "\$log" \| named/.test(coop) && /tail -n "\$\{1:-20\}" -F "\$log" 2>&1 \| named/.test(coop)
+    && /set-option status-left "\[#S\] \$shown  "/.test(coop)
+    && /"\$cmd" "\$who" "\$text" >> "\$file"/.test(status) && /\| awk -v map="\$dir\/agents\.tsv" -f "\$\(dirname "\$0"\)\/agents\/names\.awk"/.test(status)
+    && /who="\{agent:\$_key\}"/.test(read(`${sk}agents/who.sh`)) && /\[dashboard\] %s is now %s\./.test(read(`${sk}agents/name.sh`))
+    && /awk -v map="\$d\/agents\.tsv" -f \$\{AGENTS\}\/names\.awk "\$d\/cooperation\.md"/.test(coopSvc)
+    && /\| awk -v map="\$d\/agents\.tsv" -f \$\{AGENTS\} \|/.test(read('server/data/checkout-status.ts'))
+    && /cooperation: named\(dir, /.test(read(`${sk}hooks/context.ts`))
+    && /\[token\(key\), 'left the room\.'\]/.test(coopSvc) && /typed in \$\{token\(terminal\.key\)\}/.test(coopSvc)
+    && /await namedAgents\(addr, renamed\.map/.test(read('server/data/github-service.ts'))
+    && !/agents\.tsv|\{agent:/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md')),
+    'an agent shown under a name its terminal no longer has, or told how the names are kept');
+}
+check('a terminal that ends is announced in its checkout\'s cooperation log',
+  /left the room\./.test(read('server/data/cooperation.ts'))
     && /this\.notePresent\(cloneAddr\(host, path\), looked\.present\.get\(path\) \?\? \[\]\)/.test(read('server/data/github-service.ts')),
   'the agents still at work keep waiting on one that is gone');
 
@@ -2399,7 +2514,7 @@ check('a display starts no work, sends every route but its own few to the main, 
   const withUpdate = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
+    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
   });
   const restartSh = readFileSync(new URL('../restart.sh', import.meta.url), 'utf8');
   const devSync = readFileSync(new URL('./dev-sync.mjs', import.meta.url), 'utf8');
@@ -2413,7 +2528,7 @@ check('a display starts no work, sends every route but its own few to the main, 
     'uncommitted work on the receiving machine replaced by the sender\'s files');
   const terminalSrc = readFileSync(new URL('../public/terminal.ts', import.meta.url), 'utf8');
   const { terminalDialog } = await import('../server/render/terminal-view.ts');
-  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: { rows: [], idle: null, voice: false }, ports: [], hookPrompts: [] });
+  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, ports: [], hookPrompts: [] });
   check('the back/forward keys setting reaches every terminal, and only xterm\'s handling of those keys changes',
     / history-keys/.test(termWith(true)) && !/history-keys/.test(termWith(false))
       // Without the setting, the handler lets every key through but Ctrl+Shift+V, which the clipboard read takes (a copied image).

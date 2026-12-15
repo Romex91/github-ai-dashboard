@@ -102,7 +102,11 @@ function card(addr: string, session: TmuxSession, query: string, historyKeys: bo
   // data-ignore-morph: xterm.js builds its own DOM inside the element, and a
   // later patch of the dialog (a new terminal, a rename) must leave it alone.
   return (
-    `<div class="term-card" id="term-card-${domId(session)}" data-testid="term-card">`
+    // Its width, dragged at its right edge (CSS resize), kept in this browser for the next visit: a signal, so a redraw of the list keeps it too.
+    `<div class="term-card" id="term-card-${domId(session)}" data-testid="term-card"`
+      + ` data-signals__ifmissing="${attr(`{_termW: {${nameKey(session.id)}: localStorage.getItem('termW:${nameKey(session.id)}') || ''}}`)}"`
+      + ` data-style:width="$_termW.${nameKey(session.id)}"`
+      + ` data-on:pointerup="${attr(`el.style.width && el.style.width !== $_termW.${nameKey(session.id)} && ($_termW.${nameKey(session.id)} = el.style.width, localStorage.setItem('termW:${nameKey(session.id)}', el.style.width))`)}">`
       + `<div class="term-title">`
         // The name, or — after its ✎ — a field for a new one: Enter applies it, Escape or leaving the field gives up.
         // A name the user typed has no AI behind it, so no gear and no bad: a red cross gives the AI the naming back.
@@ -110,7 +114,8 @@ function card(addr: string, session: TmuxSession, query: string, historyKeys: bo
           // The name is the row stream's (terminalNameSignals): the same one the artifacts are grouped under.
           + `<span class="term-name" data-testid="term-name" data-signals="${attr(`{_termNames: {${nameKey(session.id)}: ${jsString(session.name)}}}`)}" data-text="$_termNames.${nameKey(session.id)}">${escapeHtml(session.name)}</span>`
           + `<span class="term-edit" data-testid="term-rename" role="button" title="Type a name for this terminal" data-on:click="${attr(`$_termName = $_termNames.${nameKey(session.id)}; $_termRenaming = '${domId(session)}'; setTimeout(() => document.getElementById('term-name-input-${domId(session)}').select())`)}">✎</span>`
-          + (session.typed
+          + (session.agentNamed ? ''
+            : session.typed
             ? `<span class="term-untype" data-testid="term-untype" role="button" title="clear and use AI generated name" data-on:click="@post('${href('/api/terminals/autoname', at, query)}')">×</span>`
             : promptGear({ id: 'terminalName', clonePath: addr, session: session.id }, query))
         + `</span>`
@@ -443,7 +448,7 @@ function statusDot(color: string): string {
   return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${color}"/></svg>`)}`;
 }
 
-export function attentionView({ rows, idle, voice }: Attention, query: string, artifactsOrigin: string): string {
+export function attentionView({ rows, idle, voice, focus }: Attention, query: string, artifactsOrigin: string): string {
   const n = rows.length;
   const now = Date.now();
   // Only while nothing needs me: unmuted, the dashboard says out loud (say / spd-say) when something comes to need me. Muted by default.
@@ -451,11 +456,12 @@ export function attentionView({ rows, idle, voice }: Attention, query: string, a
     + ` data-on:click="@post('${href('/api/voice', { on: voice ? '0' : '1' }, query)}')">${voice ? '🔊' : '🔇'}</button>`;
   return (
     // A click anywhere outside the button and its list folds the list.
-    `<span id="term-attn" class="term-attn-wrap" data-signals__ifmissing="{_attnOpen: false}" data-on:click__outside="$_attnOpen = false">`
+    `<span id="term-attn" class="term-attn-wrap" data-signals__ifmissing="{_attnOpen: false, _focusOpen: false}" data-on:click__outside="$_attnOpen = false">`
       + speaker
+      + focusDialog(focus, query)
       + (n ? `<button class="term-attn" data-testid="term-attn" title="${attr(`${n} checkout${n === 1 ? ' needs' : 's need'} you`)}" data-on:click="$_attnOpen = !$_attnOpen">Pending Decisions · ${rows.reduce((sum, row) => sum + Math.max(1, row.asks.length), 0)}</button>`
         + `<div class="term-attn-panel" data-testid="term-attn-panel" data-show="$_attnOpen" style="display:none">`
-          + `<div class="term-attn-close">${closeCross('term-attn-close', '$_attnOpen = false')}</div>`
+          + `<div class="term-attn-close">${focusButton(focus)}${closeCross('term-attn-close', '$_attnOpen = false')}</div>`
           // One line per decision: the question, and under it where and how long ago. Nothing else (decisions-rows, 2026-12-14).
           + `<table class="term-attn-table">`
             + rows.flatMap(({ row, since, asks }) => (asks.length ? asks : [null]).map((ask) => (
@@ -471,6 +477,41 @@ export function attentionView({ rows, idle, voice }: Attention, query: string, a
         + `</div>`
       : idle?.checkoutTo ? idleOffer(idle, idle.checkoutTo, query) : '')
     + `</span>`
+  );
+}
+
+/** Opens the projects to be told about: in Pending Decisions, and in the dashboard's nav. Says how many are watched when not all. */
+export function focusButton(focus: Attention['focus']): string {
+  const watched = focus.projects.filter((project) => project.watched).length;
+  return `<button class="term-focus" data-testid="focus-button" data-on:click="$_focusOpen = true; $_attnOpen = false">`
+    + `focus on projects${focus.all ? '' : ` · ${watched} of ${focus.projects.length}`}</button>`;
+}
+
+/** The same button in the dashboard's nav, patched by the page's stream as its count moves. */
+export function navFocus(focus: Attention['focus']): string {
+  return `<span id="nav-focus" class="nav-focus">${focusButton(focus)}</span>`;
+}
+
+/** The checked-out projects, a check each: Pending Decisions and the voice tell me only about the checked ones. */
+function focusDialog(focus: Attention['focus'], query: string): string {
+  const url = (params: Record<string, string>): string => href('/api/focus', params, query);
+  return (
+    `<div class="focus-dialog" data-testid="focus-dialog" data-show="$_focusOpen" style="display:none">`
+      + `<div class="dlg-overlay" data-on:click="$_focusOpen = false"></div>`
+      + `<div class="focus-panel">`
+        + `<div class="focus-head"><b>Focus on projects</b>`
+          + `<button class="term-focus" data-testid="focus-all"${focus.all ? ' disabled' : ''} data-on:click="@post('${url({ all: '1', on: '1' })}')">Watch all</button>`
+          + `<button class="term-focus" data-testid="focus-none"${focus.projects.every((project) => !project.watched) ? ' disabled' : ''} data-on:click="@post('${url({ all: '1', on: '0' })}')">Clear all</button>`
+          + closeCross('focus-close', '$_focusOpen = false')
+        + `</div>`
+        + `<p class="focus-note">Pending Decisions and the voice tell you only about the checked projects.</p>`
+        + (focus.projects.length ? focus.projects.map(({ repo, checkouts, watched }) => `<label class="focus-row" data-testid="focus-row">`
+          + `<input type="checkbox" data-testid="focus-check"${watched ? ' checked' : ''}`
+            + ` data-on:change="@post(el.checked ? '${attr(url({ repo, on: '1' }))}' : '${attr(url({ repo, on: '0' }))}')"/>`
+          + ` ${escapeHtml(repo)} <span class="focus-count">${checkouts} checkout${checkouts === 1 ? '' : 's'}</span>`
+        + `</label>`).join('') : `<p class="focus-note">No checkouts yet.</p>`)
+      + `</div>`
+    + `</div>`
   );
 }
 
@@ -490,6 +531,16 @@ export const TERMINAL_CSS = `
         .term-voice { background:none;border:none;cursor:pointer;font-size:14px;padding:0 6px;vertical-align:middle; }
         .term-idle { color:#3fb950;background:#21262d;border:1px solid #3fb950;border-radius:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;font:inherit; }
         .term-attn-table { border-collapse:collapse;width:100%;table-layout:fixed; }
+        .term-focus { color:#c9d1d9;background:#21262d;border:1px solid #30363d;border-radius:6px;padding:2px 10px;cursor:pointer;white-space:nowrap;font:inherit;font-size:12px;margin-right:8px; }
+        .term-focus:hover:not([disabled]) { border-color:#58a6ff; }
+        .term-focus[disabled] { opacity:.5;cursor:default; }
+        .focus-panel { position:fixed;top:12vh;left:max(10vw, calc(50vw - 300px));right:max(10vw, calc(50vw - 300px));max-height:70vh;overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;z-index:410;padding:12px;font-size:13px;font-weight:normal;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
+        .focus-dialog .dlg-overlay { position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:405; }
+        .focus-head { display:flex;align-items:center;gap:8px; }
+        .focus-head b { flex:1; }
+        .focus-note { color:#8b949e;margin:6px 0 10px; }
+        .focus-row { display:block;padding:4px 0;cursor:pointer; }
+        .focus-count { color:#8b949e;font-size:11px; }
         .term-attn-table td { padding:6px 8px;border-top:1px solid #30363d;vertical-align:top; }
         /* One color for every row: a question to pick and a status to answer in its terminal both need the user (user, 2026-12-14). */
         .term-attn-ask, .term-attn-status { font-size:13px;text-decoration:none; }

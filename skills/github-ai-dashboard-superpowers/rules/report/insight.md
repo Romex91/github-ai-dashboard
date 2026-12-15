@@ -44,4 +44,11 @@ BAD: the stop-checks report, and the check let it through:
 GOOD: the check names the report and what it must say instead:
   judge-nothing: "the judge" is any of the 6 stop-hook checks; name the one that misfires, the "unanswered questions" check, in the problem and the options
 
+# An option says who does what: who asks, who picks, who runs it.
+(The user, 2026-12-15, on the asking-counts report: "What is being asked by whom? By the agent or me?")
+BAD: the asking-counts report's option, and the check let it through:
+  - **C: Tell both checks what is being asked** — Both still run, knowing the titles in progress
+GOOD: the option, written so it names who asks whom:
+  - **C: Tell both checks which decisions the agent is asking you** — Both still run, knowing the titles the agent's report ask is sending you
+
 Refusal: You could not pick from these reports without reading the code. Add the section named for each, attach again, then ask again: {found}

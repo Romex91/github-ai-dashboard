@@ -32,6 +32,9 @@ export interface StatusLine {
   text: string;
 }
 
+/** Puts in each status the name its agent's terminal has now (the skill's scripts/agents/README). */
+const AGENTS = '"$HOME/.claude/skills/github-ai-dashboard-superpowers/scripts/agents/names.awk"';
+
 /** A status is one line of status.md: no line breaks or tabs in it. */
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
@@ -46,7 +49,7 @@ const EACH = `${dirOf('"$p"')} || continue`;
 export async function statusLines(host: string | null, paths: string[]): Promise<Map<string, StatusLine[]>> {
   const found = new Map<string, StatusLine[]>();
   if (!paths.length) return found;
-  const script = `for p in ${paths.map(shq).join(' ')}; do ${EACH}; [ -f "$d/status.md" ] && tail -n ${HISTORY} "$d/status.md" | sed "s|^|$p\t|"; done; true`;
+  const script = `for p in ${paths.map(shq).join(' ')}; do ${EACH}; [ -f "$d/status.md" ] && tail -n ${HISTORY} "$d/status.md" | awk -v map="$d/agents.tsv" -f ${AGENTS} | sed "s|^|$p\t|"; done; true`;
   const reason = `statuses${host ? ` on ${host}` : ''}`;
   for (const line of (await shOn(host, script, { reason, display: reason })).split('\n')) {
     const [path = '', at = '', kind = '', by = '', ...text] = line.split('\t');

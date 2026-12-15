@@ -174,7 +174,7 @@ for by the user as a skill of its own: `github-ai-dashboard-deep-review`, the
 user's way of reviewing code with an agent (superpowers' "Code review" section
 sends agents to it), and `github-ai-dashboard-suggest-improvements`, the way an
 agent puts its own ideas to the user (superpowers' "Ideas" section). The
-installer puts all three on every machine under one version. Six things share a contract across the
+installer puts all three on every machine under one version. Seven things share a contract across the
 skill and the server, so change both sides together:
 
 - the checkout's folder: everything the skill and the dashboard write about a
@@ -184,9 +184,14 @@ skill and the server, so change both sides together:
 - a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it);
 - the cooperation log's path (`scripts/coop` writes it, `server/data/cooperation.ts` deletes it
   and writes `[agent-name] left the room.` when a terminal of the checkout ends);
-- a session's agent name is the `[name]` at the start of its `@ghs_status` (`scripts/coop` sets it, `tmux.ts` reads it);
+- an agent IS its terminal and has its name: its log lines and statuses hold `{agent:<session id>@<created>}`, and `agents.tsv` of the checkout's folder maps that id to the terminal's name now (`scripts/agents/`: `who.sh` writes it from `coop` and `status`, `name.sh` keeps the map and logs a rename, `names.awk` shows the names; `cooperation.ts` names them on every rename the dashboard sees, and reads the log through `names.awk`, as `checkout-status.ts` and the hooks' `context.ts` do). No agent is told: SKILL.md says nothing of it;
 - the status file (`status.md` of the checkout's folder: `scripts/status` writes its lines, `server/data/checkout-status.ts` reads them, `cooperation.ts` deletes it);
 - the TODO files (`todo-changes.md` of the checkout's folder: `scripts/todo` appends the changes an agent asks for, `checkout-status.ts` takes them in; `todo.md`: `checkout-status.ts` writes the list, `scripts/todo show` prints it). The four verbs are `TODO_VERBS` in `shared/types.ts`, and the judge answers in the same ones (`deep-judge.ts`);
+- an artifact's link (`scripts/artifact url`, printed on every attach) is the
+  dashboard's own (`artifactUrl` and `viewPath` in `artifact-view.ts`), built
+  from `dashboard.json`, which the installer writes on every machine: its name
+  (`MACHINE_NAME_SH`) and the artifacts port (`server/lib/ports.ts`); the stop
+  hook asks for these links at the end of a message (`stop-hook.ts`);
 - a checkout to another branch ends the stretch of work (`switchBranch` in
   `github-service.ts`), asked in two dialogs, each with a "keep" and an "end"
   button: the terminals with the agents' log, statuses and TODO list, then the

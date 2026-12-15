@@ -92,7 +92,7 @@ function machineRow(entry: SshHost): string {
       + `<span class="ssh-name">${hostName(entry.machine)}</span>`
       + roles(entry).map((role) => chip(role, role === 'your screen' ? 'purple' : 'green')).join('')
       + (entry.kind === 'dashboard' ? chip(cloneCount(entry), 'blue') + loadRow(null) : '')
-      + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error" data-ghd-error title="Click to copy">The artifacts skill is not installed here: ${escapeHtml(entry.skillError)}</div>` : '')
+      + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error" data-ghd-error title="Click to copy">Agent skills and hooks: ${escapeHtml(entry.skillError)}</div>` : '')
     + `</li>`
   );
 }
@@ -114,7 +114,7 @@ function hostRow(entry: SshHost, query: string, n: number): string {
         + ` data-on:click="$_sshBusy = true; @post('${href(`/api/ssh/${action}`, { host: entry.host }, query)}').finally(() => { $_sshBusy = false })">${label}</button>`
       + (entry.connected ? loadRow(entry.host) : '')
       + (entry.error ? `<div class="ssh-error" data-ghd-error title="Click to copy">${escapeHtml(entry.error)}</div>` : '')
-      + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error" data-ghd-error title="Click to copy">The artifacts skill is not installed there: ${escapeHtml(entry.skillError)}</div>` : '')
+      + (entry.skillError ? `<div class="ssh-error" data-testid="ssh-skill-error" data-ghd-error title="Click to copy">Agent skills and hooks: ${escapeHtml(entry.skillError)}</div>` : '')
     + `</li>`
   );
 }

@@ -204,6 +204,28 @@ export async function answer(addr: string, id: string, text: string): Promise<vo
 printf %s "$2" > "$d/answer.part" && mv "$d/answer.part" "$d/answer"`, [id, text], `answer the decision ${id}`);
 }
 
+/**
+ * A reply the user typed in an answer's thread: `followups/<ms>.md` of the
+ * answer's folder, which the skill's hooks read (`question notice`, the stop
+ * hook) until a newer answer to the question comes.
+ */
+export async function reply(addr: string, id: string, text: string, at: number): Promise<void> {
+  assertId(id);
+  await sh(addr, `${STORE}; d="$s/$1"
+[ -f "$d/meta" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
+mkdir -p "$d/followups" && printf '%s\n' "$2" > "$d/followups/.part" && mv "$d/followups/.part" "$d/followups/$3.md"`, [id, text, String(at)], `reply to the answer ${id}`);
+}
+
+/** The replies in the folders of `ids`, each with its time in ms and its words, oldest first. */
+export async function replies(addr: string, ids: string[]): Promise<{ at: number; text: string }[]> {
+  ids.forEach(assertId);
+  const out = await sh(addr, `${STORE}; for id in "$@"; do for f in "$s/$id"/followups/*.md; do [ -f "$f" ] || continue; n=\${f##*/}; printf '%s\t%s\n' "\${n%.md}" "$(base64 < "$f" | tr -d '\n')"; done; done`, ids, 'read the replies to an answer');
+  return out.split('\n').filter(Boolean).map((line) => {
+    const [at = '', text = ''] = line.split('\t');
+    return { at: Number(at), text: Buffer.from(text, 'base64').toString('utf8').trim() };
+  }).sort((a, b) => a.at - b.at);
+}
+
 /** One file of an artifact's directory, whole. base64 on the way, because a command's output is text. */
 async function bytesOf(addr: string, id: string, path: string): Promise<Buffer> {
   assertId(id);

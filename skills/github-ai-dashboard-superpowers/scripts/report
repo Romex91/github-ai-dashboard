@@ -19,9 +19,9 @@ the section ids (s1, s2…) the next calls take as --section.
 
 START
   report new --report login-race --kind change|decision --title "…" --what-problem "…" [--summary "…"]
-         --what-problem (required, at most 30 words): what problem are you trying to solve with this prompt?
+         --what-problem (required, at most 45 words): what problem are you trying to solve with this prompt?
          In the user's terms, before any solution: what goes wrong today, for whom. The page opens with it
-         a decision's --title is the question you ask in the prompt tool, word for word (at most 40 words),
+         a decision's --title is the question you ask in the prompt tool, word for word (at most 60 words),
          and its options (report option) are the prompt tool's, the same names in the same order
          [--left-side "master" --right-side "this branch"]   the two sides' names, once for the whole report:
          they head every pair and every code diff (default Before and After)
@@ -235,14 +235,14 @@ const words = (s) => String(s ?? '').replace(/<[^>]*>/g, ' ').trim().split(/\s+/
 /**
  * Text the user reads, at most `max` words. Text in backticks is something to
  * copy with a click (a branch, a commit, a command): it is not counted, but it
- * must be closed, and stay at most 12 words itself.
+ * must be closed, and stay at most 18 words itself.
  */
 function limit(what, s, max) {
   const parts = s.split('`');
   if (parts.length % 2 === 0) refuse(`${what} has an unclosed backtick: \`text to copy\` needs one before and one after`);
   const prose = parts.filter((_, i) => i % 2 === 0).join(' ');
   if (words(prose) > max) refuse(`${what} has ${words(prose)} words, at most ${max}. Say less: the user reads this instead of the code.`);
-  for (const copy of parts.filter((_, i) => i % 2)) if (words(copy) > 12) refuse(`${what}: \`${copy}\` has ${words(copy)} words, at most 12 to copy`);
+  for (const copy of parts.filter((_, i) => i % 2)) if (words(copy) > 18) refuse(`${what}: \`${copy}\` has ${words(copy)} words, at most 18 to copy`);
   return s;
 }
 /** Text drawn on an arrow or a label of a picture or a diff: no copy chip can sit there, so no backticks. */
@@ -254,7 +254,7 @@ const need = (what, s, hint = '') => (s === undefined || s === '' ? refuse(`${wh
 /** What --what-problem answers, in the help, the refusal and the rule alike. */
 const PROBLEM_HINT = 'what problem are you trying to solve with this prompt?';
 // A decision's title is the question asked in the prompt tool, word for word.
-const TITLE_MAX = { change: 8, decision: 40 };
+const TITLE_MAX = { change: 12, decision: 60 };
 const KINDS = ['change', 'decision'];
 const ALLOWED = { change: ['shots', 'code', 'measure', 'custom', 'steps'], decision: ['shots', 'code', 'measure', 'custom', 'steps'] };
 const COLORS = ['green', 'red', 'grey'];
@@ -591,7 +591,7 @@ function built(slug, r) {
 /**
  * The report in words: what every section shows, its marks and notes
  * included. Written as report.md next to report.html, where the dashboard's
- * hooks and judge read it, and what the page's "Copy markdown" copies.
+ * hooks and judge read it.
  */
 function markdownOf(r) {
   const names = sideNames(r);
@@ -641,8 +641,8 @@ function markdownOf(r) {
 }
 function build(slug, r) {
   const page = built(slug, r);
-  const data = { ...page, markdown: markdownOf(page) };
-  writeFileSync(join(dirOf(slug), 'report.md'), data.markdown);
+  const data = page;
+  writeFileSync(join(dirOf(slug), 'report.md'), markdownOf(page));
   const template = readFileSync(join(ASSETS, 'report.html'), 'utf8');
   const at = template.search(/<script type="application\/json" id="report">/);
   if (at < 0) cannot('assets/report.html has no report data block');
@@ -723,7 +723,7 @@ function consoleShot(slug, label, command, outputFile, what) {
 // ---- marks
 /** One arrow's end: x and y in that screenshot's pixels, its color, and the note on that side. */
 function point(what, x, y, note) {
-  return { x: number(`${what}-x`, x), y: number(`${what}-y`, y), note: drawn(`${what}-note`, need(`${what}-note`, note), 4) };
+  return { x: number(`${what}-x`, x), y: number(`${what}-y`, y), note: drawn(`${what}-note`, need(`${what}-note`, note), 6) };
 }
 function inside(slug, s, shotIndex, p, what) {
   const size = pngSize(slug, s.shots[shotIndex].image);
@@ -738,7 +738,7 @@ const COMMANDS = {
     if (!KINDS.includes(kind)) refuse(`--kind is ${KINDS.join(', ')}`);
     if (existsSync(join(dirOf(slug), 'report.json'))) refuse(`"${slug}" exists: change it, or report remove --report ${slug} --whole-report`);
     if (kind === 'decision' && SIDE_FLAGS.some((f) => a.has(f))) refuse('a decision report\'s sides are its options (report option): no --left-side… or --right-side…');
-    const r = { slug, kind, title: limit('--title', need('--title', a.one('title')), TITLE_MAX[kind]), problem: limit('--what-problem', need('--what-problem', a.one('what-problem'), `: ${PROBLEM_HINT}`), 30), summary: limit('--summary', a.one('summary') || '', 30), pr: null, sections: [] };
+    const r = { slug, kind, title: limit('--title', need('--title', a.one('title')), TITLE_MAX[kind]), problem: limit('--what-problem', need('--what-problem', a.one('what-problem'), `: ${PROBLEM_HINT}`), 45), summary: limit('--summary', a.one('summary') || '', 45), pr: null, sections: [] };
     // After every check: a refused call leaves nothing behind.
     mkdirSync(dirOf(slug), { recursive: true });
     if (kind === 'decision') r.options = []; else setSides(a, r);
@@ -752,14 +752,14 @@ const COMMANDS = {
       if (stale.length) say(`The terminal screenshots of ${stale.join(', ')} still show the old names: remove them and run report console again.`);
     }
     if (a.has('title')) r.title = limit('--title', a.one('title'), TITLE_MAX[r.kind]);
-    if (a.has('what-problem')) r.problem = limit('--what-problem', a.one('what-problem'), 30);
-    if (a.has('summary')) r.summary = limit('--summary', a.one('summary'), 30);
+    if (a.has('what-problem')) r.problem = limit('--what-problem', a.one('what-problem'), 45);
+    if (a.has('summary')) r.summary = limit('--summary', a.one('summary'), 45);
   },
   option(a, r) {
     if (r.kind !== 'decision') refuse('only a decision report has options');
     const key = a.one('letter');
     if (!/^[A-Z]$/.test(key || '')) refuse('--letter is one capital letter: A, B, C…');
-    const o = { key, name: limit('--name', need('--name', a.one('name')), 8), summary: limit('--summary', need('--summary', a.one('summary')), 30), recommended: a.has('recommended'),
+    const o = { key, name: limit('--name', need('--name', a.one('name')), 12), summary: limit('--summary', need('--summary', a.one('summary')), 45), recommended: a.has('recommended'),
       color: a.has('color') ? color('--color', a.one('color')) : 'grey' };
     if (o.recommended) for (const x of r.options) x.recommended = false;
     const at = r.options.findIndex((x) => x.key === key);
@@ -795,7 +795,7 @@ const COMMANDS = {
     const s = section(r, a.one('section'));
     if (s.type !== 'shots') refuse(`${s.id} is a ${s.type} section: marks go on screenshots (on code: report note)`);
     s.annotations ||= [];
-    const label = drawn('--label', need('--label', a.one('label')), 15);
+    const label = drawn('--label', need('--label', a.one('label')), 23);
     if (a.has('target-line-containing') || a.has('target-option')) refuse(`${s.id} is a screenshots section: --target-option and --target-line-containing are for code (report note); a screenshot takes --target-screenshot, --target-x and --target-y`);
     if (s.shots.length === 2) {
       if (a.has('position') || a.has('target-screenshot')) refuse(`${s.id} is a pair: its marks take --left-… and --right-…, not --position or --target-…`);
@@ -822,13 +822,13 @@ const COMMANDS = {
   },
   /** How to see it yourself, then what each side shows: a section like any other, best put --under what it leads to. */
   steps(a, r) {
-    const steps = a.all('step').map((x, i) => limit(`--step ${i + 1}`, x, 25));
+    const steps = a.all('step').map((x, i) => limit(`--step ${i + 1}`, x, 38));
     if (!steps.length) refuse('give the steps, one --step each: what to open, what to click, what to type');
     const names = sideNames(r);
     const outcomes = need(`--outcomes: what each side shows after the last step, comma-separated: "${names.map((x) => `what ${x} shows`).join(', ')}"`, a.one('outcomes'))
       .split(',').map((x) => x.trim());
     if (outcomes.length !== names.length) refuse(`--outcomes has ${outcomes.length} and the report has ${names.length} sides (${names.join(', ')}): one outcome per side, comma-separated, in that order (an outcome holds no comma)`);
-    outcomes.forEach((x, i) => { if (!x) refuse(`--outcomes: the outcome for ${names[i]} is empty`); limit(`--outcomes, ${names[i]}`, x, 15); });
+    outcomes.forEach((x, i) => { if (!x) refuse(`--outcomes: the outcome for ${names[i]} is empty`); limit(`--outcomes, ${names[i]}`, x, 23); });
     return addSection(r, { type: 'steps', title: a.one('title') || 'Reproduction steps', steps, outcomes });
   },
   code(a, r) {
@@ -883,10 +883,10 @@ const COMMANDS = {
         const side = number(`--target-option ${i + 1}`, t['target-option']) - 1;
         if (!Number.isInteger(side) || side < 0 || side >= f.versions.length) refuse(`target ${i + 1}: --target-option is 1 to ${f.versions.length}, not ${t['target-option']}`);
         const match = t['target-match'] === undefined ? undefined : number(`--target-match ${i + 1}`, t['target-match']);
-        return { side, at: t['target-line-containing'], match, note: drawn(`--target-note ${i + 1}`, t['target-note'], 4) };
+        return { side, at: t['target-line-containing'], match, note: drawn(`--target-note ${i + 1}`, t['target-note'], 6) };
       });
       if (!targets.length) refuse('a note needs at least one target: --target-option, --target-line-containing, --target-note');
-      const nt = { label: drawn('--label', need('--label', a.one('label')), 15), targets };
+      const nt = { label: drawn('--label', need('--label', a.one('label')), 23), targets };
       const resolved = optionsFile({ ...f, notes: [nt] }).annotations[0];
       f.notes.push(nt);
       say(`${f.path}: "${nt.label}" ${resolved.targets.map((t) => `${sideNames(r)[t.side].split(':')[0]} line ${t.line}`).join(', ')}`);
@@ -907,12 +907,12 @@ const COMMANDS = {
       const match = a.has(`${which}-match`) ? number(`--${which}-match`, a.one(`${which}-match`)) : undefined;
       if (match !== undefined && !(Number.isInteger(match) && match >= 1)) refuse(`--${which}-match counts the matching lines from 1`);
       return { at: need(`--${which}-line-containing`, a.one(`${which}-line-containing`)), to: a.one(`${which}-last-line-containing`), match,
-        note: drawn(`--${which}-note`, need(`--${which}-note`, a.one(`${which}-note`)), 4) };
+        note: drawn(`--${which}-note`, need(`--${which}-note`, a.one(`${which}-note`)), 6) };
     };
     const old = sideOf('old'), nw = sideOf('new');
     if (!old && !nw) refuse('a note points at the old side (--old-line-containing, --old-note), the new side (--new-…), or both');
     const nt = {
-      label: drawn('--label', need('--label', a.one('label')), 15),
+      label: drawn('--label', need('--label', a.one('label')), 23),
       ...(old ? { old: old.at, oldTo: old.to, oldMatch: old.match, oldNote: old.note } : {}),
       ...(nw ? { new: nw.at, newTo: nw.to, newMatch: nw.match, newNote: nw.note } : {}),
     };
@@ -962,7 +962,7 @@ const COMMANDS = {
    * idea — the page heads it with the user's words that asked for it.
    */
   custom(a, r) {
-    const asked = limit('--asked', need('--asked (the user\'s words that asked for this, quoted)', a.one('asked')), 40);
+    const asked = limit('--asked', need('--asked (the user\'s words that asked for this, quoted)', a.one('asked')), 60);
     const file = a.one('html-file'), text = a.one('text');
     if (!file === !text) refuse('give --html-file <fragment.html> or --text "…", one of them');
     if (file && !existsSync(resolve(file))) refuse(`no file at ${resolve(file)}`);
@@ -978,7 +978,7 @@ const COMMANDS = {
       return { label: need(`--row-label ${i + 1}`, x['row-label']), values };
     });
     if (!rows.length) refuse(`give at least one row: --row-label "…" --values "${names.map((x) => `<${x}>`).join(', ')}"`);
-    return addSection(r, { type: 'measure', title: need('--title', a.one('title')), how: limit('--how', need('--how', a.one('how')), 25), unit: a.one('unit') || '', rows });
+    return addSection(r, { type: 'measure', title: need('--title', a.one('title')), how: limit('--how', need('--how', a.one('how')), 38), unit: a.one('unit') || '', rows });
   },
   remove(a, r, slug) {
     if (a.has('whole-report')) {
@@ -1024,7 +1024,7 @@ function setSides(a, r) {
     const url = a.has(`${s}-side-url`) ? a.one(`${s}-side-url`) : was[i].url;
     if (url && !/^https?:\/\/\S+$/.test(url)) refuse(`--${s}-side-url is a web address (https://…), not "${url}"`);
     const c = a.has(`${s}-side-color`) ? color(`--${s}-side-color`, a.one(`${s}-side-color`)) : was[i].color;
-    return { name: limit(`--${s}-side`, a.one(`${s}-side`) || was[i].name, 4), ...(url ? { url } : {}), color: c };
+    return { name: limit(`--${s}-side`, a.one(`${s}-side`) || was[i].name, 6), ...(url ? { url } : {}), color: c };
   });
   if (r.sides[0].name.toLowerCase() === r.sides[1].name.toLowerCase()) refuse('--left-side and --right-side are the same name');
   // The right side's pull request links every line number of the code diffs to GitHub.

@@ -1,0 +1,64 @@
+// A decision report's "Chat about it": the same conversation view as a
+// question's dialog (threadView), as a page of its own, which the report shows
+// in a frame in its right column. While the report waits for a pick, what is
+// typed here goes to its agent as the user's words (the decision is answered
+// with them), and the report is told so: it then waits for what comes next.
+
+import type { QuestionThread } from '../../shared/types.ts';
+import { ARTIFACT_CSS, threadView } from './artifact-view.ts';
+import { attr, href } from './row-render.ts';
+
+export interface ReportChat {
+  /** The report, as its page names it: the checkout, its id and its key. */
+  checkout: string;
+  id: string;
+  key: string;
+  posts: QuestionThread['posts'];
+  /** It still waits for a pick: words can be sent. */
+  pending: boolean;
+  query: string;
+}
+
+/** The chat page. Its reply, once the dashboard took it, tells the report (reportChatSent). */
+export function reportChatPage({ checkout, id, key, posts, pending, query }: ReportChat): string {
+  // The report is told first, so its own stream does not take the decision's end for an answer from elsewhere.
+  const send = `window.parent.postMessage({ghd: 'chat-sending'}, '*'), @post('${href('/api/report-chat', { checkout, id, key }, query)}', {filterSignals: {include: /^_chatWords$/, exclude: /^$/}})`;
+  return '<!DOCTYPE html>\n' + (
+    `<html lang="en"><head>`
+      + `<script src="/public/error-banner.ts"></script>`
+      + `<meta charset="UTF-8"/><base target="_top"/>`
+      + `<title>Chat about it</title>`
+      + `<style>${ARTIFACT_CSS}${CHAT_CSS}</style>`
+    + `</head>`
+    + `<body data-signals="{_chatWords: '', _streamError: null}">`
+      + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
+      // The report sizes its frame to what this holds: told now and whenever the box under the posts grows.
+      + `<div class="q-modal qa-page" data-testid="report-chat" data-init="${attr(`new ResizeObserver(() => window.parent.postMessage({ghd: 'chat-height', h: [...el.children].reduce((sum, part) => sum + part.scrollHeight, 0) + 16}, '*')).observe(el)`)}">`
+        + threadView(null, posts, pending ? { send, signal: '_chatWords', hint: 'Ask, or ask for a change…' } : null, 'Nothing said about earlier versions.')
+      + `</div>`
+      + `<div id="chat-sent"></div>`
+      + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
+    + `</body></html>`
+  );
+}
+
+/** The dashboard took the words: the report around this page shows them sent, and waits for the next question. */
+export function reportChatSent(words: string): string {
+  return `<div id="chat-sent" data-init="${attr(`window.parent.postMessage({ghd: 'chat-sent', words: ${JSON.stringify(words)}}, '*')`)}"></div>`;
+}
+
+// The report's look, not the dashboard's: the column stands among the report's white columns, with no frame of its own.
+const CHAT_CSS = `
+        body { margin: 0; background: #fff; color: #1f2328; font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+        /* As tall as what it holds, up to the frame: then the posts scroll, the box under them stays. */
+        .qa-page { position: static; transform: none; width: auto; max-height: 100vh; border: 0; border-radius: 0; padding: 0; background: #fff; color: #1f2328; display: flex; flex-direction: column; }
+        .qa-page .qa { flex: 0 1 auto; min-height: 0; overflow: auto; max-width: none; margin: 0; font-size: 14px; }
+        .qa-page .qa-a + .qa-a { border-top-color: #d0d7de; }
+        .qa-page .qa-tag { color: #8250df; } .qa-page .qa-user .qa-tag { color: #1a7f37; }
+        .qa-page .md code, .qa-page .md pre { background: #f6f8fa; }
+        .qa-page .qa-empty, .qa-page .qa-version, .qa-page .qa-keys { color: #57606a; }
+        .qa-page .qa-empty { margin: 0 0 8px; }
+        .qa-page .qa-reply { flex: none; margin-top: 8px; }
+        .qa-page .qa-reply textarea { background: #fff; color: #1f2328; border-color: #d0d7de; font-size: 14px; }
+        .qa-page .qa-keys { flex: none; }
+`;

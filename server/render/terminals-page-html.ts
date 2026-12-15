@@ -36,13 +36,11 @@ export interface TerminalsPage {
   query: string;
   /** A checkout with no terminal gets its first one, as the row's button always did. Not in a report's Terminals section. */
   start: boolean;
-  /** The tmux session id (`$3`) whose agent asked the report this page is shown in: its terminal gets a green border. Empty for none. */
-  asker: string;
   /** The checkout's row alone, kept current by its stream, with its terminals button and without the terminals: what a report shows on its top. */
   rowOnly: boolean;
 }
 
-export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnWidths, activity, pageHosts, query, start, asker, rowOnly }: TerminalsPage): string {
+export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnWidths, activity, pageHosts, query, start, rowOnly }: TerminalsPage): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   const fill = `@get('${href('/api/terminals', { clonePath, start: start ? 1 : 0 }, query)}')`;
   return '<!DOCTYPE html>\n' + (
@@ -58,8 +56,6 @@ export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnW
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
         + columnWidthStyle(columnWidths)
-        // The asker's terminal, by its card's id (terminal-view.ts): a style, so every later patch of the page keeps it.
-        + (asker ? `<style>#term-card-${asker.replace(/\W/g, '')} { outline: 3px solid #3fb950; outline-offset: -3px; }</style>` : '')
       + `</head>`
       // The signals the checkout row's buttons and dialogs use, as on the dashboard. `_termOpen` stays true while
       // the page shows terminals; the branch-change question sets it false when it is answered or dismissed, and

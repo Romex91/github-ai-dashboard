@@ -12,7 +12,7 @@ import type { HookContext } from './context.ts';
 import { lastSpoke } from './tier.ts';
 
 /** A piece of the turn a check may read. */
-export type Part = 'user' | 'answered' | 'report-attempt' | 'questions' | 'artifacts' | 'todo' | 'cooperation-log' | 'last-message';
+export type Part = 'user' | 'answered' | 'asking' | 'unlogged-actions' | 'pending-decisions' | 'running-shells' | 'report-attempt' | 'questions' | 'artifacts' | 'todo' | 'cooperation-log' | 'last-message';
 
 export interface Check {
   /** The dashboard's prompt id for its rule (checkFile). */
@@ -39,13 +39,18 @@ export const CHECKS = {
     id: 'stopUnanswered', title: 'Unanswered questions', reads: ['questions'], finds: '<the question, in the user\'s words>', level: 'stop',
     answers: '{"found": [{"question": "<the question, in the user\'s words>", "answeredBy": "<the title of the answer that answers it, from questions-listed or answers-since>" or null}, …]}\n[] when the new words ask nothing new.',
   },
-  needs: { id: 'stopNeeds', title: 'Needs the user', reads: ['artifacts', 'last-message'], finds: '<what the last message needs from the user, in a few words>', level: 'stop' },
-  stalling: { id: 'stopStalling', title: 'Stalling', reads: ['artifacts', 'last-message'], finds: '<what it said it would do>', level: 'stop' },
+  // The last message only (the user's pick, 2026-12-15): it never runs while a report waits for their pick, so the
+  // ~100 artifact titles told it nothing; they were 11,700 of its 13,000 characters.
+  needs: { id: 'stopNeeds', title: 'Needs the user', reads: ['asking', 'last-message'], finds: '<what the last message needs from the user, in a few words>', level: 'stop' },
+  // No artifacts but the decisions waiting for the user, plus the shells still running (their pick, 2026-12-15): ~100 old titles were 11,000 of its 13,000 characters.
+  stalling: { id: 'stopStalling', title: 'Stalling', reads: ['pending-decisions', 'running-shells', 'last-message'], finds: '<what it said it would do>', level: 'stop' },
   // No answers (the user's pick, 2026-12-15): their full text was 62,000 of its 76,000 characters.
-  'reports-attached': { id: 'stopReportsAttached', title: 'Reports attached', reads: ['artifacts', 'last-message'], finds: '<what it names that is not attached>', level: 'stop' },
+  // Both told what a running `report ask` is asking (the user's pick, 2026-12-15): it was 37 of 80 refusals that day.
+  'reports-attached': { id: 'stopReportsAttached', title: 'Reports attached', reads: ['artifacts', 'asking', 'last-message'], finds: '<what it names that is not attached>', level: 'stop' },
   // Only the chat since the agent's last `report ask`: giving up is a report that was refused and never got attached (the user, 2026-12-15).
   'gave-up': { id: 'stopGaveUp', title: 'Gave up', reads: ['report-attempt'], finds: '<what it gave up on>; <how to negotiate it>', level: 'stop' },
-  'coop-write': { id: 'stopCoopWrite', title: 'Cooperation log written', reads: ['user', 'cooperation-log', 'last-message'], finds: '<what was changed and not logged>', level: 'stop' },
+  // Its actions since it last logged, read-only tools dropped (the user's pick, 2026-12-15): the last message missed a change it left out.
+  'coop-write': { id: 'stopCoopWrite', title: 'Cooperation log written', reads: ['unlogged-actions'], finds: '<what was changed and not logged>', level: 'stop' },
   'one-decision': { id: 'reportOneDecision', title: 'One decision per report', reads: REPORT_READS, finds: '<report>: <the decisions it mixes>', level: 'report' },
   screenshots: { id: 'reportScreenshots', title: 'Real screenshots', reads: REPORT_READS, finds: '<report>: <what it draws in characters>', level: 'report' },
   reports: { id: 'reportRules', title: 'Report rules', reads: REPORT_READS, finds: '<report>: <the rule it breaks>; <what to change>', level: 'report' },
@@ -101,8 +106,16 @@ export function turnText(of: HookContext, reads: readonly Part[]): string {
       const head = `### ${a.title} (${a.file}, ${a.created}${a.answer ? `, ANSWERED by the user: ${a.answer}` : ''})`;
       return Date.parse(a.created) >= lastSpoke(of) || a.waiting ? `${head}\n${a.text}` : `${head} — older, attached before the user last spoke`;
     }).join('\n\n'),
+    // The reports still waiting for the user's pick, by title: an agent waiting on one is not stalling.
+    'pending-decisions': () => of.artifacts.filter((a) => a.waiting).map((a) => `- ${a.title} (asked, waiting for the user's pick)`).join('\n'),
+    // The background shells still running, by what they do: an agent waiting on one is not stalling.
+    'running-shells': () => of.running.map((one) => `- ${one}`).join('\n'),
     todo: () => of.todo.map((item) => `- [${item.done ? 'x' : ' '}] ${item.text}`).join('\n'),
     'cooperation-log': () => of.cooperation.join('\n'),
+    // What the agent did since it last wrote to the log: the actions themselves, not its own account of them.
+    'unlogged-actions': () => of.unlogged.join('\n'),
+    // The reports a `report ask` is checking now: they reach the dashboard under these titles once they pass.
+    asking: () => of.asking.map((title) => `- ${title} (being checked by report ask; attached when it passes)`).join('\n'),
     'last-message': () => of.lastMessage.slice(-4000),
   };
   return reads.map((part) => `<${part}>\n${parts[part]().trim() || '(nothing)'}\n</${part}>`).join('\n\n');

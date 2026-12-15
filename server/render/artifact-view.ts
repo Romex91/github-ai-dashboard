@@ -12,7 +12,7 @@
 // - another port is another origin, so nothing it runs is part of this page.
 import { escapeHtml } from '../lib/helpers.ts';
 import { markdown } from './markdown.ts';
-import { parseCheckoutId, type Artifact, type ArtifactRow, type DashItem, type TerminalArtifacts } from '../../shared/types.ts';
+import { parseCheckoutId, type Artifact, type ArtifactRow, type DashItem, type QuestionThread, type TerminalArtifacts } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, href, promptGear, rowSlot, toHomePath, type RowCtx } from './row-render.ts';
 
 const MIME: Record<string, string> = {
@@ -324,19 +324,54 @@ export function answerDialogHost(): string {
 }
 
 /**
- * A question the user asked and its whole answer, drawn by the dashboard
- * itself: Markdown, every piece of HTML in it escaped (markdown.ts). Its cross
- * is a dialog's cross, so Esc closes it (ESC_CLOSES).
+ * A question the user asked, as a thread: each answer and each reply of the
+ * user's, oldest first, then a box to reply in. Drawn by the dashboard itself:
+ * Markdown, every piece of HTML in it escaped (markdown.ts). The reply goes to
+ * the agent that answered (`replyTo`), and the thread comes back with it. Its
+ * cross is a dialog's cross, so Esc closes it (ESC_CLOSES).
  */
-export function answerDialog({ artifact }: ArtifactRow, answer: string): string {
+export function answerDialog({ row: { checkout, artifact }, posts }: QuestionThread, query: string): string {
   return (
     `<div id="q-modal" class="q-modal" data-testid="q-modal">`
       + `<div class="q-modal-head">${versionChip(artifact)}${closeCross('question-close', CLOSE_ANSWER)}</div>`
-      + `<article class="md qa" data-testid="question-whole">`
-        + `<div class="qa-q"><span class="qa-tag">Q:</span>${escapeHtml(artifact.question)}</div>`
-        + `<div class="qa-a"><span class="qa-tag">A:</span><div>${markdown(answer)}</div></div>`
-      + `</article>`
+      + threadView(artifact.question, posts, {
+        send: `@post('${href('/api/question-reply', { checkout, id: artifact.id }, query)}', {filterSignals: {include: /^_qReply$/, exclude: /^$/}})`,
+        signal: '_qReply', hint: 'Reply: the agent that answered must answer it',
+      })
     + `</div>`
+  );
+}
+
+/** Where a thread's box sends what is typed: `send` is the request (it reads `signal`), run only when something was typed. */
+export interface ThreadReply { send: string; signal: string; hint: string }
+
+/**
+ * A conversation with an agent: the question (when there is one), each post
+ * oldest first, Markdown drawn by the dashboard (markdown.ts), then a box to
+ * write in. The ONE view of it: a question's dialog, and a decision report's
+ * "Chat about it" (reportChatPage). Keyed as Claude Code's prompt: Enter
+ * sends; Shift+Enter, Alt+Enter, or Enter after a \ at the end (which it
+ * replaces) is a new line. No box when nothing can be sent.
+ */
+export function threadView(question: string | null, posts: QuestionThread['posts'], reply: ThreadReply | null, empty = ''): string {
+  const send = reply && `$${reply.signal}.trim() && ${reply.send}`;
+  return (
+    `<article class="md qa" data-testid="question-whole">`
+      + (question ? `<div class="qa-q"><span class="qa-tag">Q:</span>${escapeHtml(question)}</div>` : '')
+      + (posts.length ? posts.map((post) =>
+        `<div class="qa-a qa-${post.who}" data-testid="question-post">`
+          + `<span class="qa-tag" title="${attr(new Date(post.at).toLocaleString())}">${post.who === 'agent' ? 'A:' : 'You:'}</span>`
+          + `<div>${post.version ? `<div class="qa-version">version ${post.version}</div>` : ''}${markdown(post.text)}</div>`
+        + `</div>`).join('') : empty && `<p class="qa-empty">${escapeHtml(empty)}</p>`)
+    + `</article>`
+    + (reply && send ? `<div class="qa-reply">`
+      + `<textarea data-testid="question-reply" rows="3" placeholder="${attr(reply.hint)}" data-bind:${reply.signal.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`
+        + ` data-on:keydown="${attr(`evt.key === 'Enter' && !evt.shiftKey && !evt.altKey && !evt.isComposing && (evt.preventDefault(), el.value[el.selectionStart - 1] === '\\\\'`
+          + ` ? (el.setRangeText('\\n', el.selectionStart - 1, el.selectionStart, 'end'), el.dispatchEvent(new Event('input'))) : (${send}))`)}"></textarea>`
+      + `<button data-testid="question-send" title="Enter" data-on:click="${attr(send)}">Send ⏎</button>`
+    + `</div>`
+    // The keys stay in sight while something is typed: a hint inside the box would go with the first letter.
+    + `<div class="qa-keys" data-testid="question-keys">⏎ send · Shift+⏎ new line</div>` : '')
   );
 }
 
@@ -397,6 +432,14 @@ export const ARTIFACT_CSS = `
         .qa-tag { flex:none;width:28px;font-weight:700;color:#d2a8ff; }
         .qa-a > div { min-width:0; }
         .qa-a > div > :first-child { margin-top:0; }
+        .qa-a + .qa-a { margin-top:14px;padding-top:14px;border-top:1px solid #21262d; }
+        .qa-user .qa-tag { width:auto;min-width:28px;color:#7ee787; }
+        .qa-reply { display:flex;gap:8px;align-items:flex-end;margin-top:16px; }
+        .qa-version { color:#8b949e;font-size:12px; }
+        .qa-keys { margin-top:4px;color:#8b949e;font-size:12px; }
+        .qa-empty { color:#8b949e; }
+        .qa-reply textarea { flex:1;box-sizing:border-box;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:8px;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;resize:vertical; }
+        .qa-reply button { background:#238636;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer; }
         /* Stacked cells (the narrow page, the tray): the widths above come after ROW_CSS and would win over its own narrow rule. */
         @media (max-width: 900px) {
             .artifacts-col, #tab-checkouts .status-col { width:100%; }

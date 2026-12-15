@@ -24,7 +24,6 @@ import { limits } from './data/limits.ts';
 import { ColumnWidths } from './data/column-widths.ts';
 import { ColumnLayoutStore } from './data/column-layout.ts';
 import { columnsMenu } from './render/column-menu-view.ts';
-import { markdown } from './render/markdown.ts';
 import { hookPrompts, prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
 import { buildDashboardHtml, patchCheckouts } from './render/dashboard-html.ts';
@@ -33,16 +32,19 @@ import { buildTvHtml, tvLive, type TvView } from './render/tv-html.ts';
 import { lanAddresses, lanName } from './data/lan-address.ts';
 import { VERSION } from './data/self-update.ts';
 import { PEER_PORT, Peering, lookAround, mainOf, tell } from './data/peer.ts';
+import { ARTIFACTS_PORT, PORT } from './lib/ports.ts';
 import { MainLink, PauseStore, PeerLinkStore, holdReverse, type Paused, type PeerLink } from './data/peer-link.ts';
 import { DisplayPorts } from './data/display-ports.ts';
 import type { DisplayPort } from './data/port-forwards.ts';
 import { mainDown, mainDownPage, otherVersion, otherVersionPage, pickMainPage, type PeerView } from './render/peer-view.ts';
+import { agentSetupOffer, agentSetupSetting } from './render/agent-setup-view.ts';
+import { reportChatPage, reportChatSent } from './render/report-chat-view.ts';
 import { cloneAddr, parseCheckoutId, type DashItem, type Todo, type RowKind, type HostSkills, type BranchLeave, type HunkPick, type LeaveWork, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, href, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
-import { attentionView, portsView, tabStatus, terminalsTabTitle, tooManyViews, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
+import { attentionView, navFocus, portsView, tabStatus, terminalsTabTitle, tooManyViews, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import { HeldViews, VIEWS_PER_CHECKOUT } from './lib/held-views.ts';
 import * as artifacts from './data/artifacts.ts';
@@ -61,11 +63,8 @@ import { skillBar, skillDialogBody, skillDialogLooking, skillDecisions, skillDon
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
 // repo root — DATA_DIR and the /public static route are both resolved from it.
 const PROJECT_DIR = new URL('..', import.meta.url).pathname;
-const PORT = process.env.PORT || 7777;
 const DATA_DIR = join(PROJECT_DIR, 'data');
 const TWIN_SERVERS = process.env.TWIN_SERVERS === 'true';
-/** Where artifacts are served — see the second listener at the end of this file. */
-const ARTIFACTS_PORT = Number(PORT) + 1;
 /** This run of the server. A tray page rendered by an earlier one reloads itself. */
 const BUILD = String(Date.now());
 /** How often an open tray page's lists are compared with what it was last sent. */
@@ -172,6 +171,7 @@ function trayView(req: http.IncomingMessage): TrayView {
     tvUrls: lanAddresses().map((address) => `http://${address}:${PORT}/tv`),
     rowView: 'tray',
     peer: peerView(req),
+    agentSetup: githubService.agentSetupView(),
   };
 }
 
@@ -741,6 +741,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     model,
     checkouts: checkoutsFor(req, hosts).shown,
     attention: githubService.attention(hosts, todosOf(req)),
+    agentSetup: githubService.agentSetupView(),
     sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)),
     hostLoads: githubService.hostLoads(hosts),
     skillHosts: githubService.skillDifferences(hosts),
@@ -911,11 +912,16 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sent = '';
       let sentActivity = '';
       let sentLoad = '';
+      let since = Date.now();
       while (open) {
         const view = trayView(req);
         const html = trayLive(view);
         if (html !== sent) patch.patchElements(html);
         sent = html;
+        // What failed setting up the coding agents, to the error popup, once.
+        const now = Date.now();
+        for (const failure of githubService.agentSetupFailedSince(since)) signals(patch, { _streamError: failure });
+        since = now;
         // The icon next to each tmux button follows the terminals, between two redraws of the lists as well.
         const activity = JSON.stringify(terminalActivitySignals(view.activity));
         if (activity !== sentActivity) patch.patchSignals(activity);
@@ -941,6 +947,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sentLoad = '';
       let sentWidths = '';
       let sentAttention = '';
+      let sentOffer = agentSetupOffer(githubService.agentSetupView(), requestQuery(req));
       const layoutsAtStart = JSON.stringify(columnLayoutFor(req).all());
       let sentHidden = JSON.stringify(hiddenFor(req).list());
       while (open) {
@@ -966,8 +973,15 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (load !== sentLoad) patch.patchSignals(load);
         sentLoad = load;
         // The heading's "require action" button and its list, as statuses turn red and green.
-        const attention = attentionView(githubService.attention(hosts, todosOf(req)), requestQuery(req), artifactsOriginOf(req));
-        if (attention !== sentAttention) patch.patchElements(attention);
+        // The offer to set up the coding agents goes once answered, here or on another page; what failed doing it, to the error popup.
+        const offer = agentSetupOffer(githubService.agentSetupView(), requestQuery(req));
+        if (offer !== sentOffer) patch.patchElements(offer);
+        sentOffer = offer;
+        for (const failure of githubService.agentSetupFailedSince(since)) signals(patch, { _streamError: failure });
+        const attended = githubService.attention(hosts, todosOf(req));
+        const attention = attentionView(attended, requestQuery(req), artifactsOriginOf(req));
+        // With the nav's "focus on projects", whose count follows the same checks.
+        if (attention !== sentAttention) patch.patchElements(`${attention}${navFocus(attended.focus)}`);
         sentAttention = attention;
         const triage = triageFor(req);
         for (const row of githubService.restatedSince(since, triage.period(), hosts)) patchStatus(patch, row, rowCtx(req, row));
@@ -1166,6 +1180,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       terminalKeysFor(req).set(param(req, 'on') === '1');
       return sendPatches(req, res);
     });
+  } else if (pathname === '/api/agent-setup' && req.method === 'POST') {
+    // The coding agents' skills and hooks: yes or no, from the offer on the dashboard or the switch in the tray's Settings.
+    handlePost(req, res, () => {
+      githubService.setAgentSetup(param(req, 'on') === '1');
+      const view = githubService.agentSetupView();
+      return sendPatches(req, res, (patch) => { patch.patchElements(param(req, 'from') === 'offer' ? agentSetupOffer(view, requestQuery(req)) : agentSetupSetting(view, requestQuery(req))); });
+    });
   } else if (pathname === '/api/event-settings' && req.method === 'POST') {
     handlePost(req, res, () => {
       eventSettingsFor(req).set(param(req, 'kind'), param(req, 'on') === '1');
@@ -1272,6 +1293,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       await githubService.checkoutForTodo(param(req, 'subject'), githubService.cloneAddr(param(req, 'to')));
       return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), artifactsOriginOf(req))); });
     });
+  } else if (pathname === '/api/focus' && req.method === 'POST') {
+    // A project checked or unchecked in "focus on projects", or all watched again: Pending Decisions follows.
+    handlePost(req, res, () => {
+      githubService.setFocus(param(req, 'all') === '1' ? null : param(req, 'repo'), param(req, 'on') === '1', hostsOf(req));
+      const attended = githubService.attention(hostsOf(req), todosOf(req));
+      // The nav's button too, whose count follows the checks: a terminals page has no nav, and Datastar only warns of it there.
+      return sendPatches(req, res, (patch) => { patch.patchElements(`${attentionView(attended, requestQuery(req), artifactsOriginOf(req))}${navFocus(attended.focus)}`); });
+    });
   } else if (pathname === '/api/voice' && req.method === 'POST') {
     // The heading's speaker: checkouts that turn red said out loud on this machine, or muted.
     handlePost(req, res, () => {
@@ -1342,7 +1371,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handleGet(req, res, async () => buildTerminalsPageHtml({
       clonePath: param(req, 'clonePath'), tabTitle: terminalsTabTitle(githubService.checkoutOf(githubService.cloneAddr(param(req, 'clonePath'))), githubService.cloneAddr(param(req, 'clonePath')), githubService.repoNicknames),
       tabStatus: tabStatus(githubService.checkoutOf(githubService.cloneAddr(param(req, 'clonePath')))), columnWidths: columnWidthsFor(req).all(), activity: githubService.terminalActivity(hostsOf(req)), pageHosts: pageHostsFor(req), query: requestQuery(req),
-      start: param(req, 'start') !== '0', asker: param(req, 'asker'), rowOnly: param(req, 'row') === '1',
+      start: param(req, 'start') !== '0', rowOnly: param(req, 'row') === '1',
     }));
   } else if (pathname === '/api/pick-state' && req.method === 'GET') {
     // A decision report's page, on the artifacts port: another origin, so the answer carries a CORS header. Without the report's key, nothing.
@@ -1353,8 +1382,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let open = false;
       const stop = githubService.watchPickState(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'), (state) => {
         if (!open) { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', ...PICK_CORS }); open = true; }
-        // The chat's words are markdown, drawn as the dashboard draws its own (render/markdown.ts): the report page has no parser.
-        res.write(`data: ${JSON.stringify({ ...state, history: state.history.map((h) => ({ ...h, html: markdown(h.text) })) })}\n\n`);
+        res.write(`data: ${JSON.stringify(state)}\n\n`);
       });
       req.on('close', stop);
     });
@@ -1379,6 +1407,23 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...PICK_CORS })
         .end(JSON.stringify(next && { path: artifactUrl('', next.checkout, next.id, next.open) }));
     });
+  } else if (pathname === '/report-chat' && req.method === 'GET') {
+    // A decision report's "Chat about it", in a frame on the report: the question view, with the report's earlier words and answers.
+    handleGet(req, res, async () => {
+      await githubService.artifactsReady();
+      const [checkout, id, key] = [param(req, 'checkout'), param(req, 'id'), param(req, 'key')];
+      const state = githubService.pickState(fromPath(checkout), id, key);
+      const posts = state.history.map((said) => ({ who: said.who === 'you' ? 'user' as const : 'agent' as const, at: Date.parse(said.at), version: said.version, text: said.text }));
+      return reportChatPage({ checkout, id, key, posts, pending: state.state === 'pending', query: requestQuery(req) });
+    });
+  } else if (pathname === '/api/report-chat' && req.method === 'POST') {
+    // Words typed in a report's chat: the decision answered with them, and the report around the frame told.
+    handlePost(req, res, async (body) => {
+      const words = String(body._chatWords ?? '').trim();
+      if (!words) throw new Error('Nothing typed.');
+      await githubService.pick(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'), '', words);
+      await sendPatches(req, res, (patch) => { patch.patchElements(reportChatSent(words)); signals(patch, { _chatWords: '' }); });
+    });
   } else if (pathname === '/api/pick' && req.method === 'POST') {
     // Sent as text/plain, so the browser sends it without asking first (no preflight); the key in it is what lets it in.
     handlePick(req, res, async () => {
@@ -1402,13 +1447,23 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       if (list.sessions.length && await tmux.namePlaceholders(addr)) patch.patchElements(terminalsDialog(req, { addr, list: await githubService.terminals(addr, false), tabTitle: githubService.tabTitleOffer() }));
     }));
   } else if (pathname === '/api/question' && req.method === 'GET') {
-    // A click on an answered question: the whole answer, in a dialog of the page. Opening it is time on the checkout's work.
+    // A click on an answered question: its thread, in a dialog of the page. Opening it is time on the checkout's work.
     sendPatches(req, res, async (patch) => {
       const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
-      const { row, answer } = await githubService.answerOf(addr, param(req, 'id'));
-      githubService.noteActive(addr, 'artifact', row.artifact.id);
-      patch.patchElements(answerDialog(row, answer));
-      signals(patch, { _qOpen: true });
+      const thread = await githubService.threadOf(addr, param(req, 'id'));
+      githubService.noteActive(addr, 'artifact', thread.row.artifact.id);
+      patch.patchElements(answerDialog(thread, requestQuery(req)));
+      signals(patch, { _qOpen: true, _qReply: '' });
+    });
+  } else if (pathname === '/api/question-reply' && req.method === 'POST') {
+    // The user's reply in a question's thread: to the agent that answered, and the thread drawn again with it.
+    handlePost(req, res, async (body) => {
+      const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
+      const thread = await githubService.replyTo(addr, param(req, 'id'), String(body._qReply ?? ''));
+      await sendPatches(req, res, (patch) => {
+        patch.patchElements(answerDialog(thread, requestQuery(req)));
+        signals(patch, { _qReply: '' });
+      });
     });
   } else if (pathname === '/api/artifact-hide' && req.method === 'POST') {
     // An artifact's "hide", or an ended terminal's "clear all": off the list for good. The page that asked gets its cell again at once; the others through their streams.
@@ -1902,11 +1957,9 @@ http.createServer((req, res) => {
     // A checkout id (machine:path), which any dashboard makes the same: resolved to how THIS one reaches it.
     const addr = githubService.cloneAddr(githubService.addrOf(Buffer.from(checkout, 'base64url').toString()));
     // A report's top row and its × (docs/overhaul-spec.md, part 4): the checkout's terminals page on the dashboard, one port down (`row=1`: the row alone),
-    // in a frame. It opens no shell, and the terminal the report was attached from (`artifact`) has a green border.
+    // in a frame. It opens no shell.
     if (id === TERMINALS_LINK && !path.length) {
-      // Green only inside the report's frame: the report's × opens the same address as a whole tab (a 'document' load), and there no terminal is the report's.
-      const asker = req.headers['sec-fetch-dest'] === 'document' ? '' : githubService.askerOf(addr, param(req, 'artifact'));
-      res.writeHead(302, { Location: `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${PORT}${href('/terminals', { clonePath: addr, start: 0, asker, ...(param(req, 'row') === '1' && { row: 1 }) }, '')}` });
+      res.writeHead(302, { Location: `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${PORT}${href('/terminals', { clonePath: addr, start: 0, ...(param(req, 'row') === '1' && { row: 1 }) }, '')}` });
       res.end();
       return;
     }

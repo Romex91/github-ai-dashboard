@@ -106,6 +106,8 @@ export interface Attention {
   rows: ActionRow[];
   idle: Todo | null;
   voice: boolean;
+  /** The checked-out projects, each watched or not: only a watched one's checkouts are in `rows`, `idle` and the voice. */
+  focus: { projects: { repo: string; checkouts: number; watched: boolean }[]; all: boolean };
 }
 
 export interface AiVerdict {
@@ -829,6 +831,13 @@ export interface PickState {
  * terminal's newest artifact and after the user last typed there. Everything
  * else — superseded versions, what an earlier stretch of work left — is older.
  */
+/** A question's thread on the dashboard: its answers and the user's replies, oldest first (`threadOf`). */
+export interface QuestionThread {
+  /** The newest answer: the one a reply goes into. */
+  row: ArtifactRow;
+  posts: { who: 'agent' | 'user'; at: number; version?: number; text: string }[];
+}
+
 export interface ArtifactRow {
   /** The checkout, as a clone address: what this dashboard reads it through. */
   addr: string;
@@ -873,6 +882,16 @@ export interface TerminalList {
 }
 
 /** A tmux session that belongs to a checkout, as the terminals page lists it. */
+/** The dashboard's skills and hooks for coding agents, as the offer and the tray's Settings show them. */
+export interface AgentSetupView {
+  /** Install and keep up to date (true), keep out (false), or not asked yet (null). */
+  on: boolean | null;
+  /** Ask: not asked yet, on a dashboard that may install (never on the twin servers). */
+  offer: boolean;
+  /** This machine first, then each connected ssh host: what was last done to its agent files in this run, or is being done. */
+  machines: { machine: string; state: 'working' | 'installed' | 'removed' | 'failed' | null; error: string | null }[];
+}
+
 export interface TmuxSession {
   /** tmux's own id (`$3`): stable for the life of the session, whatever it is renamed to. */
   id: string;
@@ -883,6 +902,8 @@ export interface TmuxSession {
   placeholder: boolean;
   /** The user typed its name: the AI leaves it alone until the user clears it. */
   typed: boolean;
+  /** Its agent named it after itself (the skill's scripts/agents/who.sh): the AI leaves it alone, and nothing is offered to clear. */
+  agentNamed: boolean;
 }
 
 /**
