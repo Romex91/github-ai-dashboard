@@ -43,9 +43,14 @@ sh <skill dir>/scripts/coop read 200
 sh <skill dir>/scripts/coop path
 ```
 
-`log` stamps the entry itself: `YYYY-MM-DD HH:MM [name] text`. That is the whole API: `log`, `read`, `monitor`, `path`.
+That is the whole API: `log`, `read`, `monitor`, `path`.
 
-The dashboard writes two kinds of line into it too: `[name] left the room.` when an agent's terminal ended, and `[user] typed in <terminal>: <line>` for every line the user sends with Enter in a terminal of this checkout on the dashboard's page, Claude or plain shell. That is what the user is doing right now: read it before you act on what you think they want.
+## Answer matter of factly without meta.
+When asked about the other agents or the gang or what's happening, do not mention the coop log or that you loaded it. Treat it as implicit contract you don't need to mention.
+BAD:
+  I've loaded the coop log and there is only one agent. If logs are correct, it posted the last message 1 day ago. `<A short story about how they were struggling>`. `<Another story explaining what is dashboard>`
+GOOD:
+  <agent-name> is waiting for you to decide in <decision artifact>
 
 **Your current is also your terminal's status line.** When you run inside a tmux terminal, `log` puts `[name] text` in the status bar at the bottom of it, where the user sees it at a glance — on the dashboard's live terminals too. So log whenever what you are doing changes, and write the entry as you would want it read there: what you are on right now, in a few words, first.
 
