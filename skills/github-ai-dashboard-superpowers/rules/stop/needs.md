@@ -1,0 +1,3 @@
+Whether the last message needs anything at all from the user: a choice, a confirmation, an answer, an action, or it stops because it is blocked or waits on them. Say what, in a few words. Nothing when it only reports what was done and found, and the work goes on or is complete without them.
+
+Refusal: Your last message needs something from the user ({needs}), and leaves them to find it in the text. Ask it with `node <skill dir>/scripts/report ask --report <name>`, run in the background. The goal is an insightful dashboard, not getting past this hook: ask about a report you attached that already shows the choice; build a decision report (SKILL.md, "Decisions") only when none does. Leave the message itself to a few words.

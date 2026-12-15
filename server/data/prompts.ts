@@ -17,8 +17,9 @@
 // verdict (GithubService.rows), so the prompt behind it cannot differ by page.
 import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
-import { BUILT_IN_FILES, builtInFile, normalized, promptsAsDefaults, writeBuiltIn } from './prompt-defaults.ts';
-import { PROMPT_IDS, type AnyPromptId, type PluginPromptId, type PromptId, type PromptVersion } from '../../shared/types.ts';
+import { builtInFile, normalized, promptsAsDefaults, RULES_FILES, writeBuiltIn } from './prompt-defaults.ts';
+import { CHECKS, type Check } from '../../skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts';
+import { PROMPT_IDS, CHECK_PROMPT_IDS, type AnyPromptId, type PluginPromptId, type PromptId, type PromptVersion, type CheckPromptId } from '../../shared/types.ts';
 
 /**
  * Around the user's text in every prompt that writes a status. The text can be
@@ -334,13 +335,16 @@ Use plain markdown instead only when nothing changed — a plan, an investigatio
     // Read each time: an edit to the file is the text the next install puts on every machine.
     get builtIn() { return builtInFile('askHook'); },
   },
-  stopHook: {
-    title: 'Rules of the stop hook',
-    usedBy: 'every turn an agent ends in a dashboard terminal: Opus judges it by these rules, and the agent is sent back while one is broken. Each "## heading" is a rule, and its "Refusal:" is what the agent is told',
+  // One per AI check (CHECKS in the hooks' checks.ts), each its own model call: on a turn as it ends, or on a report as it is asked.
+  ...Object.fromEntries(Object.values(CHECKS).map((check): [CheckPromptId, Definition] => [check.id, {
+    title: `${(check as Check).level === 'report' ? 'Report check' : 'Stop check'}: ${check.title}`,
+    usedBy: (check as Check).level === 'report'
+      ? 'every decision report an agent asks about with report ask: Opus judges it by this one rule before the user is asked, at the same time as the other report checks, and nothing is asked when it finds something. The "Refusal:" is what the agent is told'
+      : 'every turn an agent ends in a dashboard terminal: Opus judges it by this one rule, at the same time as the other checks, and the agent is sent back when it finds something. The "Refusal:" is what the agent is told',
     placeholders: [],
     onSave: 'Saving installs the skill again, on the dashboard machine and on every connected ssh host. The next turn is judged with the new text.',
-    get builtIn() { return builtInFile('stopHook'); },
-  },
+    get builtIn() { return builtInFile(check.id); },
+  }])) as Record<CheckPromptId, Definition>,
 };
 
 /** The prompts the plugins declared, by id (plugins.ts registers them when a plugin loads). Their built-in text is the plugin's; it is never written to a source file. */
@@ -403,7 +407,7 @@ export class PromptStore {
     if (!isPluginPrompt(id) && promptsAsDefaults() && normalized(text) !== DEFINITIONS[id].builtIn) {
       writeBuiltIn(id, normalized(text));
       // A built-in text that is a file of its own is read from it, now written.
-      if (!(id in BUILT_IN_FILES)) DEFINITIONS[id].builtIn = normalized(text);
+      if (!(id in RULES_FILES)) DEFINITIONS[id].builtIn = normalized(text);
     }
     const versions = this.versions(id);
     const current = versions.at(-1)!;
@@ -430,6 +434,11 @@ export class PromptStore {
 export function describe(id: AnyPromptId): Pick<Definition, 'title' | 'usedBy' | 'placeholders' | 'onSave'> {
   const { title, usedBy, placeholders, onSave } = definition(id);
   return { title, usedBy, placeholders, onSave };
+}
+
+/** The prompts that check the agents in a dashboard terminal: the ask hook's, then each stop check's. */
+export function hookPrompts(): { id: PromptId; title: string }[] {
+  return (['askHook', ...CHECK_PROMPT_IDS] as PromptId[]).map((id) => ({ id, title: DEFINITIONS[id].title }));
 }
 
 /** A URL or a signal named a prompt: make sure it is one. */

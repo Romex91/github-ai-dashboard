@@ -105,7 +105,7 @@ function dashHeadings(kind: RowKind, query: string): Record<string, Heading> {
     'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: kind === 'Checkout' ? 'PR' : 'Title', sorts: true },
     'path-col': { label: 'Path', sorts: true }, 'branch-col': { label: 'Branch', sorts: true },
     'status-col': { label: 'AI-Status', sorts: true }, 'artifacts-col': { label: `Artifacts ${promptGear({ id: 'artifacts' }, query)}`, sorts: false },
-    'questions-col': { label: `Questions ${promptGear({ id: 'askHook' }, query)}${promptGear({ id: 'stopHook' }, query)}`, sorts: false },
+    'questions-col': { label: 'Questions', sorts: false },
     'ci-col': kind === 'Issue' ? { label: '', sorts: false } : { label: 'CI', sorts: true }, 'days-col': { label: 'Days', sorts: true },
   };
 }
@@ -367,7 +367,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             + `GitHub AI Dashboard - ${date} `
             + `${behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : ''} `
             + `${ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : ''} `
-            + `${attentionView(attention, query, vscode, artifactsOrigin)} `
+            + `${attentionView(attention, query, artifactsOrigin)} `
             + `<span class="header-links">`
               + ` <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
               + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a> `

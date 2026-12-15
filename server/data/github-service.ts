@@ -13,6 +13,7 @@
 // and every verdict are saved under data/ and taken back, and the next pass
 // comes when the saved one is due, not because the process started.
 
+import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
 import { gh, daysSince, retryUnreachable, runCmd, runIn, shOn } from '../lib/helpers.ts';
@@ -28,7 +29,7 @@ import { judgeItem, promptIdFor } from './ai-status.ts';
 import { askJson, claudeVersion } from './claude.ts';
 import { Plugins, pluginPromptId, type HeldTab } from './plugins.ts';
 import { checkForUpdates, installUpdates } from './self-update.ts';
-import { deepData, deepJudge, deepKey, defaultChecklist, type DeepVerdict, type Progress } from './deep-judge.ts';
+import { deepData, deepJudge, deepKey, defaultChecklist, stallCheck, type DeepVerdict, type Progress, type StallVerdict } from './deep-judge.ts';
 import { promptDoc } from './prompt-docs.ts';
 import { isPluginPrompt, prompts } from './prompts.ts';
 import { sentPrompt, writeRule, type BadOutput } from './bad-output.ts';
@@ -36,7 +37,7 @@ import { sentFor, sentSubject } from './sent-prompts.ts';
 import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
 import { createSession, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
-import { NEW_LINES_SHOWN, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type StatusLine } from './checkout-status.ts';
+import { NEW_LINES_SHOWN, sessionStates, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type SessionState, type StatusLine } from './checkout-status.ts';
 import { PortForwards, type DisplayPort } from './port-forwards.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines, userEntered } from './cooperation.ts';
@@ -44,7 +45,7 @@ import { clearArtifacts, clearWork } from './checkout-dir.ts';
 import { cleanAiCache } from './ai-cache.ts';
 import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
-import { count as countArtifacts, file as artifactFile, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
+import { answer as answerArtifact, count as countArtifacts, file as artifactFile, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import type { SystemEvent } from '../../shared/plugin.ts';
 import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
@@ -54,8 +55,8 @@ import { loadRepoNicknames, updateRepoNicknames, type RepoNicknames } from './re
 import { Voice } from './voice.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow, type Attention,
-  checkoutId, cloneAddr, DASH_EVENT_KINDS, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type ModelPick, type PeriodValue, type PortForward, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
+  checkoutId, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  type ModelPick, type PeriodValue, type PortForward, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StatusClass, type PickState, type NextAsk, type Artifact, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
 } from '../../shared/types.ts';
 import {
   fetchMyPRs, fetchReviewPRs, fetchMentionedPRs, fetchAssignedIssues, fetchMentionedIssues, fetchCreatedIssues, fetchCommentedPRs, fetchCommentedIssues,
@@ -316,6 +317,11 @@ const NEWS_MAX_WAIT_MS = 5 * 60_000;
 /** The step on a checkout whose judge failed or named nothing left. */
 const MANUAL_NEXT = 'Decide the next step yourself';
 
+/** A checkout's folder name, as the pages name where something is. */
+function folderOf(addr: string): string {
+  return parseCloneAddr(addr).path.split('/').filter(Boolean).pop() ?? '';
+}
+
 export class GithubService {
   /** One search pass per period. The selector changes it, and a test run can sit on a period of its own. */
   lists = new Map<PeriodValue, Lists>();
@@ -330,11 +336,14 @@ export class GithubService {
    */
   private remotes = new Map<string, Remote>();
   /** What the last pass found attached to the checkouts — see scanArtifacts. Their terminal's group is read when asked (grouped). */
-  private artifacts: Omit<ArtifactRow, 'group' | 'terminated'>[] = [];
+  private artifacts: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[] = [];
   /** By clone address: when what is attached to it last read differently — see artifactsChangedSince. */
   private artifactsAt = new Map<string, number>();
   /** Whether the artifacts were read once: what the first read finds is not news. */
   private artifactsRead = false;
+  /** Settles once the artifacts were read for the first time: a report page open across a restart waits for it, rather than being told its decision is unknown. */
+  private artifactsReadDone: () => void = () => {};
+  private readonly firstArtifactsRead = new Promise<void>((resolve) => { this.artifactsReadDone = resolve; });
   /** Something was attached while a read was under way: read once more after it. */
   private artifactsAgain = false;
   /** The checkouts seen with a terminal open. One leaving this set is a stretch of work ending — see noteTerminals. */
@@ -366,11 +375,19 @@ export class GithubService {
    * Nothing known (since this process started): its start.
    */
   private lookedAt = new Map<string, number>();
+  /** When the user last touched each checkout: typed in its terminal, opened its terminals or an artifact, picked. What Next and the Decisions order go by. */
+  private touchedAt = new Map<string, number>();
+  /** Open decision pages, each told its decision's state whenever it changes (watchPickState). */
+  private stateWatchers = new Set<{ checkout: string; id: string; key: string; sent: string; send: (state: PickState) => void }>();
+  /** Decision pages that answered and wait for their checkout's next question (waitNextAsk). */
+  private askWaiters = new Set<{ addr: string; after: string; send: (next: NextAsk) => void }>();
   private heldSids = new Map<string, string>();
   private shownSids = new Set<string>();
   private readonly startedAt = Date.now();
-  /** The checkouts whose terminals went on unseen past UNSEEN_MS, and were judged again for it: once per stretch. */
-  private longRuns = new Set<string>();
+  /** By clone address, then terminal key: where each agent's Claude Code session stands, as its hooks wrote it (turn-state.ts). */
+  private sessions = new Map<string, Map<string, SessionState>>();
+  /** By terminal key: the stall check of an agent's ended turn, asked once per turn end (`for`: the end it was asked for). */
+  private turnStalls = new Map<string, StallVerdict & { for: number }>();
   /** By clone address: when this process first saw the checkout's newest status. A page that is open asks for the rows restated since its last look. */
   private restatedAt = new Map<string, number>();
   /**
@@ -829,6 +846,27 @@ export class GithubService {
     if (seen === this.checkoutsSeen) return;
     this.checkoutsSeen = seen;
     this.checkoutsAt = Date.now();
+    // A push moved a PR's head: its checks are the new commit's now, and the old failures go with the next verdict.
+    for (const row of new Set([...this.checkoutRows(this.allHosts), ...this.listedRows()])) {
+      // A row that failed waits for the sweep's retry, not for every change of a checkout.
+      if (!row.aiFailed && this.pushDue(row)) this.judge(row).catch((err: Error) => console.error(`judging ${row.repo}#${row.number} after a push failed:`, err.message));
+    }
+  }
+
+  /** What the row's checkouts have pushed of its PR's branch (`origin/<branch>`), sorted and joined — see AiVerdict.pushed. */
+  private pushedOf(row: DashItem, ai: AiVerdict): string {
+    if (row.isIssue || !ai.branch) return '';
+    const indexes = [this.clones, ...this.walks(this.allHosts).map((walk) => walk.index)];
+    const clones = indexes.flatMap((index) => index.get(row.repo.toLowerCase()) ?? [])
+      .filter((clone) => (row.section === 'checkout' ? clone.path === row._checkoutPath : clone.currentBranch === ai.branch));
+    return [...new Set(clones.map((clone) => clone.trackingHead).filter(Boolean))].sort().join(',');
+  }
+
+  /** A checkout pushed a commit of the row's PR that its verdict has not seen: judge it again, once per push. */
+  private pushDue(row: DashItem): boolean {
+    if (!row.ai?.headRefOid) return false;
+    const pushed = this.pushedOf(row, row.ai);
+    return pushed !== (row.ai.pushed ?? '') && pushed.split(',').some((head) => head && head !== row.ai!.headRefOid);
   }
 
   /** Whether the checkouts changed after `since` — see noteCheckouts. */
@@ -1072,9 +1110,10 @@ export class GithubService {
     }));
     const now = found.flat().map((row) => ({ ...row, checkout: this.checkoutId(row.addr) })).sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
     // What each checkout's cell is drawn from: which artifacts, and which of them are fresh.
-    const drawn = (rows: Omit<ArtifactRow, 'group' | 'terminated'>[]): Map<string, string> => {
+    const drawn = (rows: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[]): Map<string, string> => {
       const by = new Map<string, string>();
-      for (const { addr, artifact, fresh } of rows) by.set(addr, `${by.get(addr) ?? ''}${artifact.id}${fresh ? '+' : '-'} `);
+      // An asked decision that got its answer, or that its agent stopped waiting on, reads differently too.
+      for (const { addr, artifact, fresh } of rows) by.set(addr, `${by.get(addr) ?? ''}${artifact.id}${fresh ? '+' : '-'}${artifact.ask ? (artifact.answer ? 'a' : artifact.waiting ? '?' : 's') : ''} `);
       return by;
     };
     const was = drawn(this.artifacts);
@@ -1089,6 +1128,11 @@ export class GithubService {
     }
     this.artifactsRead = true;
     this.artifacts = now;
+    this.artifactsReadDone();
+    // A decision asked or answered changes the status line of a checkout with terminals.
+    for (const addr of new Set([...was.keys(), ...is.keys()])) if (was.get(addr) !== is.get(addr) && this.withTerminals.has(addr)) this.restateAt(addr);
+    this.tellAskWaiters();
+    this.tellStateWatchers();
   }
 
   /** Read the artifacts again. One read at a time; a call during one is read after it, and its promise ends with that read. */
@@ -1123,7 +1167,11 @@ export class GithubService {
    */
   private async noteTerminals(addr: string, any: boolean): Promise<void> {
     if (any) this.withTerminals.add(addr);
-    else if (this.withTerminals.delete(addr)) await forgetCooperation(addr);
+    else if (this.withTerminals.delete(addr)) {
+      // The last terminal closed: the in-depth judge takes the checkout back, and proposes its next action.
+      await forgetCooperation(addr);
+      this.hasNews(addr);
+    }
   }
 
   /** Which checkouts have a terminal right now — one command per machine — so a session that ended by itself is noticed too. */
@@ -1165,7 +1213,7 @@ export class GithubService {
             new Map([...looked.shown].map(([path, screen]) => [cloneAddr(host, path), screen])),
             Date.now(),
           );
-          this.noteLongRuns(Date.now());
+          this.retell(Date.now());
           this.terminalCounts.set(host, this.countTerminals(host, looked.present));
           await Promise.all(paths.map((path) => this.notePresent(cloneAddr(host, path), looked.present.get(path) ?? [])));
           // A red checkout whose terminal just opened joins the "require action" list.
@@ -1181,6 +1229,20 @@ export class GithubService {
           return null;
         });
         if (said) for (const path of paths) this.noteStatus(cloneAddr(host, path), said.get(path) ?? []);
+        // And where each agent's session stands, as its hooks wrote it: an ended turn gets its stall check.
+        const states = await sessionStates(host, paths).catch((err: Error) => {
+          console.error(`agent sessions${host ? ` on ${host}` : ''}: could not be read —`, err.message);
+          return null;
+        });
+        if (states) {
+          for (const path of paths) {
+            const addr = cloneAddr(host, path);
+            const now = states.get(path);
+            if (now?.size) this.sessions.set(addr, now); else this.sessions.delete(addr);
+          }
+          this.checkEndedTurns(Date.now());
+          this.retell(Date.now());
+        }
         // And the changes they asked for to their TODO lists.
         this.takeAsked(host, await takeTodoChanges(host, paths));
         // And the ports the machine asks to show the user: held open here while asked for.
@@ -1227,6 +1289,7 @@ export class GithubService {
    */
   entered(addr: string, terminal: string, line: string): void {
     this.noteAnswer(addr, Date.now());
+    this.touchedAt.set(addr, Date.now());
     if (line) void userEntered(addr, terminal, line).catch(reportFailure);
   }
 
@@ -1259,6 +1322,7 @@ export class GithubService {
    * A checkout the walks do not know (it went away meanwhile) is no event.
    */
   noteActive(checkout: string, kind: 'terminals' | 'artifact', artifactId?: string): void {
+    this.touchedAt.set(checkout, Date.now());
     const place = this.whereIs(checkout);
     if (!place) return;
     const { host, repo, clone } = place;
@@ -1308,6 +1372,7 @@ export class GithubService {
     this.attentionMoved();
     const ai = row.ai!;
     const addr = this.cloneFor(row, ai)?.path;
+    if (addr && this.withTerminals.has(addr)) { this.restateWorking(ai, addr); return; }
     const line = addr ? this.statuses.get(addr)?.at(-1) : undefined;
     // The answer's own time, not when it landed here: one read back from the cache after a restart is as old as it was.
     const judgedAt = this.deeps.get(deepSubject(row))?.verdict?.at ?? 0;
@@ -1322,6 +1387,104 @@ export class GithubService {
     // Red when the writer needs me; otherwise it is work going on, and nothing of mine to do.
     ai.statusClass = line.ask ? 'bad' : 'good';
     ai.statusAt = line.at;
+  }
+
+  /**
+   * The line of a checkout with terminals, worked out by code (docs/overhaul-spec.md, part 1):
+   * - a decision pending: that decision, red;
+   * - its agents, one line each, as their hooks tell (agentsLine): "Working...", or a turn over and what its
+   *   stall check found — "Stalled... Proposed next step: …", red, and so in the Decisions queue;
+   * - no agent's session there (a shell, a script): nothing is told of the terminals, only what was written
+   *   to the checkout's status. Their screens are not read for it (2026-12-15, the user: "stop tracking the
+   *   changes in output").
+   */
+  private restateWorking(ai: AiVerdict, addr: string): void {
+    const { text, cls, at } = this.workingLine(addr, Date.now());
+    if (ai.statusText !== text || ai.statusClass !== cls) ai.statusAt = at;
+    ai.statusText = text;
+    ai.statusClass = cls;
+  }
+
+  /** What restateWorking() puts on the rows of the checkout at `addr`, and since when. */
+  private workingLine(addr: string, now: number): { text: string; cls: StatusClass; at: number } {
+    const line = this.statuses.get(addr)?.at(-1);
+    const decision = this.askedDecisions(addr)[0];
+    if (decision) return { text: decision.title, cls: 'bad', at: Date.parse(decision.created) };
+    if (line && this.pending(addr)) return { text: line.text, cls: 'bad', at: line.at };
+    const agents = this.agentsOf(addr);
+    if (agents.length) return this.agentsLine(agents);
+    return { text: line?.text ?? 'No agent running', cls: 'good', at: line?.at ?? now };
+  }
+
+  /** The terminals of the checkout at `addr` that run a Claude Code session its hooks told of, with where it stands. */
+  private agentsOf(addr: string): { name: string; key: string; state: SessionState }[] {
+    const states = this.sessions.get(addr);
+    return (this.present.get(addr) ?? []).flatMap((terminal) => {
+      const state = states?.get(terminal.key);
+      return state ? [{ name: terminal.name, key: terminal.key, state }] : [];
+    });
+  }
+
+  /**
+   * One line per agent, by its hooks: at work, or its turn over and what the
+   * stall check found there. A stalled one is red, so the checkout is in the
+   * Decisions queue. One agent alone goes without its name.
+   */
+  private agentsLine(agents: { name: string; key: string; state: SessionState }[]): { text: string; cls: StatusClass; at: number } {
+    const lines = agents.map(({ name, key, state }) => {
+      const stall = this.turnStalls.get(key);
+      const said = state.state === 'working' ? { text: 'Working...', cls: 'good' as const }
+        : !stall || stall.for !== state.at || !stall.at ? { text: 'Turn ended', cls: 'good' as const }
+        : stall.stalled ? { text: stall.nextStep ? `Stalled... Proposed next step: ${stall.nextStep}` : `Stalled... ${stall.status}`, cls: 'bad' as const }
+        : { text: stall.status, cls: 'good' as const };
+      return { ...said, text: agents.length > 1 ? `${name}: ${said.text}` : said.text, at: Math.max(state.at, stall?.for === state.at ? stall.at : 0) };
+    });
+    // The red ones first: they are what the user is wanted for.
+    lines.sort((a, b) => (a.cls === b.cls ? 0 : a.cls === 'bad' ? -1 : 1));
+    return { text: lines.map((one) => one.text).join(' · '), cls: lines.some((one) => one.cls === 'bad') ? 'bad' : 'good', at: Math.max(...lines.map((one) => one.at)) };
+  }
+
+  /**
+   * After a look: each agent whose turn ended since its last check gets a stall
+   * check — the turn's end is the moment to tell whether its work waits on the
+   * user —, unless a decision of the checkout already waits on them.
+   */
+  private checkEndedTurns(now: number): void {
+    if (!DEEP_JUDGE) return;
+    for (const [addr] of this.sessions) {
+      if (this.pending(addr)) continue;
+      const row = this.checkoutRow(addr);
+      const clone = row?.ai && this.cloneFor(row, row.ai);
+      if (!row || !clone) continue;
+      for (const agent of this.agentsOf(addr)) {
+        if (agent.state.state !== 'ended' || this.turnStalls.get(agent.key)?.for === agent.state.at) continue;
+        // Asked once per turn end: `at: 0` until the answer is in.
+        this.turnStalls.set(agent.key, { stalled: false, status: '', nextStep: '', at: 0, for: agent.state.at });
+        const others = this.agentsOf(addr).filter((one) => one.key !== agent.key).map((one) => `${one.name} (${one.state.state === 'working' ? 'at work' : 'its turn over'})`);
+        const activity = `The agent in terminal "${agent.name}" ended its turn ${Math.round((now - agent.state.at) / 60000)} min ago, with no decision asked of me.`
+          + (others.length ? ` The other agents here: ${others.join(', ')}.` : '') + ' Judge that agent\'s work.';
+        const subject = deepSubject(row);
+        const lane = this.deepTurn++ % DEEP_LANES;
+        this.setJudging(addr, true);
+        this.deepLanes[lane] = this.deepLanes[lane]!
+          .then(() => stallCheck(subject, row.ai!, clone, this.progressOf(subject), this.historyOf(addr), activity, agent.state.at))
+          .then((verdict) => {
+            if (this.turnStalls.get(agent.key)?.for === agent.state.at) this.turnStalls.set(agent.key, { ...verdict, at: verdict.at || Date.now(), for: agent.state.at });
+            this.setJudging(addr, false);
+            this.restateAt(addr);
+          }, (err: Error) => { this.setJudging(addr, false); console.error(`stall check failed in ${addr} (${agent.name}):`, err.message); });
+      }
+    }
+  }
+
+  /** After a look: a checkout with terminals whose line reads differently now (a minute more of quiet, a first look) says it again. */
+  private retell(now: number): void {
+    for (const [addr] of this.activity.states()) {
+      if (!this.withTerminals.has(addr)) continue;
+      const ai = this.checkoutRow(addr)?.ai;
+      const { text, cls } = this.workingLine(addr, now);
+      if (ai && (ai.statusText !== text || ai.statusClass !== cls)) this.restateAt(addr);
+    }
   }
 
   /**
@@ -1353,19 +1516,19 @@ export class GithubService {
    * machine; and whether the voice is on.
    */
   attention(hosts: string[], todos: Todo[] | null): Attention {
-    const needing = this.needingAction(hosts);
-    const attached = needing.length ? this.artifactRows(hosts) : [];
-    const rows = needing.map((action) => ({ ...action, artifacts: attached.filter((artifact) => artifact.addr === action.row._checkoutPath) }));
+    const rows = this.needingAction(hosts).map((action) => ({ ...action,
+      asks: this.askedDecisions(action.row._checkoutPath!).map((artifact) => this.nextAsk(action.row._checkoutPath!, artifact)) }));
     const busy = new Set([...this.withTerminals].map((addr) => parseCloneAddr(addr).host));
     const idle = rows.length ? null : todos?.find((todo) => todo.checkoutTo && !busy.has(parseCloneAddr(todo.checkoutTo.addr).host)) ?? null;
     if (!rows.length && idle?.subject !== this.offered?.subject) { this.offered = idle; this.attentionMoved(); }
     return { rows, idle, voice: this.voice.unmuted };
   }
 
-  /** The checkouts with a terminal open whose status is red, the latest to turn red first. */
-  needingAction(hosts: string[]): Omit<ActionRow, 'artifacts'>[] {
+  /** The checkouts with a terminal open whose status is red: the ones I touched last first (docs/overhaul-spec.md, part 6), then the latest to turn red. */
+  needingAction(hosts: string[]): Omit<ActionRow, 'asks'>[] {
+    const touched = (row: DashItem) => this.touchedAt.get(row._checkoutPath!) ?? 0;
     return this.checkoutRows(hosts).filter((row) => row.ai?.statusClass === 'bad' && this.withTerminals.has(row._checkoutPath!))
-      .map((row) => ({ row, since: row.ai!.statusAt ?? row.ai!.at })).sort((a, b) => b.since - a.since);
+      .map((row) => ({ row, since: row.ai!.statusAt ?? row.ai!.at })).sort((a, b) => touched(b.row) - touched(a.row) || b.since - a.since);
   }
 
   /** The statuses of a checkout as a judge is shown them: who said what, how long ago. */
@@ -1433,21 +1596,184 @@ export class GithubService {
     return `The terminals have been printing for ${minutes(busy)} without a minute's pause. I last looked at them ${minutes(now - this.seenAt(addr, now))} ago.`;
   }
 
-  /**
-   * After a look at the terminals: a checkout whose terminals went on unseen
-   * past UNSEEN_MS has its subject judged again, now told how long that is —
-   * the judge says whether it looks stuck. Once per stretch: the stretch ends
-   * when the terminals stand still or I look.
-   */
-  private noteLongRuns(now: number): void {
-    for (const [addr, state] of this.activity.states()) {
-      const long = state === 'active' && this.waitsOnMe(addr, now);
-      if (!long) this.longRuns.delete(addr);
-      else if (!this.longRuns.has(addr)) {
-        this.longRuns.add(addr);
-        this.hasNews(addr);
-      }
+  /** A decision waits on the user in the checkout at `addr`: a report asked with `report ask` and not answered, or its newest status asks and nothing was typed there since. */
+  private pending(addr: string): boolean {
+    if (this.askedDecisions(addr).length) return true;
+    const line = this.statuses.get(addr)?.at(-1);
+    return !!line?.ask && line.at > (this.answeredAt.get(addr) ?? 0);
+  }
+
+  /** The decisions asked in the checkout at `addr` with `report ask` that wait on a pick, the oldest first. */
+  private askedDecisions(addr: string): Artifact[] {
+    return this.artifactRows(this.allHosts).filter((row) => row.addr === addr && row.artifact.ask && this.askState(row.artifact, row.terminated) === 'pending')
+      .map((row) => row.artifact).sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  /** Whether a decision report takes a pick: only while its `report ask` waits. Answered, replaced, its terminal ended, or the agent stopped waiting: read-only. */
+  private askState(artifact: Artifact, terminated: boolean): PickState['state'] {
+    if (artifact.answer) return 'answered';
+    if (artifact.version < artifact.versions) return 'replaced';
+    if (terminated) return 'ended';
+    if (!artifact.waiting) return 'stopped';
+    return 'pending';
+  }
+
+  /** The decision report `id` of the checkout `checkout`, held to its key: a request without the report's key gets nothing. */
+  private askedReport(checkout: string, id: string, key: string): { addr: string; artifact: Artifact; terminated: boolean } {
+    const addr = this.cloneAddr(this.addrOf(checkout));
+    const row = this.artifactRows(this.allHosts).find((each) => each.addr === addr && each.artifact.id === id);
+    const ask = row?.artifact.ask;
+    if (!row || !ask || ask.key.length < 16 || ask.key.length !== key.length || !timingSafeEqual(Buffer.from(ask.key), Buffer.from(key))) {
+      throw new Error('No decision report with that key here. Reload the report.');
     }
+    return { addr, artifact: row.artifact, terminated: row.terminated };
+  }
+
+  /** What a decision report's page shows: whether it takes a pick, and its earlier versions' answers. */
+  pickState(checkout: string, id: string, key: string): PickState {
+    const { addr, artifact, terminated } = this.askedReport(checkout, id, key);
+    const versions = this.artifacts.map((row) => row.artifact)
+      .filter((each) => this.artifacts.some((row) => row.addr === addr && row.artifact === each) && each.terminalId === artifact.terminalId && each.file === artifact.file);
+    // Which version stood when something was said: the newest one created before it.
+    const first = Math.min(...versions.map((each) => Date.parse(each.created)));
+    const standing = (at: string) => Math.max(1, ...versions.filter((each) => Date.parse(each.created) <= Date.parse(at)).map((each) => each.version));
+    // Every version's answer, this one's included: the page draws only the history.
+    const answers = versions.filter((each) => each.version <= artifact.version && each.answer)
+      .map((each) => ({ who: 'you' as const, version: each.version, text: each.answer, at: each.created }));
+    const asked = this.artifacts.map((row) => row.artifact)
+      .filter((each) => each.question && each.terminalId === artifact.terminalId && Date.parse(each.created) >= first
+        && this.artifacts.some((row) => row.addr === addr && row.artifact === each))
+      .sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
+    const replies = asked
+      .flatMap((each, n) => [
+        // Words typed on the page since the reply before are already there as that version's answer: the reply's
+        // question repeats them, often in the agent's own spelling, so it is never compared word for word.
+        ...(answers.some((said) => Date.parse(said.at) <= Date.parse(each.created) && (n === 0 || Date.parse(said.at) > Date.parse(asked[n - 1]!.created)))
+          ? [] : [{ who: 'you' as const, version: standing(each.created), text: each.question, at: each.created }]),
+        { who: 'agent' as const, version: standing(each.created), text: each.answerHead, at: each.created },
+      ]);
+    return {
+      state: this.askState(artifact, terminated),
+      pendingHere: this.askedDecisions(addr).length,
+      status: this.checkoutRow(addr)?.ai?.statusClass ?? '',
+      answer: artifact.answer,
+      newest: artifact.versions,
+      history: [...answers, ...replies].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
+    };
+  }
+
+  /**
+   * A decision page that was answered waits for its checkout's next question:
+   * `send` gets it once one is asked (at once, when one waits already). The
+   * returned function stops the wait (the page went away).
+   */
+  /**
+   * A decision page's state, now and after every read of the artifacts that
+   * changes it: the moment its agent stops waiting the page turns read-only.
+   */
+  /** Resolves once the artifacts were read since the start: before that, no decision report is known. */
+  artifactsReady(): Promise<void> {
+    return this.firstArtifactsRead;
+  }
+
+  /** The tmux session (`$3`) the artifact `id` of the checkout at `addr` was attached from, while it is still open; empty when not. */
+  askerOf(addr: string, id: string): string {
+    const artifact = this.artifacts.find((row) => row.addr === addr && row.artifact.id === id)?.artifact;
+    return (artifact && this.present.get(addr)?.find((terminal) => terminal.key === artifact.terminalId)?.id) ?? '';
+  }
+
+  watchPickState(checkout: string, id: string, key: string, send: (state: PickState) => void): () => void {
+    const state = this.pickState(checkout, id, key);
+    const watcher = { checkout, id, key, sent: JSON.stringify(state), send };
+    send(state);
+    this.stateWatchers.add(watcher);
+    return () => this.stateWatchers.delete(watcher);
+  }
+
+  private tellStateWatchers(): void {
+    for (const watcher of this.stateWatchers) {
+      const state = this.pickState(watcher.checkout, watcher.id, watcher.key);
+      const json = JSON.stringify(state);
+      if (json === watcher.sent) continue;
+      watcher.sent = json;
+      watcher.send(state);
+    }
+  }
+
+  waitNextAsk(checkout: string, id: string, key: string, send: (next: NextAsk) => void): () => void {
+    const { addr } = this.askedReport(checkout, id, key);
+    const waiter = { addr, after: id, send };
+    const now = this.askedDecisions(addr).find((each) => each.id !== id);
+    if (now) { send(this.nextAsk(addr, now)); return () => {}; }
+    this.askWaiters.add(waiter);
+    return () => this.askWaiters.delete(waiter);
+  }
+
+  /** After a read of the artifacts: each waiting page whose checkout was asked something new gets it. */
+  private tellAskWaiters(): void {
+    for (const waiter of this.askWaiters) {
+      const next = this.askedDecisions(waiter.addr).find((each) => each.id !== waiter.after);
+      if (!next) continue;
+      this.askWaiters.delete(waiter);
+      waiter.send(this.nextAsk(waiter.addr, next));
+    }
+  }
+
+  private nextAsk(addr: string, artifact: Artifact): NextAsk {
+    return { checkout: this.checkoutId(addr), id: artifact.id, open: artifact.open, question: artifact.ask?.question || artifact.title, where: folderOf(addr) };
+  }
+
+  /**
+   * Next on a decision page: the oldest decision waiting in ANOTHER checkout,
+   * the checkouts the user touched last first (docs/overhaul-spec.md, part 6). Null when none waits.
+   */
+  nextDecision(checkout: string, id: string, key: string): NextAsk | null {
+    return this.nextDecisionFrom(this.askedReport(checkout, id, key).addr);
+  }
+
+  private nextDecisionFrom(addr: string): NextAsk | null {
+    const others = [...new Set(this.artifacts.map((row) => row.addr))].filter((each) => each !== addr)
+      .sort((a, b) => (this.touchedAt.get(b) ?? 0) - (this.touchedAt.get(a) ?? 0));
+    for (const other of others) {
+      const first = this.askedDecisions(other)[0];
+      if (first) return this.nextAsk(other, first);
+    }
+    return null;
+  }
+
+  /**
+   * The user picked on a decision report's page: `pick` is an option's letter
+   * (with an optional note), or '' for words instead of a pick. The answer goes
+   * to the agent waiting in `report ask`; a decision nobody waits on takes none.
+   */
+  async pick(checkout: string, id: string, key: string, pick: string, note: string): Promise<void> {
+    const { addr, artifact, terminated } = this.askedReport(checkout, id, key);
+    const state = this.askState(artifact, terminated);
+    if (state !== 'pending') throw new Error(`This decision takes no pick: ${state === 'replaced' ? `version ${artifact.versions} replaced it` : state === 'ended' ? 'its terminal ended' : state === 'stopped' ? 'the agent stopped waiting for it' : 'it is answered'}.`);
+    const option = artifact.ask!.options.find((each) => each.key === pick);
+    if (pick && !option) throw new Error(`No option ${pick} in this decision.`);
+    const words = note.trim();
+    if (!option && !words) throw new Error('Pick an option or write something.');
+    const text = option ? `${option.key}: ${option.name}${words ? ` — ${words}` : ''}` : words;
+    await answerArtifact(addr, id, text);
+    this.noteAnswer(addr, Date.now());
+    // A pick is a touch of the checkout, like opening its artifact (the Decisions order, part 6).
+    this.noteActive(addr, 'artifact', id);
+    await this.scanArtifacts();
+    this.restateAt(addr);
+  }
+
+  /** The row of the checkout at `addr`, judged; undefined while it has none. */
+  private checkoutRow(addr: string): DashItem | undefined {
+    return [...this.rows.values()].find((row) => row.ai && this.cloneFor(row, row.ai)?.path === addr);
+  }
+
+  /** Every row of the checkout at `addr` says its status again, on the open pages too. */
+  private restateAt(addr: string): void {
+    this.restatedAt.set(addr, Date.now());
+    for (const row of this.rows.values()) if (row.ai && this.cloneFor(row, row.ai)?.path === addr) this.restate(row);
+    // A status that turns red or green: a decision page's tab icon follows it.
+    this.tellStateWatchers();
   }
 
   /** A machine's terminals from one look: its tmux sessions, by the state of their checkout. */
@@ -1488,13 +1814,13 @@ export class GithubService {
    * terminal it does not run at all.
    */
   private onActivity(addr: string): void {
+    this.restateAt(addr);
     if (!DEEP_JUDGE) return;
     void newLines(addr, NEW_LINES_SHOWN).then((lines) => {
       if (!lines) return;
-      // The same news may rename its terminals: the AI's names follow the work, and keep while they fit.
+      // The news may rename its terminals: the AI's names follow the work, and keep while they fit.
       void renameAutoNamed(addr).then(() => this.lookAgain(addr)).catch((err: Error) => console.error(`terminal names of ${addr}:`, err.message));
-      this.hasNews(addr);
-    }).catch((err: Error) => console.error(`status update failed for ${addr}:`, err.message));
+    }).catch((err: Error) => console.error(`terminal names of ${addr}:`, err.message));
   }
 
   /**
@@ -1585,14 +1911,20 @@ export class GithubService {
    * last look is not ended. A session is told by its key, not its name or id:
    * tmux reuses both.
    */
-  private grouped(row: Omit<ArtifactRow, 'group' | 'terminated'>): ArtifactRow {
-    const { artifact } = row;
-    if (!artifact.terminalId) return { ...row, group: 'outside tmux', terminated: false };
-    const { host } = parseCloneAddr(row.addr);
-    const live = [...this.present].filter(([addr]) => parseCloneAddr(addr).host === host).flatMap(([, terminals]) => terminals)
+  private grouped(row: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>): ArtifactRow {
+    const { group, terminated } = this.terminalOf(row);
+    const pending = !!row.artifact.ask && this.askState(row.artifact, terminated) === 'pending';
+    // A decision blocks its agent while it waits; made or abandoned, it is history: under "older".
+    return { ...row, fresh: pending || (!row.artifact.ask && row.fresh), group, terminated, pending };
+  }
+
+  private terminalOf({ addr, artifact }: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>): { group: string; terminated: boolean } {
+    if (!artifact.terminalId) return { group: 'outside tmux', terminated: false };
+    const { host } = parseCloneAddr(addr);
+    const live = [...this.present].filter(([one]) => parseCloneAddr(one).host === host).flatMap(([, terminals]) => terminals)
       .find((terminal) => terminal.key === artifact.terminalId);
-    if (live) return { ...row, group: live.session, terminated: false };
-    return { ...row, group: artifact.terminal, terminated: (this.presentLooked.get(host) ?? 0) > Date.parse(artifact.created) };
+    if (live) return { group: live.session, terminated: false };
+    return { group: artifact.terminal, terminated: (this.presentLooked.get(host) ?? 0) > Date.parse(artifact.created) };
   }
 
   /** The user pressed the cross on an artifact: it leaves every page now, and stays out of every later read — an answer moves under "older questions" instead. */
@@ -1759,12 +2091,12 @@ export class GithubService {
     const key = rowKey(item);
     return coalesce(this.judging, key, () => judgeItem(item, { login: this.username, teams: this.teams }).then(
       (ai) => {
-        item.ai = ai; delete item.aiFailed; delete item.aiError;
+        item.ai = { ...ai, pushed: this.pushedOf(item, ai) }; delete item.aiFailed; delete item.aiError;
         this.judgedAt.set(key, Date.now());
         this.saveVerdicts();
         if (item.html_url && ai.branch && item.section !== 'checkout') item._lastEditAt = editAt(this.cloneOn(item.repo, ai.branch));
         this.fillClones();
-        this.deepen(item, ai); this.restate(item); return ai;
+        this.deepen(item, item.ai); this.restate(item); return item.ai;
       },
       (err: unknown) => { item.aiFailed = true; item.aiError = err instanceof Error ? err.message : String(err); throw err; },
     ));
@@ -1831,7 +2163,8 @@ export class GithubService {
     const url = deepSubject(item);
     if (!DEEP_JUDGE || item.isIssue || !url || (item.html_url && !ai.branch)) return;
     const clone = this.cloneFor(item, ai);
-    if (!clone) return;
+    // A checkout with terminals gets its agents' stall checks, and nothing more (checkEndedTurns).
+    if (!clone || this.withTerminals.has(clone.path)) return;
     const progress = this.progressOf(url);
     const review = this.isReview(url);
     // Left out while there was no news since the start: the answers given before a restart stay valid.
@@ -1944,6 +2277,8 @@ export class GithubService {
    * NEWS_MAX_WAIT_MS all the same.
    */
   private hasNews(addr: string): void {
+    // A checkout with terminals has no judge to wait for: its stall check runs on its own clocks.
+    if (this.withTerminals.has(addr)) return;
     if (DEEP_JUDGE) this.setJudging(addr, true);
     const due = this.newsDue.get(addr);
     if (due) clearTimeout(due.timer);
@@ -2351,7 +2686,7 @@ export class GithubService {
     // Nor from the notifications' two: the next notification is read with the new text, and one already shown keeps its answer.
     if (id === 'needsMe' || id === 'reviewReason') return;
     // No verdict was computed from these either: they are part of the skill the agents and the hooks read, so that is installed again.
-    if (id === 'artifacts' || id === 'askHook' || id === 'stopHook') {
+    if (id === 'artifacts' || id === 'askHook' || isCheckPrompt(id)) {
       this.skillsEdited();
       return;
     }
@@ -2381,7 +2716,7 @@ export class GithubService {
     const rows = new Set([...this.checkoutRows(this.allHosts), ...this.listedRows()]);
     const due = [...rows]
       // Running checks on my PR finish within minutes, and the feed owes me the result.
-      .filter((row) => all || !row.ai || Date.now() - row.ai.at > verdictTtl(row) || (row.section === 'mine' && row.ai.ci === 'pending'))
+      .filter((row) => all || !row.ai || Date.now() - row.ai.at > verdictTtl(row) || (row.section === 'mine' && row.ai.ci === 'pending') || this.pushDue(row))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     const total = due.length;
     const worker = async (): Promise<void> => {
@@ -2702,6 +3037,6 @@ export const githubService = new GithubService();
 /** What each kind of answer is called, to the model that writes a rule against it. */
 const BAD_LABELS: Record<PromptId, string> = {
   prStatus: 'status', prCorrespondence: 'status', issueStatus: 'status', issueCorrespondence: 'status', deepJudge: 'status',
-  nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopHook: 'refusal',
+  nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopUnanswered: 'refusal', stopNeeds: 'refusal', stopStalling: 'refusal', stopGaveUp: 'refusal', stopReportsAttached: 'refusal', stopCoopWrite: 'refusal', reportOneDecision: 'refusal', reportScreenshots: 'refusal', reportRules: 'refusal', reportInsight: 'refusal',
   needsMe: 'notification triage', reviewReason: 'review request reason',
 };

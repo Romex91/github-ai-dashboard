@@ -24,7 +24,8 @@ import { limits } from './data/limits.ts';
 import { ColumnWidths } from './data/column-widths.ts';
 import { ColumnLayoutStore } from './data/column-layout.ts';
 import { columnsMenu } from './render/column-menu-view.ts';
-import { prompts, promptId } from './data/prompts.ts';
+import { markdown } from './render/markdown.ts';
+import { hookPrompts, prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
 import { buildDashboardHtml, patchCheckouts } from './render/dashboard-html.ts';
 import { pluginPanel, type PluginTabView } from './render/plugin-tab-view.ts';
@@ -41,11 +42,11 @@ import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes }
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, href, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
-import { attentionView, portsView, terminalsTabTitle, tooManyViews, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
+import { attentionView, portsView, tabStatus, terminalsTabTitle, tooManyViews, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import { HeldViews, VIEWS_PER_CHECKOUT } from './lib/held-views.ts';
 import * as artifacts from './data/artifacts.ts';
-import { answerDialog, artifactMime, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage, TERMINALS_LINK } from './render/artifact-view.ts';
+import { answerDialog, artifactMime, artifactUrl, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage, TERMINALS_LINK } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -181,12 +182,12 @@ function tvView(req: http.IncomingMessage): TvView {
 }
 
 /** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
-function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'terminalArtifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention' | 'todo' | 'ports'> {
+function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'terminalArtifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention' | 'todo' | 'ports' | 'hookPrompts'> {
   return {
     checkout: githubService.checkoutOf(addr), shown: githubService.shownOf(addr), repoColors: githubService.repoColors,
     terminalArtifacts: githubService.terminalArtifacts(addr), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
     columnLayouts: columnLayoutFor(req).all(), attention: githubService.attention(hostsOf(req), todosOf(req)), todo: githubService.checkoutTodo({ addr }),
-    ports: githubService.portsOf(addr, viewerOf(req)),
+    ports: githubService.portsOf(addr, viewerOf(req)), hookPrompts: hookPrompts(),
   };
 }
 
@@ -641,6 +642,12 @@ function requireThisMachine(req: http.IncomingMessage, what: string): void {
  * that made it as its Origin. The nearest such page is an artifact — written
  * by an agent, served one port up, free to run any script.
  */
+/** A checkout as the artifacts server's paths spell it (base64url of its id): what a report page sends. */
+const fromPath = (segment: string): string => Buffer.from(segment, 'base64url').toString();
+
+/** A decision report reads its state and sends its pick from the artifacts port: any origin may read the answer, because the report's key is the guard. */
+const PICK_CORS = { 'Access-Control-Allow-Origin': '*' };
+
 function requireOwnPage(req: http.IncomingMessage): void {
   const origin = req.headers.origin;
   if (origin && (origin === 'null' || new URL(origin).host !== req.headers.host)) throw new Error('This dashboard only takes requests from its own page.');
@@ -661,6 +668,15 @@ function handleRaw(req: http.IncomingMessage, res: http.ServerResponse, handler:
   handler().catch((err: Error) => {
     console.error(`${req.url} failed:`, err);
     if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' });
+    res.end(err.message);
+  });
+}
+
+/** handleRaw for the two routes a report page calls from the artifacts port: its failure carries the CORS header too, so the page can read why. */
+function handlePick(req: http.IncomingMessage, res: http.ServerResponse, handler: () => Promise<void>): void {
+  handler().catch((err: Error) => {
+    console.error(`${reqUrl(req).pathname} failed:`, err.message);
+    if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain', ...PICK_CORS });
     res.end(err.message);
   });
 }
@@ -761,7 +777,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     return;
   }
   // Every button on the page is a POST, and none of them asks who is pressing.
-  if (req.method === 'POST') requireOwnPage(req);
+  // One exception: a decision report's Pick, sent from the artifacts port, which proves itself with the report's key instead (pick()).
+  if (req.method === 'POST' && pathname !== '/api/pick') requireOwnPage(req);
   // A display answers only what is about this machine; the rest is the main's.
   if (mainLink && !DISPLAY_LOCAL.has(pathname) && !pathname.startsWith('/public/')) {
     toMain(req, res, mainLink.dashboardPort);
@@ -949,7 +966,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (load !== sentLoad) patch.patchSignals(load);
         sentLoad = load;
         // The heading's "require action" button and its list, as statuses turn red and green.
-        const attention = attentionView(githubService.attention(hosts, todosOf(req)), requestQuery(req), githubService.vscode, artifactsOriginOf(req));
+        const attention = attentionView(githubService.attention(hosts, todosOf(req)), requestQuery(req), artifactsOriginOf(req));
         if (attention !== sentAttention) patch.patchElements(attention);
         sentAttention = attention;
         const triage = triageFor(req);
@@ -1253,13 +1270,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // The heading's offer when nothing requires action: a PR waiting on me, checked out on a machine with no terminal open.
     handlePost(req, res, async () => {
       await githubService.checkoutForTodo(param(req, 'subject'), githubService.cloneAddr(param(req, 'to')));
-      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), githubService.vscode, artifactsOriginOf(req))); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), artifactsOriginOf(req))); });
     });
   } else if (pathname === '/api/voice' && req.method === 'POST') {
     // The heading's speaker: checkouts that turn red said out loud on this machine, or muted.
     handlePost(req, res, () => {
       githubService.voice.set(param(req, 'on') === '1');
-      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), githubService.vscode, artifactsOriginOf(req))); });
+      return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), artifactsOriginOf(req))); });
     });
   } else if (pathname === '/api/todo-manual-done' && req.method === 'POST') {
     // A step done by hand ticked: "Review PR manually", "Reply to @…" and the like.
@@ -1323,8 +1340,53 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // A checkout's terminals page: what a row's tmux link opens. Empty; it asks /api/terminals.
     requireLocal(req);
     handleGet(req, res, async () => buildTerminalsPageHtml({
-      clonePath: param(req, 'clonePath'), tabTitle: terminalsTabTitle(githubService.checkoutOf(githubService.cloneAddr(param(req, 'clonePath'))), githubService.cloneAddr(param(req, 'clonePath')), githubService.repoNicknames), columnWidths: columnWidthsFor(req).all(), activity: githubService.terminalActivity(hostsOf(req)), pageHosts: pageHostsFor(req), query: requestQuery(req),
+      clonePath: param(req, 'clonePath'), tabTitle: terminalsTabTitle(githubService.checkoutOf(githubService.cloneAddr(param(req, 'clonePath'))), githubService.cloneAddr(param(req, 'clonePath')), githubService.repoNicknames),
+      tabStatus: tabStatus(githubService.checkoutOf(githubService.cloneAddr(param(req, 'clonePath')))), columnWidths: columnWidthsFor(req).all(), activity: githubService.terminalActivity(hostsOf(req)), pageHosts: pageHostsFor(req), query: requestQuery(req),
+      start: param(req, 'start') !== '0', asker: param(req, 'asker'), rowOnly: param(req, 'row') === '1',
     }));
+  } else if (pathname === '/api/pick-state' && req.method === 'GET') {
+    // A decision report's page, on the artifacts port: another origin, so the answer carries a CORS header. Without the report's key, nothing.
+    // A stream: its state now, then each change, so the page turns read-only the moment its agent stops waiting.
+    handlePick(req, res, async () => {
+      // Open across a restart: its decision is known once the artifacts were read again.
+      await githubService.artifactsReady();
+      let open = false;
+      const stop = githubService.watchPickState(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'), (state) => {
+        if (!open) { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', ...PICK_CORS }); open = true; }
+        // The chat's words are markdown, drawn as the dashboard draws its own (render/markdown.ts): the report page has no parser.
+        res.write(`data: ${JSON.stringify({ ...state, history: state.history.map((h) => ({ ...h, html: markdown(h.text) })) })}\n\n`);
+      });
+      req.on('close', stop);
+    });
+  } else if (pathname === '/api/pick-next' && req.method === 'GET') {
+    // An answered decision page waits here for its checkout's next question: one event with its address, then the end.
+    handlePick(req, res, async () => {
+      // Open across a restart: its decision is known once the artifacts were read again.
+      await githubService.artifactsReady();
+      const checkout = fromPath(param(req, 'checkout')), id = param(req, 'id'), key = param(req, 'key');
+      githubService.pickState(checkout, id, key); // throws on an unknown report or key, while an error status can still be sent
+      // Headers first: a next question already waiting is sent at once, and without these the browser refuses it and asks again forever.
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', ...PICK_CORS });
+      const stop = githubService.waitNextAsk(checkout, id, key, (next) => {
+        res.end(`data: ${JSON.stringify({ path: artifactUrl('', next.checkout, next.id, next.open) })}\n\n`);
+      });
+      req.on('close', stop);
+    });
+  } else if (pathname === '/api/next-decision' && req.method === 'GET') {
+    // Next: another checkout's decision, the one the user touched last first; null when none waits.
+    handlePick(req, res, async () => {
+      const next = githubService.nextDecision(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...PICK_CORS })
+        .end(JSON.stringify(next && { path: artifactUrl('', next.checkout, next.id, next.open) }));
+    });
+  } else if (pathname === '/api/pick' && req.method === 'POST') {
+    // Sent as text/plain, so the browser sends it without asking first (no preflight); the key in it is what lets it in.
+    handlePick(req, res, async () => {
+      const data = JSON.parse((await bodyOf(req)).toString('utf8')) as Record<string, unknown>;
+      await githubService.artifactsReady();
+      await githubService.pick(fromPath(String(data.checkout ?? '')), String(data.id ?? ''), String(data.key ?? ''), String(data.pick ?? ''), String(data.note ?? ''));
+      res.writeHead(204, PICK_CORS).end();
+    });
   } else if (pathname === '/api/terminals' && req.method === 'GET') {
     // The terminals page filling itself (`start`: a checkout with no terminal
     // gets its first one), and asking again after a terminal exits.
@@ -1366,9 +1428,9 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // an artifact attached. Compared as drawn, so nothing that changes it is missed.
     requireLocal(req);
     const addr = githubService.cloneAddr(param(req, 'clonePath'));
-    // One view of the checkout, for as long as this stream is open; the view a browser has no connection left for is told so.
-    const letGo = heldViews.take(`${req.headers['x-ghd-viewer'] ?? 'here'} ${req.headers.host}`);
-    if (!letGo) { void sendPatches(req, res, (patch) => { patch.patchElements(tooManyViews(VIEWS_PER_CHECKOUT)); }); return; }
+    // One view of the checkout, for as long as this stream is open. The newest wins: the oldest view is let go of, and told so.
+    let evicted = false;
+    const letGo = heldViews.take(`${req.headers['x-ghd-viewer'] ?? 'here'} ${req.headers.host}`, () => { evicted = true; });
     res.on('close', letGo);
     sendPatches(req, res, async (patch) => {
       let open = true;
@@ -1384,16 +1446,18 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sentTitle = '';
       const sentArts = new Map<string, string>();
       while (open) {
+        // In place of its terminals, the view that was let go of says why; the stream ends, and the page asks no more.
+        if (evicted) { patch.patchElements(tooManyViews(VIEWS_PER_CHECKOUT)); return; }
         const drawn = checkoutFor(req, addr);
         const row = terminalRow(addr, drawn);
         if (row !== sent) patch.patchElements(row);
         sent = row;
-        // The tab's title, which turns red while the checkout needs the user: seen from a tab in the background.
-        const title = terminalsTabTitle(drawn.checkout, addr, githubService.repoNicknames);
-        if (title !== sentTitle) patch.patchSignals(JSON.stringify({ _tabTitle: title }));
+        // The tab's title, and its icon, a dot that turns red while the checkout needs the user: seen from a tab in the background.
+        const title = JSON.stringify({ _tabTitle: terminalsTabTitle(drawn.checkout, addr, githubService.repoNicknames), _tabStatus: tabStatus(drawn.checkout) });
+        if (title !== sentTitle) patch.patchSignals(title);
         sentTitle = title;
         // The head's "require action" button and its list, as statuses turn red and green.
-        const attention = attentionView(drawn.attention, drawn.query, drawn.vscode, drawn.artifactsOrigin);
+        const attention = attentionView(drawn.attention, drawn.query, drawn.artifactsOrigin);
         if (attention !== sentAttention) patch.patchElements(attention);
         sentAttention = attention;
         // The head's TODOs button and its checklist, as the judge or an agent changes the list.
@@ -1837,9 +1901,12 @@ http.createServer((req, res) => {
     const [checkout = '', id = '', ...path] = reqUrl(req).pathname.split('/').slice(1).map(decodeURIComponent);
     // A checkout id (machine:path), which any dashboard makes the same: resolved to how THIS one reaches it.
     const addr = githubService.cloneAddr(githubService.addrOf(Buffer.from(checkout, 'base64url').toString()));
-    // A report's "Terminals" button: the checkout's terminals page on the dashboard, one port down. No artifact is read.
+    // A report's top row and its × (docs/overhaul-spec.md, part 4): the checkout's terminals page on the dashboard, one port down (`row=1`: the row alone),
+    // in a frame. It opens no shell, and the terminal the report was attached from (`artifact`) has a green border.
     if (id === TERMINALS_LINK && !path.length) {
-      res.writeHead(302, { Location: `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${PORT}${href('/terminals', { clonePath: addr }, '')}` });
+      // Green only inside the report's frame: the report's × opens the same address as a whole tab (a 'document' load), and there no terminal is the report's.
+      const asker = req.headers['sec-fetch-dest'] === 'document' ? '' : githubService.askerOf(addr, param(req, 'artifact'));
+      res.writeHead(302, { Location: `http://${(req.headers.host ?? 'localhost').replace(/:\d+$/, '')}:${PORT}${href('/terminals', { clonePath: addr, start: 0, asker, ...(param(req, 'row') === '1' && { row: 1 }) }, '')}` });
       res.end();
       return;
     }

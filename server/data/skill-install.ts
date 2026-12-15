@@ -16,10 +16,11 @@
 // ssh host connected now, so every agent reads the new text in its next
 // session, without a restart. A host that is away gets it when it connects.
 import { createHash } from 'node:crypto';
-import { readFileSync, watch } from 'node:fs';
+import { readdirSync, readFileSync, watch } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { shOn, shq } from '../lib/helpers.ts';
 import { prompts } from './prompts.ts';
+import { RULES_FILES } from './prompt-defaults.ts';
 import type { PromptId } from '../../shared/types.ts';
 import { machineName } from './machine-name.ts';
 
@@ -28,7 +29,7 @@ export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
   {
     name: SKILL_NAME,
-    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/question', 'scripts/terminals', 'scripts/hooks/context.ts', 'scripts/hooks/rules.ts', 'scripts/hooks/claude.ts', 'scripts/hooks/ask-hook.ts', 'scripts/hooks/stop-hook.ts', 'scripts/hooks/stop-prompt.ts', 'rules/ask.md', 'rules/stop.md', 'scripts/dashboard-terminal', 'scripts/ports', 'assets/report.html', 'assets/console-screenshot.html'],
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/question', 'scripts/terminals', 'rules/ask.md', 'scripts/dashboard-terminal', 'scripts/ports', 'assets/report.html', 'assets/console-screenshot.html'],
     commands: ['scripts/artifact', 'scripts/question', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/dashboard-terminal', 'scripts/ports'],
   },
   { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
@@ -80,7 +81,7 @@ export function agentLineScript(): string {
 /**
  * Registers the Decisions hooks in ~/.claude/settings.json: scripts/hooks/ask-hook.ts on
  * AskUserQuestion and scripts/hooks/stop-hook.ts on Stop, each held to its
- * rules/<hook>.md (the `askHook` and `stopHook` prompts). Held by the harness, not left to an
+ * rules/ask.md, rules/stop/ and rules/report/ (the `askHook` and the AI checks' prompts). Held by the harness, not left to an
  * agent's memory of the Decisions rules. Run with
  * each new version, in a login shell with npx's folder first, as the install
  * itself: a version manager's node is a shim that works only there. The hook
@@ -100,8 +101,10 @@ export function hooksScript(): string {
     // An earlier install's entry is replaced, not added again: the node it names may have moved, and so may the hook.
     "const register = (event, name, entry) => { s.hooks[event] = [...(s.hooks[event] || []).filter((m) => !(m.hooks || []).some((h) => String(h.command).includes(name))), entry]; };",
     "register('PreToolUse', 'ask-hook', { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: command('ask-hook') }] });",
-    // An Opus call: give it a minute, past the 50 s the script allows the call.
-    "register('Stop', 'stop-hook', { hooks: [{ type: 'command', command: command('stop-hook'), timeout: 60 }] });",
+    // Its checks run at once, each an Opus call of at most 400 s (200 s, tried twice): 900 s holds them, so a slow call is never cut off.
+    "register('Stop', 'stop-hook', { hooks: [{ type: 'command', command: command('stop-hook'), timeout: 900 }] });",
+    // Each session's turn, for the status line (turn-state.ts): started, interrupted, idle a minute after its end, gone.
+    "for (const [event, matcher] of [['UserPromptSubmit'], ['PreToolUse'], ['Interrupt'], ['Notification', 'idle_prompt'], ['SessionEnd']]) register(event, 'turn-state', { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: command('turn-state') }] });",
     "fs.writeFileSync(f, JSON.stringify(s, null, 2) + '\\n');",
   ].join(' ');
   return `"\${SHELL:-sh}" -lc ${shq(`PATH="$GHD_NPX_DIR:$PATH" node -e ${shq(merge)}`)}`;
@@ -134,12 +137,16 @@ export function artifactsSection(slot: string): string {
   return section.replace(ARTIFACTS_SLOT, () => slot);
 }
 
-/** The hooks' rules: each file is the text of its prompt in use, edited from the gears on the Questions column. */
-const RULES: Record<string, PromptId> = { 'rules/ask.md': 'askHook', 'rules/stop.md': 'stopHook' };
+/** The hooks' rules: each file is the text of its prompt in use, edited from the prompts gear under a terminal. */
+const RULES = Object.fromEntries(Object.entries(RULES_FILES).map(([id, file]) => [file, id as PromptId]));
 
 /** Each skill's files as they are installed NOW: the superpowers SKILL.md carries the artifacts prompt in use, the rules the hooks' prompts. */
 function skillFiles(): { skill: string; name: string; bytes: Buffer }[] {
-  return SKILLS.flatMap(({ name: skill, files }) => files.map((name) => {
+  // The hooks and their stop checks as their folders hold them NOW: a file added while the server runs is installed with
+  // the rest, never a hook without the file it imports or the check it reads.
+  const folder = (dir: string, ext: string): string[] => readdirSync(new URL(`../../skills/${SKILL_NAME}/${dir}/`, import.meta.url)).filter((file) => file.endsWith(ext)).map((file) => `${dir}/${file}`);
+  const hooks = [...folder('scripts/hooks', '.ts'), ...folder('rules/stop', '.md'), ...folder('rules/report', '.md')];
+  return SKILLS.flatMap(({ name: skill, files }) => (skill === SKILL_NAME ? [...files, ...hooks] : files).map((name) => {
     const rules = skill === SKILL_NAME ? RULES[name] : undefined;
     return {
       skill,
@@ -163,7 +170,8 @@ function skillFiles(): { skill: string; name: string; bytes: Buffer }[] {
 function installScript(): string {
   const files = skillFiles();
   // A hash of what is installed, so a machine that has exactly this is left alone — and one with an older prompt is not.
-  const version = createHash('md5').update(JSON.stringify(files.map((file) => [file.skill, file.name, file.bytes.toString('base64')]))).digest('hex').slice(0, 12);
+  // The hooks' registration is part of what is installed: a change to it (a timeout) is a new version too.
+  const version = createHash('md5').update(JSON.stringify(files.map((file) => [file.skill, file.name, file.bytes.toString('base64')]))).update(hooksScript()).digest('hex').slice(0, 12);
   const stage = (skill: string): string => `/tmp/${skill}-${version}`;
   const add = (skill: string): string => `PATH="$GHD_NPX_DIR:$PATH" DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add ${stage(skill)} --global --agent claude-code --skill ${skill} --copy --yes`;
   return [

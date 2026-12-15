@@ -17,7 +17,7 @@
 //     status            `git status --short` when it was attached
 import { runIn } from '../lib/helpers.ts';
 import { DIR } from './checkout-dir.ts';
-import { cloneAddr, type Artifact, type ArtifactKind, type ArtifactRow } from '../../shared/types.ts';
+import { cloneAddr, type Artifact, type ArtifactKind, type ArtifactRow, type ReportAsk } from '../../shared/types.ts';
 
 /** How much of an answer the listing carries: enough for the line that shows it, never the whole answer. */
 const ANSWER_HEAD = 600;
@@ -36,7 +36,14 @@ const LIST = `${DIR} && [ -d "$d/artifacts" ] && for m in "$d/artifacts"/*/meta;
   [ -e "$a/hidden" ] && printf 'hidden=1\\n'
   # An answer's first bytes, on one line: what its line in the Questions column shows.
   grep -q '^question=' "$m" && printf 'answer_head=%s\\n' "$(head -c ${ANSWER_HEAD} "$a/file/$f" | base64 | tr -d '\\n')"
+  # A decision asked with \`report ask\`, and the pick taken for it (pickFor).
+  [ -f "$a/ask" ] && printf 'ask=%s\\n' "$(base64 < "$a/ask" | tr -d '\\n')"
+  [ -f "$a/answer" ] && printf 'answer=%s\\n' "$(base64 < "$a/answer" | tr -d '\\n')"
+  # Its \`report ask\` still waits: no answer, and the process alive.
+  [ -f "$a/ask" ] && [ ! -f "$a/answer" ] && kill -0 "$(sed -n 's/.*"pid":\\([0-9]*\\).*/\\1/p' "$a/ask")" 2>/dev/null && printf 'waiting=1\\n'
   cat "$m"
+  # Its page in the folder it was attached from is gone (the report was removed or is being rebuilt): it opens its kept copy.
+  o=$(sed -n 's/^open=//p' "$m"); case "$o" in dir/*) [ -f "$a/$o" ] || printf 'open=file/%s\\n' "$f";; esac
 done 2>/dev/null
 :`;
 /** The in-depth judge reads this many of the newest artifacts, and this much of each. */
@@ -102,6 +109,9 @@ function parse(out: string): Artifact[] {
       hidden: field.has('hidden'),
       question: text('question'),
       answerHead: Buffer.from(text('answer_head'), 'base64').toString('utf8'),
+      ask: field.has('ask') ? JSON.parse(Buffer.from(text('ask'), 'base64').toString('utf8')) as ReportAsk : null,
+      answer: Buffer.from(text('answer'), 'base64').toString('utf8'),
+      waiting: field.has('waiting'),
       version: 0,
       versions: 0,
     };
@@ -139,7 +149,7 @@ async function list(addr: string): Promise<Artifact[]> {
  * command per checkout would be thirty of them, each a round trip over ssh.
  * A path that is gone since the walk is skipped.
  */
-export async function overview(host: string | null, paths: string[]): Promise<Omit<ArtifactRow, 'checkout' | 'group' | 'terminated'>[]> {
+export async function overview(host: string | null, paths: string[]): Promise<Omit<ArtifactRow, 'checkout' | 'group' | 'terminated' | 'pending'>[]> {
   if (!paths.length) return [];
   const out = await sh(cloneAddr(host, '/'), `for p in "$@"; do
   cd "$p" 2>/dev/null || continue
@@ -180,6 +190,18 @@ export async function hide(addr: string, id: string, mark: 'hidden' | 'cleared' 
   await sh(addr, `${STORE}; d="$s/$1"
 [ -d "$d" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
 : > "$d/$2"`, [id, mark], `${mark === 'cleared' ? 'clear' : 'hide'} artifact ${id}`);
+}
+
+/**
+ * The user's pick for a decision asked with `report ask`: written to the
+ * artifact's `answer` file, which the waiting agent reads.
+ */
+export async function answer(addr: string, id: string, text: string): Promise<void> {
+  assertId(id);
+  await sh(addr, `${STORE}; d="$s/$1"
+[ -f "$d/ask" ] || { echo "artifact $1 asks nothing" >&2; exit 1; }
+[ -e "$d/answer" ] && { echo "artifact $1 is answered already" >&2; exit 1; }
+printf %s "$2" > "$d/answer.part" && mv "$d/answer.part" "$d/answer"`, [id, text], `answer the decision ${id}`);
 }
 
 /** One file of an artifact's directory, whole. base64 on the way, because a command's output is text. */

@@ -5,6 +5,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { inflateSync } from 'node:zlib';
+import { randomBytes } from 'node:crypto';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -47,7 +49,8 @@ SCREENSHOTS
          a decision with three or four options: one --image per option, in their order
   report console --report fix-cli --title "…" --command "npm test"
          --left-output-file before.txt --right-output-file after.txt
-         the same command's saved output on each side, drawn as a pair of terminal screenshots; mark it like a pair
+         the same command's saved output on each side, drawn as a pair of terminal screenshots; mark it like a pair.
+         A program's output only: never text a model wrote (a judge's finding, an answer, your own prose)
   report mark --report login-race --section s1 --label "Session after logout"          on a pair
          --left-x 320 --left-y 88 --left-note "still signed in"
          --right-x 320 --right-y 88 --right-note "signed out" [--ring-radius 12]
@@ -63,7 +66,7 @@ SCREENSHOTS
          Best --under the screenshots it leads to.
 
 UNDER ANOTHER SECTION
-  --under s1 on any command that adds a section (pair, screenshots, console, code, move, texts,
+  --under s1 on any command that adds a section (pair, screenshots, console, code, move,
          measure, custom, steps): drawn inside s1, after what s1 holds. Removing s1 removes it too.
 
 CODE
@@ -111,26 +114,28 @@ CUSTOM — only what the user asked for
          --asked is the user's request, in their words; the page heads the section with it.
          Never your own idea: anything you want to show goes in the sections above
 
-TEXT
-  report texts --report pick-todo --title "The checklist" --text 'Run deep review\\nRun QA' --text '…'
-         options (or two sides) that are words, not screens: a list, a wording, a prompt.
-         One --text per side, in their order, drawn side by side in the sides' colors.
-         \\n starts a new line; a line starting "- " or "1. " is a list item
-  report mark --report pick-todo --section s1 --label "First step" --position above    on texts
-         --target-screenshot 1 --target-line-containing "Run deep review" --target-note "review first"
-         like three or four screenshots, with a line of the n-th text in place of x and y
-
 NUMBERS
   report measure --report r --title "Page load" --how "shaka-perf compare, 10 runs" --unit ms
          --row-label "Dashboard" --values "1200, 950"     once per row: one number per side, in order,
          drawn as one bar per side in the side's color
 
 FINISH
+  report text --report r          the report as text, as the hooks and the user's chat read it (its report.md):
+         read it before you ask; a screen drawn in characters instead of a screenshot shows here
   report show --report r          the outline, and every problem attach would refuse it for:
          the rules it breaks, then the red boxes and console errors of its page in headless Chrome
   report attach --report r --artifact-title "Fixed: token refresh raced the logout"
          builds it and loads it in headless Chrome first; a report that breaks a rule
          or draws a red box is not attached, and every problem is printed
+  report ask --report pick-layout [--artifact-title "Decide: settings layout"] [--reply "…"]
+         a decision only: attaches it like attach, asks the user on the dashboard, and WAITS
+         for the pick. Run it in the background (run_in_background); it prints the answer when
+         it comes ("A: One long page", "A: One long page — keep the old button", or the user's
+         own words) and exits, which wakes you. Asking the same report again makes a new version
+         and ends the older one's wait ("replaced by version 3")
+         AI checks judge it first and may refuse it. Fix what you can; what you cannot or should not
+         (evidence that cannot be had, a cost out of proportion to the decision), answer with
+         --reply "<what, why, and what the report shows instead>": the checks weigh it next round
   report remove --report r --part s3     a section (s3) with everything under it, a mark (s3.m1),
          a file (s3.f1), a note (s3.f1.n1) or a hide (s3.f1.h1)
   report remove --report r --whole-report
@@ -177,12 +182,13 @@ const FLAGS = {
   align: { one: ['report', 'section', 'file', 'algorithm'], many: ['keep-paired-line-containing'] },
   hide: { one: ['report', 'section', 'file', 'from-line-containing', 'to-line-containing', 'rows-around-notes'], bool: ['all-but-rows-near-notes'] },
   measure: { one: ['report', 'under', 'title', 'how', 'unit'], many: ['row-label', 'values'] },
-  texts: { one: ['report', 'under', 'title'], many: ['text'] },
   custom: { one: ['report', 'under', 'title', 'asked', 'html-file', 'text'] },
   move: { one: ['report', 'under', 'old-path', 'new-path', 'old-version', 'new-version', 'title', 'add-to-section'] },
   remove: { one: ['report', 'part'], bool: ['whole-report'] },
   show: { one: ['report'] },
+  text: { one: ['report'] },
   attach: { one: ['report', 'artifact-title'] },
+  ask: { one: ['report', 'artifact-title', 'reply'] },
   list: {},
   coverage: { one: ['old-version', 'new-version'] },
 };
@@ -250,7 +256,7 @@ const PROBLEM_HINT = 'what problem are you trying to solve with this prompt?';
 // A decision's title is the question asked in the prompt tool, word for word.
 const TITLE_MAX = { change: 8, decision: 40 };
 const KINDS = ['change', 'decision'];
-const ALLOWED = { change: ['shots', 'texts', 'code', 'measure', 'custom', 'steps'], decision: ['shots', 'texts', 'code', 'measure', 'custom', 'steps'] };
+const ALLOWED = { change: ['shots', 'code', 'measure', 'custom', 'steps'], decision: ['shots', 'code', 'measure', 'custom', 'steps'] };
 const COLORS = ['green', 'red', 'grey'];
 const color = (what, c) => (COLORS.includes(c) ? c : refuse(`${what} is green, red or grey, not "${c ?? ''}"`));
 
@@ -293,6 +299,46 @@ function keepImage(slug, file) {
   copyFileSync(from, join(dirOf(slug), name));
   return name;
 }
+/**
+ * An 8-bit RGB or RGBA PNG (what Chrome saves) as its rows of pixel bytes, or null for any other kind.
+ * Enough for shotsDiffer; no package to install on every machine the skill runs on.
+ */
+function pngPixels(file) {
+  const b = readFileSync(file);
+  if (b.readUInt32BE(0) !== 0x89504e47) return null;
+  const w = b.readUInt32BE(16), h = b.readUInt32BE(20), depth = b[24], color = b[25], interlace = b[28];
+  const bpp = color === 6 ? 4 : color === 2 ? 3 : 0;
+  if (depth !== 8 || !bpp || interlace) return null;
+  const idat = [];
+  for (let at = 8; at < b.length;) {
+    const len = b.readUInt32BE(at), type = b.toString('latin1', at + 4, at + 8);
+    if (type === 'IDAT') idat.push(b.subarray(at + 8, at + 8 + len));
+    at += len + 12;
+  }
+  const raw = inflateSync(Buffer.concat(idat)), stride = w * bpp, out = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)], row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x++) {
+      const left = x >= bpp ? out[y * stride + x - bpp] : 0, up = y ? out[(y - 1) * stride + x] : 0, ul = y && x >= bpp ? out[(y - 1) * stride + x - bpp] : 0;
+      const p = left + up - ul, pa = Math.abs(p - left), pb = Math.abs(p - up), pc = Math.abs(p - ul);
+      const pred = [0, left, up, (left + up) >> 1, pa <= pb && pa <= pc ? left : pb <= pc ? up : ul][f];
+      out[y * stride + x] = (row[x] + pred) & 255;
+    }
+  }
+  return { w, h, bpp, out };
+}
+/** Whether two screenshots of a section show something different: more than 0.1% of their pixels, so a blinking cursor is no difference. */
+function shotsDiffer(slug, one, other) {
+  if (one.output !== undefined || other.output !== undefined) return one.output !== other.output;
+  const a = pngPixels(join(dirOf(slug), one.image)), b = pngPixels(join(dirOf(slug), other.image));
+  if (!a || !b) return !readFileSync(join(dirOf(slug), one.image)).equals(readFileSync(join(dirOf(slug), other.image)));
+  if (a.w !== b.w || a.h !== b.h) return true;
+  let differ = 0;
+  for (let i = 0; i < a.w * a.h; i++) {
+    for (let c = 0; c < 3; c++) if (Math.abs(a.out[i * a.bpp + c] - b.out[i * b.bpp + c]) > 16) { differ++; break; }
+  }
+  return differ > a.w * a.h / 1000;
+}
 function pngSize(slug, name) {
   const b = readFileSync(join(dirOf(slug), name));
   if (b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
@@ -306,7 +352,6 @@ function outline(slug, r) {
   if (r.kind === 'decision') for (const o of r.options) out.push(`  option ${o.key}: ${o.name}${o.recommended ? ' (recommended)' : ''}`);
   for (const s of r.sections) {
     out.push(`  ${s.id}  ${s.type}  ${s.title || ''}${s.parent ? `  (under ${s.parent})` : ''}`);
-    if (s.type === 'texts') (s.annotations || []).forEach((a, i) => out.push(`      ${s.id}.m${i + 1}  ${a.at}: ${a.label.replace(/\n/g, ' ')}`));
     if (s.type === 'shots') {
       s.shots.forEach((shot, i) => out.push(`      screenshot ${i + 1}: ${sideNames(r)[i] ?? '(no such side)'}`));
       (s.annotations || []).forEach((a, i) => out.push(`      ${s.id}.m${i + 1}  ${a.at ? `${a.at}: ` : ''}${a.label.replace(/\n/g, ' ')}`));
@@ -477,7 +522,7 @@ function optionsFile(f) {
       return { side: t.side, line, note: t.note };
     }),
   }));
-  return { path: f.path, versions: f.versions, texts, annotations };
+  return { path: f.path, versions: f.versions, texts, annotations, hides: f.hides || [] };
 }
 
 /** One file as the page draws it: git's diff, each note on its line, hidden rows out, the rest "Not this decision". */
@@ -564,15 +609,23 @@ function markdownOf(r) {
     const pct = first ? Math.round((v - first) / first * 1000) / 10 : null;
     return `${sign(diff)}${Math.abs(diff)}${unit ? ` ${unit}` : ''}${pct != null ? ` (${sign(pct)}${Math.abs(pct)}%)` : ''}`;
   };
+  const MAX = 150;
+  const capped = (text) => { const lines = String(text).trimEnd().split('\n'); return lines.length > MAX ? `${lines.slice(0, MAX).join('\n')}\n… ${lines.length - MAX} more lines` : lines.join('\n'); };
+  /** A change's file: its diff, as the page shows it. A decision's file: each option's text, or past MAX lines each other option's change to the first (the page folds what they share). */
+  const codeText = (f) => {
+    if (!f.texts) return [`\`\`\`diff\n${capped(f.diff)}\n\`\`\``];
+    if (f.texts.every((t) => t.split('\n').length <= MAX)) return f.texts.map((t, i) => `  **${names[i]}:**\n\n${fence(t)}`);
+    return f.texts.slice(1).map((t, i) => `  **${names[i + 1]}, its change to ${names[0]}:**\n\n\`\`\`diff\n${capped(diffOf(f.texts[0], t))}\n\`\`\``);
+  };
   const body = (s) => {
     if (s.type === 'shots' && s.console) return [`\`$ ${s.command}\``, ...s.shots.map((shot, i) => `**${names[i]}:**\n\n${fence(shot.output)}`), ...marks(s)];
     if (s.type === 'shots') return [`_One screenshot per side: ${names.join(', ')}._`, ...marks(s)];
-    if (s.type === 'texts') return [...s.texts.map((t, i) => `**${names[i]}**\n\n${t}`), ...marks(s)];
     if (s.type === 'steps') return [s.steps.map((step, i) => `${i + 1}. ${step}`).join('\n'), s.outcomes.map((o, i) => `- **${names[i]}:** ${o}${tick(i)}`).join('\n')];
     if (s.type === 'custom') return [`_You asked: “${s.asked}”_`, s.text ?? '_(see the report)_'];
     if (s.type === 'measure') return [`Measured: ${s.how}`, s.rows.map((row) => `- ${row.label}: ${row.values.map((v, i) => `${names[i]} ${v}${s.unit ? ` ${s.unit}` : ''}${i ? `, ${delta(v, row.values[0], s.unit)}` : ''}`).join('; ')}`).join('\n')];
-    if (s.type === 'code') return s.files.map((f) => [`- \`${f.path}\``, ...(f.notes || []).map((n) => `  ${mark(n.label,
-      n.targets ? n.targets.map((t) => [t.side, t.note]) : [[0, n.oldNote], [1, n.newNote]])}`)].join('\n'));
+    // The lines themselves, as the page shows them: a judge given only the file name calls the section empty.
+    if (s.type === 'code') return s.files.map((f) => [`- \`${f.path}\``, ...codeText(f), ...(f.annotations || []).map((n) => `  ${mark(n.label,
+      n.targets ? n.targets.map((t) => [t.side, t.note]) : [[0, n.left?.note], [1, n.right?.note]])}`)].join('\n'));
     return [];
   };
   const out = [`## ${r.title}`, `**Problem:** ${r.problem}`];
@@ -587,7 +640,8 @@ function markdownOf(r) {
   return out.join('\n\n') + '\n';
 }
 function build(slug, r) {
-  const data = { ...built(slug, r), markdown: markdownOf(r) };
+  const page = built(slug, r);
+  const data = { ...page, markdown: markdownOf(page) };
   writeFileSync(join(dirOf(slug), 'report.md'), data.markdown);
   const template = readFileSync(join(ASSETS, 'report.html'), 'utf8');
   const at = template.search(/<script type="application\/json" id="report">/);
@@ -632,16 +686,15 @@ function rules(r) {
   // Every report says what problem it is about: a reader who cannot tell asks, and the report failed.
   if (!r.problem) out.push(`no problem stated: report set --report ${r.slug} --what-problem "…" (${PROBLEM_HINT})`);
   if (r.kind === 'decision' && r.options.length < 2) out.push(`a decision needs at least two options: report option --report ${r.slug} --letter A --name "…" --summary "…"`);
-  if (!r.sections.length) out.push('no sections: add screenshots (pair, screenshots, console), texts, code or a measure');
+  if (!r.sections.length) out.push('no sections: add screenshots (pair, screenshots, console), code (words in no file: save each option to a file, report code --option-version file:…), steps or a measure');
   for (const s of r.sections) {
     const n = sideNames(r).length;
-    if (s.type === 'texts' && s.texts.length !== n) out.push(`${s.id} has ${s.texts.length} texts and the report ${n} sides (${sideNames(r).join(', ')}): remove it (report remove --report ${r.slug} --part ${s.id}) and add one --text per side`);
     if (s.type === 'shots' && s.shots.length !== n) out.push(`${s.id} has ${s.shots.length} screenshots and the report ${n} sides (${sideNames(r).join(', ')}): remove it (report remove --report ${r.slug} --part ${s.id}) and add one screenshot per side`);
+    // Screenshots that differ carry an annotation naming the difference: checked here, by pixels, not by a model reading the report.
+    if (s.type === 'shots' && s.shots.length > 1 && !s.annotations.length && s.shots.slice(1).some((x) => shotsDiffer(r.slug, s.shots[0], x))) {
+      out.push(`${s.id} "${s.title}": its screenshots differ and no annotation names the difference: report mark --report ${r.slug} --section ${s.id} --label "…" with an end on every side it shows on`);
+    }
     if (s.type === 'steps' && s.outcomes.length !== n) out.push(`${s.id} has ${s.outcomes.length} outcomes and the report ${n} sides: remove it (report remove --report ${r.slug} --part ${s.id}) and add it again with one outcome per side`);
-    // Every difference is pointed at: an unmarked set of screenshots or texts leaves the user to spot it.
-    if (s.type === 'shots' && !(s.annotations || []).length) out.push(`${s.id}: no mark on the screenshots: ${s.shots.length === 2 ? `report mark --report ${r.slug} --section ${s.id} --label "what differs" --left-x … --left-y … --left-note "…" --right-x … --right-y … --right-note "…"` : `report mark --report ${r.slug} --section ${s.id} --label "what differs" --position above --target-screenshot 1 --target-x … --target-y … --target-note "…" (once per screenshot)`}`);
-    if (s.type === 'texts' && !(s.annotations || []).length) out.push(`${s.id}: no mark on the texts: report mark --report ${r.slug} --section ${s.id} --label "what differs" --position above --target-screenshot 1 --target-line-containing "…" --target-note "…" (once per text it shows on)`);
-    if (s.type === 'code' && r.kind === 'decision') s.files.forEach((f, i) => { if (!f.notes.length) out.push(`${s.id}.f${i + 1} ${f.path}: no note: report note --report ${r.slug} --section ${s.id} --file ${f.path} --label "what differs" --target-option 1 --target-line-containing "…" --target-note "…" (once per option it shows on)`); });
     if (s.type === 'code' && r.kind !== 'decision') s.files.forEach((f, i) => { if (!f.notes.length && codeFile(f).total.hunks) out.push(`${s.id}.f${i + 1} ${f.path}: no note, so none of its lines is shown: report note --report ${r.slug} --section ${s.id} --file ${f.path} --label "…" --old-line-containing "…" --new-line-containing "…" …, or report remove --report ${r.slug} --part ${s.id}.f${i + 1}`); });
   }
   return out;
@@ -740,29 +793,10 @@ const COMMANDS = {
   },
   mark(a, r, slug) {
     const s = section(r, a.one('section'));
-    if (s.type !== 'shots' && s.type !== 'texts') refuse(`${s.id} is a ${s.type} section: marks go on screenshots or texts`);
+    if (s.type !== 'shots') refuse(`${s.id} is a ${s.type} section: marks go on screenshots (on code: report note)`);
     s.annotations ||= [];
     const label = drawn('--label', need('--label', a.one('label')), 15);
-    if (s.type === 'texts') {
-      // The same marks as on three or four screenshots, with a line of the text in place of x and y.
-      if (['left-x', 'right-x', 'ring-radius', 'target-x', 'target-y'].some((f) => a.has(f))) refuse(`${s.id} is a texts section: its marks take --position and --target-screenshot, --target-line-containing, --target-note (a line of the text in place of x and y)`);
-      const at = a.one('position');
-      if (!['above', 'below'].includes(at)) refuse(`--position is above or below: where the label sits, over or under the texts`);
-      if (s.annotations.filter((x) => x.at === at).length >= 2) refuse(`${s.id} has two labels ${at} already, the most it takes: remove one first (report remove --report ${slug} --part ${s.id}.m…), or put it ${at === 'above' ? 'below' : 'above'}`);
-      // --target-option, as on code; --target-screenshot is the same number, the n-th text.
-      const key = a.has('target-option') ? 'target-option' : 'target-screenshot';
-      const targets = groups(a, [key, 'target-line-containing', 'target-note']).map((t, i) => {
-        const shot = number(`--${key} ${i + 1}`, t[key]) - 1;
-        if (!Number.isInteger(shot) || shot < 0 || shot >= s.texts.length) refuse(`arrow ${i + 1}: --target-screenshot is 1 to ${s.texts.length} (the n-th text), not ${t['target-screenshot']}`);
-        const lines = s.texts[shot].split('\n').filter((x) => x.includes(t['target-line-containing']));
-        if (lines.length !== 1) refuse(`arrow ${i + 1}: "${t['target-line-containing']}" is on ${lines.length} lines of text ${shot + 1}; give a piece of text on exactly one line`);
-        return { shot, line: t['target-line-containing'], note: drawn(`--target-note ${i + 1}`, t['target-note'], 4) };
-      });
-      if (!targets.length) refuse('a label needs at least one arrow: --target-screenshot, --target-line-containing, --target-note');
-      s.annotations.push({ at, label, targets });
-      return;
-    }
-    if (a.has('target-line-containing') || a.has('target-option')) refuse(`${s.id} is a screenshots section: --target-option and --target-line-containing are for texts and code; a screenshot takes --target-screenshot, --target-x and --target-y`);
+    if (a.has('target-line-containing') || a.has('target-option')) refuse(`${s.id} is a screenshots section: --target-option and --target-line-containing are for code (report note); a screenshot takes --target-screenshot, --target-x and --target-y`);
     if (s.shots.length === 2) {
       if (a.has('position') || a.has('target-screenshot')) refuse(`${s.id} is a pair: its marks take --left-… and --right-…, not --position or --target-…`);
       const left = point('--left', a.one('left-x'), a.one('left-y'), a.one('left-note'));
@@ -905,19 +939,22 @@ const COMMANDS = {
       : { from: need('--from-line-containing (or --all-but-rows-near-notes)', a.one('from-line-containing')), to: need('--to-line-containing', a.one('to-line-containing')) };
     if (h.context != null && h.context < 0) refuse('--rows-around-notes is a number of rows, 0 or more');
     f.hides ||= [];
+    // A decision's file: the page folds each changed stretch away from the notes (or inside the range), against option A's version.
+    if (f.versions) {
+      if (h.from !== undefined) {
+        const a = side(f.path, f.versions[0]).split('\n');
+        const at = a.findIndex((l) => l.includes(h.from));
+        if (at < 0) refuse(`${f.path}: no line of option A's version holds "${h.from}"`);
+        if (!a.slice(at).some((l) => l.includes(h.to))) refuse(`${f.path}: no line of option A's version holds "${h.to}" from "${h.from}" on`);
+      }
+      f.hides.push(h);
+      say(`${f.path}: the page folds every changed stretch ${h.context != null ? `more than ${h.context} rows from a note` : `from "${h.from}" to "${h.to}"`}`);
+      return;
+    }
     const d = codeFile({ ...f, hides: [...f.hides, h] });
     f.hides.push(h);
     say(`${f.path}: ${d.hiddenRows} rows hidden, ${d.cover.hiddenChanged} of them changed lines; ${d.diff.split(/^@@ /m).length - 1} hunks shown`);
     if (d.cover.hiddenChanged) say('Hidden changes are explained nowhere until another report shows them with a note: report coverage lists every such line.');
-  },
-  /** One text per side, side by side: what to compare when the options are words. */
-  texts(a, r) {
-    const n = sideNames(r).length;
-    // `\n` typed in a shell argument is a new line too: a real one is awkward to quote.
-    const texts = a.all('text').map((t) => t.replace(/\\n/g, '\n').trim());
-    if (texts.length !== n) refuse(`the report has ${n} sides (${sideNames(r).join(', ') || 'no options yet'}): give one --text per side, in that order; got ${texts.length}`);
-    texts.forEach((t, i) => { if (!t) refuse(`--text ${i + 1} is empty`); limit(`--text ${i + 1}`, t, 120); });
-    return addSection(r, { type: 'texts', title: need('--title', a.one('title')), texts });
   },
   /**
    * Something the user asked to see that no other section shows: an HTML
@@ -1127,6 +1164,7 @@ async function main() {
   // Before load: a report too old to load is still removed whole.
   if (command === 'remove' && a.has('whole-report')) { COMMANDS.remove(a, null, slug); return; }
   const r = load(slug);
+  if (command === 'text') { process.stdout.write(markdownOf(built(slug, r))); return; }
   if (command === 'show') {
     say(outline(slug, r));
     // The same checks as attach, so a report built ahead is ready: its attach succeeds at once.
@@ -1134,6 +1172,60 @@ async function main() {
     if (!found.length) found.push(...redBoxes(build(slug, r).out));
     say(found.length ? `\nstill to do:\n${found.map((p) => `  - ${p}`).join('\n')}` : '\nready: report attach will take it as it is');
     return;
+  }
+  if (command === 'ask') {
+    if (r.kind !== 'decision') refuse('report ask asks a decision: this report is a change (attach it instead)');
+    // One key for the report, the same for all its versions: its page sends it with the pick, and the dashboard takes no pick without it.
+    const keyFile = join(dirOf(slug), 'key');
+    if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(24).toString('hex'));
+    const key = readFileSync(keyFile, 'utf8').trim();
+    r.ask = { key };
+    const title = a.one('artifact-title') || `Decide: ${r.title}`;
+    const { out } = build(slug, r);
+    const found = rules(r);
+    if (!found.length) found.push(...redBoxes(out));
+    if (found.length) {
+      say(`${slug}: NOT asked. Fix each, then run report ask again:`);
+      for (const p of found) say(`  - ${p}`);
+      process.exit(1);
+    }
+    // The AI checks (hooks/report-check.ts), before the user is asked: one decision, real screenshots, the report rules, a choice they can make.
+    // --reply answers their last refusal: the checks weigh it in the next round. A refusal is negotiated, never given up on.
+    const judged = spawnSync(process.execPath, [join(HERE, 'hooks', 'report-check.ts'), dirOf(slug), title, a.one('reply') || ''], { encoding: 'utf8' });
+    if (judged.status !== 0) {
+      process.stderr.write(judged.stderr || '');
+      say(`${slug}: NOT asked: ${judged.stdout.trim() || 'the report checks failed (above)'}`);
+      if (judged.stdout.trim()) say(`Fix what you can, then ask again. What costs more than this decision is worth, or cannot be had: answer it, and ask again with: report ask --report ${slug} --reply "<what you will not do, why, and what the report shows instead>"`);
+      process.exit(1);
+    }
+    // Claimed before the dashboard hears of it: a rebuild from here on removes the claim, and the wait below sees that.
+    const claim = `pid-${process.pid}`;
+    writeFileSync(join(dirOf(slug), 'asking'), claim);
+    const ask = { key, question: r.title, options: (r.options || []).map((o) => ({ key: o.key, name: o.name })), pid: process.pid };
+    const added = spawnSync('sh', [join(HERE, 'artifact'), 'add', out, title, `${slug}.html`], { encoding: 'utf8', env: { ...process.env, ARTIFACT_ASK: JSON.stringify(ask) } });
+    process.stderr.write(added.stderr || '');
+    if (added.status !== 0) process.exit(added.status ?? 1);
+    const id = /^attached (\S+):/m.exec(added.stdout)?.[1];
+    const dir = /^asked in (.+)$/m.exec(added.stdout)?.[1];
+    if (!id || !dir) cannot(`artifact add said nothing of where it asked: ${added.stdout}`);
+    // The newest ask of this report is the one waited on: asking it again ends this wait.
+    const asking = join(dirOf(slug), 'asking');
+    const stopped = (why) => { if (!existsSync(join(dir, 'answer'))) writeFileSync(join(dir, 'stopped'), why); };
+    // Rebuilt while it was being asked: the claim is gone or another ask's, and this question has nothing behind it.
+    if (!existsSync(asking) || readFileSync(asking, 'utf8').trim() !== claim) { stopped('removed'); say(`removed: the report was taken away while it was asked; ask it again once it is rebuilt`); return; }
+    writeFileSync(asking, id);
+    say(`asked ${id}: ${title} — waiting for the user's pick on the dashboard`);
+    // However this wait ends without an answer, it says so next to the ask: the dashboard's watch hears it and the page turns read-only.
+    // (Killed outright, it cannot: the dashboard then finds the process gone at its next look.)
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { stopped(signal); process.exit(1); });
+    for (;;) {
+      if (existsSync(join(dir, 'answer'))) { say(readFileSync(join(dir, 'answer'), 'utf8')); return; }
+      // The report removed under it (report remove --whole-report, to build it again): this ask has nothing left to wait on.
+      if (!existsSync(join(dirOf(slug), 'asking'))) { stopped('removed'); say(`removed: the report was taken away; ask it again once it is rebuilt`); return; }
+      const now = readFileSync(join(dirOf(slug), 'asking'), 'utf8').trim();
+      if (now !== id) { stopped('replaced'); say(`replaced: you asked this report again (${now}); that ask waits for the pick`); return; }
+      await new Promise((done) => setTimeout(done, 1000));
+    }
   }
   if (command === 'attach') {
     const title = need('--artifact-title: the headline the dashboard shows', a.one('artifact-title'));
@@ -1149,7 +1241,7 @@ async function main() {
     const added = spawnSync('sh', [join(HERE, 'artifact'), 'add', out, title, `${slug}.html`], { stdio: 'inherit' });
     if (added.status !== 0) process.exit(added.status ?? 1);
     // Chrome sees red boxes; it cannot see an arrow that ends on nothing. Only a look at the drawn page can.
-    if (r.sections.some((s) => (s.type === 'shots' || s.type === 'texts') && (s.annotations || []).length)) {
+    if (r.sections.some((s) => s.type === 'shots' && (s.annotations || []).length)) {
       say(`\nBefore you ask about it, LOOK at the drawn page: screenshot ${out} in a browser, every section, and check each arrow ends on the element its label names, on every side. One that points at empty space or at another element: measure it again (getBoundingClientRect() on the page you screenshot), fix it with report remove + report mark, and attach again.`);
     }
     // Only when the reports agree on the change under review; otherwise `report coverage --old-version` says it.

@@ -136,6 +136,8 @@ case "$cmd" in
       case "$source" in "$top"/*) source=${source#"$top"/} ;; esac
     fi
     git status --short > "$dir/status" 2>/dev/null || :
+    # report ask: the decision it asks, with the key its pick must carry and the waiting process (ReportAsk, shared/types.ts).
+    if [ -n "${ARTIFACT_ASK:-}" ]; then printf %s "$ARTIFACT_ASK" > "$dir/ask"; echo "asked in $dir"; fi
     # Written last: the dashboard lists an artifact once its meta exists.
     {
       printf 'title=%s\n' "$title"

@@ -12,6 +12,8 @@ interface CacheEntry {
   autoArchive?: boolean;
   /** Only on an answer of the in-depth judge (deep-judge.ts): its changes to the checklist, and what to do for the first open one. */
   checklist?: { todo: TodoChange[]; detail: string };
+  /** Only on an answer of the stall check (deep-judge.ts stallCheck): whether work stalled, and the next step it proposes. */
+  stall?: { stalled: boolean; nextStep: string };
   timestamp?: string;
 }
 

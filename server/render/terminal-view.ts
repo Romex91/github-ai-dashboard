@@ -10,9 +10,9 @@
 // not draw: `<tmux-term>` is a custom element (public/terminal.ts) that opens
 // the stream named in its attributes and hands the bytes to xterm.js.
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type Attention, type PortForward, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession } from '../../shared/types.ts';
-import { attr, attrs, checkoutRow, closeCross, ctxFor, href, inlineActions, jsString, promptGear, rowSlot } from './row-render.ts';
-import { artifactsCell, terminalArtifactBlocks, terminalBar } from './artifact-view.ts';
+import { parseCloneAddr, rowKey, type Attention, type PortForward, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession, type StatusClass } from '../../shared/types.ts';
+import { attr, attrs, checkoutRow, closeCross, ctxFor, href, jsString, promptGear, rowSlot } from './row-render.ts';
+import { artifactUrl, terminalArtifactBlocks, terminalBar } from './artifact-view.ts';
 import { addItem, checklistRows, checklistToggle, CHECKLIST_CSS, stepId, TERMINALS_PAGE } from './checklist-view.ts';
 
 /**
@@ -60,6 +60,8 @@ export interface TerminalDialog {
   todo: Todo | undefined;
   /** The ports the checkout shows the user (`scripts/ports`), and where each opens here. */
   ports: PortForward[];
+  /** The prompts that check the agents in these terminals (the hooks'), each opened in its own editor from the gear under them. */
+  hookPrompts: { id: string; title: string }[];
   /** Whether the dialog keeps its row current over a stream of its own. Off where a page must go quiet to be measured. */
   live: boolean;
   /**
@@ -180,7 +182,7 @@ function lostWork(sessions: number, log: boolean): string {
  * another branch ends them, and the user gets to look at what they are doing
  * before agreeing.
  */
-export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention, todo, ports }: TerminalDialog): string {
+export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention, todo, ports, hookPrompts }: TerminalDialog): string {
   const { sessions, install } = list;
   const blocks = terminalArtifactBlocks(terminalArtifacts, artifactsOrigin, query);
   const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? terminalBar(session.id, [], artifactsOrigin, query);
@@ -197,9 +199,9 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(shown)}</span>`
         + todoView(todo, query)
         + portsView(addr, ports, query)
-        + attentionView(attention, query, vscode, artifactsOrigin);
+        + attentionView(attention, query, artifactsOrigin);
   // Bottom right, where the eye lands after the terminals: the yes to the question. The VS Code button is the row's.
-  const actions = confirm ? confirmButton(addr, confirm, query) : '';
+  const actions = confirm ? confirmButton(addr, confirm, query) : promptsGear(hookPrompts, query);
   // A new terminal: a tall box right after the last one, where the next card will stand.
   const newBox = confirm || install ? ''
     : `<div class="term-new" data-testid="term-new" role="button" title="Open a new terminal in this checkout" data-on:click="@post('${href('/api/terminals/new', { clonePath: addr }, query)}')">+ new terminal</div>`;
@@ -244,6 +246,16 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
   );
 }
 
+/** The gear under the terminals: a list of the prompts that check their agents, each opening its own editor. */
+function promptsGear(prompts: { id: string; title: string }[], query: string): string {
+  return `<span class="term-prompts" data-testid="term-prompts" data-signals__ifmissing="{_promptsOpen: false}">`
+    + `<span class="term-prompts-gear" data-testid="term-prompts-gear" role="button" title="The prompts that check the agents in these terminals" data-on:click="$_promptsOpen = !$_promptsOpen">⚙</span>`
+    + `<span class="term-prompts-list" data-testid="term-prompts-list" style="display:none" data-show="$_promptsOpen">`
+      + prompts.map(({ id, title }) => `<span class="term-prompt" data-testid="term-prompt" role="button" data-on:click="${attr(`$_promptsOpen = false; @get('${href('/api/prompt-editor', { id }, query)}')`)}">${escapeHtml(title)}</span>`).join('')
+    + `</span>`
+  + `</span>`;
+}
+
 /** The grip's drag: the pointer held on it, the row as tall as it was plus how far up it moved; at least 40px, and the terminals keep 150. */
 const ROW_DRAG = 'evt.preventDefault(); const y0 = evt.clientY, h0 = $_termRowH; el.setPointerCapture(evt.pointerId); '
   + 'el.onpointermove = (move) => { $_termRowH = Math.round(Math.max(40, Math.min(innerHeight - 150, h0 + y0 - move.clientY))) }; '
@@ -258,11 +270,15 @@ const ROW_DRAG = 'evt.preventDefault(); const y0 = evt.clientY, h0 = $_termRowH;
  */
 export function terminalRow(addr: string, { checkout, repoColors, query, vscode, columnLayouts }: Pick<TerminalDialog, 'checkout' | 'repoColors' | 'query' | 'vscode' | 'columnLayouts'>): string {
   const id = `term-row-${rowSlot(`terminals\0${addr}`)}`;
-  // No row yet: after a restart the checkouts are still being walked. The row's stream hands the real one over this, by id.
-  if (!checkout) return `<table class="term-row term-row-loading" id="${id}" data-testid="term-row-loading"><tbody><tr><td>Loading...</td></tr></tbody></table>`;
+  if (!checkout) return terminalRowLoading(addr);
   const ctx = { ...ctxFor(checkout, query, vscode, columnLayouts, 'terminals'), i: rowSlot(`terminals\0${rowKey(checkout)}`) };
   const color = repoColors[checkout.repo.split('/').pop() ?? checkout.repo] || '#8b949e';
   return `<table class="term-row cw-view" id="${id}" data-testid="term-row"><tbody>${checkoutRow(checkout, ctx, color)}</tbody></table>`;
+}
+
+/** No row yet (after a restart the checkouts are still being walked, or the page draws it from its stream): the row's stream hands the real one over this, by id. */
+export function terminalRowLoading(addr: string): string {
+  return `<table class="term-row term-row-loading" id="term-row-${rowSlot(`terminals\0${addr}`)}" data-testid="term-row-loading"><tbody><tr><td>Loading...</td></tr></tbody></table>`;
 }
 
 /**
@@ -320,12 +336,13 @@ export function terminalConnecting(attempt: number, lastReason: string): string 
 }
 
 /** An attach that failed or dropped, why, and when it is made again. */
-/** In place of a terminals view the browser has no connection left for: why, and what to do. */
+/** In place of the older terminals view a newer one took the connections of: why, and how to take them back. */
 export const tooManyViews = (most: number): string =>
   `<div id="term-modal" class="term-modal term-modal-small" data-testid="term-modal">`
     + `<p class="term-refused" data-testid="term-too-many-views"><b>Too many views of this checkout.</b> `
-    + `This browser already has ${most} of them open, maybe in background tabs, and they use up the connections it gives this checkout: `
-    + `keys typed in one more would never arrive. Close one, then reload this page.</p>`
+    + `A newer view of it opened: this browser keeps ${most} of them working, the newest, and this one let go of its terminals. `
+    + `Reload this page to take them back: the oldest view then lets go instead.</p>`
+    + `<button class="term-reload" data-testid="term-reload" data-on:click="location.reload()">Reload</button>`
   + `</div>`;
 
 export function terminalRetry(attempt: number, reason: string, waitMs: number): string {
@@ -409,10 +426,24 @@ export function terminalsTabTitle(checkout: DashItem | null, addr: string, nickn
   const repo = checkout?.repo.split('/').pop();
   const project = repo ? nicknames[repo.toLowerCase()] ?? repo : parseCloneAddr(addr).path.split('/').filter(Boolean).pop() ?? '';
   const task = checkout?.title || checkout?._checkoutBranch || 'no branch';
-  return `${checkout?.ai?.statusClass === 'bad' ? '🔴 ' : ''}${project}:${task}`;
+  return `${project}:${task}`;
 }
 
-export function attentionView({ rows, idle, voice }: Attention, query: string, vscode: boolean, artifactsOrigin: string): string {
+/** The checkout's status as its tab shows it, a dot for the tab's icon: red while it needs the user, green while it does not, grey with no status yet. */
+export function tabStatus(checkout: DashItem | null): StatusClass | '' {
+  return checkout?.ai?.statusClass ?? '';
+}
+
+/** The tab's icon for each status (tabStatus): a dot in the status's color, seen from a tab in the background. */
+export const STATUS_ICONS: Record<StatusClass | '', string> = {
+  bad: statusDot('#e5534b'), good: statusDot('#3fb950'), '': statusDot('#8b949e'),
+};
+
+function statusDot(color: string): string {
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${color}"/></svg>`)}`;
+}
+
+export function attentionView({ rows, idle, voice }: Attention, query: string, artifactsOrigin: string): string {
   const n = rows.length;
   const now = Date.now();
   // Only while nothing needs me: unmuted, the dashboard says out loud (say / spd-say) when something comes to need me. Muted by default.
@@ -422,20 +453,20 @@ export function attentionView({ rows, idle, voice }: Attention, query: string, v
     // A click anywhere outside the button and its list folds the list.
     `<span id="term-attn" class="term-attn-wrap" data-signals__ifmissing="{_attnOpen: false}" data-on:click__outside="$_attnOpen = false">`
       + speaker
-      + (n ? `<button class="term-attn" data-testid="term-attn" data-on:click="$_attnOpen = !$_attnOpen">${n} checkout${n === 1 ? ' requires' : 's require'} action</button>`
+      + (n ? `<button class="term-attn" data-testid="term-attn" title="${attr(`${n} checkout${n === 1 ? ' needs' : 's need'} you`)}" data-on:click="$_attnOpen = !$_attnOpen">Pending Decisions · ${rows.reduce((sum, row) => sum + Math.max(1, row.asks.length), 0)}</button>`
         + `<div class="term-attn-panel" data-testid="term-attn-panel" data-show="$_attnOpen" style="display:none">`
           + `<div class="term-attn-close">${closeCross('term-attn-close', '$_attnOpen = false')}</div>`
+          // One line per decision: the question, and under it where and how long ago. Nothing else (decisions-rows, 2026-12-14).
           + `<table class="term-attn-table">`
-            + rows.map(({ row, since, artifacts }) => (
-              `<tr data-testid="term-attn-row">`
-                + `<td class="term-attn-where">${escapeHtml(row._checkoutDisplayPath ?? row._checkoutPath ?? '')}<div class="term-attn-branch">${escapeHtml(row._checkoutBranch ?? '')}</div></td>`
-                + `<td class="status-bad term-attn-status">${escapeHtml(row.ai!.statusText)}</td>`
-                // The Checkouts tab's Artifacts cell, as it is. Without an id: that tab's stream patches its own by id.
-                + artifactsCell(artifacts, artifactsOrigin, query)
-                + `<td class="term-attn-ago">${ago(now - since)}</td>`
-                + `<td class="term-attn-actions">${inlineActions({ query, vscode }, row._checkoutPath!)}</td>`
-              + `</tr>`
-            )).join('')
+            + rows.flatMap(({ row, since, asks }) => (asks.length ? asks : [null]).map((ask) => (
+              `<tr data-testid="term-attn-row"><td>`
+                // A decision opens its report, with Pick and Next on it (docs/overhaul-spec.md, part 6). Without one, the red status leads to the terminals.
+                + (ask
+                  ? `<a class="term-attn-ask" data-testid="term-attn-ask" href="${attr(artifactUrl(artifactsOrigin, ask.checkout, ask.id, ask.open))}">${escapeHtml(ask.question)}</a>`
+                  : `<a class="term-attn-status" data-testid="term-attn-status" href="${attr(href('/terminals', { clonePath: row._checkoutPath! }, query))}">${escapeHtml(row.ai!.statusText)}</a>`)
+                + `<div class="term-attn-where">${escapeHtml(row._checkoutDisplayPath ?? row._checkoutPath ?? '')} · ${escapeHtml(row._checkoutBranch ?? '')} · ${ago(now - since)}</div>`
+              + `</td></tr>`
+            ))).join('')
           + `</table>`
         + `</div>`
       : idle?.checkoutTo ? idleOffer(idle, idle.checkoutTo, query) : '')
@@ -460,13 +491,10 @@ export const TERMINAL_CSS = `
         .term-idle { color:#3fb950;background:#21262d;border:1px solid #3fb950;border-radius:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;font:inherit; }
         .term-attn-table { border-collapse:collapse;width:100%;table-layout:fixed; }
         .term-attn-table td { padding:6px 8px;border-top:1px solid #30363d;vertical-align:top; }
-        .term-attn-where { width:24%;overflow-wrap:anywhere;color:#e6edf3; }
-        .term-attn-table .artifacts-col { width:26%;overflow-wrap:anywhere; }
-        .term-attn-branch { color:#8b949e; }
-        .term-attn-ago { width:72px;color:#8b949e;white-space:nowrap; }
-        .term-attn-actions { width:190px;white-space:nowrap; }
-        .term-attn-status { color:#f85149; }
-        .term-attn-panel { position:fixed;top:10vh;left:10vw;right:10vw;max-height:75vh;overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;box-shadow:0 0 0 100vmax rgba(0,0,0,.6);z-index:400;padding:8px; }
+        /* One color for every row: a question to pick and a status to answer in its terminal both need the user (user, 2026-12-14). */
+        .term-attn-ask, .term-attn-status { font-size:13px;text-decoration:none; }
+        .term-attn-where { color:#8b949e;overflow-wrap:anywhere; }
+        .term-attn-panel { position:fixed;top:10vh;left:max(10vw, calc(50vw - 400px));right:max(10vw, calc(50vw - 400px));max-height:75vh;overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;box-shadow:0 0 0 100vmax rgba(0,0,0,.6);z-index:400;padding:8px; }
         /* Stays at the top while the list scrolls under it. */
         .term-attn-close { position:sticky;top:-8px;z-index:1;text-align:right;padding:4px 8px;margin:-8px -8px 0;background:#161b22; }
         /* On its own page the frame is the whole window. */
@@ -504,6 +532,7 @@ export const TERMINAL_CSS = `
         .term-kill, .term-kill:hover { color:#f85149;border-color:#f85149;background:#2d1517; }
         .term-empty { margin:auto;color:#8b949e;text-align:center; }
         .term-refused { margin:20px;color:#f85149;font-size:15px;line-height:1.5; }
+        .term-reload { margin:0 20px 20px;align-self:flex-start;padding:6px 18px;color:#e6edf3;background:#238636;border:0;border-radius:6px;font:inherit;cursor:pointer; }
         .term-question { color:#e6edf3;font-weight:600; }
         .term-foot { display:flex;align-items:flex-end;gap:12px; }
         .term-row-box { flex:1;min-width:0;height:100px;display:flex;flex-direction:column;overflow:hidden; }
@@ -538,6 +567,12 @@ export const TERMINAL_CSS = `
         /* The row's button that opens this very dialog: only the table needs it. */
         .term-row [data-testid="tmux-action"] { display:none; }
         .term-actions { margin-left:auto;display:flex;align-items:center;gap:8px;white-space:nowrap; }
+        .term-prompts { position:relative; }
+        .term-prompts-gear { cursor:pointer;color:#8b949e;font-size:16px; }
+        .term-prompts-gear:hover { color:#e6edf3; }
+        .term-prompts-list { position:absolute;right:0;bottom:calc(100% + 6px);display:flex;flex-direction:column;background:#161b22;border:1px solid #30363d;border-radius:6px;padding:4px;z-index:20;min-width:240px; }
+        .term-prompt { padding:5px 10px;cursor:pointer;color:#c9d1d9;border-radius:4px; }
+        .term-prompt:hover { background:#21262d;color:#58a6ff; }
         .term-confirm { font:inherit;font-size:13px;padding:6px 14px;border-radius:6px;border:1px solid #f85149;background:#da3633;color:#fff;cursor:pointer; }
         .term-confirm:hover { background:#f85149; }
         .term-confirm:disabled { opacity:0.6;cursor:wait; }

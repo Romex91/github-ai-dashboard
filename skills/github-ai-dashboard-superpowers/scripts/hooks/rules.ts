@@ -1,7 +1,8 @@
-// rules.ts — a hook's rules, as rules/<hook>.md holds them: the dashboard
-// installs there the text the user keeps in its prompt editor (the gear on
-// the Questions column). Each `## heading` is one rule: what it says, then
+// rules.ts — the hooks' rules, as the dashboard installs them from the prompt
+// editor: rules/ask.md, where each `## heading` is one rule, and
+// rules/stop/ and rules/report/ (checks.ts), one rule per file. A rule is what it says, then
 // `Refusal:` and the text the agent gets when it is broken, with {placeholders}.
+import { checkFile, type CheckName } from './checks.ts';
 import { readFileSync } from 'node:fs';
 
 export interface Rule {
@@ -17,15 +18,25 @@ export interface Rules {
   byHeading: Map<string, Rule>;
 }
 
-export function readRules(hook: 'ask' | 'stop'): Rules {
+/** One rule: everything before its `Refusal:` line is what the judge reads. */
+function parse(text: string): Rule {
+  const [says = '', refusal = ''] = text.split(/^Refusal: /m);
+  return { says: says.trim(), refusal: refusal.trim() };
+}
+
+/** A check's rule (checkFile): the whole file is one rule. */
+export function readCheck(name: CheckName): Rule {
+  return parse(readFileSync(new URL(`../../${checkFile(name)}`, import.meta.url), 'utf8'));
+}
+
+export function readRules(hook: 'ask'): Rules {
   const text = readFileSync(new URL(`../../rules/${hook}.md`, import.meta.url), 'utf8');
   const [, ...sections] = text.split(/^## /m);
   return {
     text: text.trim(),
     byHeading: new Map(sections.map((section) => {
       const heading = section.slice(0, section.indexOf('\n')).trim();
-      const [says = '', refusal = ''] = section.slice(heading.length + 1).split(/^Refusal: /m);
-      return [heading, { says: says.trim(), refusal: refusal.trim() }];
+      return [heading, parse(section.slice(heading.length + 1))];
     })),
   };
 }

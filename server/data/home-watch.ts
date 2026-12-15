@@ -4,8 +4,8 @@
 // - a skill under ~/.claude/skills, or ~/.claude/CLAUDE.md, was edited, added or removed — so the
 //   comparison with the ssh hosts (skill-sync.ts) is redone when it happens,
 //   not within fifteen minutes;
-// - a git checkout appeared, went away, switched branch or had its index
-//   written (a commit, an add) — so the clone index (repo-scan.ts) is already
+// - a git checkout appeared, went away, switched branch, had its index
+//   written (a commit, an add) or was pushed (its `origin/<branch>` moved) — so the clone index (repo-scan.ts) is already
 //   right when the checkout dialog asks for it, the dialog does not have to
 //   walk the home directory first, and a row's "N changed" chip follows a
 //   commit. The watch says WHICH checkouts, so only those are read again, not
@@ -56,7 +56,8 @@ function skillRoots(home: string): string[] {
 
 /**
  * Is this the `.git` of a checkout the clone walk would list, its HEAD (the
- * branch it is on) or its index (written by a commit, an add, a checkout)?
+ * branch it is on), its index (written by a commit, an add, a checkout) or a
+ * ref under `refs/remotes/origin/` (written by a push or a fetch)?
  * Not `index.lock`: git writes that first and renames it to `index`. The walk skips hidden folders and the ones in
  * SKIP_HOME_DIRS, so a change under those is not about a checkout it knows.
  */
@@ -64,7 +65,8 @@ function isCheckoutChange(parts: string[]): boolean {
   const git = parts.indexOf('.git');
   if (git < 1) return false;
   const inside = parts.slice(git + 1);
-  if (inside.length > 1 || (inside.length === 1 && inside[0] !== 'HEAD' && inside[0] !== 'index')) return false;
+  const pushed = inside[0] === 'refs' && inside[1] === 'remotes' && inside[2] === 'origin' && inside.length > 3 && !inside.at(-1)!.endsWith('.lock');
+  if (!pushed && (inside.length > 1 || (inside.length === 1 && inside[0] !== 'HEAD' && inside[0] !== 'index'))) return false;
   return !parts.slice(0, git).some((part) => part.startsWith('.') || SKIP_HOME_DIRS.has(part));
 }
 

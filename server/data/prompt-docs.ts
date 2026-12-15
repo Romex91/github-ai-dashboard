@@ -11,14 +11,17 @@ import { haikuFrame, type HaikuData } from './ai-status.ts';
 import { DEEP_FORMAT, deepFrame, type DeepData } from './deep-judge.ts';
 import { nameFrame } from './tmux.ts';
 import { artifactsSection } from './skill-install.ts';
-import { judgePrompt, NO_TURN } from '../../skills/github-ai-dashboard-superpowers/scripts/hooks/stop-prompt.ts';
+import { CHECKS, judgePrompt, NO_TURN, type CheckName } from '../../skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts';
 import { eventFrame, type EventData } from './event-judge.ts';
 import { describe, isPluginPrompt, prompts, USER_PROMPT_END, USER_PROMPT_START } from './prompts.ts';
 import { jobOf, models } from './models.ts';
 import { limits, statusPromptOf } from './limits.ts';
 import { promptsAsDefaults } from './prompt-defaults.ts';
-import type { AnyPromptId, PluginPromptId, PromptDoc, PromptId, PromptPart } from '../../shared/types.ts';
+import { isCheckPrompt, type AnyPromptId, type PluginPromptId, type PromptDoc, type PromptId, type PromptPart, type CheckPromptId } from '../../shared/types.ts';
 import type { PluginOutput } from '../../shared/plugin.ts';
+
+/** The stop check a prompt id is. */
+const checkNamed = (id: CheckPromptId): CheckName => (Object.keys(CHECKS) as CheckName[]).find((name) => CHECKS[name].id === id)!;
 
 /** Where the editable text goes in a frame: a byte no prompt holds. */
 const SLOT = '\x00';
@@ -35,7 +38,7 @@ function frame(id: PromptId, of: PromptData): string {
   // Not a prompt this server sends: the part of the installed skill the user's text sits in.
   if (id === 'artifacts') return artifactsSection(SLOT);
   // Sent by the stop hook on each machine, not by this server; the ask hook sends nothing: it only checks.
-  if (id === 'stopHook') return judgePrompt(SLOT, NO_TURN);
+  if (isCheckPrompt(id)) return judgePrompt(checkNamed(id), SLOT, NO_TURN);
   if (id === 'askHook') return SLOT;
   if (id === 'needsMe' || id === 'reviewReason') return eventFrame(id, SLOT, of.event);
   return haikuFrame(id, SLOT, of.haiku);

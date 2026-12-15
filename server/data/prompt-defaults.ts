@@ -14,6 +14,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { readJson } from '../lib/json-file.ts';
 import type { PromptId } from '../../shared/types.ts';
+import { CHECKS, checkFile, type CheckName } from '../../skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts';
 
 const FLAG = new URL('../../data/dev.json', import.meta.url).pathname;
 const SOURCE = new URL('./prompts.ts', import.meta.url).pathname;
@@ -23,13 +24,14 @@ const SOURCE = new URL('./prompts.ts', import.meta.url).pathname;
  * prompts.ts: the hooks' rules, which the hooks read from the skill on every
  * machine and the user reads as markdown.
  */
-export const BUILT_IN_FILES = {
-  askHook: new URL('../../skills/github-ai-dashboard-superpowers/rules/ask.md', import.meta.url).pathname,
-  stopHook: new URL('../../skills/github-ai-dashboard-superpowers/rules/stop.md', import.meta.url).pathname,
-} as const satisfies Partial<Record<PromptId, string>>;
+export const RULES_FILES: Partial<Record<PromptId, string>> = {
+  askHook: 'rules/ask.md',
+  ...Object.fromEntries(Object.entries(CHECKS).map(([name, check]) => [check.id, checkFile(name as CheckName)])),
+};
+const BUILT_IN_FILES = Object.fromEntries(Object.entries(RULES_FILES).map(([id, file]) => [id, new URL(`../../skills/github-ai-dashboard-superpowers/${file}`, import.meta.url).pathname])) as Partial<Record<PromptId, string>>;
 
 /** The built-in text a file holds. */
-export const builtInFile = (id: keyof typeof BUILT_IN_FILES): string => readFileSync(BUILT_IN_FILES[id], 'utf8').trimEnd();
+export const builtInFile = (id: PromptId): string => readFileSync(BUILT_IN_FILES[id]!, 'utf8').trimEnd();
 
 /** Whether a save becomes the built-in text. Read on every save: the switch needs no restart. */
 export function promptsAsDefaults(): boolean {
@@ -54,7 +56,7 @@ function literal(text: string): string {
  */
 export function writeBuiltIn(id: PromptId, text: string): void {
   if (id in BUILT_IN_FILES) {
-    writeFileSync(BUILT_IN_FILES[id as keyof typeof BUILT_IN_FILES], `${text.trimEnd()}\n`);
+    writeFileSync(BUILT_IN_FILES[id]!, `${text.trimEnd()}\n`);
     return;
   }
   const source = readFileSync(SOURCE, 'utf8');

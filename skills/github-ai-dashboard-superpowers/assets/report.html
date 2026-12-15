@@ -41,7 +41,6 @@
       One column per option, each diffed against the first; what all of them share is folded.
   { "type": "measure", "title", "how", "unit", "rows": [{ "label", "values": [one number per side] }] }
   { "type": "steps", "title", "steps": ["what to do", …], "outcomes": ["what each side shows after the last step", one per side] }
-  { "type": "texts", "title", "texts": [one text per side], "annotations": [...] }
   { "type": "custom", "title", "asked": the user's words that asked for it, "html": a fragment | "text": plain lines }
       Something the user asked to see that no other section shows, headed by their request.
       Options that are words, side by side, each headed by its side. A line starting
@@ -59,21 +58,61 @@
   a { color: #0969da; }
   button.copy, button.tool { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   button.copy:hover, button.tool:hover { background: #f5f7f9; }
-  /* The checkout's terminals on the dashboard, above everything else, on the left. */
-  .top { display: flex; justify-content: flex-start; }
-  a.terminals { padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; }
-  a.terminals:hover { background: #f5f7f9; }
   .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 0 0 18px; }
   .option { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
-  .option.rec { border: 2px solid var(--good); } .option b { font-size: 17px; }
+  /* A decision's columns: one per option, the same width and gap in every section, so an option reads top to bottom.
+     Wider than the window, the page scrolls sideways as a whole: one bar, the window's own, always at its bottom. */
+  .options.cols { display: flex; gap: var(--gap); width: max-content; }
+  .options.cols .option { width: var(--col); flex: none; box-sizing: border-box; }
+  /* A decision asked with report ask: a click anywhere in a column picks it; the band marks the whole column. */
+  body.asking [data-side] { cursor: pointer; }
+  /* Room under the last section for the floating Pick bar: the page ends above it, never under it. */
+  body.asking main { padding-bottom: 96px; }
+  #colband { position: absolute; z-index: 15; pointer-events: none; border: 4px solid var(--good); border-radius: 14px; background: rgba(27,127,59,.05); }
+  #pickbar { position: fixed; left: 16px; bottom: 16px; z-index: 20; display: flex; gap: 8px; align-items: center; padding: 10px; background: #fff; border: 2px solid var(--good); border-radius: 12px; box-shadow: 0 6px 20px #0003; box-sizing: border-box; }
+  #pickbar input { flex: 1; min-width: 0; padding: 8px; font: inherit; }
+  #pickbar button { padding: 8px 20px; border: 0; border-radius: 8px; background: var(--good); color: #fff; font: 700 16px system-ui; cursor: pointer; }
+  #pickbar button:disabled { background: #8c959f; cursor: default; }
+  #pickbar .next, .askstate .next { color: #24292f; padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font: 600 14px system-ui; cursor: pointer; }
+  /* Hidden means gone, whatever display a part's own rule gives it (the Pick bar's flex kept it on screen after a pick). */
+  [hidden] { display: none !important; }
+  /* The checkout's row, as on its terminals page, above the report: its buttons, chips and status. */
+  iframe#checkoutrow { display: block; width: calc(100vw - 80px); height: 100px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 12px; }
+  a.closereport { position: fixed; top: 10px; right: 14px; z-index: 20; width: 36px; height: 36px; display: grid; place-items: center; font: 26px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 50%; text-decoration: none; }
+  a.closereport:hover { background: #f5f7f9; }
+  #waitnext .spin { width: 36px; height: 36px; margin-bottom: 14px; border: 4px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #waitnext { min-height: 30vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: 16px system-ui; color: #24292f; }
+  #waitnext p { margin: 0; }
+  #waitnext iframe { margin-top: 18px; width: min(1100px, 92vw); height: 75vh; border: 1px solid var(--line); border-radius: 12px; }
+  /* Chat about it: a section of its own past the window's right edge, scrolled to; from the option cards to the bottom. */
+  #chat { position: absolute; z-index: 15; border: 1px solid var(--line); border-radius: 12px; background: #f6f8fa; font-size: 14px; box-sizing: border-box; }
+  #chat .inner { position: sticky; top: 8px; display: flex; flex-direction: column; max-height: calc(100vh - 16px); }
+  #chat h3 { margin: 0; padding: 12px; border-bottom: 1px solid var(--line); }
+  #chat .log { flex: 1; overflow: auto; min-height: 60px; }
+  #chat .msg { margin: 6px 10px; padding: 8px 10px; border-radius: 10px; background: #dbeafe; border: 1px solid var(--line); overflow-wrap: anywhere; }
+  #chat .msg > :is(p, ul, ol, pre, table, blockquote, h1, h2, h3, h4) { margin: 6px 0; }
+  #chat .msg :is(ul, ol) { padding-left: 18px; }
+  #chat .msg pre { white-space: pre-wrap; background: #f6f8fa; padding: 6px; border-radius: 6px; }
+  #chat .msg table { border-collapse: collapse; font-size: 12px; }
+  #chat .msg :is(td, th) { border: 1px solid var(--line); padding: 2px 6px; }
+  #chat .msg.agent { background: #fff; margin-right: 30px; }
+  #chat .msg.you { margin-left: 30px; }
+  #chat .msg small { display: block; color: #57606a; font-size: 11px; }
+  #chat .note { margin: 8px 10px; color: #57606a; font-size: 12px; }
+  #chat form { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--line); }
+  #chat input { flex: 1; padding: 8px; font: inherit; }
+  /* What went wrong talking to the dashboard, one line on top of the page; gone once it answers again. */
+  #trouble { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; margin: 0; box-shadow: 0 4px 14px #0002; }
+  .askstate { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; background: #fff8c5; border: 1px solid #d4a72c; font-weight: 600; }
+  .option b { font-size: 17px; }
   .key { display: inline-block; min-width: 24px; padding: 0 6px; margin-right: 6px; text-align: center; color: #fff; background: var(--ink); border-radius: 5px; font: 700 13px/1.6 ui-monospace, Menlo, monospace; }
-  .rec-chip { margin-left: 6px; padding: 1px 8px; color: #fff; background: var(--good); border-radius: 10px; font-size: 12px; font-weight: 700; }
-  .nav { position: sticky; top: 0; z-index: 3; display: flex; gap: 8px; align-items: center; padding: 8px 0; margin: 0 0 12px; background: #fff; border-bottom: 1px solid var(--line); overflow-x: auto; }
-  .nav button { flex: 0 0 auto; padding: 5px 12px; font: 600 13px/1.2 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 16px; cursor: pointer; }
-  .section { position: relative; margin: 0 0 28px; padding: 16px 8px; border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 56px; }
-  /* The title bar stays under the nav while its section scrolls by, with the section's Fold button. */
-  .section > h2 { position: sticky; top: var(--nav-h, 46px); z-index: 2; display: flex; align-items: center; gap: 12px; margin: -16px -8px 12px; padding: 10px 8px; font-size: 21px; background: #fff; border-bottom: 1px solid var(--line); border-radius: 12px 12px 0 0; }
-  .section > h2 > button.fold { margin-left: auto; flex: 0 0 auto; padding: 5px 12px; font: 600 13px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  .rec-chip { margin-left: 6px; padding: 1px 8px; color: #fff; background: #57606a; border-radius: 10px; font-size: 12px; font-weight: 700; }
+  .section { position: relative; margin: 0 0 28px; padding: 16px 8px; border: 1px solid var(--line); border-radius: 12px; }
+  /* The title bar stays at the top while its section scrolls by, with the section's Fold button. */
+  .section > h2 { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; margin: -16px -8px 12px; padding: 10px 8px; font-size: 21px; background: #fff; border-bottom: 1px solid var(--line); border-radius: 12px 12px 0 0; }
+  /* Left of the title: ▾ open, ▸ folded. */
+  .section > h2 > button.fold { flex: 0 0 auto; width: 28px; height: 28px; padding: 0; font: 20px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   .section > h2 > button.fold:hover { background: #f5f7f9; }
   .section.folded { padding-bottom: 0; }
   .section.folded > h2 { margin-bottom: 0; border-bottom: 0; border-radius: 12px; }
@@ -81,7 +120,7 @@
   /* A section under another: inside it, after what it holds. */
   .section.sub { margin: 18px 0 0; border-width: 1px 0 0; border-radius: 0; padding: 12px 0 0; }
   .section.sub > h2 { font-size: 17px; }
-  .section > button.copy { position: absolute; top: 14px; right: 110px; z-index: 3; }
+  .section > button.copy { position: absolute; top: 14px; right: 14px; z-index: 3; }
   .broken { padding: 10px 14px; margin: 0 0 12px; color: #fff; background: var(--bad); border-radius: 8px; font-weight: 600; }
   .good { color: var(--good); } .bad { color: var(--bad); }
   /* code */
@@ -118,9 +157,12 @@
   svg.overlay g.ann text.note { cursor: move; }
   body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
   /* screenshots */
-  .hscroll { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+  /* What is wider than the window widens the sections, all of them alike, and the window scrolls; the words beside it keep the window's width. */
+  #sections { width: max-content; min-width: 100%; }
+  .section > :not(.hscroll):not(h2) { max-width: calc(100vw - 60px); }
   /* A diff keeps room for its two sides and the labels between them: below that it scrolls. */
   .hscroll > .file { min-width: 1100px; }
+  .hscroll > .file:has(> table.multi) { min-width: 0; width: max-content; }
   .shotstage { position: relative; width: fit-content; }
   /* Under each row of screenshots: its zoom, which draws the row bigger in place; wider than the page, it scrolls sideways. */
   .shotbar { display: flex; justify-content: flex-end; gap: 6px; margin: 4px 0 0; }
@@ -143,21 +185,9 @@
   .repro { padding: 0 14px; }
   .steps { margin: 0; padding-left: 24px; } .steps li { margin: 6px 0; }
   .outcomes { margin: 10px 0 0; padding: 0; list-style: none; } .outcomes li { margin: 4px 0; } .outcomes li.muted { color: var(--muted); }
-  /* texts: one column per side, headed by it, in its color */
-  .textrow { display: grid; gap: 12px; }
-  .textbox { border: 1px solid var(--line); border-top: 4px solid #8a939d; border-radius: 6px; padding: 8px 12px; min-width: 0; }
-  .textbox.good { border-top-color: var(--good); } .textbox.bad { border-top-color: var(--bad); }
-  /* The side's color is its border and its heading (sideHead), not every word under them. */
-  .textbox.good, .textbox.bad, .textbox.muted { color: var(--ink); }
-  .textbox .cap { font-weight: 700; margin-bottom: 4px; }
-  .textbox p { margin: 4px 0; } .textbox ul, .textbox ol { margin: 4px 0; padding-left: 22px; } .textbox li { margin: 2px 0; }
-  /* A marked line of a text: boxed in its side's color, an arrow from its label pointing at it. */
-  .tmark { display: block; border: 2px solid #8a939d; border-radius: 4px; padding: 2px 4px; margin: 2px -6px; }
-  .tmark.good { border-color: var(--good); } .tmark.bad { border-color: var(--bad); }
   .custom .asked { color: #57606a; font-style: italic; margin: 0 0 10px; }
   .custom-body { overflow-x: auto; }
   .custom-body table { border-collapse: collapse; } .custom-body td, .custom-body th { border: 1px solid #d0d7de; padding: 4px 8px; }
-  .textstage { position: relative; } .textstage .band { height: 120px; }
   .same { margin: 18px 0 6px; padding-top: 10px; border-top: 1px dashed var(--line); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-size: 13px; }
   /* measure, image */
   .how { margin: 0 0 10px; color: var(--muted); }
@@ -198,7 +228,6 @@
 <main>
   <div id="head"></div>
   <div id="choice"></div>
-  <nav class="nav" id="nav"></nav>
   <div id="sections"></div>
 </main>
 <script>
@@ -233,15 +262,30 @@
   // A side's link is its name's text; what is in backticks stays a chip beside it.
   const sideHead = (side) => `<span class="sidehead ${TONE[side.color]}">${side.name.split('`').map((part, i) => (i % 2 ? rich(`\`${part}\``) : part.trim() && side.url ? part.replace(/\S(.*\S)?/, (text) => `<a href="${esc(side.url)}" target="_blank" rel="noopener">${esc(text)}</a>`) : esc(part))).join('')}</span>`;
 
+  // ---- the checkout's row on top, as its terminals page draws it (the dashboard's artifacts server sends
+  // /<checkout>/__terminals on to that page, one port down; `row=1` draws the row alone, and it opens no shell). Its links
+  // take the whole tab. × closes the report: the tab returns to the checkout's terminals. Opened as a file, neither.
+  {
+    const [, checkout = '', artifact = ''] = location.protocol.startsWith('http') ? location.pathname.split('/') : [];
+    if (checkout) {
+      const terminals = `/${checkout}/__terminals?artifact=${encodeURIComponent(artifact)}`;
+      const row = document.createElement('iframe');
+      row.id = 'checkoutrow';
+      row.src = `${terminals}&row=1`;
+      row.title = "This checkout's row";
+      document.querySelector('main').prepend(row);
+      const close = el('a', 'closereport', '×');
+      close.href = terminals;
+      close.title = "Close the report: back to this checkout's terminals";
+      document.body.append(close);
+    }
+  }
+
   // ---- head: the problem, the title, the summary and the copy button
   const head = document.getElementById('head');
   try {
     if (!KINDS[R.kind]) throw new Error(`"kind" is "change" or "decision", not ${JSON.stringify(R.kind)}`);
     limit('the title', R.title, R.kind === 'decision' ? 25 : 8); limit('the summary', R.summary, 30);
-    // On the dashboard's artifacts server (/<checkout>/<artifact>/<file>), a link to the checkout's terminals page:
-    // the server sends /<checkout>/__terminals on to it (TERMINALS_LINK, server/render/artifact-view.ts). Opened as a file, none.
-    const checkout = location.protocol.startsWith('http') ? location.pathname.split('/')[1] : '';
-    if (checkout) head.append(el('div', 'top', `<a class="terminals" data-testid="report-terminals" href="/${esc(checkout)}/__terminals" title="This checkout's terminals on the dashboard">Terminals</a>`));
     if (!R.problem) throw new Error('"problem" is missing: every report says what problem it is about (report set --what-problem)');
     limit('the problem', R.problem, 30);
     head.append(el('p', 'problem', `<b>Problem:</b> ${rich(R.problem)}`));
@@ -261,11 +305,14 @@
       if ((R.options || []).length < 2) throw new Error('a decision needs at least two options');
       for (const o of R.options) {
         limit(`option ${o.key}'s summary`, o.summary, 30);
-        box.append(el('div', `option${o.recommended ? ' rec' : ''}`,
-          `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div>${rich(o.summary)}</div>`));
+        const card = el('div', 'option',
+          `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div>${rich(o.summary)}</div>`);
+        card.dataset.side = R.options.indexOf(o);
+        box.append(card);
       }
     } catch (err) { fail(box, err); }
-    choice.append(box);
+    if (R.kind === 'decision') box.classList.add('cols');
+    choice.append(R.kind === 'decision' ? scroller(box) : box);
   }
 
   // ---- GitHub links: a PR's diff view, anchored by the sha256 of the path
@@ -713,7 +760,6 @@
     // Rows: { cells: [one per option: { line, s, kind } or null] }; regions and the shared stretches between them.
     const rows = [], gaps = [];
     const shared = (k) => ({ cells: T.map((X, i) => ({ line: maps[i][k], s: A[k - 1], kind: ' ' })) });
-    let k = 1;
     // Shared lines a note points at: shown with three lines around each, the rest of their stretch still folded.
     const noted = new Set();
     for (const a of f.annotations || []) for (const t of a.targets) for (let x = 1; x <= N; x++) if (maps[t.side][x] === t.line) noted.add(x);
@@ -734,13 +780,33 @@
       }
       fold(at, to, after || at > from, before);
     };
-    let prev = 0;
-    while (k <= N + 1) {
-      if (!hit(k)) { k++; continue; }
-      const s0 = k;
-      while (k <= N + 1 && hit(k)) k++;
-      const e = Math.min(k - 1, N);
-      stretch(prev + 1, s0 - 1, prev > 0, true);
+    // The changed stretches, in A's lines, before any is drawn: a hide (report hide) folds the ones away from the notes.
+    const regions = [];
+    for (let x = 1; x <= N + 1;) {
+      if (!hit(x)) { x++; continue; }
+      const s0 = x;
+      while (x <= N + 1 && hit(x)) x++;
+      regions.push({ s0, e: Math.min(x - 1, N) });
+    }
+    // Where the notes are, in A's lines: a shared line, or the changed stretch that holds an option's own line.
+    const anchors = (f.annotations || []).flatMap((a) => a.targets).map((t) => {
+      for (let x = 1; x <= N; x++) if (maps[t.side][x] === t.line) return [x, x];
+      const r = regions.find((g) => (maps[t.side][g.s0 - 1] ?? 0) < t.line && t.line < (maps[t.side][g.e + 1] ?? Infinity));
+      return r ? [r.s0, r.e] : null;
+    }).filter(Boolean);
+    const ranges = (f.hides || []).filter((h) => h.from !== undefined).map((h) => {
+      const lo = A.findIndex((l) => l.includes(h.from)) + 1, hi = lo + A.slice(lo - 1).findIndex((l) => l.includes(h.to));
+      if (!lo || hi < lo) throw new Error(`${f.path}: the hide "${h.from}" … "${h.to}" matches no lines of option A`);
+      return [lo, hi];
+    });
+    const near = (f.hides || []).filter((h) => h.context != null).map((h) => h.context);
+    const folded = ({ s0, e }) => ranges.some(([lo, hi]) => s0 >= lo && e <= hi)
+      || near.some((c) => !anchors.some(([lo, hi]) => s0 - c <= hi && lo <= e + c));
+    let prev = 0, shown = false;
+    for (const region of regions) {
+      const { s0, e } = region;
+      // A folded change keeps no context of its own: the lines around it fold with it.
+      stretch(prev + 1, s0 - 1, prev > 0 && shown, !folded(region));
       // A is today's file, drawn plain. Every other option shows its own change to it: its new
       // lines green, and A's lines it drops as struck-out ghosts, so red is always where the removing happens.
       const cols = T.map((X, i) => {
@@ -759,10 +825,20 @@
         return out;
       });
       const height = Math.max(...cols.map((c) => c.length));
-      for (let r = 0; r < height; r++) rows.push({ cells: cols.map((c) => c[r] || null) });
+      const changed = Array.from({ length: height }, (_, r) => ({ cells: cols.map((c) => c[r] || null) }));
+      shown = !folded(region);
+      if (shown) rows.push(...changed);
+      else { gaps.push({ rows: changed, after: false, before: false, top: 0, bottom: 0 }); rows.push({ gap: gaps.length - 1 }); }
       prev = e;
     }
-    stretch(prev + 1, N, prev > 0, false);
+    stretch(prev + 1, N, prev > 0 && shown, false);
+    // Gaps side by side (a folded change and the shared lines around it) are one gap.
+    for (let r = rows.length - 1; r > 0; r--) {
+      if (rows[r].gap == null || rows[r - 1].gap == null) continue;
+      const a = gaps[rows[r - 1].gap], b = gaps[rows[r].gap];
+      a.rows.push(...b.rows); a.before = b.before; a.bottom = b.bottom;
+      rows.splice(r, 1);
+    }
     (f.annotations || []).forEach((a, i) => {
       limit(`annotation ${i + 1} on ${f.path}`, a.label.replace(/\n/g, ' '), 15);
       for (const t of a.targets) {
@@ -774,23 +850,26 @@
 
     const box = el('div', 'file');
     box.append(el('div', 'path', esc(f.path)));
-    const head = el('div', 'opts', SIDES.map((x, i) => `<span>${sideHead(x)}${i ? ' <em>· its change to A</em>' : ' <em>· the file today</em>'}</span>`).join(''));
-    head.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+    // The decision's columns, as wide and as far apart as in every other section: an option reads top to bottom.
+    const head = el('div', 'opts', SIDES.map((x, i) => `<span data-side="${i}">${sideHead(x)}${i ? ' <em>· its change to A</em>' : ' <em>· the file today</em>'}</span>`).join(''));
+    head.style.gridTemplateColumns = `repeat(${n}, var(--col))`;
+    head.style.columnGap = 'var(--gap)';
     box.append(head);
     const table = el('table', 'diff multi');
     const cell = (c, i) => {
-      if (!c) return '<td class="n empty"></td><td class="code empty"></td>';
-      if (c.kind === '-') return `<td class="n">−</td><td class="code del ghost">${c.html ?? esc(c.s)}</td>`;
-      return `<td class="n">${c.line}</td><td class="code ${c.kind === '+' ? 'add' : ''}" data-col="${i}" data-line="${c.line}">${c.html ?? esc(c.s)}</td>`;
+      if (!c) return `<td class="n empty" data-side="${i}"></td><td class="code empty" data-side="${i}"></td>`;
+      if (c.kind === '-') return `<td class="n" data-side="${i}">−</td><td class="code del ghost" data-side="${i}">${c.html ?? esc(c.s)}</td>`;
+      return `<td class="n" data-side="${i}">${c.line}</td><td class="code ${c.kind === '+' ? 'add' : ''}" data-side="${i}" data-col="${i}" data-line="${c.line}">${c.html ?? esc(c.s)}</td>`;
     };
-    const line = (r) => `<tr>${r.cells.map(cell).join('')}</tr>`;
+    // An empty cell between two options: the gap every section keeps between its columns.
+    const line = (r) => `<tr>${r.cells.map(cell).join('<td class="sp"></td>')}</tr>`;
     const fill = () => {
       // A band above the first row each label points into, for the label to sit in.
       const html = [];
       const banded = new Set();
       const bandFor = (r) => (f.annotations || []).filter((a) => !banded.has(a) && a.targets.some((t) => r.cells?.[t.side]?.line === t.line));
       const push = (r) => {
-        for (const a of bandFor(r)) { banded.add(a); html.push(`<tr class="band" data-band="${f.annotations.indexOf(a)}"><td colspan="${n * 2}"></td></tr>`); }
+        for (const a of bandFor(r)) { banded.add(a); html.push(`<tr class="band" data-band="${f.annotations.indexOf(a)}"><td colspan="${n * 3 - 1}"></td></tr>`); }
         html.push(line(r));
       };
       for (const r of rows) {
@@ -799,10 +878,12 @@
         if (g.top + g.bottom >= size) { g.rows.forEach(push); continue; }
         g.rows.slice(0, g.top).forEach(push);
         const left = size - g.top - g.bottom;
-        html.push(`<tr class="more"><td colspan="${n * 2}">${left > 20 ? `<button data-gap="${r.gap}">Show 20 more</button>` : ''}<button data-gap="${r.gap}" data-all="1">Show all ${left} hidden lines</button></td></tr>`);
+        html.push(`<tr class="more"><td colspan="${n * 3 - 1}">${left > 20 ? `<button data-gap="${r.gap}">Show 20 more</button>` : ''}<button data-gap="${r.gap}" data-all="1">Show all ${left} hidden lines</button></td></tr>`);
         g.rows.slice(size - g.bottom).forEach(push);
       }
-      table.innerHTML = `<colgroup>${SIDES.map(() => '<col style="width:44px"><col>').join('')}</colgroup>${html.join('')}`;
+      table.innerHTML = `<colgroup>${SIDES.map(() => '<col style="width:44px"><col style="width:calc(var(--col) - 44px)">').join('<col style="width:var(--gap)">')}</colgroup>${html.join('')}`;
+      table.style.width = `calc(${n} * var(--col) + ${n - 1} * var(--gap))`;
+      table.style.tableLayout = 'fixed';
     };
     fill();
     table.addEventListener('click', (e) => {
@@ -838,8 +919,20 @@
   const SHOT = { 2: { gap: 240, max: 480 }, 3: { gap: 28, max: 420 }, 4: { gap: 24, max: 340 } };
   /** The narrowest a screenshot is drawn, in pixels: a screen of the app stays readable, and a wide row scrolls. */
   const READABLE = 480;
-  /** A box that scrolls sideways when what it holds is wider than the page: the marks drawn over it move with it. */
-  const scroller = (inner) => { const box = el('div', 'hscroll'); box.append(inner); return box; };
+  /** A decision's column: the same in every section, so its options line up from top to bottom; readable, so a page of four scrolls sideways. */
+  function colWidth() {
+    // The window's width is what the columns have: the chat stands past its right edge, scrolled to.
+    const room = document.documentElement.clientWidth - 60;
+    // Every column in view when they fit at a readable width; else readable ones, and the page scrolls sideways.
+    return Math.round(Math.max(READABLE, Math.min(900, Math.floor((room - (SIDES.length - 1) * colGap()) / SIDES.length))) * ZOOMS[pageZoomAt]);
+  }
+  /** A decision zooms as a whole: its columns are one width on the whole page, so every section grows together (zoomControls). */
+  let pageZoomAt = 0;
+  const pageZoomShown = [];
+  /** The gap between a decision's columns: a pair's holds its labels. */
+  function colGap() { return SIDES.length === 2 ? SHOT[2].gap : 28; }
+  /** What may be wider than the window: it widens the sections, and the window scrolls sideways (the words beside it do not widen). */
+  function scroller(inner) { const box = el('div', 'hscroll'); box.append(inner); return box; }
   function shots(s) {
     const n = s.shots?.length;
     if (!SHOT[n]) throw new Error(`a shots section takes 2, 3 or 4 screenshots, this one has ${n ?? 0}`);
@@ -861,12 +954,13 @@
     if (n !== SIDES.length) throw new Error(`${n} screenshots, and the report has ${SIDES.length} sides: one screenshot per side`);
     const stage = el('div', 'shotstage');
     if (n > 2 && anns.some((a) => a.at === 'above')) stage.append(el('div', 'band'));
-    const row = el('div', 'shotrow');
-    row.style.gap = `${SHOT[n].gap}px`;
+    const row = el('div', `shotrow${R.kind === 'decision' ? ' cols' : ''}`);
+    row.style.gap = `${R.kind === 'decision' ? colGap() : SHOT[n].gap}px`;
     stage.append(row);
     if (n > 2 && anns.some((a) => a.at === 'below')) stage.append(el('div', 'band'));
     const frames = s.shots.map((shot, i) => {
       const box = el('div', 'shotbox');
+      box.dataset.side = i;
       // Headed by its side, nothing under it: what it shows is said by the marks.
       box.append(el('div', 'cap', sideHead(SIDES[i])));
       const frame = el('div', 'frame'), img = el('img');
@@ -880,11 +974,9 @@
     return stage;
   }
   function layShots(stage, frames, anns, n) {
-    const room = stage.closest('.section').clientWidth - 40;
-    // Never narrower than READABLE (or the screenshot itself): past that the row scrolls sideways.
-    const readable = Math.min(READABLE, ...frames.map((f) => f.img.naturalWidth));
-    // That width times the zoom picked under the row.
-    const w = Math.round(Math.max(readable, Math.min(SHOT[n].max, Math.floor((room - SHOT[n].gap * (n - 1)) / n))) * (stage.zoom || 1));
+    const room = document.documentElement.clientWidth - 60;
+    // Each option's column as wide as the window (or its screenshot), never squeezed: wider, the page scrolls sideways.
+    const w = Math.round((R.kind === 'decision' ? colWidth() : Math.max(Math.min(READABLE, ...frames.map((f) => f.img.naturalWidth)), Math.min(Math.max(...frames.map((f) => f.img.naturalWidth)), room - SHOT[n].gap))) * (stage.zoom || 1));
     for (const f of frames) {
       const k = w / f.img.naturalWidth, crop = f.shot.crop || {};
       f.k = k; f.top = crop.top || 0;
@@ -945,14 +1037,24 @@
    */
   function zoomControls(stage) {
     let at = 0;
+    const page = R.kind === 'decision';
     const out = el('button', 'tool zoom-out', '−');
     const level = el('span', 'zoomlevel');
     const into = el('button', 'tool zoom-in', '+');
     out.title = 'Zoom out (Option/Alt-, Cmd- or Ctrl-click a screenshot)';
     into.title = 'Zoom in (click a screenshot)';
     const go = (step) => {
-      const to = Math.max(0, Math.min(ZOOMS.length - 1, at + step));
-      if (to === at) return;
+      const from = page ? pageZoomAt : at;
+      const to = Math.max(0, Math.min(ZOOMS.length - 1, from + step));
+      if (to === from) return;
+      if (page) {
+        pageZoomAt = to;
+        for (const s of document.querySelectorAll('.shotstage')) { s.classList.toggle('zoomed-min', to === 0); s.classList.toggle('zoomed-max', to === ZOOMS.length - 1); }
+        for (const each of pageZoomShown) each();
+        // Once laid out, what sits over the columns (the picked column's band, the chat) is placed again (ghd-zoomed).
+        drawAll().then(() => dispatchEvent(new Event('ghd-zoomed')));
+        return;
+      }
       at = to;
       stage.zoom = ZOOMS[at];
       stage.classList.toggle('zoomed-min', at === 0);
@@ -960,7 +1062,8 @@
       show();
       stage.draw();
     };
-    const show = () => { level.textContent = `×${ZOOMS[at]}`; out.disabled = at === 0; into.disabled = at === ZOOMS.length - 1; };
+    const show = () => { const now = page ? pageZoomAt : at; level.textContent = `×${ZOOMS[now]}`; out.disabled = now === 0; into.disabled = now === ZOOMS.length - 1; };
+    if (page) pageZoomShown.push(show);
     out.onclick = () => go(-1);
     into.onclick = () => go(1);
     // A click on a screenshot zooms too; a mark is for dragging.
@@ -973,7 +1076,7 @@
   }
   function copies(s) {
     const anns = s.annotations || [];
-    if ((s.shots || s.texts).length === 2 && s.type === 'shots') return [s];
+    if (s.shots.length === 2) return [s];
     const above = anns.filter((a) => a.at === 'above'), below = anns.filter((a) => a.at === 'below');
     const n = Math.max(1, above.length, below.length);
     return Array.from({ length: n }, (_, k) => ({ ...s, annotations: [above[k], below[k]].filter(Boolean) }));
@@ -1031,59 +1134,6 @@
   }
 
   /** One group per row, one vertical bar per side in the side's color, left to right like every other comparison. */
-  /** One column per side, headed by it: the words each option or side says. Lines in a row starting "- " or "1. " are a list. */
-  function texts(s) {
-    if ((s.texts || []).length !== SIDES.length) throw new Error(`${(s.texts || []).length} texts, and the report has ${SIDES.length} sides: one text per side`);
-    const anns = s.annotations || [];
-    if (['above', 'below'].some((p) => anns.filter((a) => a.at === p).length > 2)) throw new Error('texts take at most two labels above and two below');
-    const stage = el('div', 'textstage');
-    if (anns.some((a) => a.at === 'above')) stage.append(el('div', 'band'));
-    const row = el('div', 'textrow');
-    row.style.gridTemplateColumns = `repeat(${SIDES.length}, minmax(0, 1fr))`;
-    stage.append(row);
-    if (anns.some((a) => a.at === 'below')) stage.append(el('div', 'band'));
-    const targets = anns.flatMap((a) => a.targets);
-    s.texts.forEach((text, i) => {
-      const box = el('div', `textbox ${TONE[SIDES[i].color]}`);
-      box.append(el('div', 'cap', sideHead(SIDES[i])));
-      let html = '', list = '';
-      const close = () => { if (list) { html += `</${list}>`; list = ''; } };
-      // A line an arrow points at is boxed, and named by the targets that point at it.
-      const marked = (line, inner) => {
-        const on = targets.map((t, k) => (t.shot === i && line.includes(t.line) ? k : -1)).filter((k) => k >= 0);
-        return on.length ? `<span class="tmark ${TONE[SIDES[i].color]}" data-targets="${on.join(' ')}">${inner}</span>` : inner;
-      };
-      for (const line of text.split('\n')) {
-        const item = /^(- |\d+\. )(.*)$/.exec(line.trim());
-        if (item) {
-          const kind = item[1] === '- ' ? 'ul' : 'ol';
-          if (list !== kind) { close(); html += `<${kind}>`; list = kind; }
-          html += `<li>${marked(line, rich(item[2]))}</li>`;
-        } else { close(); if (line.trim()) html += `<p>${marked(line, rich(line.trim()))}</p>`; }
-      }
-      close();
-      box.insertAdjacentHTML('beforeend', html);
-      row.append(box);
-    });
-    targets.forEach((t, k) => {
-      if (!stage.querySelector(`.tmark[data-targets~="${k}"]`)) throw new Error(`no line of text ${t.shot + 1} holds "${t.line}"`);
-      t.arrow_color = SIDES[t.shot].color;
-    });
-    stage.draw = () => {
-      const size = stage.getBoundingClientRect();
-      const svg = overlay(stage, size.width, size.height);
-      captionsTaken(stage, svg, size);
-      // An arrow from above ends on the line's top edge, one from below on its bottom edge, a little in from the left.
-      bands(svg, row.getBoundingClientRect(), size, anns, (t) => {
-        const r = stage.querySelector(`.tmark[data-targets~="${targets.indexOf(t)}"]`).getBoundingClientRect();
-        const a = anns.find((x) => x.targets.includes(t));
-        return { x: r.left - size.left + Math.min(40, r.width / 2), y: (a.at === 'above' ? r.top : r.bottom) - size.top };
-        // A note near its label, in the band, clear of the texts' headings: crossing arrows are fine, covered words are not.
-      }, 0.3, stage.draw);
-    };
-    return stage;
-  }
-
   /** What the user asked for, under their words: an HTML fragment as given, or plain lines ("- " and "1. " are list items). */
   function custom(s) {
     if (!s.asked) throw new Error('a custom section needs "asked": the user\'s words that asked for it');
@@ -1132,20 +1182,21 @@
 
 
 
-  // ---- every section, then the nav
-  const holder = document.getElementById('sections'), nav = document.getElementById('nav');
+  // ---- every section
+  const holder = document.getElementById('sections');
   const drawn = [];
-  // A section is drawn with the ones under it inside, after what it holds; only the top ones are in the nav.
+  // A section is drawn with the ones under it inside, after what it holds.
   const SECTIONS = R.sections || [];
   const under = (id) => SECTIONS.filter((x) => x.parent === id);
   const draw = (s, i, parent) => {
     const card = el('section', parent ? 'section sub' : 'section');
     card.id = s.id || `s${i + 1}`;
     const head = el('h2', '', rich(s.title || s.type));
-    const fold = el('button', 'fold', '▴ Fold');
+    const fold = el('button', 'fold', '▾');
+    fold.title = 'Fold';
     fold.type = 'button';
     fold.onclick = () => setFolded(card, !card.classList.contains('folded'));
-    head.append(fold);
+    head.prepend(fold);
     card.append(head);
     try {
       // A diff or a row of screenshots wider than the page scrolls sideways instead of shrinking past reading.
@@ -1155,45 +1206,215 @@
           if (k) card.append(el('div', 'same', 'Same image, more marks'));
           const stage = shots(one); drawn.push(stage); card.append(scroller(stage));
           const copy = el('button', 'copy copy-image', 'Copy image'); copy.stage = stage; card.append(copy);
+          // A decision's columns are one width for the whole page: there the zoom is the whole page's.
           card.append(zoomControls(stage));
         });
       }
       else if (s.type === 'steps') card.append(repro(s));
       else if (s.type === 'measure') card.append(measure(s));
       else if (s.type === 'custom') card.append(custom(s));
-      else if (s.type === 'texts') {
-        copies(s).forEach((one, k) => {
-          if (k) card.append(el('div', 'same', 'Same texts, more marks'));
-          const stage = texts(one); drawn.push(stage); card.append(stage);
-        });
-      }
       else throw new Error(`unknown section type "${s.type}"`);
     } catch (err) { fail(card, err); }
     under(s.id).forEach((child, k) => card.append(draw(child, k, s)));
     if (parent) return card;
     holder.append(card);
-    const b = el('button', '', esc(s.title || s.type));
-    b.onclick = () => { setFolded(card, false); card.scrollIntoView({ behavior: 'smooth' }); };
-    nav.append(b);
     return card;
   };
   for (const s of SECTIONS) if (s.parent && !SECTIONS.some((x) => x.id === s.parent)) fail(holder, new Error(`${s.id} is under ${s.parent}, and there is no ${s.parent}`));
   SECTIONS.filter((s) => !s.parent).forEach((s, i) => draw(s, i, null));
   // A folded section is drawn when it opens: hidden, its boxes measure nothing.
-  const drawAll = () => { for (const box of drawn) { if (box.closest('.section.folded')) continue; try { box.draw(); } catch (err) { fail(box, err); } } };
+  const setCols = () => { document.documentElement.style.setProperty('--col', `${colWidth()}px`); document.documentElement.style.setProperty('--gap', `${colGap()}px`); };
+  /** Draws every open section again; resolves once the screenshots are laid out. */
+  const drawAll = () => { setCols(); const done = []; for (const box of drawn) { if (box.closest('.section.folded')) continue; try { done.push(box.draw()); } catch (err) { fail(box, err); } } return Promise.all(done); };
   /** Fold or open a section. Folded while its title bar was stuck, the page goes back to that bar, so the next section follows it. */
   function setFolded(card, folded) {
     if (card.classList.contains('folded') === folded) return;
     card.classList.toggle('folded', folded);
-    card.querySelector(':scope > h2 > button.fold').textContent = folded ? '▾ Unfold' : '▴ Fold';
+    const fold = card.querySelector(':scope > h2 > button.fold');
+    fold.textContent = folded ? '▸' : '▾';
+    fold.title = folded ? 'Unfold' : 'Fold';
     if (folded && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
     if (!folded) for (const box of drawn) if (card.contains(box)) { try { box.draw(); } catch (err) { fail(box, err); } }
   }
-  document.documentElement.style.setProperty('--nav-h', `${nav.offsetHeight}px`);
   requestAnimationFrame(drawAll);
   let lastWidth = innerWidth;
   addEventListener('resize', () => { if (innerWidth !== lastWidth) { lastWidth = innerWidth; drawAll(); } });
   document.title = `${broken.length ? 'BROKEN — ' : ''}${KINDS[R.kind] || 'Report'}: ${R.title}`;
+
+  // ---- a decision asked with `report ask`: pick a column, Pick, or say something in "Chat about it".
+  // Only on the dashboard's artifacts server (/<checkout>/<artifact id>/<file>): the dashboard is one port down,
+  // and it takes a pick only with this report's key (R.ask.key), which the skill wrote into the page.
+  const [, askCheckout = '', askId = ''] = location.protocol.startsWith('http') ? location.pathname.split('/') : [];
+  if (R.ask?.key && askCheckout && askId) {
+    const dash = `${location.protocol}//${location.hostname}:${Number(location.port) - 1}`;
+    const who = { checkout: askCheckout, id: askId, key: R.ask.key };
+    // Everything that goes wrong talking to the dashboard ends here: one line on top of the page, and the console. The report
+    // stays readable; the line goes once the dashboard answers again. Its streams reconnect by themselves (EventSource).
+    const troubleLine = el('div', 'askstate');
+    troubleLine.id = 'trouble';
+    troubleLine.hidden = true;
+    document.body.append(troubleLine);
+    const trouble = (text) => { if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
+    const answered = (res) => (res.ok ? res : res.text().then((why) => { throw new Error(why || `${res.status}`); }));
+    const send = (pick, note) => fetch(`${dash}/api/pick`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...who, pick, note }) })
+      .then(answered, () => { throw new Error('the dashboard is offline'); });
+    /** A stream from the dashboard: offline, it says so and reconnects; refused for good, it says to reload. */
+    const listen = (path, onMessage) => {
+      const stream = new EventSource(`${dash}${path}?${new URLSearchParams(who)}`);
+      stream.onopen = () => trouble('');
+      stream.onerror = () => trouble(stream.readyState === EventSource.CLOSED ? 'The dashboard did not answer this page: reload it.' : 'The dashboard is offline: reconnecting…');
+      stream.onmessage = (e) => { trouble(''); onMessage(JSON.parse(e.data), stream); };
+      return stream;
+    };
+    // Next: another checkout's decision, the one touched last first. The dashboard says which; this page opens it.
+    // Shown only once every decision of this checkout is made: until then, this checkout's next question comes here by itself.
+    let pendingHere = 0;
+    // The tab's icon: a dot in the checkout's status color, red while it needs the user, green while it does not (as its terminals tab).
+    const tabIcon = (status) => {
+      const color = { bad: '#e5534b', good: '#3fb950' }[status] || '#8b949e';
+      let link = document.getElementById('tab-icon');
+      if (!link) { link = document.createElement('link'); link.id = 'tab-icon'; link.rel = 'icon'; document.head.append(link); }
+      link.href = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${color}"/></svg>`)}`;
+    };
+    const nextButton = () => {
+      const b = el('button', 'next', 'Next decision →');
+      b.hidden = pendingHere > 0;
+      b.onclick = () => fetch(`${dash}/api/next-decision?${new URLSearchParams(who)}`).then(answered, () => { throw new Error('the dashboard is offline'); }).then((res) => res.json()).then((next) => {
+        if (next) location.href = next.path; else b.textContent = 'No other decision waits';
+      }, (err) => trouble(`No next decision: ${err.message}`));
+      return b;
+    };
+    // After a pick: the dashboard tells this page when its checkout asks the next question, and the page opens it.
+    const awaitNext = () => listen('/api/pick-next', (next, stream) => { stream.close(); location.href = next.path; });
+    /** Everything of the page but its checkout's row and its ×: what a pick takes away (the row goes too, in done). */
+    const reportParts = () => [...document.body.children, ...document.querySelector('main').children].filter((x) => x.tagName !== 'MAIN' && x.tagName !== 'SCRIPT' && x.id !== 'checkoutrow' && x.id !== 'trouble' && !x.classList.contains('closereport'));
+    // The dashboard streams this decision's state: now, then every change. The page takes a pick only while an agent waits on it;
+    // until the dashboard says so (offline), it is the report alone.
+    // sending: this page is sending a pick or words; the state stream's "answered", which may come first, then redraws nothing.
+    let built = false, sending = false;
+    listen('/api/pick-state', (st) => {
+      pendingHere = st.pendingHere;
+      tabIcon(st.status);
+      for (const b of document.querySelectorAll('button.next')) b.hidden = pendingHere > 0;
+      // Still asking here, and it stopped taking a pick: drawn again from the top, read-only.
+      if (!built) { built = true; build(st); } else if (st.state !== 'pending' && !sending) location.reload();
+    });
+    const build = (st) => {
+      const CHAT = 320, CHAT_GAP = 16;
+      drawAll();
+      const chat = el('div', '', '<div class="inner"><h3>Chat about it</h3><div class="log"></div></div>');
+      chat.id = 'chat';
+      const log = chat.querySelector('.log');
+      // html: the words as markdown, drawn by the dashboard (its links go to http(s) only, raw HTML shows as text).
+      const say = (version, at, who, html) => log.append(el('div', `msg ${who}`, `<small>${version === 'this' ? 'this version' : `version ${version}`} · ${who === 'you' ? 'you' : 'the agent'}${at ? ` · ${esc(new Date(at).toLocaleString())}` : ''}</small>${html}`));
+      for (const h of st.history) say(h.version, h.at, h.who, h.html);
+      if (!st.history.length) log.append(el('div', 'note', 'Nothing said about earlier versions.'));
+      document.body.append(chat);
+      const band = el('div'); band.id = 'colband'; band.hidden = true; document.body.append(band);
+      let picked = null;
+      // The columns' place on the page: from the option cards to the bottom of the last section, at the x the cards are scrolled to.
+      const place = () => {
+        // The cards stand right above the sections' columns: shifted by what the section boxes add on their left.
+        const row = document.querySelector('.options.cols'), first = document.querySelector('#sections [data-side="0"]');
+        if (first) row.style.marginLeft = `${(parseFloat(row.style.marginLeft) || 0) + first.getBoundingClientRect().left - row.firstElementChild.getBoundingClientRect().left}px`;
+        const cards = [...document.querySelectorAll('.options.cols .option')].map((x) => x.getBoundingClientRect());
+        const bottom = document.getElementById('sections').getBoundingClientRect().bottom;
+        const top = cards[0].top;
+        Object.assign(chat.style, { top: `${top + scrollY}px`, height: `${bottom - top}px` });
+        // A section of its own past the window's right edge (or past the sections, when they are wider): scrolled to, never over one.
+        const right = Math.max(...['#sections', '.options.cols'].map((q) => document.querySelector(q).getBoundingClientRect().right + scrollX), document.documentElement.clientWidth);
+        Object.assign(chat.style, { left: `${right + CHAT_GAP}px`, width: `${CHAT}px` });
+        if (picked === null) return;
+        const k = { left: cards[picked].left - 6 + scrollX, width: cards[picked].width + 12 };
+        // The band ends with the last section that has a column per option, or with the cards when none has: a section shown once
+        // for all options (a custom one, a chart) is no option's.
+        const sided = [...document.querySelectorAll('#sections [data-side]')].map((x) => x.closest('.section')).filter(Boolean);
+        const end = sided.length ? Math.max(...sided.map((x) => x.getBoundingClientRect().bottom)) : cards[picked].bottom;
+        Object.assign(band.style, { top: `${top - 6 + scrollY}px`, height: `${end - top + 12}px`, left: `${k.left}px`, width: `${k.width}px` });
+        band.hidden = false;
+        bar.style.width = `${Math.max(320, Math.min(k.width, innerWidth - 32))}px`;
+        bar.style.left = `${Math.min(Math.max(8, k.left - scrollX), innerWidth - bar.offsetWidth - 8)}px`;
+      };
+      addEventListener('scroll', () => requestAnimationFrame(place), true);
+      addEventListener('resize', () => requestAnimationFrame(place));
+      const bar = el('div', '', '<input placeholder="note with your pick (optional)"><button disabled>Pick</button>');
+      bar.id = 'pickbar';
+      // Read-only: answered, replaced, its terminal ended, or its agent stopped waiting.
+      const closeUp = (now) => {
+        const why = now.state === 'answered' ? `Answered: ${now.answer}` : now.state === 'replaced' ? `Replaced by version ${now.newest}: open it from the dashboard`
+          : now.state === 'stopped' ? 'The agent stopped waiting: this decision is read-only' : 'Its terminal ended: nobody waits for this answer';
+        const line = el('div', 'askstate', esc(why));
+        line.append(' ', nextButton());
+        head.prepend(line);
+        if (now.state === 'answered') awaitNext();
+        requestAnimationFrame(place);
+      };
+      if (st.state !== 'pending') { closeUp(st); return; }
+      document.body.classList.add('asking');
+      document.body.append(bar);
+      const [note, pickBtn] = bar.children;
+      bar.append(nextButton());
+      document.addEventListener('click', (e) => {
+        const part = e.target.closest('[data-side]');
+        // A click on a screenshot zooms; the option is picked on its card or the column around it.
+        if (!part || e.target.closest('a, button, code[data-copy], input, .shotstage img')) return;
+        choose(Number(part.dataset.side));
+      });
+      const choose = (side) => {
+        picked = side;
+        pickBtn.disabled = false;
+        pickBtn.textContent = `Pick ${R.options[picked].key}`;
+        toPicked();
+      };
+      // The page scrolls to the picked column, so it reads that option top to bottom; a zoom keeps it in view.
+      const toPicked = () => {
+        if (picked !== null) {
+          const card = document.querySelectorAll('.options.cols .option')[picked].getBoundingClientRect();
+          if (card.left < 0 || card.right > document.documentElement.clientWidth) scrollBy({ left: card.left - 8 });
+        }
+        requestAnimationFrame(place);
+      };
+      addEventListener('ghd-zoomed', toPicked);
+      // The recommended option starts chosen: its column band is the page's one green mark, and Pick sends it.
+      const recommended = R.options.findIndex((o) => o.recommended);
+      if (recommended >= 0) choose(recommended);
+      requestAnimationFrame(place);
+      // Once the dashboard took the pick or the words, the report goes away: a spinner, what was sent and that this checkout's next question opens here by itself, over its terminals.
+      const done = (what) => {
+        document.body.classList.remove('asking');
+        // The report goes, and its checkout's row with it: the terminals page under the spinner has the row. Taken off the
+        // page, not hidden: a frame left loaded would hold one of the two views of the checkout the browser keeps working.
+        for (const x of reportParts()) x.hidden = true;
+        const row = document.getElementById('checkoutrow');
+        const rowSrc = row.src;
+        row.removeAttribute('src');
+        row.hidden = true;
+        const wait = el('div', '', `<div class="spin"></div><p>Sent: <b>${esc(what)}</b></p><p>Waiting for this checkout's next question…</p>`);
+        wait.id = 'waitnext';
+        const terminals = document.createElement('iframe');
+        terminals.src = rowSrc.replace('&row=1', '');
+        terminals.title = "This checkout's terminals";
+        wait.append(terminals);
+        document.getElementById('checkoutrow').after(wait);
+        scrollTo(0, 0);
+        awaitNext();
+      };
+      // Sent only once the dashboard took it: until then the buttons wait; not taken, the report stays as it was, and the line on top says why.
+      const submit = (what, pick, words, after = () => {}) => {
+        sending = true;
+        for (const b of document.querySelectorAll('#pickbar button, #chat button')) b.disabled = true;
+        send(pick, words).then(() => { after(); done(what); }, (err) => {
+          sending = false;
+          for (const b of document.querySelectorAll('#pickbar button, #chat button')) b.disabled = false;
+          trouble(`Not sent: ${err.message}`);
+        });
+      };
+      pickBtn.onclick = () => { const o = R.options[picked]; submit(`${o.key}: ${o.name}`, o.key, note.value); };
+      const form = el('form', '', '<input placeholder="Ask, or ask for a change…"><button>Send</button>');
+      form.onsubmit = (e) => { e.preventDefault(); const text = form.querySelector('input').value.trim(); if (text) submit('your words', '', text, () => { say('this', text); form.remove(); }); };
+      chat.querySelector('.inner').append(form);
+    };
+  }
 
   // ---- the copy buttons: the report as markdown (scripts/report wrote it), a screenshot stage as one PNG (pasted separately)
   const loadImage = (src) => new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = src; });

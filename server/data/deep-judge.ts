@@ -18,7 +18,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { askClaude, askWithin, forgetSession, overLimit } from './claude.ts';
 import { lineDiff } from '../lib/line-diff.ts';
 import { DEFAULT_LIMIT, limits } from './limits.ts';
-import { readCacheEntry, writeCacheEntry } from './ai-cache.ts';
+import { hashPrompt, readCacheEntry, writeCacheEntry } from './ai-cache.ts';
 import { guarded, prompts } from './prompts.ts';
 import { models } from './models.ts';
 import { rememberSent, sentSubject } from './sent-prompts.ts';
@@ -474,5 +474,96 @@ export async function deepJudge(subject: string, key: string, ai: AiVerdict, clo
   rememberSent(sentSubject.deep(subject), assemble(parts), [`[${answer.statusClass}] ${answer.statusText}`, ...answer.todo.map((change) => `${change.verb} ${change.item}${change.to ? ` → ${change.to}` : ''}`), answer.detail].join('\n'));
   const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, todo: answer.todo, detail: answer.detail, at: Date.now() };
   writeCacheEntry(key, { statusText: verdict.statusText, statusClass: verdict.statusClass, checklist: { todo: verdict.todo, detail: verdict.detail }, timestamp: new Date(verdict.at).toISOString() });
+  return verdict;
+}
+
+/** What the stall check said about a checkout whose terminals went on too long without a decision, or stood still. */
+export interface StallVerdict {
+  stalled: boolean;
+  status: string;
+  nextStep: string;
+  /** When it was given, in ms. */
+  at: number;
+}
+
+const STALL_FENCES = [
+  '--restricted', '--tools', 'Read,Grep,Glob',
+  '--json-schema', JSON.stringify({
+    type: 'object', additionalProperties: false, required: ['stalled', 'status', 'nextStep'],
+    properties: { stalled: { type: 'boolean' }, status: { type: 'string' }, nextStep: { type: 'string' } },
+  }),
+];
+
+/**
+ * The stall check: a checkout WITH terminals gets this and nothing more (the
+ * in-depth judge is for the ones without). Asked when an agent's turn there
+ * ended, as its hooks tell, with no decision of mine pending
+ * (github-service.ts checkEndedTurns). The
+ * same fences as the judge: read-only, and the answer held to its shape.
+ */
+export async function stallCheck(subject: string, ai: AiVerdict, clone: Clone, progress: Progress, history: string, activity: string, since: number): Promise<StallVerdict> {
+  const data = await deepData(ai, clone, progress, history, false, activity, since);
+  const limit = limits.of('deepJudge');
+  const prompt = `You are inside a checkout of ${data.subject}${data.where}
+You can read any file in it. You cannot change anything and cannot run commands.
+
+AI agents work in the terminals of this checkout. One of them just ended its
+turn without asking me, the person they work for, for a decision (what it is
+named below, under the terminals). Decide whether the work here has stalled: an agent stopped and waits
+on me without having asked, a script hangs on a prompt, the same lines repeat,
+a loop of retries, an error nobody acts on, or a turn that ended without
+finishing the checklist's open item. An AI agent whose turn or session has
+ended, sitting at its prompt or gone back to the shell, with no decision asked
+of me, has stalled: its work waits on me to move on. Long work that is still moving (a build,
+a test suite, a migration, a deploy) has not stalled. A plain shell with
+nothing running and nothing left open on the checklist has not stalled either.
+
+Answer:
+- "stalled": true only when the work needs me to move on.
+- "status": where the work stands, in a few words, what matters most first.
+- "nextStep": the one concrete thing I do next, in a few words, from the
+  checklist's first open item and what you found: the terminal, the file, the
+  command. '' when nothing is mine to do. Never a commit, a push or a merge:
+  I decide those myself, and uncommitted work is not a stall.
+Each at most ${limit} characters, a hard limit: an answer over it is thrown away.
+
+# My checklist
+
+${data.checklist}
+
+# The checkout
+
+${data.checkout}
+
+# Terminals open in the checkout
+
+${data.terminals}
+
+# Cooperation log
+
+${data.cooperation}
+
+# Artifacts attached to the checkout
+
+${data.artifacts}
+
+# The pull request
+
+${data.pr}
+`;
+  const key = `stall-${hashPrompt(prompt)}`;
+  const cached = readCacheEntry(key);
+  if (cached?.stall) return { stalled: cached.stall.stalled, status: cached.statusText, nextStep: cached.stall.nextStep, at: Date.parse(cached.timestamp ?? '') || 0 };
+  const answer = await askWithin(prompt, async (asked) => {
+    const reply = await askClaude({
+      model: models.of('deepJudge'), prompt: asked, checkout: clone.path, flags: [...STALL_FENCES, '--no-session-persistence'], timeout: DEEP_TIMEOUT, reason: `stall check in ${clone.path}`,
+    });
+    const found = reply.structured_output as Omit<StallVerdict, 'at'> | undefined;
+    if (!found || typeof found.stalled !== 'boolean') throw new Error(`stall check gave no usable answer in ${clone.path}: ${String(reply.result).slice(0, 500)}`);
+    return found;
+  }, (found) => overLimit([['status', found.status], ['nextStep', found.nextStep]], limit), `stall check in ${clone.path}`);
+  rememberSent(sentSubject.deep(subject), prompt, `[${answer.stalled ? 'stalled' : 'moving'}] ${answer.status}\n${answer.nextStep}`);
+  const verdict: StallVerdict = { stalled: answer.stalled, status: answer.status, nextStep: answer.nextStep, at: Date.now() };
+  writeCacheEntry(key, { statusText: verdict.status, statusClass: verdict.stalled ? 'bad' : 'good', stall: { stalled: verdict.stalled, nextStep: verdict.nextStep }, timestamp: new Date(verdict.at).toISOString() });
   return verdict;
 }

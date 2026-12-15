@@ -239,10 +239,18 @@ Consequences worth knowing before you change something:
 ## The hooks' rules: BAD and GOOD, on the user's word
 
 The two Decisions hooks (`skills/github-ai-dashboard-superpowers/scripts/hooks/`)
-hold every agent to the rules in `rules/ask.md` and `rules/stop.md` of the same
-skill. Those files are the built-in text of the `askHook` and `stopHook`
-prompts (the two gears on the Questions column), and the installer puts the
-text in use on every machine. `context.ts` is all a hook knows: what the user
+hold every agent to the rules in `rules/ask.md` and `rules/stop/` of the same
+skill. Each file of `rules/stop/` and `rules/report/` is one AI check (`CHECKS` in
+`checks.ts`), its own model call with only the data it reads, all run at once.
+`rules/stop/` judges a turn in the stop hook. `rules/report/` judges a decision
+report in `report ask` (`report-check.ts`), BEFORE the user is asked: at the
+stop it came after the question had already reached them. It reads the report
+with the whole session around it (the session `report ask` runs in,
+`CLAUDE_CODE_SESSION_ID`), and the report's earlier refusals (`refusals.md` in
+its folder, cleared on a pass), told how many rounds it took. Each file is the built-in text of a prompt (`askHook`, `stopUnanswered`
+and the other `CHECK_PROMPT_IDS`), opened from the gear under a checkout's
+terminals, and the installer puts the text in use on every machine. A new stop
+check is a file, a line in `CHECKS` and its id in `CHECK_PROMPT_IDS`. The "unanswered questions" check keeps a list per terminal (`questions/<terminal id>.json` in the checkout's folder, `questions.ts`): it reads only the user's words since it last ran and puts their questions on the list, each with the answer that answers it; what is open is read in code. One stop check is code, no judge: a `report ask` the agent sent off with a bare `&` since the user last spoke (`untracked` in `context.ts`), whose pick nothing would tell it of. `context.ts` is all a hook knows: what the user
 said, the terminal's artifacts (a report as its `report.md`), answers, the
 TODO list and the cooperation log.
 
@@ -252,14 +260,19 @@ button's shape:
 
 ```
 # <the rule in one sentence>
-BAD <what>: <the real bad output, or one in its spirit>
-GOOD <what>: <how it should have read>
+BAD: <what happened, in plain words: the real bad output, or one in its spirit>
+  <more lines, indented, when one is not enough>
+GOOD: <what should have happened, in plain words>
+  <the expected finding on its own line>
 ```
+
+Pairs are for people first: plain sentences, no JSON (`[]`, `["…"]`), a line
+break wherever a sentence or a quoted output ends.
 
 Show it as a decision report (`report code` of the rules file as it is, and
 with the rule added) and ask; on approval add it to the rule it sharpens,
 after what that rule says and before its `Refusal:` line (everything after
-that line is what the agent is told, not what the judge reads). The stop hook's judge reads every word of `rules/stop.md`.
+that line is what the agent is told, not what the judge reads).
 The ask hook's checks are code: a rule there changes what the agent is told,
 and a new kind of check is a code change too.
 
@@ -306,6 +319,9 @@ often. `runCmd > gh` lines in the pm2 out log show every one.
    - a row updated in the last 3 days: re-checked every 15 minutes, even if
      unchanged; older rows: once a day (`verdictTtl` in `github-service.ts`);
    - my PR with checks still running: every pass;
+   - a row whose PR got a commit pushed from one of the watched checkouts
+     (its `origin/<branch>` moved): once, when the watch sees it, so the
+     failed checks of the old commit go (`pushDue` in `github-service.ts`);
    - the user's global refresh button: everything, most recent first, sent to
      the open page as patches, without rebuilding the page.
 

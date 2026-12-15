@@ -79,7 +79,7 @@ function sourcePath(checkout: string, artifact: Artifact): string {
  * `~/`, its title and the state of the code it describes on hover. `gear`
  * closes the last fresh one: the rules the agents attached by.
  */
-function line(origin: string, query: string, { checkout, artifact }: ArtifactRow, gear: string | false = false): string {
+function line(origin: string, query: string, { checkout, artifact, pending }: ArtifactRow, gear: string | false = false): string {
   const state = `${sourcePath(checkout, artifact)}\n${artifact.title}\n${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`
     + (artifact.changedFiles ? ` + ${artifact.changedFiles} uncommitted` : '');
   return (
@@ -89,6 +89,7 @@ function line(origin: string, query: string, { checkout, artifact }: ArtifactRow
         // Its name as attached: what it is versioned by, and what tells two reports apart (each built from a report.html).
         + `${escapeHtml(artifact.file)}</a>`
       + ` ${versionChip(artifact)}`
+      + (pending ? ` <span class="art-pending" data-testid="art-pending" title="This agent is blocked by your decision">pending decision</span>` : '')
       + ` ${copyPath(artifact)}`
       // Seen it: off the list for good.
       // Gone from the page at the click; the server's redraw of the cell follows once the file is hidden on its machine.
@@ -316,7 +317,7 @@ const CLOSE_ANSWER = `$_qOpen = false; document.getElementById('q-modal').replac
 export function answerDialogHost(): string {
   return (
     `<div id="q-host" data-testid="q-host" style="display:none" data-show="$_qOpen">`
-      + `<div class="dlg-overlay" data-on:click="${attr(CLOSE_ANSWER)}"></div>`
+      + `<div class="dlg-overlay q-overlay" data-testid="q-overlay" data-on:click="${attr(CLOSE_ANSWER)}"></div>`
       + `<div id="q-modal" class="q-modal" data-testid="q-modal"></div>`
     + `</div>`
   );
@@ -360,6 +361,7 @@ export const ARTIFACT_CSS = `
         .art-link { overflow-wrap:anywhere; }
         .art-version { color:#58a6ff;border:1px solid #1f6feb;border-radius:10px;padding:0 6px;font-size:10px; }
         .art-version.superseded { color:#8b949e;border-color:#30363d; }
+        .art-pending { color:#f85149;background:#3d0b0b;border:1px solid #da3633;border-radius:10px;padding:0 6px;font-size:10px; }
         .art-older summary { list-style:none;display:inline-block;cursor:pointer;color:#8b949e;border:1px solid #30363d;border-radius:4px;padding:0 6px; }
         .art-older summary:hover { color:#e6edf3;border-color:#8b949e; }
         .art-older summary::-webkit-details-marker { display:none; }
@@ -379,7 +381,9 @@ export const ARTIFACT_CSS = `
         .q-tools { flex:none;color:#8b949e; }
         .md-mini a { color:#58a6ff; }
         /* The whole answer: a dialog over the page, the question in purple, each part led by its letter. */
-        .q-modal { position:fixed;top:5vh;left:50%;transform:translateX(-50%);width:min(940px,94vw);max-height:90vh;overflow:auto;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px 20px 20px;z-index:300;color:#e6edf3; }
+        /* Above the terminal window (z-index 300), which an answer opens from: a click beside the answer lands on this overlay and closes it. */
+        .q-overlay { z-index:310; }
+        .q-modal { position:fixed;top:5vh;left:50%;transform:translateX(-50%);width:min(940px,94vw);max-height:90vh;overflow:auto;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px 20px 20px;z-index:311;color:#e6edf3; }
         .q-modal:empty { display:none; }
         .q-modal-head { display:flex;justify-content:flex-end;align-items:center;gap:8px; }
         ${MARKDOWN_CSS}

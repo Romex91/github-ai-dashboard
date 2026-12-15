@@ -92,8 +92,8 @@ export type StatusClass = 'good' | 'bad';
 export interface ActionRow {
   row: DashItem;
   since: number;
-  /** What its agents attached — reports, answers —, newest first: the list shows them in the Checkouts tab's Artifacts cell. */
-  artifacts: ArtifactRow[];
+  /** The decisions it waits on (`report ask`), in the order they were asked: each a row of the Decisions list, opening its report. */
+  asks: NextAsk[];
 }
 
 /**
@@ -148,6 +148,11 @@ export interface AiVerdict {
   updatedAt: string;
   days: number;
   at: number;
+  /**
+   * The commits the row's checkouts had pushed (`origin/<branch>`, sorted, comma-joined) when
+   * this verdict was taken: when they move, the PR has a new commit, and the row is judged again (pushDue).
+   */
+  pushed?: string;
 }
 
 /** When someone spoke on a row, and who. */
@@ -645,7 +650,11 @@ export const MANUAL_REVIEW = 'Review PR manually';
  * - `needsMe`: whether a notification expects an action from me
  * - `reviewReason`: why my review was asked for, in a review request's notification
  */
-export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'askHook', 'stopHook', 'needsMe', 'reviewReason'] as const;
+/** The stop hook's checks, one prompt each: CHECKS in the skill's scripts/hooks/checks.ts names the same ids (check-invariants holds them equal). */
+export const CHECK_PROMPT_IDS = ['stopUnanswered', 'stopNeeds', 'stopStalling', 'stopReportsAttached', 'stopGaveUp', 'stopCoopWrite', 'reportOneDecision', 'reportScreenshots', 'reportRules', 'reportInsight'] as const;
+export type CheckPromptId = typeof CHECK_PROMPT_IDS[number];
+export const isCheckPrompt = (id: string): id is CheckPromptId => (CHECK_PROMPT_IDS as readonly string[]).includes(id);
+export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'askHook', ...CHECK_PROMPT_IDS, 'needsMe', 'reviewReason'] as const;
 export type PromptId = typeof PROMPT_IDS[number];
 /** A prompt a plugin declared (shared/plugin.ts): `plugin_<plugin>_<its id>`, letters, digits and `_` only, so it is a signal key like the others. */
 export type PluginPromptId = `plugin_${string}`;
@@ -769,6 +778,49 @@ export interface Artifact {
    */
   version: number;
   versions: number;
+  /** A decision report an agent asked with `report ask` (its `ask` file); null for any other artifact. */
+  ask: ReportAsk | null;
+  /** The user's pick or words for it (its `answer` file), as the waiting agent reads them; empty while none. */
+  answer: string;
+  /** Its `report ask` process is alive and has no answer yet: an agent is blocked on my pick. */
+  waiting: boolean;
+}
+
+/** What `report ask` writes next to the report it asks about: what the dashboard needs to take a pick for it. */
+export interface ReportAsk {
+  /** The report's key: random, the same for all its versions, written into its page too. A pick without it is thrown away. */
+  key: string;
+  /** The report's title: the question. */
+  question: string;
+  options: { key: string; name: string }[];
+  /** The waiting `report ask` process on the checkout's machine. Gone: the decision takes no pick (read-only). */
+  pid: number;
+}
+
+/** A decision waiting for a pick, as a page goes to it: its checkout (the id the artifacts server's paths carry), its artifact and the file it opens. */
+export interface NextAsk {
+  checkout: string; id: string; open: string; question: string;
+  /** The checkout's folder name, as a button that opens the decision names where it is. */
+  where: string;
+}
+
+/** A decision report's page, as the dashboard sees it: whether a pick is taken for it, and what was said about its earlier versions. */
+export interface PickState {
+  state: 'pending' | 'answered' | 'replaced' | 'ended' | 'stopped';
+  /** Decisions of this report's checkout still waiting for a pick, this one included: Next shows only at 0. */
+  pendingHere: number;
+  /** This checkout's status: the page's tab icon, a red or green dot ('' before it has one). */
+  status: StatusClass | '';
+  /** This version's answer, when answered. */
+  answer: string;
+  /** The newest version's number, when replaced. */
+  newest: number;
+  /**
+   * The "Chat about it" column, oldest first, from the report's first version on:
+   * each earlier version's answer (yours), and each question you asked in its
+   * terminal meanwhile with the agent's reply (`scripts/question answer`).
+   */
+  history: { who: 'you' | 'agent'; version: number; text: string; at: string }[];
 }
 
 /**
@@ -788,6 +840,8 @@ export interface ArtifactRow {
   group: string;
   /** That terminal has ended. */
   terminated: boolean;
+  /** A decision report asked with `report ask` that still waits for my pick: it blocks its agent, so it is never under "older". */
+  pending: boolean;
 }
 
 /** A checkout's artifacts by the terminal they were attached from: each live terminal's under its tmux session id; those of terminals that ended, or attached outside tmux, apart. Newest first. */

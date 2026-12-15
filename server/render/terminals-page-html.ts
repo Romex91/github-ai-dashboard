@@ -9,11 +9,11 @@
 // The page ships empty. Its one `@get` is the same `/api/terminals` the dialog
 // was filled by, so what it draws, and every patch after (a new terminal, a
 // rename, one that ended), lands in the same `#term-modal`.
-import { type ColumnWidthMap, type TerminalActivities } from '../../shared/types.ts';
+import { type ColumnWidthMap, type StatusClass, type TerminalActivities } from '../../shared/types.ts';
 import { escapeHtml } from '../lib/helpers.ts';
 import { attr, jsString, columnWidthStyle, href, ROW_CSS, terminalActivitySignals, ESC_CLOSES } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
-import { TERMINAL_CSS } from './terminal-view.ts';
+import { STATUS_ICONS, TERMINAL_CSS, terminalRowLoading } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
 import { answerDialogHost, ARTIFACT_CSS } from './artifact-view.ts';
@@ -25,6 +25,8 @@ export interface TerminalsPage {
   clonePath: string;
   /** The tab's title as the page is drawn (terminalsTabTitle); the row's stream keeps it current. */
   tabTitle: string;
+  /** The checkout's status as the page is drawn (tabStatus): the tab's icon, a red or green dot. The row's stream keeps it current. */
+  tabStatus: StatusClass | '';
   /** The column widths the terminals' checkout row is drawn with (viewResize). */
   columnWidths: ColumnWidthMap;
   /** Which checkouts have a terminal at work: the row's tmux icon. */
@@ -32,36 +34,52 @@ export interface TerminalsPage {
   /** The machines, for their colours and the load line of the checkout dialogs. */
   pageHosts: PageHosts;
   query: string;
+  /** A checkout with no terminal gets its first one, as the row's button always did. Not in a report's Terminals section. */
+  start: boolean;
+  /** The tmux session id (`$3`) whose agent asked the report this page is shown in: its terminal gets a green border. Empty for none. */
+  asker: string;
+  /** The checkout's row alone, kept current by its stream, with its terminals button and without the terminals: what a report shows on its top. */
+  rowOnly: boolean;
 }
 
-export function buildTerminalsPageHtml({ clonePath, tabTitle, columnWidths, activity, pageHosts, query }: TerminalsPage): string {
+export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnWidths, activity, pageHosts, query, start, asker, rowOnly }: TerminalsPage): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
-  // `start`: a checkout with no terminal gets its first one, as the row's button always did.
-  const fill = `@get('${href('/api/terminals', { clonePath, start: 1 }, query)}')`;
+  const fill = `@get('${href('/api/terminals', { clonePath, start: start ? 1 : 0 }, query)}')`;
   return '<!DOCTYPE html>\n' + (
     `<html lang="en">`
       + `<head>`
         + `<script src="/public/error-banner.ts"></script>`
         + `<meta charset="UTF-8"/>`
+        // Shown in a report's Terminals section (a frame), every link takes the whole tab: a report opens as itself, never inside another report.
+        + `<base target="_top"/>`
         + `<meta name="viewport" content="width=device-width, initial-scale=1"/>`
         + `<title>${escapeHtml(tabTitle)}</title>`
+        + `<link id="tab-icon" rel="icon" href="${attr(STATUS_ICONS[tabStatus])}"/>`
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
         + columnWidthStyle(columnWidths)
+        // The asker's terminal, by its card's id (terminal-view.ts): a style, so every later patch of the page keeps it.
+        + (asker ? `<style>#term-card-${asker.replace(/\W/g, '')} { outline: 3px solid #3fb950; outline-offset: -3px; }</style>` : '')
       + `</head>`
       // The signals the checkout row's buttons and dialogs use, as on the dashboard. `_termOpen` stays true while
       // the page shows terminals; the branch-change question sets it false when it is answered or dismissed, and
       // the page then draws itself again.
-      + `<body data-signals="{_termOpen: true, _qOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}, _tabTitle: ${jsString(tabTitle)}}">`
+      + `<body data-signals="{_termOpen: true, _qOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}, _tabTitle: ${jsString(tabTitle)}, _tabStatus: ${jsString(tabStatus)}}">`
         + `<div hidden data-effect="document.title = $_tabTitle"></div>`
+        + `<div hidden data-effect="${attr(`document.getElementById('tab-icon').href = ${JSON.stringify(STATUS_ICONS)}[$_tabStatus]`)}"></div>`
         + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="($_reload || !$_termOpen) && location.reload()"></div>`
         + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
-        + `<div class="term-page" data-testid="term-page">`
-          // Until the terminals are listed — over ssh, which a poor connection makes slow — the page says so, instead of an empty box.
-          + `<div id="term-modal" class="term-modal" data-testid="term-modal" data-init="${attr(fill)}"><div class="term-page-loading" data-testid="term-page-loading">Loading...</div></div>`
-        + `</div>`
+        + (rowOnly
+          // A report's top: the row, handed whole by its stream from the first frame on.
+          // Under the id the "too many views" note replaces, so a row let go of stops asking.
+          ? `<div id="term-modal" class="term-row-only" data-testid="term-row-only">${terminalRowLoading(clonePath)}`
+            + `<div hidden data-init="@get('${href('/api/terminals/row', { clonePath }, query)}', {requestCancellation: 'cleanup', retryMaxCount: Infinity})"></div></div>`
+          : `<div class="term-page" data-testid="term-page">`
+            // Until the terminals are listed — over ssh, which a poor connection makes slow — the page says so, instead of an empty box.
+            + `<div id="term-modal" class="term-modal" data-testid="term-modal" data-init="${attr(fill)}"><div class="term-page-loading" data-testid="term-page-loading">Loading...</div></div>`
+          + `</div>`)
         + promptHost()
         + columnsMenuHost() + columnsMenuReopen(query)
         /* What the checkout row's buttons open, as on the dashboard. */
@@ -77,6 +95,9 @@ export function buildTerminalsPageHtml({ clonePath, tabTitle, columnWidths, acti
 }
 
 const PAGE_CSS = `
+        .term-row-only { padding: 4px 6px; overflow: auto; height: 100vh; }
+        /* The row on a report is the way to its terminals: its terminals button shows (on the terminals page it is hidden). */
+        .term-row-only .term-row [data-testid="tmux-action"] { display: inline-block; }
         .term-page-loading { flex:1;display:flex;align-items:center;justify-content:center;color:#8b949e; }
         * { box-sizing: border-box; }
         body { margin: 0; background: #0d1117; color: #e6edf3; font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }

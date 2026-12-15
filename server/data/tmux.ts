@@ -21,6 +21,7 @@ import { prompts } from './prompts.ts';
 import { keepPasted } from './checkout-dir.ts';
 import { rememberSent, sentSubject } from './sent-prompts.ts';
 import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
+import type { Look } from './terminal-activity.ts';
 
 /**
  * tmux exits 1 with one of these when there is simply no session anywhere. Anything else is a real failure.
@@ -126,7 +127,7 @@ export async function installCommand(addr: string): Promise<string | null> {
  * checkout it is tagged with, and the last line `coop log` was given in it
  * (`[agent-name] text`, the skill's scripts/coop sets `@ghs_status`).
  */
-interface Pane { id: string; name: string; created: string; pane: string; cwd: string; checkout: string; auto: string; cursorY: number; status: string; typed: number }
+interface Pane { id: string; name: string; created: string; pane: string; cwd: string; checkout: string; auto: string; cursorY: number; size: string; status: string; typed: number }
 
 /** Starts the lines of the second listing in the same tmux call: who is attached where, and when they last typed. */
 const CLIENT = 'client';
@@ -144,7 +145,7 @@ const ATTACH_SECONDS = 5;
  */
 async function panes(host: string | null): Promise<Pane[]> {
   if (!await installed(host)) return [];
-  const fields = ['#{session_id}', '#{session_name}', '#{session_created}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{cursor_y}', '#{@ghs_input}', '#{@ghs_status}'];
+  const fields = ['#{session_id}', '#{session_name}', '#{session_created}', '#{pane_id}', '#{pane_current_path}', '#{@ghs_checkout}', '#{@ghs_autoname}', '#{cursor_y}', '#{pane_width}x#{pane_height}', '#{@ghs_input}', '#{@ghs_status}'];
   const out = await tmux(host, [
     'list-panes', '-a', '-f', '#{&&:#{window_active},#{pane_active}}', '-F', fields.join('\t'),
     // Not the control-mode clients: those are the dashboard's own terminals (Attached), whose activity moves on every command it sends, typed or not.
@@ -158,8 +159,8 @@ async function panes(host: string | null): Promise<Pane[]> {
     // window reconnecting after sleep is not a keystroke. Only activity after those first seconds counts.
     if (kind === CLIENT && control !== '1' && Number(at) > Number(created) + ATTACH_SECONDS) clientTyped.set(session, Math.max(clientTyped.get(session) ?? 0, Number(at) || 0));
   }
-  return lines.filter(([kind]) => kind !== CLIENT).map(([id = '', name = '', created = '', pane = '', cwd = '', checkout = '', auto = '', cursorY = '', input = '', ...status]) =>
-    ({ id, name, created, pane, cwd, checkout, auto, cursorY: Number(cursorY) || 0, status: status.join('\t'), typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));
+  return lines.filter(([kind]) => kind !== CLIENT).map(([id = '', name = '', created = '', pane = '', cwd = '', checkout = '', auto = '', cursorY = '', size = '', input = '', ...status]) =>
+    ({ id, name, created, pane, cwd, checkout, auto, cursorY: Number(cursorY) || 0, size, status: status.join('\t'), typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));
 }
 
 /** Does this session belong to the checkout at `path`? Its tag decides; only an untagged one goes by where it is. */
@@ -190,9 +191,9 @@ export async function withSessions(host: string | null, paths: string[]): Promis
  * With it, from the same look, who is in each checkout's terminals, when the user last typed in one,
  * and the line the cursor is on in that one (typedLine).
  */
-export async function screens(host: string | null, paths: string[]): Promise<{ shown: Map<string, string>; present: Map<string, Present[]>; typed: Map<string, number>; line: Map<string, string>; screen: Map<string, string> }> {
+export async function screens(host: string | null, paths: string[]): Promise<{ shown: Map<string, Look>; present: Map<string, Present[]>; typed: Map<string, number>; line: Map<string, string>; screen: Map<string, string> }> {
   const all = await panes(host);
-  const shown = new Map<string, string>();
+  const shown = new Map<string, Look>();
   const screen = new Map<string, string>();
   const present = new Map<string, Present[]>();
   const typed = new Map<string, number>();
@@ -215,7 +216,8 @@ export async function screens(host: string | null, paths: string[]): Promise<{ s
     const mark = out.lastIndexOf(`${LINE_MARK}\n`);
     const [before = '', typedIn = '', after = ''] = out.slice(0, mark).split(`${SCREEN_MARK}\n`);
     // The marks are not on any screen: what is compared look to look is the screens alone, as before.
-    shown.set(path, before + typedIn + after);
+    // With their sizes: a screen drawn again at another size (a page opened or closed on it) is not work.
+    shown.set(path, { screen: before + typedIn + after, size: mine.map((pane) => pane.size).join(' ') });
     screen.set(path, typedIn);
     line.set(path, typedLine(out.slice(mark + LINE_MARK.length + 1)));
   }

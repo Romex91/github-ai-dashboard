@@ -56,6 +56,34 @@ export async function statusLines(host: string | null, paths: string[]): Promise
   return found;
 }
 
+/** Where an agent's Claude Code session stands, as its hooks write it: a turn under way, or over. */
+export interface SessionState {
+  state: 'working' | 'ended';
+  /** When the hook wrote it, in ms, by the clock of the machine the checkout is on. */
+  at: number;
+}
+
+/**
+ * The turn state of each terminal's Claude Code session in `paths` — checkouts
+ * on one machine —, by path, then by terminal (`<tmux session id>@<created>`,
+ * as artifacts name their terminal). `sessions/<terminal>` in the checkout's
+ * folder holds `<state>\t<unix seconds>`, written by the skill's hooks
+ * (`scripts/hooks/turn-state.ts`): the line's format is a contract with them.
+ * A terminal running no Claude Code session has none.
+ */
+export async function sessionStates(host: string | null, paths: string[]): Promise<Map<string, Map<string, SessionState>>> {
+  const found = new Map<string, Map<string, SessionState>>();
+  if (!paths.length) return found;
+  const script = `for p in ${paths.map(shq).join(' ')}; do ${EACH}; for f in "$d"/sessions/*; do [ -f "$f" ] && printf '%s\t%s\t%s\n' "$p" "\${f##*/}" "$(head -n 1 "$f")"; done; done; true`;
+  const reason = `agent sessions${host ? ` on ${host}` : ''}`;
+  for (const line of (await shOn(host, script, { reason, display: reason })).split('\n')) {
+    const [path = '', terminal = '', state = '', at = ''] = line.split('\t');
+    if ((state !== 'working' && state !== 'ended') || !Number(at)) continue;
+    found.set(path, (found.get(path) ?? new Map()).set(terminal, { state, at: Number(at) * 1000 }));
+  }
+  return found;
+}
+
 /** A change an agent asked for, its name, and whether it passed on the user's own order (`todo --user`). */
 export interface AskedChange extends TodoChange { by: string; user: boolean }
 
