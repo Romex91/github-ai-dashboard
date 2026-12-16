@@ -1,5 +1,5 @@
-// The projects the user is told about: Pending Decisions, its count and the
-// voice leave out a checkout of a project the user unchecked. Every project is
+// The projects the user is told about: the dashboard's rows, Pending Decisions,
+// its count and the voice leave out a project the user unchecked. Every project is
 // watched until unchecked, a new one too, so what is kept is the unchecked
 // ones, in `data/focus.json`; "watch all" empties it.
 import { readJson, writeJson } from '../lib/json-file.ts';
@@ -7,11 +7,11 @@ import { readJson, writeJson } from '../lib/json-file.ts';
 const PATH = new URL('../../data/focus.json', import.meta.url).pathname;
 
 export class Focus {
-  private ignored = new Set(readJson<{ ignored: string[] }>(PATH, { ignored: [] }).ignored);
+  private ignored = new Set(readJson<{ ignored: string[] }>(PATH, { ignored: [] }).ignored.map((repo) => repo.toLowerCase()));
 
-  /** Whether the user is told about the checkouts of `repo` (`owner/name`). */
+  /** Whether the user is told about `repo` (`owner/name`, in any case: GitHub's rows and a checkout's remote may differ in it). */
   watches(repo: string): boolean {
-    return !this.ignored.has(repo);
+    return !this.ignored.has(repo.toLowerCase());
   }
 
   /** Every project is watched: nothing was unchecked. */
@@ -20,13 +20,13 @@ export class Focus {
   }
 
   set(repo: string, on: boolean): void {
-    if (on) this.ignored.delete(repo); else this.ignored.add(repo);
+    if (on) this.ignored.delete(repo.toLowerCase()); else this.ignored.add(repo.toLowerCase());
     this.save();
   }
 
   /** Uncheck every one of `repos`: the user then checks the few to be told about. */
   ignoreAll(repos: string[]): void {
-    for (const repo of repos) this.ignored.add(repo);
+    for (const repo of repos) this.ignored.add(repo.toLowerCase());
     this.save();
   }
 

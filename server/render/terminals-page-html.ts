@@ -70,7 +70,8 @@ export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnW
         + (rowOnly
           // A report's top: the row, handed whole by its stream from the first frame on.
           // Under the id the "too many views" note replaces, so a row let go of stops asking.
-          ? `<div id="term-modal" class="term-row-only" data-testid="term-row-only">${terminalRowLoading(clonePath)}`
+          // Its height told to the report around it, which sizes its frame to the row: no empty band under it.
+          ? `<div id="term-modal" class="term-row-only" data-testid="term-row-only" data-init="${attr(`new ResizeObserver(() => window.parent.postMessage({ghd: 'row-height', h: Math.ceil(el.getBoundingClientRect().height)}, '*')).observe(el)`)}">${terminalRowLoading(clonePath)}`
             + `<div hidden data-init="@get('${href('/api/terminals/row', { clonePath }, query)}', {requestCancellation: 'cleanup', retryMaxCount: Infinity})"></div></div>`
           : `<div class="term-page" data-testid="term-page">`
             // Until the terminals are listed — over ssh, which a poor connection makes slow — the page says so, instead of an empty box.
@@ -91,7 +92,7 @@ export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnW
 }
 
 const PAGE_CSS = `
-        .term-row-only { padding: 4px 6px; overflow: auto; height: 100vh; }
+        .term-row-only { padding: 4px 6px; }
         /* The row on a report is the way to its terminals: its terminals button shows (on the terminals page it is hidden). */
         .term-row-only .term-row [data-testid="tmux-action"] { display: inline-block; }
         .term-page-loading { flex:1;display:flex;align-items:center;justify-content:center;color:#8b949e; }

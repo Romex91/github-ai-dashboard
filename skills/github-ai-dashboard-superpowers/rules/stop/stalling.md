@@ -6,4 +6,4 @@ BAD: the last message ended "Next I'll build the first group, the basic stop che
 GOOD: the judge names it:
   build the basic stop checks, starting with stalling
 
-Refusal: You said what you would do next and stopped: {found}. Nothing waits on the user and nothing you started is running, so do it now.
+Refusal: If you say what you will do next, do it before you stop. Otherwise it never happens. Wanna permission? Use `report ask`.

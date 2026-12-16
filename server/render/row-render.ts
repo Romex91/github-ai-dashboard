@@ -820,7 +820,7 @@ export const ROW_CSS = `
  * present-but-empty for true, absent for false — and `aria-selected=""` is not
  * valid ARIA. The bare form produced a silently unlabelled tablist.
  */
-export function navTab(tab: string, label: string, isDefault = tab === 'prs'): string {
+export function navTab(tab: string, label: string, isDefault: boolean): string {
   // A ROLE IS A PROMISE: `role="tab"` without aria-controls (names the panel),
   // tabindex="0" (a span is not keyboard-reachable) and an explicit keydown (a
   // span has no implicit activation) is half a tablist, WORSE than the plain
@@ -856,9 +856,9 @@ export function tabPanel(tab: string, isDefault: boolean, content: string): stri
   );
 }
 
-/** The correspondence tab, with its live count. Patched when the count moves. */
-export function correspondenceTab(visibleCount: number): string {
-  return navTab('correspondence', `Correspondence (${visibleCount})`);
+/** The correspondence tab, with its live count. Patched when the count moves; `open` only on the page it opens. */
+export function correspondenceTab(visibleCount: number, open = false): string {
+  return navTab('correspondence', `Correspondence (${visibleCount})`, open);
 }
 
 /**

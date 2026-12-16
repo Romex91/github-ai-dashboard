@@ -26,6 +26,10 @@ case "$cmd" in
     [ $# -eq 2 ] || usage
     question=$(printf %s "$1" | tr '\n\r' '  ')
     [ -n "$question" ] || { echo "question: the question is empty" >&2; exit 2; }
+    # A reply the user typed in one of this terminal's threads, asked as a question: answered in that thread, as the next
+    # version of its question, not as a thread of its own (the reply then reads as a reply, with its answer under it).
+    thread=$(sh "$here/question" thread-of "$question")
+    [ -z "$thread" ] || question=$thread
     # Named after the question, so answering it again is the next version of the same answer.
     slug=$(printf %s "$question" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9' '-' | tr -s '-' | sed 's/^-//' | cut -c1-48 | sed 's/-$//')
     ARTIFACT_QUESTION=$question sh "$here/artifact" add "$2" "$question" "q-${slug:-question}.md"
@@ -47,6 +51,24 @@ case "$cmd" in
       [ -z "$terminal_id" ] || [ "$(sed -n 's/^terminal_id=//p' "$meta")" = "$terminal_id" ] || continue
       printf '%s\t%s\n' "$(sed -n 's/^created=//p' "$meta")" "$q"
     done | sort -r | awk -F '\t' '!seen[$2]++'   # each question once, at its newest answer
+    ;;
+  thread-of)
+    # The question whose thread holds a reply worded as "$1" (spaces squeezed), among this terminal's answers; nothing when none.
+    [ $# -eq 1 ] || usage
+    [ -n "${TMUX:-}" ] || exit 0
+    store="$(sh "$here/checkout-dir")/artifacts"
+    session=$(sh "$here/tmux" display-message -p -t "${TMUX_PANE:-}" '#{session_id}')
+    terminal_id="$session@$(sh "$here/tmux" display-message -p -t "$session" '#{session_created}')"
+    squeeze() { tr '\n\r\t' '   ' | tr -s ' ' | sed 's/^ //;s/ $//'; }
+    want=$(printf %s "$1" | squeeze)
+    for f in "$store"/*/followups/*.md; do
+      [ -f "$f" ] || continue
+      d=${f%/followups/*}
+      [ "$(sed -n 's/^terminal_id=//p' "$d/meta")" = "$terminal_id" ] || continue
+      [ "$(squeeze < "$f")" = "$want" ] || continue
+      sed -n 's/^question=//p' "$d/meta"
+      exit 0
+    done
     ;;
   notice)
     # For the hook (hooks/notices.ts): the replies the user typed in the threads of this terminal's answers on the

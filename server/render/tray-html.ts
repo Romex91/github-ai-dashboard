@@ -10,11 +10,11 @@
 import { peerSetting, type PeerView } from './peer-view.ts';
 import { agentSetupSetting, AGENT_SETUP_CSS } from './agent-setup-view.ts';
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type AgentSetupView, type ArtifactRow, type ColumnLayouts, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type AgentSetupView, type ArtifactRow, type Attention, type ColumnLayouts, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
 import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, stackLabel, terminalActivitySignals, type RowCtx, ESC_CLOSES } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
-import { terminalHost, TERMINAL_CSS } from './terminal-view.ts';
+import { focusButton, focusDialog, focusPanel, terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { addItem, checklistRows, checklistToggle, stepId, untick } from './checklist-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
@@ -27,8 +27,10 @@ export interface TrayView {
   agentSetup: AgentSetupView;
   /** The machines, for their colours and the load line of the checkout dialogs. */
   pageHosts: PageHosts;
-  /** What waits on me, in the order to show it; null until the lists are read. */
+  /** What waits on me, in the order to show it; null until the lists are read. Only the projects "focus on projects" keeps. */
   todos: Todo[] | null;
+  /** "focus on projects": every checked-out project, checked or not (the TODO bar's button and dialog). */
+  focus: Attention['focus'];
   /** VS Code is installed: a TODO's checkout gets a button to open it there. */
   vscode: boolean;
   /** The column widths dragged in the tray's rows and its terminals page's (viewResize). */
@@ -424,7 +426,12 @@ function hiddenCheckoutsSetting(view: TrayView): string {
   );
 }
 
-const todoCount = (view: TrayView): string =>
+/** The TODO bar's "focus on projects" button, under its own id: its count follows the checks (/api/focus, page=tray; the stream). */
+const trayFocusButton = (view: TrayView): string => `<span id="tray-focus" data-testid="tray-focus">${focusButton(view.focus)}</span>`;
+/** Its dialog's panel, patched alone: the dialog around it is open or closed by the page (focusDialog). */
+const trayFocusPanel = (view: TrayView): string => focusPanel(view.focus, view.query, 'tray');
+
+export const todoCount = (view: TrayView): string =>
   `<span id="todo-count">(${view.todos?.length ?? '…'})</span>`;
 const feedCount = (view: TrayView): string => `<span id="feed-count">(${view.fresh.length})</span>`;
 const oldCount = (view: TrayView): string => `<span id="old-count">(${view.old.length})</span>`;
@@ -436,7 +443,7 @@ const unimportantCount = (view: TrayView): string => `<span id="unimportant-coun
  * data-class / data-show state the page owns, which a patch would reset.
  */
 export function trayLive(view: TrayView): string {
-  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${hiddenCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayTodos(view)}${hiddenCheckoutsSetting(view)}${peerSetting(view.peer)}${agentSetupSetting(view.agentSetup, view.query)}`;
+  return `${feedCount(view)}${oldCount(view)}${unimportantCount(view)}${todoCount(view)}${hiddenCount(view)}${trayFeed(view)}${trayOld(view)}${trayUnimportant(view)}${trayFocusButton(view)}${trayFocusPanel(view)}${trayTodos(view)}${hiddenCheckoutsSetting(view)}${peerSetting(view.peer)}${agentSetupSetting(view.agentSetup, view.query)}`;
 }
 
 const PANES = ['feed', 'todo', 'settings'];
@@ -495,6 +502,7 @@ export function buildTrayHtml(view: TrayView): string {
             + `<p class="feed-bar">`
               + `<span class="inline-action" data-testid="todo-refresh" title="Read every checkout again: steps found carried out are ticked, and the next ones named"`
                 + ` data-indicator="_todoBusy" data-on:click="$_todoBusy || @post('${href('/api/todo-refresh', {}, view.query)}')">refresh</span>`
+              + ` ${trayFocusButton(view)}${focusDialog(view.focus, view.query, 'tray')}`
             + `</p>`
             + trayTodos(view)
           + `</div>`

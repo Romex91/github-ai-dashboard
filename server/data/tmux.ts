@@ -258,6 +258,24 @@ export async function killAll(addr: string): Promise<void> {
   for (const session of await sessions(addr)) await tmux(host, ['kill-session', '-t', session.id], `kill terminal ${session.name}`);
 }
 
+/** A background shell that only waits for the user: their reply on the dashboard, or their pick. Not work going on. */
+const WAITS_ON_USER = /scripts\/(updates wait|report ask)\b/;
+
+/**
+ * How many shells the Claude Code session in terminal `id` left running in the background that do work: a
+ * watcher, a build, a server. Its background shells are its children that run through its shell snapshot; the
+ * ones that only wait on the user (WAITS_ON_USER) are left out. Read from the process table of the machine.
+ */
+export async function backgroundWork(addr: string, id: string): Promise<number> {
+  const { host } = parseCloneAddr(addr);
+  const session = await requireSession(addr, id);
+  const pane = (await tmux(host, ['display-message', '-p', '-t', session.pane, '#{pane_pid}'], `find the process of terminal ${session.name}`)).trim();
+  const table = await runIn(addr, 'ps', ['-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'command='], { reason: `list the processes of terminal ${session.name}`, display: `processes of terminal ${session.name}` });
+  const rows = table.split('\n').map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter((row): row is RegExpMatchArray => !!row);
+  const agents = new Set(rows.filter(([, , ppid]) => ppid === pane).map(([, pid]) => pid));
+  return rows.filter(([, , ppid, command]) => agents.has(ppid!) && command!.includes('shell-snapshots') && !WAITS_ON_USER.test(command!)).length;
+}
+
 /** The terminal is not there: it exited or was killed. The one failure an attach is not made again for. */
 class SessionGone extends Error {}
 

@@ -16,8 +16,6 @@ GOOD: {"question": "which judge?", "answeredBy": "BTW, is the thing called judge
 BAD: on the dashboard, to "Decide: who puts each question on the answered/unanswered list", the user wrote "The same QA Judge should register the new questions with the JSON API."; the judge listed it as a question with no answer.
 GOOD: nothing listed for it: it says what to build.
 
-Refusal: The user asked questions that you have not answered with the Questions API. Answer each one now, in Markdown, with:
+Refusal: If the user asks a question, answer it with `question answer`. Otherwise they will not see the answer.
 
 {commands}
-
-The dashboard shows the answer to the user. Then go on with what you were doing: if a `report ask` was waiting, ask that report again.

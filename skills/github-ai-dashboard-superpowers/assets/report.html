@@ -96,8 +96,8 @@
   #waitnext iframe { margin-top: 18px; width: calc(100vw - 64px); height: 75vh; border: 1px solid var(--line); border-radius: 12px; }
   /* Typed in: the terminals view, the whole window. Only its size changes: moved, a frame would load again. */
   #waitnext iframe.whole { position: fixed; inset: 0; z-index: 40; width: 100vw; height: 100vh; margin: 0; border: 0; border-radius: 0; }
-  /* Chat about it: one more column after the options', from their cards to the bottom. It stays in view as the page
-     scrolls down, its box to write in always on screen (fit()). */
+  /* Chat about it: the first column, left of the options', from their cards to the bottom, there from the first paint.
+     As tall as its conversation; it stays in view as the page scrolls when it fits the window (fit()). */
   #chat { position: absolute; z-index: 15; box-sizing: border-box; }
   #chat .inner { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 12px; }
   #chat h3 { margin: 0; padding: 12px 14px; font-size: 17px; border: 1px solid var(--line); border-radius: 10px; }
@@ -185,6 +185,8 @@
   /* reproduction steps, under their screenshots */
   .repro { padding: 0 14px; }
   .steps { margin: 0; padding-left: 24px; } .steps li { margin: 6px 0; }
+  .outcomes.cols { display: flex; gap: var(--gap); width: max-content; margin-left: -14px; } /* out of the steps' indent (.repro), onto the columns */
+  .outcomes.cols li { width: var(--col); box-sizing: border-box; margin: 0; padding: 8px 10px; border-top: 3px solid currentColor; background: #f6f8fa; border-radius: 0 0 8px 8px; }
   .outcomes { margin: 10px 0 0; padding: 0; list-style: none; } .outcomes li { margin: 4px 0; } .outcomes li.muted { color: var(--muted); }
   .custom .asked { color: #57606a; font-style: italic; margin: 0 0 10px; }
   .custom-body { overflow-x: auto; }
@@ -275,6 +277,8 @@
       row.src = `${terminals}?row=1`;
       row.title = "This checkout's row";
       document.querySelector('main').prepend(row);
+      // As tall as the row it shows (its page says, row-height): no empty band under it; again when the row changes.
+      addEventListener('message', (e) => { if (e.source === row.contentWindow && e.data?.ghd === 'row-height') { row.style.height = `${e.data.h + 2}px`; dispatchEvent(new Event('resize')); } });
       const close = el('a', 'closereport', '×');
       close.href = terminals;
       close.title = "Close the report: back to this checkout's terminals";
@@ -919,12 +923,16 @@
   /** A decision's column: the same in every section, so its options line up from top to bottom; readable, so a page of four scrolls sideways. */
   function colWidth() {
     // The window's width is what the columns have, the chat's among them while it is asked.
-    const room = document.documentElement.clientWidth - 60, n = SIDES.length + chatColumns;
+    // The chat is a narrow column left of the options: the columns share what is left.
+    const room = document.documentElement.clientWidth - 60 - chatColumns * (CHAT_W + CHAT_GAP), n = SIDES.length;
     // Every column in view when they fit at a readable width; else readable ones, and the page scrolls sideways.
     return Math.round(Math.max(READABLE, Math.min(900, Math.floor((room - (n - 1) * colGap()) / n))) * ZOOMS[pageZoomAt]);
   }
   /** 1 once the page asks: "Chat about it" is one more column. */
   let chatColumns = 0;
+  const CHAT_W = 360;
+  /** Between the chat and the first option: its own, as a pair's wide gap (for its labels) would push the chat off the page. */
+  const CHAT_GAP = 28;
   /** A decision zooms as a whole: its columns are one width on the whole page, so every section grows together (zoomControls). */
   let pageZoomAt = 0;
   const pageZoomShown = [];
@@ -1114,7 +1122,8 @@
     const box = el('div', 'repro');
     box.append(el('ol', 'steps', st.steps.map((step) => `<li>${rich(step)}</li>`).join('')));
     // What each side shows, in the side's color.
-    box.append(el('ul', 'outcomes', st.outcomes.map((o, i) => `<li class="${TONE[SIDES[i].color]}"><b>${sideName(SIDES[i])}:</b> ${rich(o)}</li>`).join('')));
+    // A decision's: each under its option's column, as wide as the column; a change's, a list.
+    box.append(el('ul', R.kind === 'decision' ? 'outcomes cols' : 'outcomes', st.outcomes.map((o, i) => `<li class="${TONE[SIDES[i].color]}" data-side="${i}"><b>${sideName(SIDES[i])}:</b> ${rich(o)}</li>`).join('')));
     return box;
   }
 
@@ -1259,11 +1268,14 @@
     /**
      * A box for words, keyed as Claude Code's prompt: Enter sends (`send`); Shift+Enter or Alt+Enter is a new line, and so is
      * Enter after a \ at the end, which it takes the place of. It grows with what is typed.
+     * What is typed is kept in the tab under `draft` until it is sent: a reload (the dashboard restarted) puts it back.
      */
-    const words = (placeholder, send) => {
+    const words = (placeholder, send, draft) => {
       const box = el('textarea', 'words');
       box.rows = 1;
       box.placeholder = placeholder;
+      box.value = sessionStorage.getItem(draft) || '';
+      box.addEventListener('input', () => { if (box.value) sessionStorage.setItem(draft, box.value); else sessionStorage.removeItem(draft); });
       // Empty, it is as tall as its hint: the hint is measured as if typed. Again whenever its width changes (its first layout too).
       const grow = () => {
         const typed = box.value;
@@ -1318,6 +1330,59 @@
     // The dashboard streams this decision's state: now, then every change. The page takes a pick only while an agent waits on it;
     // until the dashboard says so (offline), it is the report alone.
     // sending: this page is sending a pick or words; the state stream's "answered", which may come first, then redraws nothing.
+    // The chat's column, from the first paint: the dashboard's answer fills it, and nothing on the page moves then.
+    // (drawAll, on the next frame, already leaves its room.)
+    chatColumns = 1;
+    document.getElementById('sections').style.marginLeft = `${CHAT_W + CHAT_GAP}px`;
+    // The dashboard's own conversation view, the one a question's dialog shows: earlier words and answers, and the box to write in.
+    const chat = el('div', '', '<div class="inner"><h3>Chat about it</h3><iframe class="thread" scrolling="no"></iframe></div>');
+    chat.id = 'chat';
+    const thread = chat.querySelector('iframe');
+    thread.src = `${dash}/report-chat?${new URLSearchParams(who)}`;
+    document.body.append(chat);
+    // As tall as what it holds (the page in it says, chat-height), and never past the window's bottom: the box under the
+    // conversation is always in view, where the column's top is on screen and where it is scrolled past.
+    let threadHeight = 240;
+    // As tall as the conversation: the page's scroll bar moves it, it has none of its own. It stays in view while the
+    // page scrolls only when it fits the window whole; taller, it scrolls with the page, or its end could never be read.
+    const fit = () => {
+      thread.style.height = `${Math.max(160, threadHeight)}px`;
+      const inner = chat.querySelector('.inner');
+      inner.style.position = inner.offsetHeight + 16 > innerHeight ? 'static' : '';
+    };
+    addEventListener('resize', fit);
+    addEventListener('message', (e) => { if (e.source === thread.contentWindow && e.data?.ghd === 'chat-height') { threadHeight = e.data.h; fit(); } });
+    const band = el('div'); band.id = 'colband'; band.hidden = true; document.body.append(band);
+    let picked = null;
+    // The columns' place on the page: from the option cards to the bottom of the last section, at the x the cards are scrolled to.
+    const place = () => {
+      // The cards stand right above the sections' columns: shifted by what the section boxes add on their left.
+      // No section with a column per option (a pair, a chart): above the sections' left edge, right of the chat.
+      const row = document.querySelector('.options.cols'), first = document.querySelector('#sections [data-side="0"]') || document.getElementById('sections');
+      row.style.marginLeft = `${(parseFloat(row.style.marginLeft) || 0) + first.getBoundingClientRect().left - row.firstElementChild.getBoundingClientRect().left}px`;
+      const cards = [...document.querySelectorAll('.options.cols .option')].map((x) => x.getBoundingClientRect());
+      const bottom = document.getElementById('sections').getBoundingClientRect().bottom;
+      const top = cards[0].top;
+      Object.assign(chat.style, { top: `${top + scrollY}px`, minHeight: `${bottom - top}px` });
+      // The first column, left of the options: in view from the start.
+      Object.assign(chat.style, { left: `${cards[0].left + scrollX - CHAT_GAP - CHAT_W}px`, width: `${CHAT_W}px` });
+      fit();
+      if (picked === null) return;
+      const k = { left: cards[picked].left - 6 + scrollX, width: cards[picked].width + 12 };
+      // The band ends with the last section that has a column per option, or with the cards when none has: a section shown once
+      // for all options (a custom one, a chart) is no option's.
+      const sided = [...document.querySelectorAll('#sections [data-side]')].map((x) => x.closest('.section')).filter(Boolean);
+      const end = sided.length ? Math.max(...sided.map((x) => x.getBoundingClientRect().bottom)) : cards[picked].bottom;
+      Object.assign(band.style, { top: `${top - 6 + scrollY}px`, height: `${end - top + 12}px`, left: `${k.left}px`, width: `${k.width}px` });
+      band.hidden = false;
+      bar.style.width = `${Math.max(320, Math.min(k.width, innerWidth - 32))}px`;
+      bar.style.left = `${Math.min(Math.max(8, k.left - scrollX), innerWidth - bar.offsetWidth - 8)}px`;
+    };
+    addEventListener('scroll', () => requestAnimationFrame(place), true);
+    addEventListener('resize', () => requestAnimationFrame(place));
+    const bar = el('div', '', '<button disabled title="Enter">Pick ⏎</button>');
+    bar.id = 'pickbar';
+    requestAnimationFrame(() => requestAnimationFrame(place));
     let built = false, sending = false;
     listen('/api/pick-state', (st) => {
       pendingHere = st.pendingHere;
@@ -1327,53 +1392,6 @@
       if (!built) { built = true; build(st); } else if (st.state !== 'pending' && !sending) location.reload();
     });
     const build = (st) => {
-      chatColumns = 1;
-      drawAll();
-      // The dashboard's own conversation view, the one a question's dialog shows: earlier words and answers, and the box to write in.
-      const chat = el('div', '', '<div class="inner"><h3>Chat about it</h3><iframe class="thread"></iframe></div>');
-      chat.id = 'chat';
-      const thread = chat.querySelector('iframe');
-      thread.src = `${dash}/report-chat?${new URLSearchParams(who)}`;
-      document.body.append(chat);
-      // As tall as what it holds (the page in it says, chat-height), and never past the window's bottom: the box under the
-      // conversation is always in view, where the column's top is on screen and where it is scrolled past.
-      let threadHeight = 240;
-      const fit = () => {
-        const top = Math.max(thread.getBoundingClientRect().top, 8);
-        thread.style.height = `${Math.max(160, Math.min(threadHeight, innerHeight - top - 8))}px`;
-      };
-      addEventListener('scroll', fit, { passive: true });
-      addEventListener('resize', fit);
-      addEventListener('message', (e) => { if (e.source === thread.contentWindow && e.data?.ghd === 'chat-height') { threadHeight = e.data.h; fit(); } });
-      const band = el('div'); band.id = 'colband'; band.hidden = true; document.body.append(band);
-      let picked = null;
-      // The columns' place on the page: from the option cards to the bottom of the last section, at the x the cards are scrolled to.
-      const place = () => {
-        // The cards stand right above the sections' columns: shifted by what the section boxes add on their left.
-        const row = document.querySelector('.options.cols'), first = document.querySelector('#sections [data-side="0"]');
-        if (first) row.style.marginLeft = `${(parseFloat(row.style.marginLeft) || 0) + first.getBoundingClientRect().left - row.firstElementChild.getBoundingClientRect().left}px`;
-        const cards = [...document.querySelectorAll('.options.cols .option')].map((x) => x.getBoundingClientRect());
-        const bottom = document.getElementById('sections').getBoundingClientRect().bottom;
-        const top = cards[0].top;
-        Object.assign(chat.style, { top: `${top + scrollY}px`, minHeight: `${bottom - top}px` });
-        // One more column: a column's gap after the last card, a column wide.
-        Object.assign(chat.style, { left: `${cards.at(-1).right + scrollX + colGap()}px`, width: `${colWidth()}px` });
-        fit();
-        if (picked === null) return;
-        const k = { left: cards[picked].left - 6 + scrollX, width: cards[picked].width + 12 };
-        // The band ends with the last section that has a column per option, or with the cards when none has: a section shown once
-        // for all options (a custom one, a chart) is no option's.
-        const sided = [...document.querySelectorAll('#sections [data-side]')].map((x) => x.closest('.section')).filter(Boolean);
-        const end = sided.length ? Math.max(...sided.map((x) => x.getBoundingClientRect().bottom)) : cards[picked].bottom;
-        Object.assign(band.style, { top: `${top - 6 + scrollY}px`, height: `${end - top + 12}px`, left: `${k.left}px`, width: `${k.width}px` });
-        band.hidden = false;
-        bar.style.width = `${Math.max(320, Math.min(k.width, innerWidth - 32))}px`;
-        bar.style.left = `${Math.min(Math.max(8, k.left - scrollX), innerWidth - bar.offsetWidth - 8)}px`;
-      };
-      addEventListener('scroll', () => requestAnimationFrame(place), true);
-      addEventListener('resize', () => requestAnimationFrame(place));
-      const bar = el('div', '', '<button disabled title="Enter">Pick ⏎</button>');
-      bar.id = 'pickbar';
       // Read-only: answered, replaced, its terminal ended, or its agent stopped waiting.
       const closeUp = (now) => {
         const why = now.state === 'answered' ? `Answered: ${now.answer}` : now.state === 'replaced' ? `Replaced by version ${now.newest}: open it from the dashboard`
@@ -1388,7 +1406,8 @@
       document.body.classList.add('asking');
       document.body.append(bar);
       const [pickBtn] = bar.children;
-      const note = words('note with your pick (optional)', () => pickBtn.click());
+      const noteDraft = `ghd-draft:note:${askCheckout}/${askId}`;
+      const note = words('note with your pick (optional)', () => pickBtn.click(), noteDraft);
       // The keys stay in sight while something is typed: a hint inside the box would go with the first letter.
       const noteBox = el('div', 'notebox', '<small class="keys">⏎ pick · Shift+⏎ new line</small>');
       noteBox.prepend(note);
@@ -1469,7 +1488,7 @@
         });
         attempt(0);
       };
-      pickBtn.onclick = () => { const o = R.options[picked]; submit(`${o.key}: ${o.name}`, o.key, note.value); };
+      pickBtn.onclick = () => { const o = R.options[picked]; submit(`${o.key}: ${o.name}`, o.key, note.value, () => sessionStorage.removeItem(noteDraft)); };
       // Words sent from the chat: told before the request, so this page's own stream does not take the decision's end for
       // one made elsewhere and reload; told again once the dashboard took them, and the page waits for what comes next.
       addEventListener('message', (e) => {

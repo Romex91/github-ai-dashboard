@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
 import { linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
 import { CHECKS, judgePrompt, turnText, type CheckName } from './checks.ts';
-import { newWords, open, readQuestions, writeQuestions } from './questions.ts';
+import { chatQuestions, newWords, open, readQuestions, writeQuestions } from './questions.ts';
 import { readCheck, refusal } from './rules.ts';
 import { lastSpoke, modelFor } from './tier.ts';
 import { writeTurnState } from './turn-state.ts';
@@ -42,6 +42,8 @@ const fill: Partial<Record<CheckName, (found: string[]) => Record<string, string
     commands: found.map((question) => `sh ${SCRIPTS}/question answer ${shellQuote(question)} - <<'EOF'\n<your whole answer: what, why, and how you know>\nEOF`).join('\n\n'),
   }),
   needs: (found) => ({ needs: found.join('; ') }),
+  // One line per action, in the user's words (2026-12-15).
+  'coop-write': (found) => ({ found: found.map((action) => `${action.replace(/\.?$/, '.')} I think it should be logged with \`coop log <your name> "…"\`.`).join('\n') }),
 };
 
 const turn = context;
@@ -61,13 +63,20 @@ async function judge(name: CheckName, model: 'haiku' | 'opus'): Promise<string[]
 async function unanswered(model: 'opus'): Promise<string[]> {
   const list = readQuestions(turn);
   const words = newWords(turn, list.seen);
+  // Typed in a report's chat: on the list as it is, no judge (chatQuestions).
+  const chats = chatQuestions(turn, list.seen);
+  for (const one of chats) list.questions.push({ text: one.text, at: Date.now(), answeredBy: null });
+  if (chats.length && !words.length) {
+    list.seen = Math.max(list.seen, ...chats.map((one) => one.at));
+    writeQuestions(turn, list);
+  }
   if (words.length) {
     const parsed = await askJson(model, judgePrompt('unanswered', readCheck('unanswered').says, turnText(turn, CHECKS.unanswered.reads)), 'You check one AI agent turn.');
     for (const one of (parsed.found as { question?: unknown; answeredBy?: unknown }[] | undefined) ?? []) {
       const text = String(one.question ?? '').trim();
       if (text) list.questions.push({ text, at: Date.now(), answeredBy: typeof one.answeredBy === 'string' && one.answeredBy.trim() ? one.answeredBy.trim() : null });
     }
-    list.seen = words.at(-1)!.at;
+    list.seen = Math.max(words.at(-1)!.at, ...chats.map((one) => one.at));
     writeQuestions(turn, list);
   }
   return open(turn, list).map((q) => q.text);
@@ -91,7 +100,7 @@ if (untracked.length) reasons.push(`You started \`report ask\` for ${untracked.j
 const links = context.artifacts.filter((a) => a.kind !== 'answer' && (Date.parse(a.created) >= lastSpoke(turn) || a.waiting))
   .map((a) => ({ title: a.title, url: linkOf(a.id, input.cwd) }));
 if (links.some((link) => !context.lastMessage.includes(link.url))) {
-  reasons.push(`End your message with the links to what you attached and to the decisions still waiting, exactly these lines:\n\nLinks:\n${links.map((link) => `- ${link.title}: ${link.url}`).join('\n')}`);
+  reasons.push(`Add links to the end of the message when attaching artifacts:\n\nLinks:\n${links.map((link) => `- ${link.title}: ${link.url}`).join('\n')}`);
 }
 // Checked in code, no judge: a reply the user typed in an answer's thread on the dashboard, with no answer to that
 // question since. Answering it again is the next version of the same answer, so the thread goes on.
@@ -102,13 +111,16 @@ for (const question of new Set(answers.map((a) => a.title))) {
   const unread = versions.flatMap((a) => a.replies ?? []).filter((reply) => reply.at > newest);
   if (unread.length) reasons.push(`The user replied on the dashboard to your answer to "${question}":\n\n${unread.map((reply) => reply.text).join('\n\n')}\n\nAnswer it in the same thread: \`sh ${join(SCRIPTS, 'question')} answer ${shellQuote(question)} -\` with the answer piped in.`);
 }
-// Checked in code, no judge: an idle agent hears of the user's replies and the other agents' lines only when its
+// Checked in code, no judge: an idle agent hears of the user's replies only when its
 // own `updates wait`, running in the background, ends (Claude Code starts a turn then; no hook fires in an idle
 // session). Its pid is in `updates/<terminal>` while it runs.
 const waiting = join(context.dir, 'updates', context.terminalId.replace(/[^A-Za-z0-9@_-]/g, '_'));
 const pid = existsSync(waiting) ? readFileSync(waiting, 'utf8').trim() : '';
-if (!pid || spawnSync('kill', ['-0', pid]).status !== 0) {
-  reasons.push(`Start \`sh ${join(SCRIPTS, 'updates')} wait\` as its own Bash call with run_in_background: true, then end your turn. It ends when the user replies to one of your answers on the dashboard or another agent logs a line: do what it prints, then start it again the same way.`);
+if (context.waitSentOff) {
+  // Alive, so the pid check passes, but a process sent off with `&` ends without waking the agent (the user, 2026-12-15).
+  reasons.push(`\`updates wait\` was started with \`&\`: its end never wakes you. Stop it (\`pkill -f "scripts/updates wait"\`), then start \`sh ${join(SCRIPTS, 'updates')} wait\` with run_in_background: true.`);
+} else if (!pid || spawnSync('kill', ['-0', pid]).status !== 0) {
+  reasons.push(`Start \`sh ${join(SCRIPTS, 'updates')} wait\` with run_in_background: true.`);
 }
 // The status line hears it: a turn sent back goes on, one let through is over (turn-state.ts).
 writeTurnState(input, reasons.length ? 'working' : 'ended');

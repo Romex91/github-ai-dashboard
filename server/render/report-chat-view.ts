@@ -21,6 +21,8 @@ export interface ReportChat {
 
 /** The chat page. Its reply, once the dashboard took it, tells the report (reportChatSent). */
 export function reportChatPage({ checkout, id, key, posts, pending, query }: ReportChat): string {
+  // What is typed is kept in the tab until it is sent: a reload (the dashboard restarted) puts it back. Sent, the box empties and so does the draft.
+  const draft = chatDraftKey(checkout, id);
   // The report is told first, so its own stream does not take the decision's end for an answer from elsewhere.
   const send = `window.parent.postMessage({ghd: 'chat-sending'}, '*'), @post('${href('/api/report-chat', { checkout, id, key }, query)}', {filterSignals: {include: /^_chatWords$/, exclude: /^$/}})`;
   return '<!DOCTYPE html>\n' + (
@@ -30,7 +32,8 @@ export function reportChatPage({ checkout, id, key, posts, pending, query }: Rep
       + `<title>Chat about it</title>`
       + `<style>${ARTIFACT_CSS}${CHAT_CSS}</style>`
     + `</head>`
-    + `<body data-signals="{_chatWords: '', _streamError: null}">`
+    + `<body data-signals="{_chatWords: sessionStorage.getItem(${attr(JSON.stringify(draft))}) || '', _streamError: null}"`
+      + ` data-effect="${attr(`$_chatWords ? sessionStorage.setItem(${JSON.stringify(draft)}, $_chatWords) : sessionStorage.removeItem(${JSON.stringify(draft)})`)}">`
       + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
       // The report sizes its frame to what this holds: told now and whenever the box under the posts grows.
       + `<div class="q-modal qa-page" data-testid="report-chat" data-init="${attr(`new ResizeObserver(() => window.parent.postMessage({ghd: 'chat-height', h: [...el.children].reduce((sum, part) => sum + part.scrollHeight, 0) + 16}, '*')).observe(el)`)}">`
@@ -47,13 +50,19 @@ export function reportChatSent(words: string): string {
   return `<div id="chat-sent" data-init="${attr(`window.parent.postMessage({ghd: 'chat-sent', words: ${JSON.stringify(words)}}, '*')`)}"></div>`;
 }
 
+/** Where the tab keeps a report chat's unsent words. */
+function chatDraftKey(checkout: string, id: string): string {
+  return `ghd-draft:chat:${checkout}/${id}`;
+}
+
 // The report's look, not the dashboard's: the column stands among the report's white columns, with no frame of its own.
 const CHAT_CSS = `
         body { margin: 0; background: #fff; color: #1f2328; font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
         /* As tall as what it holds, up to the frame: then the posts scroll, the box under them stays. */
-        .qa-page { position: static; transform: none; width: auto; max-height: 100vh; border: 0; border-radius: 0; padding: 0; background: #fff; color: #1f2328; display: flex; flex-direction: column; }
-        .qa-page .qa { flex: 0 1 auto; min-height: 0; overflow: auto; max-width: none; margin: 0; font-size: 14px; }
+        .qa-page { position: static; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; padding: 0; background: #fff; color: #1f2328; display: flex; flex-direction: column; }
+        .qa-page .qa { flex: none; overflow: visible; max-width: none; margin: 0; font-size: 14px; }
         .qa-page .qa-a + .qa-a { border-top-color: #d0d7de; }
+        .qa-page .qa-a.qa-user { background: #f6f8fa; border-left-color: #1a7f37; }
         .qa-page .qa-tag { color: #8250df; } .qa-page .qa-user .qa-tag { color: #1a7f37; }
         .qa-page .md code, .qa-page .md pre { background: #f6f8fa; }
         .qa-page .qa-empty, .qa-page .qa-version, .qa-page .qa-keys { color: #57606a; }

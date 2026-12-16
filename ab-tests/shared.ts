@@ -160,8 +160,10 @@ async function stubMutatingEndpoints(context): Promise<void> {
   });
 }
 
-/** The audit engine reuses chromium's user-data-dir, so a prior test's activeTab/foldState leaks in. */
+/** The audit engine reuses chromium's user-data-dir, so a prior test's open tab (a cookie) and fold state leak in. */
 async function clearPersistedUiState(context): Promise<void> {
+  // The open tab is a cookie (the server draws the page open on it).
+  await context.clearCookies();
   await context.addInitScript(() => {
     // Context init scripts also run on about:blank, where any storage access
     // throws SecurityError and fails the test as an uncaught page error.

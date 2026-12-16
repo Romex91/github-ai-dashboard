@@ -4,7 +4,7 @@
 // the hooks judge it by are the .md files next to this one.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 /** What Claude Code hands every hook on stdin (the fields the hooks use). */
 export interface HookInput {
@@ -73,8 +73,15 @@ export interface HookContext {
   unlogged: string[];
   /** The reports a background `report ask` is checking (Transcript.asking). */
   asking: string[];
+  /** The latest `updates wait` was sent off with `&` (Transcript.waitSentOff). */
+  waitSentOff: boolean;
   /** This terminal's artifacts, reports and answers to the user's questions among them. */
   artifacts: Artifact[];
+  /**
+   * What the user typed in the chat of this terminal's reports, every version's (a newer version replaces the one it
+   * was typed on): each a question the agent answers, whatever it says (questions.ts). A pick, with its note or not, is none.
+   */
+  chat: { at: number; text: string; report: string }[];
   /** The checkout's TODO list, in order. */
   todo: TodoItem[];
   /** The last lines of the checkout's cooperation log: every agent, and the user's lines from every terminal. */
@@ -111,6 +118,7 @@ export function loadContext(input: HookInput): HookContext | null {
     terminalId,
     ...pick(readTranscript(input.transcript_path)),
     artifacts: artifacts(join(dir, 'artifacts'), terminalId),
+    chat: chat(join(dir, 'artifacts'), terminalId),
     todo: lines(join(dir, 'todo.md')).flatMap((line) => {
       const [, mark, text] = /^- \[( |x)\] (.*)$/.exec(line) ?? [];
       return text === undefined ? [] : [{ done: mark === 'x', text }];
@@ -170,6 +178,34 @@ function artifacts(store: string, terminalId: string): Artifact[] {
   return [...newest.values()];
 }
 
+/**
+ * Words typed in a report's chat: the `answer` of an asked report that is no pick. The dashboard writes a pick as
+ * "<key>: <name>", a note after it; words typed in the chat alone (github-service.ts, pick).
+ */
+function chat(store: string, terminalId: string): HookContext['chat'] {
+  return (existsSync(store) ? readdirSync(store).sort() : []).flatMap((id) => {
+    const folder = join(store, id);
+    if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || meta(join(folder, 'meta')).terminal_id !== terminalId) return [];
+    const { options = [] } = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8')) as { options?: { key: string; name: string }[] };
+    const text = readFileSync(join(folder, 'answer'), 'utf8').trim();
+    if (!text || options.some((o) => text.startsWith(`${o.key}: ${o.name}`))) return [];
+    return [{ at: statSync(join(folder, 'answer')).mtimeMs, text, report: meta(join(folder, 'meta')).title ?? id }];
+  });
+}
+
+/** The decisions this terminal asked that still wait for the user's pick: their title and report name. */
+export function waitingDecisions(input: Pick<HookInput, 'session_id' | 'cwd'>): { title: string; report: string }[] {
+  const where = terminalOf(input);
+  if (!where) return [];
+  const store = join(where.dir, 'artifacts');
+  return (existsSync(store) ? readdirSync(store).sort() : []).flatMap((id) => {
+    const m = meta(join(store, id, 'meta'));
+    if (m.terminal_id !== where.terminalId || !m.source || !waits(join(store, id))) return [];
+    // scripts/report builds each report in reports/<name>/.
+    return [{ title: m.title ?? id, report: basename(dirname(m.source)) }];
+  });
+}
+
 /** scripts/report ask writes `ask` (with its pid) into the artifact's folder; the dashboard writes `answer` there on a pick. */
 function waits(folder: string): boolean {
   if (!existsSync(join(folder, 'ask')) || existsSync(join(folder, 'answer'))) return false;
@@ -205,6 +241,8 @@ export interface Transcript {
   running: string[];
   /** The agent's tool calls since its last `coop log` (all of them when it never logged), one line each. */
   unlogged: string[];
+  /** Whether the latest `updates wait` was sent off with `&` inside a command: alive, but its end wakes no one. */
+  waitSentOff: boolean;
   /** The reports a background `report ask` is checking right now, by the title they will be attached under. */
   asking: string[];
 }
@@ -212,7 +250,7 @@ export interface Transcript {
 /** A shell command that sends something off with `&`: not `&&`, `2>&1`, `&>` or `|&`. */
 const sendsOff = (command: string): boolean => /&(\s|$)/.test(command.replace(/&&|[0-9]?>&[0-9]?|&>|\|&/g, ''));
 
-const pick = ({ said, lastMessage, reportAttempt, running, unlogged, asking }: Transcript): Pick<HookContext, 'said' | 'lastMessage' | 'reportAttempt' | 'running' | 'unlogged' | 'asking'> => ({ said, lastMessage, reportAttempt, running, unlogged, asking });
+const pick = ({ said, lastMessage, reportAttempt, running, unlogged, asking, waitSentOff }: Transcript): Pick<HookContext, 'said' | 'lastMessage' | 'reportAttempt' | 'running' | 'unlogged' | 'asking' | 'waitSentOff'> => ({ said, lastMessage, reportAttempt, running, unlogged, asking, waitSentOff });
 
 export function readTranscript(transcript: string): Transcript {
   const said: Said[] = [];
@@ -229,6 +267,7 @@ export function readTranscript(transcript: string): Transcript {
   const askTitles = new Map<string, string>();
   const asking = new Map<string, string>();
   let unlogged: string[] = [];
+  let waitSentOff = false;
   const spoke = (one: Omit<Said, 'at'>, at: string): void => {
     said.push({ ...one, at: Date.parse(at) }); lastMessage = ''; heard = true; asks.clear();
     reportAttempt?.since.push(one.how === 'typed' ? `USER: ${one.text}` : `USER, in the prompt tool, to "${one.asked}": ${one.text}`);
@@ -285,14 +324,16 @@ export function readTranscript(transcript: string): Transcript {
           const input = part.input ?? {};
           // A command that logs covers what it does, and everything before it; a heredoc that mentions `coop log` does not log.
           if (/scripts\/coop log\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged = [];
-          else unlogged.push(`${part.name}: ${String(input.command ?? input.file_path ?? JSON.stringify(input)).replace(/\s+/g, ' ')}`);
+          // Reading the log (`coop new`, `read`) never counts as a change (the user, 2026-12-15).
+          else if (!/scripts\/coop\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged.push(`${part.name}: ${String(input.command ?? input.file_path ?? JSON.stringify(input)).replace(/\s+/g, ' ')}`);
         }
         const command = part.type === 'tool_use' && part.name === 'Bash' ? String(part.input?.command ?? '').replace(HEREDOC, '') : '';
+        if (/scripts\/updates wait\b/.test(command)) waitSentOff = sendsOff(command) && part.input?.run_in_background !== true;
         for (const [, name] of command.matchAll(/report ask\b[^\n]*?--report[ =]['"]?([\w.-]+)/g)) asks.set(name!, sendsOff(command) && part.input?.run_in_background !== true);
       }
     }
   }
-  return { said, lastMessage, ended, heard, untracked: [...asks].filter(([, off]) => off).map(([name]) => name), reportAttempt, running: [...running.values()], unlogged, asking: [...asking.values()] };
+  return { said, lastMessage, ended, heard, untracked: [...asks].filter(([, off]) => off).map(([name]) => name), reportAttempt, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
 }
 
 // `node context.ts <hook input as JSON>`: print the context a hook would get.

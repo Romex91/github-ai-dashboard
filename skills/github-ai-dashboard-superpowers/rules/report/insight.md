@@ -51,4 +51,12 @@ BAD: the asking-counts report's option, and the check let it through:
 GOOD: the option, written so it names who asks whom:
   - **C: Tell both checks which decisions the agent is asking you** — Both still run, knowing the titles the agent's report ask is sending you
 
+# A report about a linked comment quotes it in full, with its replies, in a custom section.
+(The user, 2026-12-15: "suggest adding a custom section with full quote of the comment including replies for links")
+BAD: the reply-bugbot-null-commit report, and the check let it through. The comment is only a link:
+  ## Which reply to Bugbot's 'Missing commit skips finished bundle job'?
+  ### Reply to https://github.com/Popmenu/popmenu/pull/39017#discussion_r4929485413
+GOOD: the check names the report and the section to add:
+  reply-bugbot-null-commit: the comment is only a link; add `report custom --title "Bugbot's comment, with replies"` quoting it in full: "Missing commit skips finished bundle job. Low Severity. The last commit is taken from the newest pipeline, but that pipeline can still lack both `trigger_parameters.git.checkout_sha` and `vcs.revision` …", then each reply under it
+
 Refusal: You could not pick from these reports without reading the code. Add the section named for each, attach again, then ask again: {found}

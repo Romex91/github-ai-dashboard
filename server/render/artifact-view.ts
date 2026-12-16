@@ -44,7 +44,9 @@ function versionChip(artifact: Artifact): string {
   const superseded = artifact.version < artifact.versions;
   return (
     `<span class="art-version${attr(superseded ? ' superseded' : '')}" data-testid="art-version"`
-      + ` title="${attr(superseded ? 'A newer version of this artifact was attached since' : `${artifact.versions - 1} earlier version${artifact.versions === 2 ? '' : 's'} under older artifacts`)}">`
+      + ` title="${attr(superseded ? 'A newer version of this artifact was attached since'
+        // An answer's earlier versions are in its thread, not listed: a question has one line (isThread).
+        : artifact.question ? `${artifact.versions} answers in this thread` : `${artifact.versions - 1} earlier version${artifact.versions === 2 ? '' : 's'} under older artifacts`)}">`
       + `v${artifact.version}${superseded ? ` of ${artifact.versions}` : ''}`
     + `</span>`
   );
@@ -102,6 +104,8 @@ function line(origin: string, query: string, { checkout, artifact, pending }: Ar
 
 /** An answer to the user's question (`scripts/question answer`), not a file to look at: it has its own column and its own lines. */
 const isQuestion = (row: ArtifactRow): boolean => !!row.artifact.question;
+/** A question's line: its newest answer only. A click opens the whole thread, every answer and reply in it, so an older answer's line would open the same thread again. */
+const isThread = (row: ArtifactRow): boolean => isQuestion(row) && row.artifact.version === row.artifact.versions;
 
 /**
  * One answered question: the question, then the start of its answer as
@@ -117,6 +121,8 @@ function questionLine(query: string, { checkout, artifact }: ArtifactRow): strin
         + ` data-on:click="${attr(`evt.target.closest('a') || @get('${href('/api/question', { checkout, id: artifact.id }, query)}')`)}">`
         + `<span class="q-text" data-testid="question-text">${escapeHtml(artifact.question)}</span>`
         + `<span class="q-answer md-mini" data-testid="question-answer">${markdown(artifact.answerHead)}</span>`
+        // The user replied to its newest answer: the agent's next answer is on its way. An older version's reply was answered.
+        + (artifact.replied && artifact.version === artifact.versions ? `<span class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</span>` : '')
       + `</div>`
       + `<span class="q-tools">${versionChip(artifact)}`
         // Hidden already: it is under "older questions", where the cross would do nothing.
@@ -135,7 +141,7 @@ function questionLine(query: string, { checkout, artifact }: ArtifactRow): strin
 export function questionsCell(rows: ArtifactRow[], origin: string, query: string, addr?: string): string {
   return (
     `<td class="questions-col" data-testid="questions"${attrs((addr === undefined ? {} : { id: `questions-${rowSlot(addr)}` }))}>`
-      + artifactGroups(rows.filter(isQuestion), origin, query, 'questions')
+      + artifactGroups(rows.filter(isThread), origin, query, 'questions')
     + `</td>`
   );
 }
@@ -148,7 +154,7 @@ export function questionsCell(rows: ArtifactRow[], origin: string, query: string
  */
 export function terminalBar(session: string, rows: ArtifactRow[], origin: string, query: string): string {
   const files = rows.filter((row) => !isQuestion(row));
-  const questions = rows.filter(isQuestion);
+  const questions = rows.filter(isThread);
   const none = (what: string): string => `<div class="term-arts-none">No ${what} yet</div>`;
   return `<div class="term-arts" id="term-arts-${session.replace(/\W/g, '')}" data-testid="term-arts" data-style:height="$_artsH ? $_artsH + 'px' : ''" data-style:max-height="$_artsH ? '80%' : ''">`
       + `<div class="term-arts-files" data-testid="term-arts-files" data-style:flex-basis="$_artsW ? $_artsW + '%' : ''">${files.length ? artifactLines(files, origin, query, 'artifacts') : none('artifacts')}</div>`
@@ -244,7 +250,7 @@ export function terminalArtifactBlocks({ byTerminal, ended }: TerminalArtifacts,
       + perTerminal(ended).map((group) => `<div class="art-group" data-testid="art-group">`
           + groupHead(group, query)
           + artifactLines(group.filter((row) => !isQuestion(row)), origin, query, 'artifacts')
-          + artifactLines(group.filter(isQuestion), origin, query, 'questions')
+          + artifactLines(group.filter(isThread), origin, query, 'questions')
         + `</div>`).join('')
     + `</div>`;
   return blocks;
@@ -330,16 +336,25 @@ export function answerDialogHost(): string {
  * the agent that answered (`replyTo`), and the thread comes back with it. Its
  * cross is a dialog's cross, so Esc closes it (ESC_CLOSES).
  */
-export function answerDialog({ row: { checkout, artifact }, posts }: QuestionThread, query: string): string {
+export function answerDialog(thread: QuestionThread, query: string): string {
+  const { row: { checkout, artifact }, posts } = thread;
   return (
     `<div id="q-modal" class="q-modal" data-testid="q-modal">`
       + `<div class="q-modal-head">${versionChip(artifact)}${closeCross('question-close', CLOSE_ANSWER)}</div>`
       + threadView(artifact.question, posts, {
         send: `@post('${href('/api/question-reply', { checkout, id: artifact.id }, query)}', {filterSignals: {include: /^_qReply$/, exclude: /^$/}})`,
         signal: '_qReply', hint: 'Reply: the agent that answered must answer it',
-      })
+      }, '', threadId(thread.row))
     + `</div>`
   );
+}
+
+/** A question's thread, the same id for all its answers: what the live stream draws again when the next answer comes. */
+const threadId = ({ addr, artifact }: ArtifactRow): string => `qa-thread-${rowSlot(`${addr}\n${artifact.terminalId}\n${artifact.question}`)}`;
+
+/** A question's thread without its reply box, for an open dialog of it: a new answer is in, and the spinner goes. */
+export function threadPatch(thread: QuestionThread): string {
+  return threadView(thread.row.artifact.question, thread.posts, null, '', threadId(thread.row));
 }
 
 /** Where a thread's box sends what is typed: `send` is the request (it reads `signal`), run only when something was typed. */
@@ -353,16 +368,18 @@ export interface ThreadReply { send: string; signal: string; hint: string }
  * sends; Shift+Enter, Alt+Enter, or Enter after a \ at the end (which it
  * replaces) is a new line. No box when nothing can be sent.
  */
-export function threadView(question: string | null, posts: QuestionThread['posts'], reply: ThreadReply | null, empty = ''): string {
+export function threadView(question: string | null, posts: QuestionThread['posts'], reply: ThreadReply | null, empty = '', id = ''): string {
   const send = reply && `$${reply.signal}.trim() && ${reply.send}`;
   return (
-    `<article class="md qa" data-testid="question-whole">`
+    `<article class="md qa" data-testid="question-whole"${id ? ` id="${id}"` : ''}>`
       + (question ? `<div class="qa-q"><span class="qa-tag">Q:</span>${escapeHtml(question)}</div>` : '')
       + (posts.length ? posts.map((post) =>
         `<div class="qa-a qa-${post.who}" data-testid="question-post">`
-          + `<span class="qa-tag" title="${attr(new Date(post.at).toLocaleString())}">${post.who === 'agent' ? 'A:' : 'You:'}</span>`
+          + `<span class="qa-tag" title="${attr(new Date(post.at).toLocaleString())}">${post.who === 'agent' ? 'A:' : '↳ You:'}</span>`
           + `<div>${post.version ? `<div class="qa-version">version ${post.version}</div>` : ''}${markdown(post.text)}</div>`
         + `</div>`).join('') : empty && `<p class="qa-empty">${escapeHtml(empty)}</p>`)
+      // The user spoke last: the agent has not answered yet, and the thread says it is waiting.
+      + (posts.at(-1)?.who === 'user' ? `<div class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</div>` : '')
     + `</article>`
     + (reply && send ? `<div class="qa-reply">`
       + `<textarea data-testid="question-reply" rows="3" placeholder="${attr(reply.hint)}" data-bind:${reply.signal.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`
@@ -434,10 +451,19 @@ export const ARTIFACT_CSS = `
         .qa-a > div > :first-child { margin-top:0; }
         .qa-a + .qa-a { margin-top:14px;padding-top:14px;border-top:1px solid #21262d; }
         .qa-user .qa-tag { width:auto;min-width:28px;color:#7ee787; }
+        /* The user's reply, drawn as one: under the answer it replies to, set in, with a bar. */
+        .qa-a.qa-user { margin-left:40px;padding:8px 12px;border:0;border-left:3px solid #3fb950;border-radius:0 6px 6px 0;background:#0d1117; }
+        .qa-a.qa-user + .qa-a, .qa-a + .qa-a.qa-user { border-top:0; }
+        .qa-a + .qa-a.qa-user { margin-top:10px; }
         .qa-reply { display:flex;gap:8px;align-items:flex-end;margin-top:16px; }
         .qa-version { color:#8b949e;font-size:12px; }
         .qa-keys { margin-top:4px;color:#8b949e;font-size:12px; }
         .qa-empty { color:#8b949e; }
+        .qa-wait { display:flex;align-items:center;gap:8px;margin-top:14px;padding-left:40px;color:#8b949e;font-size:13px; }
+        .qa-spinner { width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:qa-spin 0.7s linear infinite; }
+        @keyframes qa-spin { to { transform: rotate(360deg); } }
+        .q-open .qa-wait { display:flex;padding-left:0;margin-top:3px;font-size:11px;gap:6px; }
+        .q-open .qa-spinner { width:9px;height:9px;border-width:1.5px; }
         .qa-reply textarea { flex:1;box-sizing:border-box;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:8px;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;resize:vertical; }
         .qa-reply button { background:#238636;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer; }
         /* Stacked cells (the narrow page, the tray): the widths above come after ROW_CSS and would win over its own narrow rule. */

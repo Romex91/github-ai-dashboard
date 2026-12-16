@@ -46,11 +46,11 @@ export const CHECKS = {
   stalling: { id: 'stopStalling', title: 'Stalling', reads: ['pending-decisions', 'running-shells', 'last-message'], finds: '<what it said it would do>', level: 'stop' },
   // No answers (the user's pick, 2026-12-15): their full text was 62,000 of its 76,000 characters.
   // Both told what a running `report ask` is asking (the user's pick, 2026-12-15): it was 37 of 80 refusals that day.
-  'reports-attached': { id: 'stopReportsAttached', title: 'Reports attached', reads: ['artifacts', 'asking', 'last-message'], finds: '<what it names that is not attached>', level: 'stop' },
+  'reports-attached': { id: 'stopReportsAttached', title: 'Reports attached', reads: ['artifacts', 'asking', 'last-message'], finds: '<what it names that is not attached; for code, the file and its exact lines: `path/to/crazy.ts` lines 666-677 (crazyFunction)>', level: 'stop' },
   // Only the chat since the agent's last `report ask`: giving up is a report that was refused and never got attached (the user, 2026-12-15).
   'gave-up': { id: 'stopGaveUp', title: 'Gave up', reads: ['report-attempt'], finds: '<what it gave up on>; <how to negotiate it>', level: 'stop' },
   // Its actions since it last logged, read-only tools dropped (the user's pick, 2026-12-15): the last message missed a change it left out.
-  'coop-write': { id: 'stopCoopWrite', title: 'Cooperation log written', reads: ['unlogged-actions'], finds: '<what was changed and not logged>', level: 'stop' },
+  'coop-write': { id: 'stopCoopWrite', title: 'Cooperation log written', reads: ['unlogged-actions'], finds: '<one per action: "You ran `<command>`" or "You edited <file>">', level: 'stop' },
   'one-decision': { id: 'reportOneDecision', title: 'One decision per report', reads: REPORT_READS, finds: '<report>: <the decisions it mixes>', level: 'report' },
   screenshots: { id: 'reportScreenshots', title: 'Real screenshots', reads: REPORT_READS, finds: '<report>: <what it draws in characters>', level: 'report' },
   reports: { id: 'reportRules', title: 'Report rules', reads: REPORT_READS, finds: '<report>: <the rule it breaks>; <what to change>', level: 'report' },
@@ -102,7 +102,8 @@ export function turnText(of: HookContext, reads: readonly Part[]): string {
     answered: () => of.artifacts.filter((a) => a.kind === 'answer').map((a) => `### [${clock(Date.parse(a.created))}] ${a.title}\n${a.text}`).join('\n\n'),
     // In full only what was attached since the user last spoke, or still waits for them: this turn's work. The rest by title, so a
     // check still knows what is on the dashboard without reading every old report (84 of them made each call ~86,000 characters).
-    artifacts: () => of.artifacts.filter((a) => a.kind !== 'answer').map((a) => {
+    // Answers only those written since the user last spoke: this turn's, read for references without a link (the user, 2026-12-16).
+    artifacts: () => of.artifacts.filter((a) => a.kind !== 'answer' || Date.parse(a.created) >= lastSpoke(of)).map((a) => {
       const head = `### ${a.title} (${a.file}, ${a.created}${a.answer ? `, ANSWERED by the user: ${a.answer}` : ''})`;
       return Date.parse(a.created) >= lastSpoke(of) || a.waiting ? `${head}\n${a.text}` : `${head} — older, attached before the user last spoke`;
     }).join('\n\n'),

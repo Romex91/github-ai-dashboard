@@ -4,6 +4,10 @@
 
 Use `bash restart.sh` to restart the server after code changes.
 
+A change to the skills only (`skills/`: a hook, its rules, a script) needs no
+restart: `node bin/install-skills.mjs` installs them on this machine and every
+connected ssh host, as a start would, and the page stays as it is.
+
 The dashboard on this machine is the one the user works in: every restart
 reloads their page. Restart it only to put in a change that is done and
 meant to stay, never to try or to show an idea.
@@ -33,6 +37,25 @@ their real checkouts, on every connected machine, and shows on their screen.
   off (`live: !TWIN_SERVERS`), and their checkouts are not the user's. On the
   live one, only read: press nothing that writes, and treat any GET that takes
   `start` or `new` as a write.
+
+## Experiments: twin servers, never a live restart
+
+The user works in the live dashboard while you work. An experiment runs on
+the twin servers: probe log lines, a debug build, a restart or reconnect to
+watch what a page does. The live dashboard is restarted only to put in the
+finished fix, once.
+
+- On 2026-12-15 an agent put probe lines into the live server and restarted
+  it four times to watch terminals pages reconnect. Each restart reloaded the
+  page the user was working in.
+- On the twins, a rebuild is the restart (`shaka-perf servers build`, never
+  `start-servers`). Their terminals pages open real tmux streams; only the
+  row's stream is off.
+- What the twins cannot show (ssh hosts, the user's own checkouts): read the
+  live server's logs (`~/.pm2/logs/github-ai-dashboard-*.log`), or build a
+  scratch stand-in that serves the real file under test, such as
+  `public/terminal.ts`, behind a fake server you can kill and start. Never
+  restart the live dashboard to measure.
 
 ## Error Handling
 

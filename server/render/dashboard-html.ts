@@ -70,6 +70,8 @@ export interface PageView {
   query: string;
   /** The tabs the plugins hold: none without plugins, and none under TWIN_SERVERS. */
   pluginTabs: PluginTabView[];
+  /** The tab this browser had open last (its `tab` cookie), or '': the page is drawn open on it, not switched after load. */
+  tab: string;
 }
 
 /** Render the whole page. */
@@ -159,7 +161,7 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, agentSetup, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs }: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, agentSetup, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // The machines the page names: their colours, and the load line of the hosts dialog and the checkout dialogs.
   const pageHosts = { hosts: sshHosts, loads: hostLoads };
@@ -169,7 +171,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   const reviewPRs = inSection(model.prs, 'review');
   const assignedIssues = inSection(model.issues, 'assigned-issue');
   const createdIssues = inSection(model.issues, 'created-issue');
-  const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, vscode, query, columnLayouts });
+  const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, vscode, query, columnLayouts, open: tab === 'correspondence' });
   // .split("/").pop() is `string | undefined` to the compiler, though split
   // always yields at least one element. Naming it once beats asserting 4x.
   const shortName = (repo: string): string => repo.split("/").pop() ?? repo;
@@ -227,18 +229,13 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   const foldPersist = 'Object.entries($_fold).forEach(([t, m]) => Object.entries(m)'
     + ".forEach(([k, v]) => localStorage.setItem(`fold.${t}.${k}`, v)))";
 
-  // A tab renamed or dropped in a past version comes back out of storage as a
-  // name no panel matches, and the page renders with NO tab selected. Validating
-  // against the list the server just rendered cannot drift from what shipped.
-  // SINGLE quotes, not JSON.stringify. The expression is embedded in a
-  // double-quoted HTML attribute, so a double quote inside it CLOSES the
-  // attribute: `data-signals="{tab: ["` was all the browser ever saw, Datastar
-  // failed to compile it with "Unexpected token ')'", and every signal on the
-  // page — tabs, folds, toasts, the dialogs — silently never existed.
-  const tabList = `[${allTabs.map((tab) => `'${tab}'`).join(', ')}]`;
-  const tabSignal = `${tabList}.find(t => t === localStorage.getItem('tab')) ?? 'prs'`;
+  // The tab this browser had open last comes from its `tab` cookie, so the page is drawn open on it, not switched after
+  // the script loads. A tab renamed or dropped in a past version names no panel: validated against the tabs drawn now.
+  // SINGLE quotes: the signal is embedded in a double-quoted HTML attribute, where a double quote would close it.
+  const openTab = allTabs.includes(tab) ? tab : 'prs';
+  const tabSignal = `'${openTab}'`;
 
-  const tabPanel = (tab: string, content: string): string => sharedTabPanel(tab, tab === 'prs', content);
+  const tabPanel = (one: string, content: string): string => sharedTabPanel(one, one === openTab, content);
 
   // The SAME slot the routes compute for a row (a hash of its key), so a patch
   // lands on the cell the page painted. A position here and a hash there put
@@ -306,7 +303,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + hostStyle(pageHosts)
       + `</head>`
       + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
-        + ` data-effect="localStorage.setItem('tab', $_tab); localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
+        + ` data-effect="document.cookie = 'tab=' + $_tab + '; path=/; max-age=31536000; samesite=lax'; localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
             One concern per element: Datastar allows a single data-init and a
@@ -381,11 +378,11 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             + `</span>`
           + `</h1>`
           + `<div class="nav-tabs" role="tablist" data-testid="nav-tabs">`
-            + navTab('prs', 'Pull Requests')
-            + navTab('issues', 'Issues')
+            + navTab('prs', 'Pull Requests', openTab === 'prs')
+            + navTab('issues', 'Issues', openTab === 'issues')
             + correspondence.tab
-            + navTab('checkouts', `Checkouts (${checkoutsCount(checkouts.length)})`)
-            + pluginTabs.map(pluginNavTab).join('')
+            + navTab('checkouts', `Checkouts (${checkoutsCount(checkouts.length)})`, openTab === 'checkouts')
+            + pluginTabs.map((held) => pluginNavTab(held, openTab === pluginTabName(held.plugin))).join('')
             + navFocus(attention.focus)
             /* Everything from GitHub again, the newest rows first. The answers
                 come over the page's stream, row by row: nothing is redrawn whole. */
@@ -430,7 +427,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.unimportantInfo
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
         + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query, columnLayouts }))
-        + pluginTabs.map((held) => pluginPanel(held, now, query)).join('')
+        + pluginTabs.map((held) => pluginPanel(held, now, query, openTab === pluginTabName(held.plugin))).join('')
         + `<p class="footer">Generated ${date}</p>`
         /* Deferred, so it runs once the document is parsed and every data-*
             attribute above is already in the DOM. Vendored rather than CDN-loaded:

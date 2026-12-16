@@ -51,17 +51,36 @@ export function writeQuestions(of: HookContext, list: Questions): void {
   writeFileSync(questionsFile(of), JSON.stringify(list, null, 2) + '\n');
 }
 
-/** The user's words the check has not read: typed, picked in the prompt tool, or answered on the dashboard. */
+/**
+ * The user's words the check has not read: typed, picked in the prompt tool, or picked on the dashboard. Words typed in
+ * a report's chat are not among them: each is a question by code (chatQuestions), judged by no one.
+ */
 export function newWords(of: HookContext, seen: number): { at: number; text: string }[] {
+  const typedInChat = new Set(of.chat.map((one) => one.text));
   return [
     ...of.said.filter((one) => one.at > seen).map((one) => ({ at: one.at, text: one.how === 'typed' ? one.text : `(in the prompt tool, to "${one.asked}") ${one.text}` })),
-    ...of.artifacts.filter((a) => a.answer && a.answeredAt! > seen).map((a) => ({ at: a.answeredAt!, text: `(on the dashboard, to "${a.title}") ${a.answer}` })),
+    ...of.artifacts.filter((a) => a.answer && a.answeredAt! > seen && !typedInChat.has(a.answer)).map((a) => ({ at: a.answeredAt!, text: `(on the dashboard, to "${a.title}") ${a.answer}` })),
   ].sort((a, b) => a.at - b.at);
 }
 
-/** A question still open: it had no answer when listed, and none since is titled with its words. */
+/**
+ * Each thing the user typed in a report's chat since the list was read, a question whatever it says: the user wants
+ * every one answered, in the chat, with `question answer` (2026-12-15: "Each time I type here I want it to become a
+ * question even when it is not, and the agent has to answer.").
+ */
+export function chatQuestions(of: HookContext, seen: number): { at: number; text: string }[] {
+  return of.chat.filter((one) => one.at > seen);
+}
+
+/**
+ * A question still open: it had no answer when listed, none since is titled with its words, and, when it is a reply
+ * typed in a thread, no answer of that thread came after it (`question answer` puts a reply's answer in its thread).
+ */
 export function open(of: HookContext, list: Questions): Asked[] {
-  return list.questions.filter((q) => !q.answeredBy && !answers(of).some((a) => same(a.title, q.text)));
+  const all = answers(of);
+  const answeredInThread = (text: string): boolean => all.some((a) => (a.replies ?? []).some((reply) => same(reply.text, text)
+    && all.some((b) => same(b.title, a.title) && Date.parse(b.created) > reply.at)));
+  return list.questions.filter((q) => !q.answeredBy && !all.some((a) => same(a.title, q.text)) && !answeredInThread(q.text));
 }
 
 /** What the check reads: the list as it stands, the answers given since it last ran, and the new words. */

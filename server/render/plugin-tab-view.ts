@@ -252,13 +252,13 @@ export function pluginTvPane({ plugin, tab, period }: PluginTabView, now: number
 }
 
 /** The tab's button, for the tab bar. */
-export function pluginNavTab({ plugin, tab }: PluginTabView): string {
-  return navTab(pluginTabName(plugin), escapeHtml(tab.title), false);
+export function pluginNavTab({ plugin, tab }: PluginTabView, open = false): string {
+  return navTab(pluginTabName(plugin), escapeHtml(tab.title), open);
 }
 
 /** The tab's panel, whole: what the page draws, and what a change to the tab or its period patches. */
-export function pluginPanel({ plugin, tab, period }: PluginTabView, now: number, query: string): string {
-  return tabPanel(pluginTabName(plugin), false,
+export function pluginPanel({ plugin, tab, period }: PluginTabView, now: number, query: string, open = false): string {
+  return tabPanel(pluginTabName(plugin), open,
     // Its styles travel with it: a page without plugins carries none of them.
     `<style>${PLUGIN_TAB_CSS}</style>`
       + `<h1 class="section-heading pt-head">${escapeHtml(tab.title)} `

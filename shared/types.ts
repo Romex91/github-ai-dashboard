@@ -688,7 +688,7 @@ export type ModelName = typeof MODELS[number];
  * updates read from a checkout's terminals, the terminal namer, the guess
  * behind a `bad` button, and the two that read a notification.
  */
-export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'terminalName', 'badRule', 'needsMe', 'reviewReason'] as const;
+export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'stallCheck', 'terminalName', 'badRule', 'needsMe', 'reviewReason'] as const;
 export type AiJob = typeof AI_JOBS[number];
 
 /** One model picker: which question, what the dialog calls it, and the model it is sent to now. */
@@ -786,6 +786,8 @@ export interface Artifact {
   answer: string;
   /** Its `report ask` process is alive and has no answer yet: an agent is blocked on my pick. */
   waiting: boolean;
+  /** An answer the user replied to (its `replied` mark): the agent's next answer, a new artifact, has not come yet. */
+  replied: boolean;
 }
 
 /** What `report ask` writes next to the report it asks about: what the dashboard needs to take a pick for it. */

@@ -6,14 +6,14 @@ import { AI_JOBS, MODELS, type AiJob, type ModelName, type ModelPick, type AnyPr
 
 const DEFAULTS: Record<AiJob, ModelName> = {
   prStatus: 'haiku', prCorrespondence: 'haiku', issueStatus: 'haiku', issueCorrespondence: 'haiku',
-  deepJudge: 'opus', terminalName: 'haiku', badRule: 'opus',
+  deepJudge: 'opus', stallCheck: 'opus', terminalName: 'haiku', badRule: 'opus',
   needsMe: 'haiku', reviewReason: 'haiku',
 };
 
 /** What a picker for `job` is called in a dialog. */
 const LABELS: Record<AiJob, string> = {
   prStatus: 'Model', prCorrespondence: 'Model', issueStatus: 'Model', issueCorrespondence: 'Model',
-  deepJudge: 'Model', terminalName: 'Model', badRule: 'Model',
+  deepJudge: 'Model', stallCheck: 'Model', terminalName: 'Model', badRule: 'Model',
   needsMe: 'Model', reviewReason: 'Model',
 };
 

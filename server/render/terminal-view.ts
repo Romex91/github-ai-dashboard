@@ -489,29 +489,42 @@ export function focusButton(focus: Attention['focus']): string {
 
 /** The same button in the dashboard's nav, patched by the page's stream as its count moves. */
 export function navFocus(focus: Attention['focus']): string {
-  return `<span id="nav-focus" class="nav-focus">${focusButton(focus)}</span>`;
+  // The dashboard's rows follow the checks on a reload, once the dialog closes: not on every check, which would close it.
+  return `<span id="nav-focus" class="nav-focus" data-signals__ifmissing="{_focusMoved: false}">${focusButton(focus)}`
+    + `<span hidden data-effect="$_focusMoved && !$_focusOpen && location.reload()"></span></span>`;
 }
 
-/** The checked-out projects, a check each: Pending Decisions and the voice tell me only about the checked ones. */
-function focusDialog(focus: Attention['focus'], query: string): string {
-  const url = (params: Record<string, string>): string => href('/api/focus', params, query);
+/**
+ * The checked-out projects, a check each: Pending Decisions and the voice tell me only about the checked ones.
+ * `page`: in the tray's TODO, whose stream and checks patch the panel alone (`tray-focus-panel`), never the dialog's
+ * shell: its display is the page's own (open or closed), and a patch would reset it.
+ */
+export function focusDialog(focus: Attention['focus'], query: string, page?: 'tray'): string {
   return (
     `<div class="focus-dialog" data-testid="focus-dialog" data-show="$_focusOpen" style="display:none">`
       + `<div class="dlg-overlay" data-on:click="$_focusOpen = false"></div>`
-      + `<div class="focus-panel">`
+      + focusPanel(focus, query, page)
+    + `</div>`
+  );
+}
+
+/** The dialog's panel: the projects and their checks. */
+export function focusPanel(focus: Attention['focus'], query: string, page?: 'tray'): string {
+  const url = (params: Record<string, string>): string => href('/api/focus', page ? { ...params, page } : params, query);
+  return (
+      `<div class="focus-panel"${page ? ' id="tray-focus-panel"' : ''}>`
         + `<div class="focus-head"><b>Focus on projects</b>`
           + `<button class="term-focus" data-testid="focus-all"${focus.all ? ' disabled' : ''} data-on:click="@post('${url({ all: '1', on: '1' })}')">Watch all</button>`
           + `<button class="term-focus" data-testid="focus-none"${focus.projects.every((project) => !project.watched) ? ' disabled' : ''} data-on:click="@post('${url({ all: '1', on: '0' })}')">Clear all</button>`
           + closeCross('focus-close', '$_focusOpen = false')
         + `</div>`
-        + `<p class="focus-note">Pending Decisions and the voice tell you only about the checked projects.</p>`
+        + `<p class="focus-note">The dashboard, the TODO list, Pending Decisions and the voice show only the checked projects.</p>`
         + (focus.projects.length ? focus.projects.map(({ repo, checkouts, watched }) => `<label class="focus-row" data-testid="focus-row">`
           + `<input type="checkbox" data-testid="focus-check"${watched ? ' checked' : ''}`
             + ` data-on:change="@post(el.checked ? '${attr(url({ repo, on: '1' }))}' : '${attr(url({ repo, on: '0' }))}')"/>`
           + ` ${escapeHtml(repo)} <span class="focus-count">${checkouts} checkout${checkouts === 1 ? '' : 's'}</span>`
         + `</label>`).join('') : `<p class="focus-note">No checkouts yet.</p>`)
       + `</div>`
-    + `</div>`
   );
 }
 

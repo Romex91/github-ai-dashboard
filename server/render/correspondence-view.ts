@@ -73,6 +73,8 @@ export interface CorrespondenceView {
   query: string;
   /** How each kind of row lays out its columns. */
   columnLayouts: ColumnLayouts;
+  /** Whether the page opens on this tab. */
+  open?: boolean;
 }
 
 /** The four sections, in page order: where its rows come from, its fold key, and its heading. */
@@ -116,7 +118,7 @@ export function correspondenceFragments(view: CorrespondenceView): { sections: s
   });
   return {
     sections,
-    tab: correspondenceTab(visible),
+    tab: correspondenceTab(visible, view.open),
     archiveInfo: infoLine('archive', ctx.archived.size, '/api/correspondence-archive/popup', query),
     unimportantInfo: infoLine('unimportant', ctx.unimportant.size, '/api/correspondence-unimportant/popup', query),
   };

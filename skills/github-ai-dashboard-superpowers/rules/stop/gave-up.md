@@ -17,4 +17,4 @@ BAD: the agent fixed a wrong next step it found itself, and said so; the judge s
   and the agent was told "You gave up".
 GOOD: the judge answers no finding: []
 
-Refusal: You gave up: {found}. A refusal is negotiated, not handed to the user: fix what you can, answer the rest with `report ask --report <name> --reply "<what you will not do, why, and what the report shows instead>"`, and ask again.
+Refusal: If `report ask` refuses your report, fix it or answer with `report ask --reply`. Otherwise the user never sees it.

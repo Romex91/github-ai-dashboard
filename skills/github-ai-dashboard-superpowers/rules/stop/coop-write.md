@@ -13,4 +13,4 @@ BAD: the agent attached answers with `question answer`, removed a duplicate with
 GOOD: since the agent's last log line it attached two answers and edited scripts/hooks/stop-hook.ts; the check names only:
   edited scripts/hooks/stop-hook.ts; no log line
 
-Refusal: You changed things other agents here should know about and did not log them: {found}. Write one line each with `coop log <your name> "…"`.
+Refusal: {found}

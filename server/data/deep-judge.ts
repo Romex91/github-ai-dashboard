@@ -517,6 +517,11 @@ ended, sitting at its prompt or gone back to the shell, with no decision asked
 of me, has stalled: its work waits on me to move on. Long work that is still moving (a build,
 a test suite, a migration, a deploy) has not stalled. A plain shell with
 nothing running and nothing left open on the checklist has not stalled either.
+An agent that ended its turn waiting on something I told it to wait for
+(reviews, an approval, a timer), with the background task that watches for it
+still running (its screen says shells or tasks are still running), has not
+stalled, whatever else is open: red CI or open checklist items go in "status"
+and "nextStep", but "stalled" stays false.
 
 Answer:
 - "stalled": true only when the work needs me to move on.
@@ -556,7 +561,8 @@ ${data.pr}
   if (cached?.stall) return { stalled: cached.stall.stalled, status: cached.statusText, nextStep: cached.stall.nextStep, at: Date.parse(cached.timestamp ?? '') || 0 };
   const answer = await askWithin(prompt, async (asked) => {
     const reply = await askClaude({
-      model: models.of('deepJudge'), prompt: asked, checkout: clone.path, flags: [...STALL_FENCES, '--no-session-persistence'], timeout: DEEP_TIMEOUT, reason: `stall check in ${clone.path}`,
+      // Its own setting, not the in-depth judge's: a false "Stalled" on haiku sent the user to a checkout that was fine (2026-12-15).
+      model: models.of('stallCheck'), prompt: asked, checkout: clone.path, flags: [...STALL_FENCES, '--no-session-persistence'], timeout: DEEP_TIMEOUT, reason: `stall check in ${clone.path}`,
     });
     const found = reply.structured_output as Omit<StallVerdict, 'at'> | undefined;
     if (!found || typeof found.stalled !== 'boolean') throw new Error(`stall check gave no usable answer in ${clone.path}: ${String(reply.result).slice(0, 500)}`);

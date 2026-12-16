@@ -48,7 +48,7 @@ import { attentionView, navFocus, portsView, tabStatus, terminalsTabTitle, tooMa
 import * as tmux from './data/tmux.ts';
 import { HeldViews, VIEWS_PER_CHECKOUT } from './lib/held-views.ts';
 import * as artifacts from './data/artifacts.ts';
-import { answerDialog, artifactMime, artifactUrl, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage, TERMINALS_LINK } from './render/artifact-view.ts';
+import { answerDialog, threadPatch, artifactMime, artifactUrl, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage, TERMINALS_LINK } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -129,6 +129,8 @@ const ignoredCheckoutsFor = (req: http.IncomingMessage) => new IgnoredCheckouts(
 const hiddenFor = (req: http.IncomingMessage) => new HiddenCheckouts(dataDirOf(req));
 /** The checkouts on `hosts` split into the ones to list and the hidden ones. */
 const checkoutsFor = (req: http.IncomingMessage, hosts: string[]) => hiddenFor(req).split(githubService.checkoutRows(hosts), (addr) => githubService.checkoutId(addr));
+/** The checkouts the dashboard's page lists: the ones `checkoutsFor` shows, of the projects in focus. */
+const pageCheckoutsFor = (req: http.IncomingMessage, hosts: string[]) => hiddenFor(req).split(githubService.focusedCheckoutRows(hosts), (addr) => githubService.checkoutId(addr)).shown;
 const pluginPeriodsFor = (req: http.IncomingMessage) => new PluginPeriods(dataDirOf(req));
 /** The plugins' tabs, each in the period picked on it for this page's data directory. */
 const pluginTabsFor = (req: http.IncomingMessage): PluginTabView[] =>
@@ -162,7 +164,7 @@ function todoAnswer(req: http.IncomingMessage): string {
 function trayView(req: http.IncomingMessage): TrayView {
   const kinds = eventSettingsFor(req).kinds();
   const todoOrder = todoOrderFor(req).order();
-  return { todos: todosOf(req), todoOrder, stacks: githubService.stackPlaces(triageFor(req).period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), machine: viewerOf(req), version: VERSION, hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), columnLayouts: columnLayoutFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(), historyKeys: terminalKeysFor(req).historyKeys(),
+  return { todos: todosOf(req), focus: githubService.focusOn(hostsOf(req)), todoOrder, stacks: githubService.stackPlaces(triageFor(req).period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), machine: viewerOf(req), version: VERSION, hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), columnLayouts: columnLayoutFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(), historyKeys: terminalKeysFor(req).historyKeys(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     pageHosts: pageHostsFor(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
@@ -739,7 +741,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
   triage.hideTrivial(model.correspondence);
   const html = buildDashboardHtml({
     model,
-    checkouts: checkoutsFor(req, hosts).shown,
+    checkouts: pageCheckoutsFor(req, hosts),
     attention: githubService.attention(hosts, todosOf(req)),
     agentSetup: githubService.agentSetupView(),
     sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)),
@@ -756,6 +758,8 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     triage: triage.state(),
     period,
     updateInfo: testUpdateInfo(req) ?? githubService.updateInfo,
+    // The tab this browser had open last: the page is drawn open on it.
+    tab: /(?:^|;\s*)tab=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '',
     repoColors: githubService.repoColors,
     vscode: githubService.vscode,
     query: requestQuery(req),
@@ -996,6 +1000,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         for (const addr of attached) patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr)));
         // An answered question is an artifact too: its column is drawn from the same rows.
         for (const addr of attached) patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'questions-col', questionsCell(artifacts.filter((row) => row.addr === addr), artifactsOriginOf(req), requestQuery(req), addr)));
+        // A question answered again: its thread, should this page have it open, with the new answer and no spinner.
+        for (const { addr, id } of githubService.answeredSince(since, hosts)) patch.patchElements(threadPatch(await githubService.threadOf(addr, id)));
         // A plugin's tab changed: its panel again, whole. (One that appeared after this page was drawn shows on the next load.)
         if (githubService.pluginTabsChangedSince(since)) for (const view of pluginTabsFor(req)) patch.patchElements(pluginPanel(view, now, requestQuery(req)));
         // A checkout appeared, went away or changed branch, here or on a host — or was hidden or unhidden, from
@@ -1005,7 +1011,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         sentHidden = hiddenNow;
         if (githubService.checkoutsChangedSince(since) || hiddenMoved) {
           patchCheckouts(patch, {
-            checkouts: checkoutsFor(req, hosts).shown, artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
+            checkouts: pageCheckoutsFor(req, hosts), artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
             sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
             columnLayouts: columnLayoutFor(req).all(),
           });
@@ -1294,12 +1300,18 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       return sendPatches(req, res, (patch) => { patch.patchElements(attentionView(githubService.attention(hostsOf(req), todosOf(req)), requestQuery(req), artifactsOriginOf(req))); });
     });
   } else if (pathname === '/api/focus' && req.method === 'POST') {
-    // A project checked or unchecked in "focus on projects", or all watched again: Pending Decisions follows.
+    // A project checked or unchecked in "focus on projects", or all watched again: Pending Decisions follows,
+    // and the dashboard's rows once its dialog closes (_focusMoved: the page reloads then).
     handlePost(req, res, () => {
       githubService.setFocus(param(req, 'all') === '1' ? null : param(req, 'repo'), param(req, 'on') === '1', hostsOf(req));
+      // From the tray's TODO: its button, its dialog and its list, again. The dashboard pages follow through their streams.
+      if (param(req, 'page') === 'tray') return sendPatches(req, res, (patch) => { patch.patchElements(trayLive(trayView(req))); });
       const attended = githubService.attention(hostsOf(req), todosOf(req));
       // The nav's button too, whose count follows the checks: a terminals page has no nav, and Datastar only warns of it there.
-      return sendPatches(req, res, (patch) => { patch.patchElements(`${attentionView(attended, requestQuery(req), artifactsOriginOf(req))}${navFocus(attended.focus)}`); });
+      return sendPatches(req, res, (patch) => {
+        patch.patchElements(`${attentionView(attended, requestQuery(req), artifactsOriginOf(req))}${navFocus(attended.focus)}`);
+        signals(patch, { _focusMoved: true });
+      });
     });
   } else if (pathname === '/api/voice' && req.method === 'POST') {
     // The heading's speaker: checkouts that turn red said out loud on this machine, or muted.
@@ -1346,7 +1358,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (pathname === '/api/checkout-unhide') { patch.patchElements(trayLive(trayView(req))); return; }
         const hosts = hostsOf(req);
         patchCheckouts(patch, {
-          checkouts: checkoutsFor(req, hosts).shown, artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
+          checkouts: pageCheckoutsFor(req, hosts), artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
           sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
             columnLayouts: columnLayoutFor(req).all(),
         });
@@ -1403,6 +1415,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   } else if (pathname === '/api/next-decision' && req.method === 'GET') {
     // Next: another checkout's decision, the one the user touched last first; null when none waits.
     handlePick(req, res, async () => {
+      await githubService.artifactsReady();
       const next = githubService.nextDecision(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'));
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...PICK_CORS })
         .end(JSON.stringify(next && { path: artifactUrl('', next.checkout, next.id, next.open) }));
@@ -1421,6 +1434,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, async (body) => {
       const words = String(body._chatWords ?? '').trim();
       if (!words) throw new Error('Nothing typed.');
+      await githubService.artifactsReady();
       await githubService.pick(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'), '', words);
       await sendPatches(req, res, (patch) => { patch.patchElements(reportChatSent(words)); signals(patch, { _chatWords: '' }); });
     });
@@ -1597,6 +1611,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // terminal is kept attached by itself (tmux.keepAttached): one whose ssh
     // fails is tried again while the others go on, and its element shows why.
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    // Lost (a restart), the browser opens it again half a second later, not its default three.
+    res.write('retry: 500\n\n');
     let left = ids.length;
     // The tmux clients this page holds: while it shows them, I am looking at the checkout (GithubService.terminalShown).
     const sids: string[] = [];
@@ -2012,6 +2028,8 @@ else if (PAUSED) {
 } else {
   // A machine with ssh hosts looks at each once before any work: another main host there, or a display of one,
   // means the two meet and the user picks. Without hosts there is nobody to meet.
+  // The pages open before the restart reconnect meanwhile: their hosts are known already, or each would be refused.
+  githubService.knowHosts(new SshHosts(DATA_DIR).connected());
   const met = (await lookAround(new SshHosts(DATA_DIR).connected())).find(({ info }) => mainOf(info, githubService.machine));
   // Without the gist (no network, gh signed out) this machine works as the main host, and says why.
   const role = met ? null : await settingsSync.round().catch((err: Error) => { console.error('settings gist unreadable, working as the main host —', err.message); return { main: true } as const; });

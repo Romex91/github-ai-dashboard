@@ -12,6 +12,7 @@
 //                       and question, for an answer to the user's question (`scripts/question answer`): its file is the answer, in Markdown
 //     hidden            the user pressed its cross (hide() below): an artifact is listed no more, an answer goes under "older questions"
 //     cleared           "clear all" on its ended terminal (hide() below): listed no more, an answer too
+//     followups/<ms>.md the user's replies to an answer (reply() below), and `replied`, empty, so the listing knows one waits without a look inside
 //     file/<name>       a copy of the artifact, as it was when attached
 //     dir               a link to the folder it was attached from (not for piped input)
 //     status            `git status --short` when it was attached
@@ -26,25 +27,50 @@ const STORE = `${DIR} || { echo "not a checkout: $PWD" >&2; exit 1; }; s="$d/art
 /** Between two artifacts in the listing, and between two checkouts: bytes no title, file name or path holds. */
 const RECORD = '\x1e';
 const CHECKOUT = '\x1d';
+/**
+ * The awk program of LIST: given the folders of a checkout's artifacts, prints a record per artifact. One awk and one
+ * `wc -c` for the whole checkout: a shell loop started about ten processes per artifact, 7.4 s for this checkout's 700.
+ * A file's lines are joined by \001 where a value must stay on one line (parse() turns them back). No single quote in
+ * it: the shell holds it in them.
+ */
+const LIST_AWK = String.raw`
+function slurp(f,   s, l, n) { s = ""; n = 0; while ((getline l < f) > 0) s = (n++ ? s "\001" : "") l; close(f); return s }
+function there(f,   l, r) { r = (getline l < f); close(f); return r >= 0 }
+function line(text, key,   n, ls, j) { n = split(text, ls, "\001"); for (j = 1; j <= n; j++) if (index(ls[j], key "=") == 1) return substr(ls[j], length(key) + 2); return "" }
+BEGIN {
+  q = "\047"; cmd = "wc -c"
+  for (i = 1; i < ARGC; i++) {
+    a = ARGV[i]; meta[i] = slurp(a "/meta"); file[i] = line(meta[i], "file"); p = a "/file/" file[i]
+    e = p; gsub(q, q "\\" q q, e); cmd = cmd " " q e q
+  }
+  # Every file size from one wc: "  123 name" a line, and a total.
+  while ((cmd | getline l) > 0) { sub(/^ */, "", l); sp = index(l, " "); size[substr(l, sp + 1)] = substr(l, 1, sp - 1) }
+  close(cmd)
+  for (i = 1; i < ARGC; i++) {
+    a = ARGV[i]; f = file[i]; p = a "/file/" f
+    changed = 0; while ((getline l < (a "/status")) > 0) changed++; close(a "/status")
+    printf "\036id=%s\npath=%s/%s\nbytes=%s\nchanged=%d\n", a, d, p, size[p], changed
+    if (there(a "/hidden")) print "hidden=1"
+    if (there(a "/replied")) print "replied=1"
+    # An answer first bytes: what its line in the Questions column shows.
+    if (index("\001" meta[i], "\001question=")) print "answer_head=" substr(slurp(p), 1, head)
+    # A decision asked with report ask, the pick taken for it (pickFor), and whether its report ask still waits: no answer, and the process alive.
+    asked = there(a "/ask"); answered = there(a "/answer")
+    if (asked) { ask = slurp(a "/ask"); print "ask=" ask }
+    if (answered) print "answer=" slurp(a "/answer")
+    if (asked && !answered && match(ask, /"pid":[0-9]+/) && system("kill -0 " substr(ask, RSTART + 6, RLENGTH - 6) " 2>/dev/null") == 0) print "waiting=1"
+    o = line(meta[i], "open")
+    gsub(/\001/, "\n", meta[i]); print meta[i]
+    # Its page in the folder it was attached from is gone (the report was removed or is being rebuilt): it opens its kept copy.
+    if (substr(o, 1, 4) == "dir/" && !there(a "/" o)) print "open=file/" f
+  }
+}`;
 /** Prints the artifacts of the checkout the shell is in. Prints nothing when there are none, or it is no checkout. */
-const LIST = `${DIR} && [ -d "$d/artifacts" ] && for m in "$d/artifacts"/*/meta; do
-  [ -f "$m" ] || continue
-  a=\${m%/meta}
-  [ -e "$a/cleared" ] && continue
-  f=$(sed -n 's/^file=//p' "$m")
-  printf '\\036id=%s\\npath=%s\\nbytes=%s\\nchanged=%s\\n' "\${a##*/}" "$a/file/$f" "$(wc -c < "$a/file/$f" | tr -d ' ')" "$(wc -l < "$a/status" | tr -d ' ')"
-  [ -e "$a/hidden" ] && printf 'hidden=1\\n'
-  # An answer's first bytes, on one line: what its line in the Questions column shows.
-  grep -q '^question=' "$m" && printf 'answer_head=%s\\n' "$(head -c ${ANSWER_HEAD} "$a/file/$f" | base64 | tr -d '\\n')"
-  # A decision asked with \`report ask\`, and the pick taken for it (pickFor).
-  [ -f "$a/ask" ] && printf 'ask=%s\\n' "$(base64 < "$a/ask" | tr -d '\\n')"
-  [ -f "$a/answer" ] && printf 'answer=%s\\n' "$(base64 < "$a/answer" | tr -d '\\n')"
-  # Its \`report ask\` still waits: no answer, and the process alive.
-  [ -f "$a/ask" ] && [ ! -f "$a/answer" ] && kill -0 "$(sed -n 's/.*"pid":\\([0-9]*\\).*/\\1/p' "$a/ask")" 2>/dev/null && printf 'waiting=1\\n'
-  cat "$m"
-  # Its page in the folder it was attached from is gone (the report was removed or is being rebuilt): it opens its kept copy.
-  o=$(sed -n 's/^open=//p' "$m"); case "$o" in dir/*) [ -f "$a/$o" ] || printf 'open=file/%s\\n' "$f";; esac
-done 2>/dev/null
+const LIST = `${DIR} && [ -d "$d/artifacts" ] && cd "$d/artifacts" && {
+  set --
+  for m in */meta; do [ -f "$m" ] || continue; a=\${m%/meta}; [ -e "$a/cleared" ] || set -- "$@" "$a"; done
+  [ $# -eq 0 ] || LC_ALL=C awk -v d="$d/artifacts" -v head=${ANSWER_HEAD} '${LIST_AWK}' "$@" 2>/dev/null
+}
 :`;
 /** The in-depth judge reads this many of the newest artifacts, and this much of each. */
 const JUDGE_ARTIFACTS = 5;
@@ -81,6 +107,9 @@ function assertId(id: string): void {
   if (!isId(id)) throw new Error(`Not an artifact id: ${JSON.stringify(id)}`);
 }
 
+/** A file LIST put on one line, its lines joined by \x01 (LIST_AWK). */
+const lines = (value: string): string => value.replaceAll('\x01', '\n');
+
 /** What LIST printed for one checkout, as artifacts with their versions, newest first. */
 function parse(out: string): Artifact[] {
   const found = out.split(RECORD).filter(Boolean).map((record) => {
@@ -108,10 +137,11 @@ function parse(out: string): Artifact[] {
       terminalId: text('terminal_id'),
       hidden: field.has('hidden'),
       question: text('question'),
-      answerHead: Buffer.from(text('answer_head'), 'base64').toString('utf8'),
-      ask: field.has('ask') ? JSON.parse(Buffer.from(text('ask'), 'base64').toString('utf8')) as ReportAsk : null,
-      answer: Buffer.from(text('answer'), 'base64').toString('utf8'),
+      answerHead: lines(text('answer_head')),
+      ask: field.has('ask') ? JSON.parse(lines(text('ask'))) as ReportAsk : null,
+      answer: lines(text('answer')),
       waiting: field.has('waiting'),
+      replied: field.has('replied'),
       version: 0,
       versions: 0,
     };
@@ -213,7 +243,7 @@ export async function reply(addr: string, id: string, text: string, at: number):
   assertId(id);
   await sh(addr, `${STORE}; d="$s/$1"
 [ -f "$d/meta" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
-mkdir -p "$d/followups" && printf '%s\n' "$2" > "$d/followups/.part" && mv "$d/followups/.part" "$d/followups/$3.md"`, [id, text, String(at)], `reply to the answer ${id}`);
+mkdir -p "$d/followups" && printf '%s\n' "$2" > "$d/followups/.part" && mv "$d/followups/.part" "$d/followups/$3.md" && : > "$d/replied"`, [id, text, String(at)], `reply to the answer ${id}`);
 }
 
 /** The replies in the folders of `ids`, each with its time in ms and its words, oldest first. */

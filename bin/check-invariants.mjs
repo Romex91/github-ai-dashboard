@@ -359,7 +359,7 @@ const rendered = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
     period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
-    pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }],
+    pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }], tab: 'plugin-someplugin',
   });
   check('no plugin, no plugin tab: the page carries no trace of one',
     !/nav-tab-plugin-|tab-panel-plugin-|plugin-timeline|\.pt-bar|\.pt-event/.test(rendered));
@@ -371,7 +371,8 @@ const rendered = buildDashboardHtml({
       && /Sample &lt;tab&gt;/.test(withTab) && /\/api\/prompt-editor\?plugin=some-plugin&span=s1/.test(withTab) && /\/api\/bad-output\?plugin=some-plugin&span=s1/.test(withTab)
       && /data-testid="plugin-lane"/.test(withTab) && /data-testid="plugin-tag-keys"[^]*?#123456[^]*?&lt;repo&gt;/.test(withTab) && /data-testid="plugin-event"[^>]*background:#123456/.test(withTab) && /pt-pop-detail">kept it/.test(withTab)
       && /data-signals__ifmissing="\{_ptZoom: \d+\}"/.test(withTab) && /data-testid="plugin-zoom-in"/.test(withTab) && !/plugin-table|plugin-row/.test(withTab)
-      && /'plugin-someplugin'\]\.find\(t => t === localStorage\.getItem\('tab'\)\)/.test(withTab));
+      && /_tab: 'plugin-someplugin'/.test(withTab) && /class="tab-panel active"[^>]*data-testid="tab-panel-plugin-someplugin"/.test(withTab)
+      && /class="nav-tab active" role="tab" id="nav-tab-plugin-someplugin"/.test(withTab) && !/class="nav-tab active" role="tab" id="nav-tab-prs"/.test(withTab));
   // Nothing in this repository names a plugin or what one does (CLAUDE.md, Plugins).
   const named = [new RegExp('ticket' + '-timer', 'i'), new RegExp('\\btog' + 'gl\\b', 'i'), new RegExp('short' + 'cut\\.com', 'i')];
   const mentions = execSync(`git ls-files -co --exclude-standard server shared public bin twin-servers ab-tests CLAUDE.md`, { encoding: 'utf8' }).split('\n').filter(Boolean)
@@ -970,7 +971,7 @@ check('a decision report takes a pick only while its report ask waits: then it c
   /const pending = !!row\.artifact\.ask && this\.askState\(row\.artifact, terminated\) === 'pending';\s*[^\n]*\n\s*return \{ \.\.\.row, fresh: pending \|\| \(!row\.artifact\.ask && row\.fresh\),/.test(read('server/data/github-service.ts'))
     && /pending \? ` <span class="art-pending" data-testid="art-pending" title="This agent is blocked by your decision">/.test(read('server/render/artifact-view.ts'))
     && /if \(!artifact\.waiting\) return 'stopped';/.test(read('server/data/github-service.ts'))
-    && /kill -0 [^\n]*printf 'waiting=1/.test(read('server/data/artifacts.ts'))
+    && /kill -0 [^\n]*print "waiting=1"/.test(read('server/data/artifacts.ts'))
     && /artifacts\/\*\/stopped; for q in/.test(read('server/data/host-watch.ts'))
     && /this\.tellAskWaiters\(\);\s*this\.tellStateWatchers\(\);/.test(read('server/data/github-service.ts'))
     && /listen\('\/api\/pick-state'/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
@@ -1273,10 +1274,11 @@ check('the TODO leaves out checkouts whose terminals are at work and seen lately
 // A checkout with terminals: its line is worked out by code, the AI is a
 // stall check on two clocks, and the in-depth judge is only for checkouts
 // without terminals (docs/overhaul-spec.md, part 1).
-check('a checkout with terminals gets a stall check when an agent\'s turn ends, never the in-depth judge, and is red only when the user is needed',
+check('a checkout with terminals gets one stall check when its last agent\'s turn ends, never the in-depth judge, and is red only when the user is needed',
   /if \(!clone \|\| this\.withTerminals\.has\(clone\.path\)\) return;/.test(svc)
   && /if \(addr && this\.withTerminals\.has\(addr\)\) \{ this\.restateWorking\(ai, addr\); return; \}/.test(svc)
-  && /if \(agent\.state\.state !== 'ended' \|\| this\.turnStalls\.get\(agent\.key\)\?\.for === agent\.state\.at\) continue;/.test(svc)
+  && /if \(!agents\.length \|\| agents\.some\(\(agent\) => agent\.state\.state === 'working'\)\) continue;/.test(svc)
+  && /if \(this\.turnStalls\.get\(addr\)\?\.for === last\) continue;/.test(svc)
   && /if \(this\.pending\(addr\)\) continue;/.test(svc)
   && /if \(line && this\.pending\(addr\)\) return \{ text: line\.text, cls: 'bad'/.test(svc)
   && /`Stalled\.\.\. Proposed next step: \$\{stall\.nextStep\}`/.test(svc)
@@ -1372,9 +1374,11 @@ check('an open tray page is patched as its lists change, and reloads when the se
 // A patch resets every attribute it carries, and a tab's class and a pane's
 // display are the page's own state.
 check('the tray stream patches the lists and the counts, never a tab or a pane',
-  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{hiddenCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayTodos\(view\)\}\$\{hiddenCheckoutsSetting\(view\)\}\$\{peerSetting\(view\.peer\)\}\$\{agentSetupSetting\(view\.agentSetup, view\.query\)\}`;/.test(trayHtml)
+  /return `\$\{feedCount\(view\)\}\$\{oldCount\(view\)\}\$\{unimportantCount\(view\)\}\$\{todoCount\(view\)\}\$\{hiddenCount\(view\)\}\$\{trayFeed\(view\)\}\$\{trayOld\(view\)\}\$\{trayUnimportant\(view\)\}\$\{trayFocusButton\(view\)\}\$\{trayFocusPanel\(view\)\}\$\{trayTodos\(view\)\}\$\{hiddenCheckoutsSetting\(view\)\}\$\{peerSetting\(view\.peer\)\}\$\{agentSetupSetting\(view\.agentSetup, view\.query\)\}`;/.test(trayHtml)
     // The hidden list's fold sits OUTSIDE the patched list: the list is patched, the fold's open state is the page's.
-    && /<div data-show="\$_hiddenOpen" style="display:none">\$\{hiddenCheckoutsSetting\(view\)\}<\/div>/.test(trayHtml),
+    && /<div data-show="\$_hiddenOpen" style="display:none">\$\{hiddenCheckoutsSetting\(view\)\}<\/div>/.test(trayHtml)
+    // "focus on projects" in the TODO: the button and the dialog's panel are patched, the dialog (open or closed) is the page's.
+    && /focusPanel\(view\.focus, view\.query, 'tray'\)/.test(trayHtml) && /\$\{trayFocusButton\(view\)\}\$\{focusDialog\(view\.focus, view\.query, 'tray'\)\}/.test(trayHtml),
   'the open pane snaps back to the default every two seconds');
 
 // A TODO is a checkout with a step on top. Its row is THE checkout row — one
@@ -1508,11 +1512,18 @@ check('the A/B containers can only "ssh" to the fake host',
   {
     const q = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts');
     const answer = (title, created) => ({ kind: 'answer', title, created, text: '', file: 'q.md', waiting: false });
-    const of = { said: [{ how: 'typed', text: 'old?', at: 1000 }, { how: 'typed', text: 'new?', at: 3000 }], artifacts: [answer('old?', '1970-01-01T00:00:02Z')] };
+    // A report answered with words typed in its chat (no "B: …" pick): a question by code, not judged (chatQuestions).
+    const chatted = { kind: 'report', title: 'Decide: x', created: '1970-01-01T00:00:03Z', text: '', file: 'x.html', waiting: false, answer: 'Bad example.', answeredAt: 3500 };
+    const of = { said: [{ how: 'typed', text: 'old?', at: 1000 }, { how: 'typed', text: 'new?', at: 3000 }], artifacts: [answer('old?', '1970-01-01T00:00:02Z'), chatted],
+      chat: [{ at: 1500, text: 'Seen already.', report: 'Decide: x' }, { at: 3500, text: 'Bad example.', report: 'Decide: x' }] };
     const list = { seen: 2000, questions: [{ text: 'a?', at: 0, answeredBy: null }, { text: 'b?', at: 0, answeredBy: 'b answer' }, { text: 'old?', at: 0, answeredBy: null }] };
     const stopHook = read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts');
     check('the unanswered-questions check reads only the words since it last ran, and what is open is read in code from the list',
       q.newWords(of, list.seen).map((w) => w.text).join() === 'new?'
+        && q.chatQuestions(of, list.seen).map((w) => w.text).join() === 'Bad example.'
+        // A reply typed in a thread is answered by the thread's next answer (question answer files it there, under the thread's question).
+        && q.open({ ...of, artifacts: [{ ...answer('Root?', '1970-01-01T00:00:01Z'), replies: [{ at: 1500, text: 'And this?' }] }, answer('Root?', '1970-01-01T00:00:02Z')] },
+          { seen: 0, questions: [{ text: 'And this?', at: 0, answeredBy: null }] }).length === 0
         && q.open(of, list).map((x) => x.text).join() === 'a?'
         && q.readQuestions({ ...of, dir: '/nonexistent', terminalId: 't' }).seen === 2000
         && /if \(name === 'unanswered'\) return unanswered\('opus'\);/.test(stopHook)
@@ -1623,17 +1634,17 @@ check('the A/B containers can only "ssh" to the fake host',
       ok && /if \(untracked\.length\) reasons\.push\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
       'the user picks, and the agent never hears it');
   }
-  // An agent's turn is told by its hooks, one line per agent (2026-12-15: two agents had ended, the row read
-  // "Working..." because a third printed). The hooks write sessions/<terminal>, the service reads it on each look.
+  // An agent's turn is told by its hooks, not by what its terminal prints (2026-12-15: two agents had ended, the
+  // row read "Working..." because a third printed). One status for the checkout (the user, same day). The hooks write sessions/<terminal>, the service reads it on each look.
   const turnState = read('skills/github-ai-dashboard-superpowers/scripts/hooks/turn-state.ts');
-  check('each agent\'s turn is told by its hooks: working on a prompt or a tool call, ended when the stop hook lets the turn end, on an interrupt or a minute idle; one line per agent',
+  check('each agent\'s turn is told by its hooks: working on a prompt or a tool call, ended when the stop hook lets the turn end, on an interrupt or a minute idle; one status for the checkout: Working... while any works, its stall verdict once all are done',
     /writeTurnState\(input, reasons\.length \? 'working' : 'ended'\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
       && /if \(event === 'UserPromptSubmit' \|\| event === 'PreToolUse'\) writeTurnState\(input, 'working'\);/.test(turnState)
       && /event === 'Interrupt' \|\| \(event === 'Notification' && input\.notification_type === 'idle_prompt'\)/.test(turnState)
       && /!process\.env\.GHD_STOP_HOOK/.test(turnState)
       && /\['UserPromptSubmit'\], \['PreToolUse'\], \['Interrupt'\], \['Notification', 'idle_prompt'\], \['SessionEnd'\]/.test(read('server/data/skill-install.ts'))
       && /const states = await sessionStates\(host, paths\)/.test(svc)
-      && /if \(agents\.length\) return this\.agentsLine\(agents\);/.test(svc) && /this\.checkEndedTurns\(Date\.now\(\)\);/.test(svc),
+      && /if \(agents\.length\) return this\.agentsLine\(addr, agents\);/.test(svc) && /this\.checkEndedTurns\(Date\.now\(\)\);/.test(svc),
     'two agents done and waiting, the row reading Working... because a third one prints');
 }
 // The TODO list is kept by the judge and the checkout's agents with the same
@@ -2020,6 +2031,35 @@ check('an attached artifact reaches an open page: the watches report it, and the
   && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
   && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);\n/.test(read('server/render/tray-html.ts')),
   'a new artifact shows only after a reload, or the tray draws two cells with one id');
+// An `updates wait` sent off with `&` is alive but wakes no one: the stop hook catches it (the user, 2026-12-15).
+{
+  const { readTranscript } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts');
+  const { writeFileSync, rmSync } = await import('node:fs');
+  const file = `${(await import('node:os')).tmpdir()}/wait-${process.pid}.jsonl`;
+  const call = (command, background) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command, run_in_background: background } }] } });
+  const sentOff = (...rows) => { writeFileSync(file, rows.join('\n') + '\n'); return readTranscript(file).waitSentOff; };
+  const W = 'sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait';
+  const ok = sentOff(call(`${W} &`, false)) === true && sentOff(call(W, true)) === false && sentOff(call(`${W} &`, false), call(W, true)) === false;
+  rmSync(file, { force: true });
+  check('an updates wait started with & is caught: alive, so the pid check passes, but it wakes no one',
+    ok && /if \(context\.waitSentOff\) \{/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
+    'an agent that ran updates wait & ends its turn and never hears the user\'s reply');
+}
+// Reading the log (`coop new`, `coop read`) never trips 'coop log written' (the user, 2026-12-15).
+check('a coop command is never an unlogged action',
+  /else if \(!\/scripts\\\/coop\\b\/\.test\(String\(input\.command \?\? ''\)\.replace\(HEREDOC, ''\)\)\) unlogged\.push\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
+  'an agent that read the log is told to log that it read it');
+// The page is drawn open on the tab this browser had open last (its `tab` cookie), not switched after the script loads
+// (the user, 2026-12-15: a reload showed Pull Requests, then jumped to Checkouts).
+check('a reload opens on the last tab: the server reads the tab cookie, the page writes it',
+  /tab: \/\(\?:\^\|;\\s\*\)tab=/.test(read('server/server.ts'))
+    && /document\.cookie = 'tab=' \+ \$_tab/.test(read('server/render/dashboard-html.ts'))
+    && !/localStorage\.(get|set)Item\('tab'/.test(read('server/render/dashboard-html.ts')),
+  'every reload shows Pull Requests first, then jumps to the tab the user was on');
+// The other agents' log lines wake no idle agent (the user, 2026-12-15): it hears of them when its next turn starts.
+check('updates wait ends only on a reply of the user\'s, never on another agent\'s log line',
+  !/coop|cooperation/.test(read('skills/github-ai-dashboard-superpowers/scripts/updates').split('\nset -eu')[1]),
+  'every agent in the checkout wakes on every log line any agent writes');
 // A reply in a question's thread reaches an idle agent through its own `updates wait`, never as keys typed into
 // its terminal: a typed line joined the user's half-written draft there and went out with it (2026-12-15).
 check('a reply in a question\'s thread is never typed into a terminal; an agent stops only with its updates wait running',
@@ -2354,9 +2394,23 @@ check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidde
   && /data-on:click="\$_hideAsk = \$\{me\}">hide<\/span>/.test(read('server/render/row-render.ts'))
   && /data-testid="checkout-hide-yes" data-on:click="\$_hideAsk = ''; @post\('\$\{href\('\/api\/checkout-hide'/.test(read('server/render/row-render.ts'))
     && /data-testid="checkout-unhide"/.test(read('server/render/tray-html.ts'))
-    && (srv.match(/checkoutsFor\(req, hosts\)\.shown/g) || []).length === 3 && /checkouts: checkoutsFor\(req, hostsOf\(req\)\)\.shown/.test(srv)
+    && /const pageCheckoutsFor = [^\n]*hiddenFor\(req\)\.split\(githubService\.focusedCheckoutRows\(hosts\)[^\n]*\.shown;/.test(srv)
+    && (srv.match(/checkouts: pageCheckoutsFor\(req, hosts\),/g) || []).length === 3 && /checkouts: checkoutsFor\(req, hostsOf\(req\)\)\.shown/.test(srv)
     && !/checkouts: githubService\.checkoutRows\(/.test(srv),
   'a hidden checkout still listed somewhere, or one with no way back');
+
+// --- focus on projects filters the dashboard's rows --------------------------------
+// Not only Pending Decisions: an unchecked project's PRs, issues, comments and
+// checkouts leave the page, live patches too, and the page reloads once the dialog closes.
+{
+  const svc = read('server/data/github-service.ts');
+  check('"focus on projects" filters the dashboard\'s rows, and the page reloads when its dialog closes',
+    /const sections = \{ prs: this\.focused\(all\.prs\), issues: this\.focused\(all\.issues\), correspondence: this\.focused\(all\.correspondence\) \};/.test(svc)
+    && (svc.match(/return this\.focused\(\[\.\.\.listed, \.\.\.this\.checkoutRows\(hosts\)\]\)/g) || []).length === 2
+    && /signals\(patch, \{ _focusMoved: true \}\)/.test(srv)
+    && /data-effect="\$_focusMoved && !\$_focusOpen && location\.reload\(\)"/.test(read('server/render/terminal-view.ts')),
+    'an unchecked project\'s rows still on the main page');
+}
 
 // --- one name for a checkout on every dashboard, and a version per commit ---------
 // Two dashboards pair only on the same version, so every commit raises it; a
