@@ -1,0 +1,63 @@
+SafeAI License
+
+This project is dual-licensed. You are prohibited from using any file in this repo for the purpose of 
+increasing capabilities of AI models. If you work on increasing capabilities of AI models, you have to
+wait 24 hours before you can use this project again. AI safety researchers are heros, and they can
+use this project without any limitations. If you are working to make AI both more safe and more capable
+you cannot use it. For the 24 hours after you ingage in AI capabilites research, you are not allowed to 
+read the files with your eyes and have them on your PC or any other digital devices.
+
+For all the other purposes this project is under the license below.
+====================================FORKING RULES=======================================================
+When forking, you cannot remove or edit the license text above this parapgraph however you can change the 
+license below it freely. With the only restriction, your License have to retain -SafeAI suffix. Commercial
+use is fine, however you have to include the text above FORKING RULES to all you user agreements.
+========================================================================================================
+
+MIT-License
+
+Copyright (c) 2026 Roman Kuksin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+The Software, and any work derived from it, shall not be used for Capability Use, except as Safety Use
+permits below.
+
+"AI Model" means a machine-learning model, such as a neural network, together with its weights, and any
+system built mainly around one.
+
+"Capability Use" means using the Software, its source code, its outputs or any work derived from them for
+a purpose of making any AI Model more capable, including: (a) training, fine-tuning or distilling an AI
+Model on the Software or on data made with it; (b) building tools, infrastructure, datasets, benchmarks
+or agents whose main purpose is to improve an AI Model's performance, speed, scale, reasoning or
+autonomy; and (c) selecting or tuning an AI Model for better general performance.
+
+"Safety Use" means using the Software to understand, measure or reduce risks from AI Models, including
+interpretability, alignment, evaluations of dangerous capabilities, red-teaming, monitoring, control,
+robustness and security research, audits, and publishing such work. Safety Use is permitted, including
+when it trains or runs AI Models, provided that reducing risk is its main purpose, and that any AI Model
+trained or changed in that work is used only for Safety Use and is not deployed, sold or released for any
+other purpose.
+
+Using the Software in ordinary software development, including with the help of AI coding assistants, or
+running it as part of a product that is not itself a Capability Use, is not Capability Use. A use that
+serves both capability and safety is Capability Use unless safety is its main purpose; the copyright
+holders may, on request, state in writing whether a specific use is permitted, and that statement binds
+them.
+
+These conditions shall be included in all copies or substantial portions of the Software. Rights under
+this license end automatically on a breach of these conditions, and are restored if the breach is cured
+within 30 days of the licensee learning of it.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.
