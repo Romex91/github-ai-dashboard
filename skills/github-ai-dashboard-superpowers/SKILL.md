@@ -234,6 +234,16 @@ Every report follows these, wherever it is built: here, in a deep review, for an
 - **Measure rather than draw.** A number in a report comes from something you ran, and the report says how. A picture comes from a tool (a screenshot, a profile, `dot` for a call graph). Draw by hand only when nothing can be measured and the drawing shows what words cannot. Actual console output is way more valuable than AI-generated output. If you want to draw a diagram to demonstrate something, consider creating a throw-away instrumentation script. Running a fine-tuned instrumentation one time per variant and screenshotting the output is way more valuable and insightful than drawing something fake! You are a scientist, not a bullshitter.
 - **A report with code explains every change it shows.** Each changed line belongs to a hunk one of your notes points into; the rest of a file can be hidden (`report hide`) when it is another report's. After `attach`, a report with code prints how many changed lines no report explains yet: `report coverage` lists them, and none may be left when you say the work is done.
 
+### Screencasts: side-by-side video comparison of page's behavior. Perfect for bug repros
+
+Write the reproduction steps before you record, with `report steps`: they are the report's steps and the video's. Every side gets the same steps in the same words, even when a step performed differently on each side: the report lines the sides up by these words.
+
+1. `$R record-side --report <name> --side 1`, then in your browser: `browser_start_video` (no file name) and `browser_video_show_actions`.
+2. Before each step: `$R step --report <name> --side 1 --step "Click Save"`, then do it. A step out of order or in other words is refused.
+3. `browser_stop_video`, then `$R record-side --report <name> --side 1 --video <the file it saved>`.
+
+Then side 2, the same way.
+
 **The file is served from where it lies.** `add` keeps a copy and a link to the file's folder; the user's link opens the file in that folder. So:
 
 - An HTML report may use what sits next to it — `<img src="shots/after.png">`, a stylesheet, a script — by relative path. Nothing to upload, nothing to inline.

@@ -184,6 +184,24 @@
   .shotstage .frame img { display: block; position: absolute; left: 0; }
   /* reproduction steps, under their screenshots */
   .repro { padding: 0 14px; }
+  /* A screencast: one video per side in the sides' columns, one clock under them. */
+  .cast { padding: 0 14px; }
+  .cast-row { display: flex; gap: var(--gap); width: max-content; margin-left: -14px; }
+  .cast-side { width: var(--col); }
+  .cast-side video { width: 100%; display: block; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; }
+  .cast-name { font-weight: 600; margin: 0 0 6px; }
+  .cast-cap { margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #f6f8fa; font-weight: 600; }
+  .cast-cap span { font-weight: normal; color: var(--muted); }
+  .cast-bar { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .cast-bar button { font: inherit; padding: 3px 10px; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; cursor: pointer; }
+  .cast-bar button.on { font-weight: 700; background: #ddf4ff; }
+  .cast-track { position: relative; flex: 1; min-width: 200px; height: 34px; }
+  .cast-track input { width: 100%; margin: 0; }
+  .cast-tick { position: absolute; top: 20px; font-size: 11px; color: var(--muted); transform: translateX(-50%); white-space: nowrap; }
+  .cast-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .repro ol.steps.cast-steps li { cursor: pointer; border-radius: 6px; padding: 2px 6px; }
+  .repro ol.steps.cast-steps li:hover { background: #f6f8fa; }
+  .repro ol.steps.cast-steps li.on { background: #ddf4ff; font-weight: 600; }
   .steps { margin: 0; padding-left: 24px; } .steps li { margin: 6px 0; }
   .outcomes.cols { display: flex; gap: var(--gap); width: max-content; margin-left: -14px; } /* out of the steps' indent (.repro), onto the columns */
   .outcomes.cols li { width: var(--col); box-sizing: border-box; margin: 0; padding: 8px 10px; border-top: 3px solid currentColor; background: #f6f8fa; border-radius: 0 0 8px 8px; }
@@ -1120,10 +1138,116 @@
     if ((st.outcomes || []).length !== SIDES.length) throw new Error(`the steps have ${(st.outcomes || []).length} outcomes, and the report has ${SIDES.length} sides: one per side`);
     st.outcomes.forEach((o, i) => limit(`${SIDES[i].name}'s outcome`, o, 23));
     const box = el('div', 'repro');
-    box.append(el('ol', 'steps', st.steps.map((step) => `<li>${rich(step)}</li>`).join('')));
+    const list = el('ol', 'steps', st.steps.map((step) => `<li>${rich(step)}</li>`).join(''));
+    box.append(list);
+    const player = PLAYERS[st.id];
+    if (player) {
+      list.classList.add('cast-steps');
+      [...list.children].forEach((li, k) => { li.title = 'Play from this step'; li.onclick = (e) => { if (!e.target.closest('code')) player.jump(k); }; });
+      player.lit.push((k) => [...list.children].forEach((li, i) => li.classList.toggle('on', i === k)));
+      player.lit.at(-1)(player.step());
+    }
     // What each side shows, in the side's color.
     // A decision's: each under its option's column, as wide as the column; a change's, a list.
     box.append(el('ul', R.kind === 'decision' ? 'outcomes cols' : 'outcomes', st.outcomes.map((o, i) => `<li class="${TONE[SIDES[i].color]}" data-side="${i}"><b>${sideName(SIDES[i])}:</b> ${rich(o)}</li>`).join('')));
+    return box;
+  }
+
+  // ---- screencast
+  /** Players by the id of the steps they follow: their list under them jumps and lights through these. */
+  const PLAYERS = {};
+  /**
+   * One video per side, played together on one clock. The clock is cut into the steps: each step as long as
+   * its longest side, and every side's step stretched or squeezed to that length, so a step starts and ends
+   * on every side at once. Each side's caption says how long the step really took there.
+   */
+  function screencast(s) {
+    const steps = SECTIONS.find((x) => x.id === s.follows)?.steps;
+    if (!steps?.length) throw new Error(`the screencast follows ${s.follows}, which is no steps section`);
+    if ((s.sides || []).length !== SIDES.length) throw new Error(`the screencast has ${(s.sides || []).length} sides and the report ${SIDES.length}`);
+    s.sides.forEach((x, i) => {
+      if (!x?.video) throw new Error(`${SIDES[i].name} has no video: report record-side --side ${i + 1}`);
+      if (x.marks.map((m) => m.step).join('\n') !== steps.join('\n')) throw new Error(`${SIDES[i].name} was recorded with other steps than the report's: record it again`);
+    });
+    const n = steps.length;
+    const box = el('div', 'cast');
+    const row = el('div', 'cast-row');
+    const sides = s.sides.map((x, i) => {
+      const col = el('div', 'cast-side');
+      col.dataset.side = i;
+      const video = el('video');
+      Object.assign(video, { muted: true, preload: 'auto', playsInline: true, src: x.video });
+      video.onerror = () => fail(col, new Error(`${SIDES[i].name}'s video ${x.video} does not load`));
+      const cap = el('div', 'cast-cap');
+      col.append(el('div', `cast-name ${TONE[SIDES[i].color]}`, sideName(SIDES[i])), video, cap);
+      row.append(col);
+      // How long each step really took: from its mark to the next one, the last to the video's end.
+      const real = x.marks.map((m, k) => ((k + 1 < n ? x.marks[k + 1].at : x.ended) - m.at) / 1000);
+      return { x, video, cap, real };
+    });
+    const len = steps.map((_, k) => Math.max(0.1, ...sides.map((p) => p.real[k])));
+    const starts = len.reduce((acc, l) => [...acc, acc.at(-1) + l], [0]);
+    const total = starts[n];
+    const stepAt = (T) => { let k = 0; for (let i = 0; i < n; i++) if (T >= starts[i]) k = i; return k; };
+    // A side's video time at clock T: its step's mark, counted from when the video began, and as far into the step.
+    const timeOf = (p, T) => {
+      const k = stepAt(T);
+      return Math.max(0, (p.x.marks[k].at - p.x.begun) / 1000 + Math.min(T - starts[k], len[k]) * p.real[k] / len[k]);
+    };
+    const bar = el('div', 'cast-bar');
+    const play = el('button', '', '▶');
+    const track = el('div', 'cast-track');
+    const slider = el('input');
+    Object.assign(slider, { type: 'range', min: 0, max: total, step: 0.01, value: 0 });
+    track.append(slider);
+    starts.slice(1, n).forEach((at, k) => { const t = el('div', 'cast-tick', `step ${k + 2}`); t.style.left = `${100 * at / total}%`; track.append(t); });
+    const time = el('span', 'cast-time');
+    const back = el('button', '', '◀ step'), on = el('button', '', 'step ▶');
+    const speeds = [0.5, 1, 2].map((r) => el('button', r === 1 ? 'on' : '', `${r}×`));
+    [play, back, on, ...speeds].forEach((b) => { b.type = 'button'; });
+    back.title = 'Back to the step before'; on.title = 'On to the next step';
+    bar.append(play, track, time, back, on, ...speeds);
+    box.append(row, bar);
+    let T = 0, playing = false, rate = 1, last = 0, litStep = -1;
+    const player = { lit: [], step: () => stepAt(T), jump: (k) => { T = starts[Math.max(0, Math.min(n - 1, k))]; draw(); } };
+    PLAYERS[s.follows] = player;
+    function draw() {
+      slider.value = T;
+      time.textContent = `${T.toFixed(1)} / ${total.toFixed(1)} s`;
+      play.textContent = playing ? '❚❚' : '▶';
+      const k = stepAt(T);
+      for (const p of sides) {
+        p.cap.innerHTML = `Step ${k + 1} of ${n}: ${rich(steps[k])} <span>· ${p.real[k].toFixed(1)} s</span>`;
+        if (p.video.readyState < 1) continue;
+        const want = timeOf(p, T);
+        if (playing && T < total) {
+          // Played at the speed that fits its step into the step's length; set right when it drifts.
+          p.video.playbackRate = Math.min(16, Math.max(0.0625, rate * p.real[k] / len[k]));
+          if (p.video.paused) p.video.play().catch(() => {});
+          if (Math.abs(p.video.currentTime - want) > 0.25) p.video.currentTime = want;
+        } else {
+          if (!p.video.paused) p.video.pause();
+          if (Math.abs(p.video.currentTime - want) > 0.04) p.video.currentTime = want;
+        }
+      }
+      if (k !== litStep) { litStep = k; player.lit.forEach((f) => f(k)); }
+    }
+    function tick(now) {
+      if (playing) { T = Math.min(total, T + rate * (now - last) / 1000); if (T >= total) playing = false; }
+      last = now;
+      draw();
+      if (playing) requestAnimationFrame(tick);
+    }
+    const start = () => { if (T >= total) T = 0; playing = true; last = performance.now(); requestAnimationFrame(tick); };
+    play.onclick = () => { if (playing) { playing = false; draw(); } else start(); };
+    slider.oninput = () => { T = Number(slider.value); draw(); };
+    back.onclick = () => { const k = stepAt(T); player.jump(T - starts[k] > 0.5 ? k : k - 1); };
+    on.onclick = () => player.jump(stepAt(T) + 1);
+    speeds.forEach((b, i) => { b.onclick = () => { rate = [0.5, 1, 2][i]; speeds.forEach((x) => x.classList.toggle('on', x === b)); }; });
+    for (const p of sides) p.video.addEventListener('loadedmetadata', draw);
+    // The page's own data for a test or a look: where the clock is.
+    box.state = () => ({ T, step: stepAt(T) + 1, rate, times: sides.map((p) => p.video.currentTime) });
+    draw();
     return box;
   }
 
@@ -1218,6 +1342,7 @@
         });
       }
       else if (s.type === 'steps') card.append(repro(s));
+      else if (s.type === 'screencast') card.append(screencast(s));
       else if (s.type === 'measure') card.append(measure(s));
       else if (s.type === 'custom') card.append(custom(s));
       else throw new Error(`unknown section type "${s.type}"`);
