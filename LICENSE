@@ -1,12 +1,11 @@
 SafeAI License
 
 This project is dual-licensed. You are prohibited from using any file in this repo for the purpose of 
-increasing capabilities of AI models. If you work on increasing capabilities of AI models, you have to
-wait 24 hours before you can use this project again. AI safety researchers are heros, and they can
-use this project without any limitations for the purpose making AI more safe. If you are working to make
-AI both more safe and more capable you cannot use this project. For the 24 hours after you engage in AI
-capabilites research, you are not allowed to read the files of this project and have them on your PC or 
-any other digital devices.
+increasing capabilities of AI models. AI safety researchers are heros, and they can use this project without
+any limitations for the purpose making AI safer. If you are working to make AI both more safe and more capable
+you cannot use this project. Each time you engage in AI capabilites research, you have to stop using this project
+for at least 24 hours. During this 24 hours period you are prohibited from reading the files of this project 
+and have them on your PC or any other digital devices.
 
 When forking or copying files of this project, you are obligated to attach the license text above line 17 
 of this file to your license, unchanged, and add -SafeAI suffix to its name. No term of your license may
