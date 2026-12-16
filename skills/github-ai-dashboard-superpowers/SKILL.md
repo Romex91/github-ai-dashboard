@@ -303,12 +303,12 @@ Read-only: it types nothing into another terminal. To have another agent do some
 Started a dev server, a preview, anything the user should open in a browser? Ask the dashboard to show its port. A port is the machine's, not the checkout's: the terminals page of every checkout on this machine links it, and on an ssh host the dashboard forwards it to the user's machine.
 
 ```sh
-sh <skill dir>/scripts/ports forward 3000 <your agent name>   # once; it stays until closed
-sh <skill dir>/scripts/ports list                             # each port and the URL the user opens it at
+sh <skill dir>/scripts/ports forward 3000 <your agent name>   # once; waits until it is open, and it stays until closed
+sh <skill dir>/scripts/ports list                             # each port and how it stands
 sh <skill dir>/scripts/ports close 3000                       # the server is gone
 ```
 
-Give the user the URL `ports list` prints, not `localhost:<port>` of the host: the local port can differ when the user's own is taken. Close a port when its server stops.
+A port opens at the same number on every machine the user looks from, or not at all: `forward` refuses a port busy on one of them and says where. Then start your server on another port and forward that one. So the address you give the user is the one your app answers on here: its own host name and path, with that port (`http://my.popmenu.localhost:7100/admin`). Close a port when its server stops.
 
 # Decisions
 

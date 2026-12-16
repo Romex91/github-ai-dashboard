@@ -5,14 +5,16 @@
 # Dashboard forwards it to the user's machine (ssh -L); on the user's own
 # machine it only links it.
 #
-#   ports forward <port> [your-name]   ask for it (once is enough: it stays until closed)
+#   ports forward <port> [your-name]   ask for it, and wait until it opens at that same number on every machine
+#                                      the user looks from (once is enough: it stays until closed). A port busy
+#                                      on one of them is refused: pick another port for your server
 #   ports close <port>                 stop forwarding it
 #   ports list                         the ports asked for, and the URL the user opens each at
 #
 # The ports live in ~/.local/state/github-ai-dashboard/ports.md, one per line:
 # <port> TAB <who asked> TAB <when, epoch s>. The dashboard reads it
 # (server/data/port-forwards.ts) and writes back ports-open.md next to it:
-# <port> TAB <URL on the user's machine, or -> TAB <state>.
+# <port> TAB <URL on the user's machine, or -> TAB <state>: open, opening, or failed: <why>.
 # Change the two sides together.
 set -eu
 dir="$HOME/.local/state/github-ai-dashboard"
@@ -32,8 +34,24 @@ case "${1:-}" in
       echo "port $port is already asked for"
     else
       printf '%s\t%s\t%s\n' "$port" "${3:-agent}" "$(date +%s)" >> "$asked"
-      echo "port $port asked for: the dashboard opens it within about 20 seconds (ports list says where)"
+      echo "port $port asked for: waiting for the dashboard to open it on every machine (up to a minute)"
     fi
+    # The dashboard writes the port's state once it settled on its machine and every display.
+    tries=0
+    while :; do
+      state=$( [ -f "$opened" ] && grep "^$port	" "$opened" | cut -f3 || true)
+      case "$state" in
+        open) echo "port $port open at the same number on every machine: http://localhost:$port, or your app's own host name with :$port"; exit 0 ;;
+        failed*)
+          grep -v "^$port	" "$asked" > "$asked.new" || true
+          mv "$asked.new" "$asked"
+          echo "ports: port $port refused: ${state#failed: }. Pick a port free on every machine for your server, and forward that one" >&2
+          exit 1 ;;
+      esac
+      tries=$((tries + 1))
+      [ "$tries" -lt 30 ] || { echo "port $port: not settled after a minute (${state:-not opened yet}); ports list says when it is"; exit 0; }
+      sleep 2
+    done
     ;;
   close)
     port=${2:-}; valid "$port"

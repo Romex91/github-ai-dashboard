@@ -235,6 +235,15 @@ check('no `.catch(() => …)` swallow in any source file',
   swallows.length === 0 && sourceFiles.length > 0,
   sourceFiles.length === 0 ? 'walked no source files at all' : `swallows in: ${swallows.join(', ')}`);
 
+// A port opens at its own number on every machine or fails (the user, 2026-12-16): an agent's address with its
+// own host name and that port then opens wherever the user looks from. No search for the next free number.
+check('a port opens at the same number on the main and every display, or fails, and ports forward refuses it',
+  /const local = remote;/.test(read('server/data/port-forwards.ts'))
+    && !/SEARCH/.test(read('server/data/port-forwards.ts'))
+    && /writePortsOpen\(host, this\.of\(host\)\.map\(\(port\) => this\.everywhere\(port\)\)\)/.test(read('server/data/port-forwards.ts'))
+    && /refused/.test(read('skills/github-ai-dashboard-superpowers/scripts/ports')),
+  'an agent writes http://my.app.localhost:7100 in a report, and the user\'s machine opened the port at 7101');
+
 // --- the model/view boundary -------------------------------------------------
 // The model (server/data, and the lib helpers it uses) owns every command and
 // every file under data/. The view (server/render) turns plain data into
@@ -302,7 +311,7 @@ check('every claude the dashboard asks runs plain: no CLAUDE.md, skills, plugins
 {
   const srv = read('server/server.ts');
   check('a port link on a display opens the port it names: the display holds a tunnel to each of the main\'s ports, and its pages link there',
-    /await openTunnel\(this\.alias, remote, remote, localPorts\(this\.held\.values\(\)\)/.test(read('server/data/display-ports.ts'))
+    /await openTunnel\(this\.alias, remote, localPorts\(this\.held\.values\(\)\)/.test(read('server/data/display-ports.ts'))
       && /ports: DISPLAY \? \[\] : githubService\.portsOpenHere\(\),/.test(srv)
       && /ports: githubService\.portsOf\(addr, viewerOf\(req\)\),/.test(srv)
       && /mainLink\.onPorts = \(ports\) => displayPorts\.want\(ports\)/.test(srv)

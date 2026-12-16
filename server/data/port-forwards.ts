@@ -9,9 +9,11 @@
 //
 // This machine's ports need nothing: they are already here, and the page only
 // links them. An ssh host's port gets one ssh of its own,
-// `-L 127.0.0.1:<local>:localhost:<port>`, with <local> the same number when it
-// is free here and the next free one when not (two hosts' dev servers on 3000
-// both open). The ssh runs `cat` on the host instead of `-N`: when the
+// `-L 127.0.0.1:<port>:localhost:<port>`: the same number here, and on every
+// display (display-ports.ts), or not at all. A port busy here or on a display
+// fails, and `scripts/ports forward` refuses it: so the address an agent writes
+// in a report, its own host name and that port, opens on every machine the user
+// looks from (the user, 2026-12-16). The ssh runs `cat` on the host instead of `-N`: when the
 // dashboard goes, cat's input closes, cat ends, and the forward with it — no
 // tunnel outlives the dashboard holding a port.
 //
@@ -19,7 +21,7 @@
 // for and not held is opened, one held and no longer asked for is closed, one
 // whose ssh ended is opened again at the next round. Where each one opens is
 // written back next to the list, `ports-open.md` (port, URL or -, state), for
-// `scripts/ports list`.
+// `scripts/ports`: its state is the worst of here and every display's.
 import { createServer } from 'node:net';
 import type { ChildProcess } from 'node:child_process';
 import { shOn, spawnSsh } from '../lib/helpers.ts';
@@ -28,8 +30,6 @@ import { machineName } from './machine-name.ts';
 
 /** The dashboard's state folder on every machine: ports.md and ports-open.md are in it. */
 const PORTS_DIR = '"$HOME/.local/state/github-ai-dashboard"';
-/** How far up from the asked number a free local port is looked for. */
-const SEARCH = 50;
 /** An ssh that still stands this long after it started has its forward: ExitOnForwardFailure ends it at once otherwise. */
 const SETTLE_MS = 1500;
 
@@ -84,17 +84,15 @@ export interface Tunnel { url: string | null; state: PortForward['state']; error
 export const localPorts = (tunnels: Iterable<Tunnel>): Set<number> => new Set([...tunnels].filter((tunnel) => tunnel.child && tunnel.url).map((tunnel) => Number(new URL(tunnel.url!).port)));
 
 /**
- * `localhost:<remote>` of `alias`, held at the first port from `want` up that
- * is free here and not in `taken`, with an ssh of its own that runs `cat`
- * (it ends when this process does). `changed` runs once it settled open, and
- * when it ended: then it is `failed`, with ssh's last word.
+ * `localhost:<remote>` of `alias`, held at the same number here, with an ssh of
+ * its own that runs `cat` (it ends when this process does). That number busy
+ * here, or held for another machine (`taken`): `failed`, and no other number.
+ * `changed` runs once it settled open, and when it ended: then it is
+ * `failed`, with ssh's last word.
  */
-export async function openTunnel(alias: string, remote: number, want: number, taken: Set<number>, changed: () => void): Promise<Tunnel> {
-  let local = 0;
-  for (let port = want; port < want + SEARCH && port <= 65535; port++) {
-    if (!taken.has(port) && await free(port)) { local = port; break; }
-  }
-  if (!local) return { url: null, state: 'failed', error: `no free port on ${machineName()} from ${want} to ${want + SEARCH - 1}`, child: null };
+export async function openTunnel(alias: string, remote: number, taken: Set<number>, changed: () => void): Promise<Tunnel> {
+  const local = remote;
+  if (taken.has(local) || !await free(local)) return { url: null, state: 'failed', error: `port ${local} is busy on ${machineName()}`, child: null };
   const child = spawnSsh(alias, [
     '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
     // Its own connection: a forward handed to the shared master would outlive this child.
@@ -176,14 +174,20 @@ export class PortForwards {
     if (changed) this.changed(host);
   }
 
+  /** By machine: the last write of its ports-open.md. One at a time: two at once share the file's `.new` and one fails. */
+  private readonly writing = new Map<string | null, Promise<void>>();
+
   private changed(host: string | null): void {
-    writePortsOpen(host, this.of(host)).catch((err: Error) => console.error(`ports${where(host)}: could not write ports-open.md —`, err.message));
+    const write = (this.writing.get(host) ?? Promise.resolve())
+      .then(() => writePortsOpen(host, this.of(host).map((port) => this.everywhere(port))))
+      .catch((err: Error) => console.error(`ports${where(host)}: could not write ports-open.md —`, err.message));
+    this.writing.set(host, write);
   }
 
   private async open(host: string, ask: PortAsk, mine: Map<number, Held>): Promise<void> {
     const taken = localPorts([...this.held.values()].flatMap((ports) => [...ports.values()]));
     let held: Held | null = null;
-    const tunnel = await openTunnel(host, ask.port, ask.port, taken, () => { if (held && mine.get(ask.port) === held) this.changed(host); });
+    const tunnel = await openTunnel(host, ask.port, taken, () => { if (held && mine.get(ask.port) === held) this.changed(host); });
     // The tunnel object IS the row: its state and URL change in place as ssh settles or ends.
     held = Object.assign(tunnel, { port: ask.port, by: ask.by });
     mine.set(ask.port, held);
@@ -197,9 +201,26 @@ export class PortForwards {
   /** What each display said about the ports it holds: by its machine's name. */
   private readonly displays = new Map<string, DisplayPort[]>();
 
-  /** The display `viewer` holds these of this machine's ports (by their URL here) now. */
+  /** The display `viewer` holds these of this machine's ports (by their URL here) now: the agents of every machine hear it. */
   displaySaid(viewer: string, ports: DisplayPort[]): void {
     this.displays.set(viewer, ports);
+    for (const host of this.held.keys()) this.changed(host);
+  }
+
+  /**
+   * `port` as it stands on every machine the user looks from: failed when it
+   * failed here or on a display, with where; opening while a display has not
+   * said yet; else as here.
+   */
+  private everywhere(port: PortForward): PortForward {
+    if (port.state !== 'open' || !port.url) return port;
+    for (const [viewer, held] of this.displays) {
+      const there = held.find((one) => one.at === port.url);
+      if (!there) return { ...port, state: 'opening' };
+      if (there.state === 'failed') return { ...port, state: 'failed', error: there.error ?? `could not be opened on ${viewer}` };
+      if (there.state !== 'open') return { ...port, state: there.state };
+    }
+    return port;
   }
 
   /**

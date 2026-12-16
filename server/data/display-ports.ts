@@ -6,8 +6,9 @@
 // server on 3000, not the port the link named (linux-fast, 2026-12-11).
 //
 // So the display holds one `ssh -L` per port the main opens, onto the main's
-// `localhost:<its local port>`, at the same number here when it is free and
-// the next free one when not, and tells the main where each one opens: the
+// `localhost:<its local port>`, at the same number here or not at all (a busy
+// one fails, and the agent that asked is refused: port-forwards.ts), and tells
+// the main where each one opens: the
 // main draws the display's pages with those URLs (PortForwards.forDisplay).
 //
 // The main says which ports it opens in its `/api/peer` (PeerInfo.ports), which
@@ -55,7 +56,7 @@ export class DisplayPorts {
         continue;
       }
       let tunnel: Tunnel | null = null;
-      tunnel = await openTunnel(this.alias, remote, remote, localPorts(this.held.values()), () => { if (tunnel && this.held.get(at) === tunnel) this.said(); });
+      tunnel = await openTunnel(this.alias, remote, localPorts(this.held.values()), () => { if (tunnel && this.held.get(at) === tunnel) this.said(); });
       this.held.set(at, tunnel);
     }
     this.said();

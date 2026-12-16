@@ -1121,8 +1121,18 @@ function filesAt(path, where) {
   return all.includes(path) ? [path] : all.filter((x) => x.startsWith(`${path}/`));
 }
 const span = (list) => (list.length ? (list.length === 1 ? `${list[0]}` : `${list[0]}–${list.at(-1)}`) : '');
+/**
+ * The change each report's code diffs, as "<from>\t<to>": git's versions only. A side read from a file of its own
+ * (file:<path>, a version built outside this checkout) is no change git can list, so no coverage counts it
+ * (2026-12-16: `report attach` failed on `git diff file:…` after attaching).
+ */
+function gitPairs(r) {
+  if (r.kind === 'decision') return [];
+  return r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files)
+    .filter((f) => !f.from.startsWith('file:') && !f.to.startsWith('file:')).map((f) => `${f.from}\t${f.to}`);
+}
 function coverageBase(a) {
-  const pairs = new Set(allReports().filter((r) => r.kind !== 'decision').flatMap((r) => r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files.map((f) => `${f.from}\t${f.to}`))));
+  const pairs = new Set(allReports().flatMap(gitPairs));
   if (a.has('old-version')) return [a.one('old-version'), a.one('new-version') || 'worktree'];
   if (pairs.size !== 1) refuse(`the reports diff ${pairs.size ? `${pairs.size} different ways (${[...pairs].map((x) => x.replace('\t', '..')).join(', ')})` : 'nothing yet'}: say which change is under review with --old-version <base> [--new-version worktree|index|<commit>]`);
   return [...pairs][0].split('\t');
@@ -1246,7 +1256,7 @@ async function main() {
     }
     // Only when the reports agree on the change under review; otherwise `report coverage --old-version` says it.
     // A decision's code compares options, not a change: no coverage.
-    const pairs = new Set(r.kind === 'decision' ? [] : r.sections.filter((s) => s.type === 'code').flatMap((s) => s.files.map((f) => `${f.from}\t${f.to}`)));
+    const pairs = new Set(gitPairs(r));
     if (pairs.size === 1) printCoverage(...[...pairs][0].split('\t'), true);
     return;
   }
