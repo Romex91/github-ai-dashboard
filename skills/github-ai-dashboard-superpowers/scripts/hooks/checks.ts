@@ -46,7 +46,7 @@ export const CHECKS = {
   stalling: { id: 'stopStalling', title: 'Stalling', reads: ['pending-decisions', 'running-shells', 'last-message'], finds: '<what it said it would do>', level: 'stop' },
   // No answers (the user's pick, 2026-12-15): their full text was 62,000 of its 76,000 characters.
   // Both told what a running `report ask` is asking (the user's pick, 2026-12-15): it was 37 of 80 refusals that day.
-  'reports-attached': { id: 'stopReportsAttached', title: 'Reports attached', reads: ['artifacts', 'asking', 'last-message'], finds: '<what it names that is not attached; for code, the file and its exact lines: `path/to/crazy.ts` lines 666-677 (crazyFunction)>', level: 'stop' },
+  'reports-attached': { id: 'stopReportsAttached', title: 'Reports attached', reads: ['artifacts', 'asking', 'last-message'], finds: '<what it names (for code, the file and its exact lines)>: <its fix, as the Refusal: line of the BAD example it matches>', level: 'stop' },
   // Only the chat since the agent's last `report ask`: giving up is a report that was refused and never got attached (the user, 2026-12-15).
   'gave-up': { id: 'stopGaveUp', title: 'Gave up', reads: ['report-attempt'], finds: '<what it gave up on>; <how to negotiate it>', level: 'stop' },
   // Its actions since it last logged, read-only tools dropped (the user's pick, 2026-12-15): the last message missed a change it left out.

@@ -42,6 +42,8 @@ const fill: Partial<Record<CheckName, (found: string[]) => Record<string, string
     commands: found.map((question) => `sh ${SCRIPTS}/question answer ${shellQuote(question)} - <<'EOF'\n<your whole answer: what, why, and how you know>\nEOF`).join('\n\n'),
   }),
   needs: (found) => ({ needs: found.join('; ') }),
+  // Each finding is its own fix (the found: lines of its rule's BAD examples): one a line.
+  'reports-attached': (found) => ({ found: found.join('\n') }),
   // One line per action, in the user's words (2026-12-15).
   'coop-write': (found) => ({ found: found.map((action) => `${action.replace(/\.?$/, '.')} I think it should be logged with \`coop log <your name> "…"\`.`).join('\n') }),
 };

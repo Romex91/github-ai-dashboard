@@ -2049,6 +2049,15 @@ check('an attached artifact reaches an open page: the watches report it, and the
 check('a coop command is never an unlogged action',
   /else if \(!\/scripts\\\/coop\\b\/\.test\(String\(input\.command \?\? ''\)\.replace\(HEREDOC, ''\)\)\) unlogged\.push\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
   'an agent that read the log is told to log that it read it');
+// A check whose BAD examples carry their own refusals has no Refusal: line: its findings are the message, never an
+// empty one (the user, 2026-12-16; an empty Refusal blocked every agent with a blank "Blocked by hook" that morning).
+{
+  const { refusal } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/rules.ts');
+  check('a rule without its own Refusal: line tells the agent its findings',
+    refusal({ says: 'x', refusal: '' }, { found: 'a.png: attach it' }) === 'a.png: attach it'
+      && refusal({ says: 'x', refusal: 'Fix {found}.' }, { found: 'a' }) === 'Fix a.',
+    'the agent is blocked with an empty message and nothing to act on');
+}
 // The page is drawn open on the tab this browser had open last (its `tab` cookie), not switched after the script loads
 // (the user, 2026-12-15: a reload showed Pull Requests, then jumped to Checkouts).
 check('a reload opens on the last tab: the server reads the tab cookie, the page writes it',

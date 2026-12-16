@@ -48,7 +48,11 @@ export function rule(rules: Rules, heading: string): Rule {
   return found;
 }
 
-/** A refusal with its {placeholders} filled in. */
+/**
+ * A refusal with its {placeholders} filled in. A rule with no `Refusal:` line of its own (its BAD examples show each
+ * refusal, indented) tells the agent its findings themselves.
+ */
 export function refusal(of: Rule, values: Record<string, string> = {}): string {
+  if (!of.refusal) return values.found ?? '';
   return of.refusal.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
 }
