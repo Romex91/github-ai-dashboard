@@ -245,21 +245,79 @@
   .file .path .same { margin-left: 8px; padding: 0 6px; font-weight: 400; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; }
   /* the overlay: labels, arrows, notes. Kept in OVERLAY_CSS too, which a copied image carries. */
   svg.overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+  /* Dark, like the dashboard. Each option is a column in its own color, from its card down through its screenshots. */
+  :root { --good: #3fb950; --bad: #f85149; --ink: #e6edf3; --muted: #8b949e; --line: #30363d; --panel: #161b22; --panel-2: #21262d;
+    --add: rgba(46,160,67,.15); --add-strong: rgba(46,160,67,.4); --del: rgba(248,81,73,.15); --del-strong: rgba(248,81,73,.4); }
+  body { background: #0d1117; color: #c9d1d9; }
+  a { color: #58a6ff; }
+  h1 { color: var(--ink); font-size: 26px; letter-spacing: -.01em; }
+  #head { display: flex; flex-direction: column; margin-bottom: 18px; }
+  #head h1 { order: 1; } #head .summary { order: 2; } #head .problem { order: 3; padding: 0; border: 0; background: none; color: var(--muted); }
+  .problem b { color: #f0883e; }
+  button.tool, #pickbar .next, .askstate .next, a.closereport, .section > h2 > button.fold { color: var(--ink); background: var(--panel-2); border-color: var(--line); }
+  button.tool:hover, a.closereport:hover, .section > h2 > button.fold:hover { background: #30363d; }
+  /* The option cards: a key in the option's color, a tint of it at the top; the recommended one glows and wears a tab. */
+  .option { position: relative; padding: 16px 18px 16px 64px; min-height: 52px; background: var(--panel); border-radius: 14px; }
+  .option .key { position: absolute; left: 16px; top: 16px; width: 36px; min-width: 0; height: 36px; margin: 0; padding: 0; border-radius: 10px; font: 800 18px/36px system-ui, sans-serif; color: #0d1117; background: var(--muted); }
+  .option b { color: var(--ink); font-size: 18px; }
+  .option > div { margin-top: 3px; color: var(--muted); }
+  .option[data-tone="bad"] { border-color: rgba(248,81,73,.45); background: linear-gradient(180deg, rgba(248,81,73,.10), var(--panel) 70%); }
+  .option[data-tone="good"] { border-color: rgba(63,185,80,.6); background: linear-gradient(180deg, rgba(63,185,80,.14), var(--panel) 70%); }
+  .option[data-tone="muted"] { background: linear-gradient(180deg, rgba(139,148,158,.10), var(--panel) 70%); }
+  .option[data-tone="bad"] .key { background: var(--bad); } .option[data-tone="good"] .key { background: var(--good); }
+  .option.rec { box-shadow: 0 0 0 1px rgba(63,185,80,.35), 0 8px 30px rgba(63,185,80,.12); }
+  .option .rec-chip { position: absolute; top: -10px; right: 14px; margin: 0; padding: 2px 9px; color: #0d1117; background: var(--good); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  /* Sections: no box, a quiet uppercase title. */
+  .section { border: 0; padding: 8px 0; }
+  .section > h2 { margin: -8px 0 12px; padding: 10px 0; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); background: #0d1117; border-bottom-color: #21262d; border-radius: 0; }
+  .section.sub > h2 { font-size: 12px; }
+  .section.folded > h2 { border-radius: 0; }
+  .shotstage .cap { font-weight: 600; color: var(--muted); }
+  /* A decision's screenshots are named by the cards above and the outcomes below; the notes take the caption's place. */
+  .shotrow.cols .cap { display: none; }
+  .floats.floating { background: rgba(13,17,23,.94); box-shadow: 0 1px 5px rgba(0,0,0,.6); }
+  .shotstage .frame { background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 10px 30px rgba(0,0,0,.5); }
+  .shotbox.rec .frame { box-shadow: 0 0 0 2px var(--good), 0 10px 30px rgba(0,0,0,.5); }
+  .sizer i { background: var(--line); } .sizer:hover i, .sizer.dragging i { background: var(--muted); }
+  code[data-copy] { background: var(--panel-2); } code[data-copy]:hover { background: #30363d; } code[data-copy].copied { background: rgba(46,160,67,.3); }
+  /* What each option shows, under its column, in its color. */
+  .outcomes.cols li { background: var(--panel); border-radius: 0 0 10px 10px; }
+  .outcomes li.bad { color: #ff7b72; } .outcomes li.good { color: #56d364; }
+  .repro ol.steps.cast-steps li:hover { background: var(--panel-2); } .repro ol.steps.cast-steps li.on { background: rgba(56,139,253,.15); }
+  /* code */
+  .file > .path, .file > .sides, .file > .opts, td.empty { background: var(--panel); }
+  table.diff td.gap, table.diff tr.band td { background: #0d1117; }
+  table.diff td.n, table.diff td.sign, table.diff.md .cmt { color: #6e7681; }
+  table.diff tr.more td { background: rgba(56,139,253,.1); }
+  table.diff tr.more button, .file > .path button.view { color: #58a6ff; background: var(--panel-2); border-color: rgba(56,139,253,.4); }
+  table.diff.md .pre, table.diff.md .li, table.diff.md .quote, table.diff.multi td.ghost, .custom .asked { color: var(--muted); }
+  table.diff.md .quote, .custom-body td, .custom-body th, .cast-side video, .cast-bar button { border-color: var(--line); }
+  .cast-side video, .cast-cap, .cast-bar button { background: var(--panel); } .cast-bar button.on { background: rgba(56,139,253,.15); }
+  /* The ask: the Pick bar, the wait, the warnings. */
+  #pickbar { background: var(--panel); box-shadow: 0 6px 20px #0009; }
+  #pickbar button:disabled { background: #484f58; }
+  textarea.words { color: var(--ink); background: #0d1117; border: 1px solid var(--line); border-radius: 6px; }
+  #colband { background: rgba(63,185,80,.06); }
+  #sending { background: #0d1117d9; } #sending .spin, #waitnext .spin { border-color: var(--line); border-top-color: var(--good); }
+  #waitnext { color: var(--ink); } #sending .retry { color: #d29922; }
+  .askstate { color: #e3b341; background: rgba(187,128,9,.15); border-color: rgba(187,128,9,.4); }
+  svg.overlay g.ann:hover rect.box { stroke: #58a6ff; }
+  svg.overlay text.hint { fill: #6e7681; }
 </style>
 <style id="overlay-css">
-  svg.overlay text { font: 700 19px/1.2 system-ui, sans-serif; fill: #14171a; text-anchor: middle; }
-  svg.overlay text.sub { font-weight: 400; font-size: 16px; fill: #5b6470; }
-  svg.overlay text.note { font-size: 16px; paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; }
-  svg.overlay text.note.good { fill: #1b7f3b; } svg.overlay text.note.bad { fill: #c8102e; } svg.overlay text.note.muted { fill: #6b737d; }
-  svg.overlay rect.box { fill: #fff; }
+  svg.overlay text { font: 700 17px/1.2 system-ui, sans-serif; fill: #e6edf3; text-anchor: middle; }
+  svg.overlay text.sub { font-weight: 400; font-size: 15px; fill: #8b949e; }
+  svg.overlay text.note { font-size: 15px; paint-order: stroke; stroke: #0d1117; stroke-width: 5px; stroke-linejoin: round; }
+  svg.overlay text.note.good { fill: #56d364; } svg.overlay text.note.bad { fill: #ff7b72; } svg.overlay text.note.muted { fill: #b1bac4; }
+  svg.overlay rect.box { fill: #0d1117; }
   svg.overlay line { stroke-width: 2.5; fill: none; }
-  svg.overlay line.good { stroke: #1b7f3b; } svg.overlay line.bad { stroke: #c8102e; } svg.overlay line.muted { stroke: #8a939d; stroke-dasharray: 6 4; }
-  svg.overlay circle.dot { fill: #14171a; }
-  svg.overlay circle.good { fill: none; stroke: #1b7f3b; stroke-width: 2.5; }
-  svg.overlay circle.bad { fill: none; stroke: #c8102e; stroke-width: 2.5; }
-  svg.overlay circle.muted { fill: none; stroke: #8a939d; stroke-width: 2.5; }
+  svg.overlay line.good { stroke: #3fb950; } svg.overlay line.bad { stroke: #f85149; } svg.overlay line.muted { stroke: #8b949e; stroke-dasharray: 6 4; }
+  svg.overlay circle.dot { fill: #e6edf3; }
+  svg.overlay circle.good { fill: none; stroke: #3fb950; stroke-width: 2.5; }
+  svg.overlay circle.bad { fill: none; stroke: #f85149; stroke-width: 2.5; }
+  svg.overlay circle.muted { fill: none; stroke: #8b949e; stroke-width: 2.5; }
   svg.overlay rect.range { fill: none; stroke-width: 2; }
-  svg.overlay rect.range.good { stroke: #1b7f3b; } svg.overlay rect.range.bad { stroke: #c8102e; } svg.overlay rect.range.muted { stroke: #8a939d; }
+  svg.overlay rect.range.good { stroke: #3fb950; } svg.overlay rect.range.bad { stroke: #f85149; } svg.overlay rect.range.muted { stroke: #8b949e; }
 </style>
 </head>
 <body>
@@ -378,6 +436,8 @@
         const card = el('div', 'option',
           `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div>${rich(o.summary)}</div>`);
         card.dataset.side = R.options.indexOf(o);
+        card.dataset.tone = TONE[o.color] || 'muted';
+        if (o.recommended) card.classList.add('rec');
         box.append(card);
       }
     } catch (err) { fail(box, err); }
@@ -403,8 +463,8 @@
   }
 
   // ---- the overlay: arrowheads, and one way to draw a label with its arrows
-  const OVERLAY_DEFS = '<defs><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1b7f3b"/></marker>'
-    + '<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c8102e"/></marker><marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a939d"/></marker></defs>';
+  const OVERLAY_DEFS = '<defs><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3fb950"/></marker>'
+    + '<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#f85149"/></marker><marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8b949e"/></marker></defs>';
   const MARKER = { good: 'ag', bad: 'ab', muted: 'am' };
   function overlay(host, width, height) {
     host.querySelector(':scope > svg.overlay')?.remove();
@@ -457,9 +517,9 @@
     if (!t) throw new Error(`"arrow_color" is "green", "red" or "grey", not ${JSON.stringify(side.arrow_color)}`);
     const dx = to.x - from.x, dy = to.y - from.y, len = Math.hypot(dx, dy) || 1;
     const k = (len - (side.ring ? side.ring + 2 : 0)) / len;
-    add(g, 'line', { class: t, x1: from.x, y1: from.y, x2: from.x + dx * k, y2: from.y + dy * k, 'marker-end': `url(#${MARKER[t]})` });
+    const line = add(g, 'line', { class: t, x1: from.x, y1: from.y, x2: from.x + dx * k, y2: from.y + dy * k, 'marker-end': `url(#${MARKER[t]})` });
     if (side.ring) add(g, 'circle', { class: t, cx: to.x, cy: to.y, r: side.ring });
-    return { t, ex: dx * k, ey: dy * k };
+    return { t, ex: dx * k, ey: dy * k, line };
   }
   /**
    * Where a note sits: along its arrow from `from` (ex, ey: the arrow), at the
@@ -996,6 +1056,7 @@
     const frames = s.shots.map((shot, i) => {
       const box = el('div', 'shotbox');
       box.dataset.side = i;
+      if (R.kind === 'decision' && R.options[i]?.recommended) box.classList.add('rec');
       // Headed by its side, nothing under it: what it shows is said by the marks.
       box.append(el('div', 'cap floats', sideHead(SIDES[i])));
       const frame = el('div', 'frame');
@@ -1080,7 +1141,9 @@
     const svg = overlay(stage, size.width, size.height);
     captionsTaken(stage, svg, size);
     // One label above the row, one below (copies() splits the rest), an arrow to each target.
-    bands(svg, stage.querySelector('.shotrow').getBoundingClientRect(), size, anns, (t) => at(frames[t.shot], t), 0.6, stage.draw);
+    // A decision's arrows stay in their own column: each starts at its note, over its option's screenshot.
+    const column = R.kind === 'decision' ? (t) => { const r = frames[t.shot].box.getBoundingClientRect(); return r.left - size.left + r.width / 2; } : null;
+    bands(svg, stage.querySelector('.shotrow').getBoundingClientRect(), size, anns, (t) => at(frames[t.shot], t), 0.6, stage.draw, column);
   }
   /**
    * The labels of three or four sides: one above the row, one below it; an
@@ -1150,7 +1213,11 @@
     const n = Math.max(1, above.length, below.length);
     return Array.from({ length: n }, (_, k) => ({ ...s, annotations: [above[k], below[k]].filter(Boolean) }));
   }
-  function bands(svg, rowBox, size, anns, point, noteAt = 0.6, redraw) {
+  /**
+   * `column`, if given, says where a target's column is centered: then the label is a caption over the row, and each
+   * target's arrow starts at its own note, under the label in that column, instead of all at the label.
+   */
+  function bands(svg, rowBox, size, anns, point, noteAt = 0.6, redraw, column) {
     for (const a of anns) {
       const g = add(svg, 'g', {});
       const d = moved(a.src || a);
@@ -1165,11 +1232,22 @@
       if (redraw) texts.push(hintFor(g, label));
       const taken = takenIn(svg);
       for (const text of texts) taken.push(text.getBBox());
+      // In columns, the notes sit in one row just clear of the label (and its hint).
+      const head = column && texts.map((x) => x.getBBox()).reduce((p, q) => ({ top: Math.min(p.top, q.y), bottom: Math.max(p.bottom, q.y + q.height) }), { top: Infinity, bottom: -Infinity });
       for (const target of a.targets || []) {
         const to = point(target);
-        const { t, ex, ey } = arrow(g, from, to, target);
-        const ks = [noteAt, noteAt + 0.05, noteAt + 0.1, noteAt - 0.05, noteAt + 0.15, noteAt - 0.1, noteAt + 0.2];
-        if (target.note) texts.push(placeNote(g, target, t, from, ex, ey, ks, taken, redraw));
+        const start = column ? { x: column(target), y: a.at === 'above' ? head.bottom + 16 : head.top - 10 } : from;
+        const { t, ex, ey, line } = arrow(g, start, to, target);
+        const ks = column ? [0.1, 0.12, 0.15, 0.2, 0.25] : [noteAt, noteAt + 0.05, noteAt + 0.1, noteAt - 0.05, noteAt + 0.15, noteAt - 0.1, noteAt + 0.2];
+        if (!target.note) continue;
+        const note = placeNote(g, target, t, start, ex, ey, ks, taken, redraw);
+        texts.push(note);
+        // The arrow leaves from its note's edge on the target's side: nothing of it shows before the note.
+        if (column) {
+          const b = note.getBBox();
+          line.setAttribute('x1', b.x + b.width / 2);
+          line.setAttribute('y1', to.y > b.y + b.height ? b.y + b.height + 3 : b.y - 3);
+        }
       }
       boxed(g, texts);
       if (redraw) draggable(g, a.src || a, label, redraw);
