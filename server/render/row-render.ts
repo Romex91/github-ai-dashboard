@@ -939,7 +939,7 @@ export function tabPanel(tab: string, isDefault: boolean, content: string): stri
 
 /** The correspondence tab, with its live count. Patched when the count moves; `open` only on the page it opens. */
 export function correspondenceTab(visibleCount: number, open = false): string {
-  return navTab('correspondence', `Correspondence (${visibleCount})`, open);
+  return navTab('correspondence', `Correspondence <span class="tab-count">${visibleCount}</span>`, open);
 }
 
 /**

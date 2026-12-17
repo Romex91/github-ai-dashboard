@@ -197,7 +197,7 @@ export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts
 
 /** The number on the Checkouts tab, patched with checkoutsPanel(). */
 export function checkoutsCount(count: number): string {
-  return `<span id="checkouts-count">${count}</span>`;
+  return `<span id="checkouts-count" class="tab-count">${count}</span>`;
 }
 
 /** The Checkouts tab again, whole: its table, the number on its tab, and the user's column sort put back. */
@@ -408,37 +408,38 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + newProjectDialog(sshHosts, query)
         + skillDialogHost()
         + (updateHtml || '')
-        + agentSetupOffer(agentSetup, query)
+        /* One bar: the name, the tabs with their counts, and on the right what the
+            page is doing and the buttons for the whole page. Its parts are flex
+            items, so no gap between two of them is written out. */
         + `<div class="sticky-header">`
-          /* Everything in the heading is inline, so every gap between two of its parts is written out. */
-          + `<h1>`
-            + `GitHub AI Dashboard - ${date} `
-            + `${behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : ''} `
-            + `${ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : ''} `
-            + `${attentionView(attention, query, artifactsOrigin)} `
-            + `<span class="header-links">`
-              + ` <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
-              + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a> `
-              + `<span id="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none">`
-                + `· <span class="scan-spinner"></span> <span style="color:#8b949e">scanning local repos…</span> `
+          + `<header class="app-bar" data-testid="app-bar">`
+            + `<span class="brand"><b class="brand-mark"></b>AI Dashboard</span>`
+            + `<div class="nav-tabs" role="tablist" data-testid="nav-tabs">`
+              + navTab('prs', `Pull requests <span class="tab-count">${myPRs.length + reviewPRs.length}</span>`, openTab === 'prs')
+              + navTab('issues', 'Issues', openTab === 'issues')
+              + correspondence.tab
+              + navTab('checkouts', `Checkouts ${checkoutsCount(checkouts.length)}`, openTab === 'checkouts')
+              + pluginTabs.map((held) => pluginNavTab(held, openTab === pluginTabName(held.plugin))).join('')
+            + `</div>`
+            + `<div class="app-bar-right">`
+              + (behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : '')
+              + (ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : '')
+              + `<span id="scan-status" class="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none">`
+                + `<span class="scan-spinner"></span> scanning local repos…`
               + `</span>`
-            + `</span>`
-          + `</h1>`
-          + `<div class="nav-tabs" role="tablist" data-testid="nav-tabs">`
-            + navTab('prs', 'Pull Requests', openTab === 'prs')
-            + navTab('issues', 'Issues', openTab === 'issues')
-            + correspondence.tab
-            + navTab('checkouts', `Checkouts (${checkoutsCount(checkouts.length)})`, openTab === 'checkouts')
-            + pluginTabs.map((held) => pluginNavTab(held, openTab === pluginTabName(held.plugin))).join('')
-            + navFocus(attention.focus)
-            /* Everything from GitHub again, the newest rows first. The answers
-                come over the page's stream, row by row: nothing is redrawn whole. */
-            + `<span class="inline-action refresh-all" data-testid="refresh-all" title="Ask GitHub for everything again, newest first. Rows update as their answers arrive."`
-              + ` data-indicator="_refreshing" data-attr:disabled="$_refreshing" data-text="$_refreshing ? 'refreshing…' : 'refresh'"`
-              + ` data-on:click="$_refreshing || @post('${href('/api/refresh', {}, query)}')">refresh</span>`
-          + `</div>`
+              + `<span class="updated-at" data-testid="updated-at" title="The lists were read from GitHub on ${attr(date)}">Updated ${escapeHtml(date.slice(11) || date)}</span>`
+              + navFocus(attention.focus)
+              + attentionView(attention, query, artifactsOrigin)
+              /* Everything from GitHub again, the newest rows first. The answers
+                  come over the page's stream, row by row: nothing is redrawn whole. */
+              + `<button class="refresh-all" data-testid="refresh-all" title="Ask GitHub for everything again, newest first. Rows update as their answers arrive."`
+                + ` data-indicator="_refreshing" data-attr:disabled="$_refreshing" data-text="$_refreshing ? '↻ Refreshing…' : '↻ Refresh'"`
+                + ` data-on:click="$_refreshing || @post('${href('/api/refresh', {}, query)}')">↻ Refresh</button>`
+            + `</div>`
+          + `</header>`
           + skillBar(skillHosts, query)
         + `</div>`
+        + agentSetupOffer(agentSetup, query)
         + `<div class="fold-controls" data-testid="fold-controls">`
           /* @setAll's filter is a regex over dotted signal paths, so folding the
               sections of whichever tab is open is a filter, not a list — and it
@@ -475,7 +476,9 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
         + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query, columnLayouts }))
         + pluginTabs.map((held) => pluginPanel(held, now, query, openTab === pluginTabName(held.plugin))).join('')
-        + `<p class="footer">Generated ${date}</p>`
+        + `<p class="footer">Generated ${date}`
+          + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
+          + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a></p>`
         /* Deferred, so it runs once the document is parsed and every data-*
             attribute above is already in the DOM. Vendored rather than CDN-loaded:
             the A/B containers have no guaranteed egress, and it is the only file
@@ -506,8 +509,9 @@ const PAGE_CSS = `
         h2::before { content: '▼ '; font-size: 11px; }
         h2.folded::before { content: '▶ '; font-size: 11px; }
         h2.folded + table { display: none; }
-        .fold-controls { margin: 8px 0; font-size: 11px; }
-        .fold-controls a { color: #58a6ff; cursor: pointer; margin-right: 12px; }
+        .fold-controls { margin: 10px 0 0; font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+        .fold-controls a { color: #6e7681; cursor: pointer; margin-right: 12px; }
+        .fold-controls a:hover { color: #e6edf3; text-decoration: none; }
         th, td { padding: 4px 8px; text-align: left; border-bottom: 1px solid #21262d; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }
         th { font-weight: 600; color: #8b949e; font-size: 11px; text-transform: uppercase; }
         tr:hover { background-color: #161b22; }
@@ -523,9 +527,6 @@ ${ROW_CSS}
         .ci-col { width: 8%; }
         .days-col { text-align: right; width: 4%; }
         .footer { color: #484f58; font-size: 11px; margin-top: 20px; }
-        .header-links { font-size: 11px; font-weight: 400; color: #484f58; margin-left: 12px; }
-        .header-links a { color: #484f58; text-decoration: none; }
-        .header-links a:hover { color: #58a6ff; }
 
 
         .update-btn { background: none; border: 1px solid #d29922; color: #d29922; padding: 2px 8px; border-radius: 3px; font-family: inherit; font-size: 11px; cursor: pointer; margin-left: 12px; }
@@ -539,16 +540,31 @@ ${ROW_CSS}
         .period-select:hover { border-color: #58a6ff; }
         .scan-spinner { display: inline-block; width: 8px; height: 8px; border: 1px solid #8b949e; border-right-color: transparent; border-radius: 50%; animation: scan-spin 0.7s linear infinite; vertical-align: middle; }
         @keyframes scan-spin { to { transform: rotate(360deg); } }
-        .sticky-header { position: sticky; top: 0; z-index: 100; background: #0d1117; padding-bottom: 0; }
-        .nav-tabs { display: flex; gap: 0; margin-bottom: 16px; border-bottom: 1px solid #21262d; }
-        .refresh-all { margin-left: auto; align-self: center; }
-        /* The "require action" button: where the terminals page has it, the top right corner, at its size; the heading keeps clear of it. */
-        h1 .term-attn-wrap { position: fixed; top: 12px; right: 12px; z-index: 250; font-size: 12px; font-weight: normal; line-height: normal; }
-        h1:has(.term-attn-wrap) { padding-right: 230px; }
-        .nav-tab { color: #8b949e; text-decoration: none; padding: 8px 16px; font-size: 13px; border-bottom: 2px solid transparent; cursor: pointer; }
-        .nav-tab:hover { color: #c9d1d9; }
-        .nav-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
-        .nav-focus { align-self: center; margin-left: 8px; }
+        /* The app bar runs the page's full width, over the body's padding. */
+        .sticky-header { position: sticky; top: 0; z-index: 100; background: #0d1117; padding-bottom: 0; margin: -10px -10px 0; }
+        .app-bar { height: 52px; display: flex; align-items: stretch; gap: 24px; padding: 0 20px; background: #151b23; border-bottom: 1px solid #262f3b;
+            font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif; }
+        .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; color: #e6edf3; white-space: nowrap; }
+        .brand-mark { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #4493f8, #a371f7); }
+        .nav-tabs { display: flex; gap: 2px; min-width: 0; }
+        .nav-tab { display: flex; align-items: center; gap: 7px; color: #8b949e; text-decoration: none; padding: 0 12px; font-weight: 500; font-size: 13.5px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+        .nav-tab:hover { color: #e6edf3; }
+        .nav-tab.active { color: #e6edf3; border-bottom-color: #4493f8; }
+        .tab-count { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: #1c2430; color: #8b949e; }
+        .app-bar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; color: #6e7681; font-size: 12.5px; white-space: nowrap; }
+        .app-bar-right .update-btn, .app-bar-right .push-btn { margin-left: 0; }
+        .scan-status { color: #8b949e; }
+        .refresh-all, .app-bar .term-focus { height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid #262f3b; background: #1c2430; color: #e6edf3; font: inherit; font-size: 13px; cursor: pointer; }
+        .refresh-all:hover { border-color: #3a4554; }
+        .refresh-all[disabled] { color: #8b949e; cursor: default; }
+        .app-bar .term-focus { background: none; border-color: transparent; color: #8b949e; }
+        .app-bar .term-focus:hover { color: #e6edf3; }
+        .app-bar .term-focus::first-letter { text-transform: uppercase; }
+        /* The "require action" button sits in the bar, before Refresh. */
+        .app-bar .term-attn-wrap { position: relative; font-size: 12px; font-weight: normal; line-height: normal; }
+        .nav-focus { display: flex; align-items: center; }
+        .footer a { color: #484f58; }
+        .footer a:hover { color: #58a6ff; }
         /* The Pull Requests tab: a card table in the app's sans face, branch and numbers in mono. */
         #tab-prs { font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif; }
         #tab-prs .branch-name, #tab-prs .pr-num, #tab-prs .clone-badge { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; }

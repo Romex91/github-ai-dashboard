@@ -703,7 +703,7 @@ check('an item taken off a checklist stays off: the judge cannot add it back, an
   'a removed item the judge re-adds on its next run, or a removed list that outlives its PR');
 
 check('the dashboard heading has the same "require action" button as the terminals page, kept current by the page\'s stream',
-  /\$\{attentionView\(attention, query, artifactsOrigin\)\}/.test(read('server/render/dashboard-html.ts'))
+  /\+ attentionView\(attention, query, artifactsOrigin\)/.test(read('server/render/dashboard-html.ts'))
   && /attention: githubService\.attention\(hosts, todosOf\(req\)\),/.test(read('server/server.ts'))
   && /const attended = githubService\.attention\(hosts, todosOf\(req\)\);\s*const attention = attentionView\(attended, requestQuery\(req\), artifactsOriginOf\(req\)\);/.test(read('server/server.ts')),
   'a button only on the terminals page, or one that stays as it was drawn');
@@ -1184,7 +1184,7 @@ const text = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
 const dialogText = text(skillDialogBody(hostSkills, ''));
 check('one resolver per ssh host, and its options say in plain words what they do',
   barHtml.includes('Resolve 2 differing skills between mac and m1') && skillBar([], '') === '<span id="skill-bar"></span>'
-  && /navTab\('checkouts', `Checkouts \([^\n]*\n[\s\S]{0,800}?\n\s*\+ `<\/div>`\n\s*\+ skillBar\(skillHosts, query\)/.test(dashboard)
+  && /navTab\('checkouts', `Checkouts [^\n]*\n[\s\S]{0,2500}?\n\s*\+ `<\/header>`\n\s*\+ skillBar\(skillHosts, query\)/.test(dashboard)
   && ['copy skill from mac to m1', 'copy skill from m1 to mac', 'delete skill on mac', 'ignore the difference in this skill'].every((label) => dialogText.includes(label))
   // A skill the host does not have cannot be copied from it; a delete is offered only for a skill one side lacks.
   && dialogText.split('copy skill from m1 to mac').length === 2 && dialogText.split('delete skill on mac').length === 2
