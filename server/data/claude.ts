@@ -110,14 +110,19 @@ const LENGTH_RETRIES = 2;
  * Ask, and ask again while the answer breaks a length limit: nothing an AI
  * writes is cut to fit. `ask` sends a prompt and reads the answer; `tooLong`
  * lists each text over its limit, as "statusText: 243 characters, at most 200".
- * The next prompt is the first one with what went wrong added at its end.
+ *
+ * By default the next prompt is the first one with what went wrong added at its
+ * end: the whole question again. With `shorten`, it is only the answer just
+ * given and what went wrong, to be said again in fewer words: a judgement that
+ * read a whole PR, or ran opus through a checkout with its tools, is not made
+ * again from the start because one text was a few characters too long.
  */
-export async function askWithin<T>(prompt: string, ask: (prompt: string) => Promise<T>, tooLong: (answer: T) => string[], what: string): Promise<T> {
+export async function askWithin<T>(prompt: string, ask: (prompt: string) => Promise<T>, tooLong: (answer: T) => string[], what: string, { shorten = false }: { shorten?: boolean } = {}): Promise<T> {
   let answer = await ask(prompt);
   for (let attempt = 0; attempt < LENGTH_RETRIES; attempt++) {
     const broken = tooLong(answer);
     if (!broken.length) return answer;
-    answer = await ask(`${prompt}
+    answer = await ask(shorten ? shorterPrompt(answer, broken) : `${prompt}
 
 # Your previous answer broke the length limit
 
@@ -128,6 +133,21 @@ The limit is a hard rule: nothing is cut to fit, an answer over it is thrown awa
   const broken = tooLong(answer);
   if (broken.length) throw new Error(`${what}: still over the length limit after ${LENGTH_RETRIES} retries — ${broken.join('; ')}`);
   return answer;
+}
+
+/** The whole of a `shorten` retry: the answer as it was given, and which of its texts to say again in fewer words. */
+export function shorterPrompt(answer: unknown, broken: string[]): string {
+  return `You gave the answer below. These texts in it break their length limit:
+
+${broken.map((line) => `- ${line}`).join('\n')}
+
+The limit is a hard rule: nothing is cut to fit, an answer over it is thrown away.
+Give the same answer again, in the same shape: every other field exactly as it is,
+and each text named above said in fewer words, with the same meaning, within its
+limit. Everything you need is here: read no file. Answer with the JSON only.
+
+${JSON.stringify(answer, null, 2)}
+`;
 }
 
 /** "statusText: 243 characters, at most 200" for each of `texts` longer than `limit`. */
