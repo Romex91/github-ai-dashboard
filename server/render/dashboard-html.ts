@@ -302,7 +302,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}, _theme: localStorage.getItem('theme') || 'classic'}"`
+        + ` data-attr:data-theme="$_theme"`
         + ` data-effect="document.cookie = 'tab=' + $_tab + '; path=/; max-age=31536000; samesite=lax'; localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
@@ -316,6 +317,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + liveStream(query, live, build)
         + columnWidthStyle(columnWidths)
         + `<div hidden data-effect="$_syscall && console.log($_syscall)"></div>`
+        /* The theme is the page's own: kept in this browser, not on the server. */
+        + `<div hidden data-effect="localStorage.setItem('theme', $_theme)"></div>`
         /* console.error is what error-banner.ts patches to raise the sticky
             banner, and a patch can change the DOM but cannot write to the console.
             So the row cell says "failed — see dev console" and this signal is what
@@ -372,6 +375,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             + `<span class="header-links">`
               + ` <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
               + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a> `
+              + `<button class="theme-switch" data-testid="theme-switch" title="Switch between the classic and the clean look" data-on:click="$_theme = $_theme == 'clean' ? 'classic' : 'clean'" data-text="'◐ theme: ' + $_theme">◐ theme: classic</button> `
               + `<span id="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none">`
                 + `· <span class="scan-spinner"></span> <span style="color:#8b949e">scanning local repos…</span> `
               + `</span>`
@@ -515,6 +519,8 @@ ${ROW_CSS}
         .header-links { font-size: 11px; font-weight: 400; color: #484f58; margin-left: 12px; }
         .header-links a { color: #484f58; text-decoration: none; }
         .header-links a:hover { color: #58a6ff; }
+        .theme-switch { color: #8b949e; background: #21262d; border: 1px solid #30363d; border-radius: 6px; padding: 2px 10px; margin-left: 10px; font: inherit; font-size: 11px; cursor: pointer; vertical-align: middle; }
+        .theme-switch:hover { color: #c9d1d9; border-color: #58a6ff; }
 
 
         .update-btn { background: none; border: 1px solid #d29922; color: #d29922; padding: 2px 8px; border-radius: 3px; font-family: inherit; font-size: 11px; cursor: pointer; margin-left: 12px; }
