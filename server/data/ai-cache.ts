@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, utimesSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { readJson, writeJson } from '../lib/json-file.ts';
 
@@ -21,8 +21,18 @@ interface CacheEntry {
 const AI_CACHE_DIR = new URL('../../data/ai-cache/', import.meta.url).pathname;
 mkdirSync(AI_CACHE_DIR, { recursive: true });
 
+/**
+ * An answer read is an answer in use: its file's time is set to now, so
+ * cleanAiCache() lets go only of answers nobody asked for in a while. Kept by
+ * the time it was written, the in-depth verdict of a checkout nobody touched
+ * was deleted 3 days on, and the next restart asked opus the same question again.
+ */
 export function readCacheEntry(key: string): CacheEntry | null {
-  return readJson(`${AI_CACHE_DIR}${key}.json`, null);
+  const path = `${AI_CACHE_DIR}${key}.json`;
+  if (!existsSync(path)) return null;
+  const now = new Date();
+  utimesSync(path, now, now);
+  return readJson(path, null);
 }
 
 export function writeCacheEntry(key: string, entry: CacheEntry): void {
@@ -36,7 +46,7 @@ export function hashPrompt(prompt: string): string {
 export function cleanAiCache(maxAgeDays = 3) {
   const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
   const stale = readdirSync(AI_CACHE_DIR).filter((file) => file.endsWith('.json')).map((file) => AI_CACHE_DIR + file)
-    .filter((path) => Date.parse(readJson<CacheEntry | null>(path, null)?.timestamp ?? '') < cutoff);
+    .filter((path) => statSync(path).mtimeMs < cutoff);
   stale.forEach((path) => unlinkSync(path));
   if (stale.length) console.log(`Cleaned ${stale.length} stale cache entries`);
 }
