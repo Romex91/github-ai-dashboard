@@ -452,7 +452,7 @@ const PAGE_CSS = `
             color: #c9d1d9;
         }
         h1 { font-size: 22px; margin: 0 0 16px 0; color: #58a6ff; }
-        h1.section-heading { font-size: 28px; margin: 36px 0 12px 0; color: #58a6ff; border-bottom: 2px solid #58a6ff; padding-bottom: 10px; text-transform: uppercase; }
+        h1.section-heading { font-size: 15px; margin: 28px 0 8px 0; color: #58a6ff; border-bottom: 1px solid #30363d; padding-bottom: 8px; text-transform: uppercase; letter-spacing: 0.08em; }
         h2 { font-size: 18px; margin: 24px 0 8px 0; color: #58a6ff; cursor: pointer; user-select: none; }
         table { width: 100%; border-collapse: collapse; margin-bottom: 0; table-layout: fixed; }
         hr.subdivider { border: none; border-top: 1px solid #58a6ff; margin: 4px 0 20px 0; }
@@ -461,18 +461,20 @@ const PAGE_CSS = `
         h2.folded + table { display: none; }
         .fold-controls { margin: 8px 0; font-size: 11px; }
         .fold-controls a { color: #58a6ff; cursor: pointer; margin-right: 12px; }
-        th, td { padding: 4px 8px; text-align: left; border-bottom: 1px solid #21262d; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }
+        th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #21262d; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }
         th { font-weight: 600; color: #8b949e; font-size: 11px; text-transform: uppercase; }
         tr:hover { background-color: #161b22; }
         a { color: #58a6ff; text-decoration: none; }
         a:hover { text-decoration: underline; }
 ${ROW_CSS}
         .ci-col { font-size: 11px; vertical-align: top; }
-        .repo-col { font-weight: 500; width: 5%; }
-        .title-col { width: 18%; }
+        /* Wide enough for a usual repo name, and broken only at its hyphens, never mid-word. */
+        .repo-col { font-weight: 500; width: 10%; }
+        td.repo-col { overflow-wrap: normal; word-break: normal; }
+        .title-col { width: 24%; }
         .path-col { width: 14%; font-size: 11px; color: #8b949e; overflow-wrap: anywhere; }
         .status-col { font-size: 11px; width: 37%; position: relative; }
-        .branch-col { font-size: 11px; width: 24%; position: relative; }
+        .branch-col { font-size: 11px; width: 13%; position: relative; }
         .ci-col { width: 8%; }
         .days-col { text-align: right; width: 4%; }
         .footer { color: #484f58; font-size: 11px; margin-top: 20px; }
