@@ -152,6 +152,8 @@
   /* A decision's code: one column per option; a band above a change leaves room for its labels. */
   table.diff.multi td.code { border-right: 1px solid var(--line); }
   table.diff tr.band td { height: 70px; background: #fff; }
+  /* A decision's band holds the label and, under it, each option's note: taller. */
+  table.diff.multi tr.band td { height: 100px; }
   .file > .opts { display: grid; background: #f6f8fa; border-bottom: 1px solid var(--line); font: 600 12px/1.4 system-ui, sans-serif; }
   .file > .opts span { padding: 3px 12px; border-right: 1px solid var(--line); }
   .file > .opts em { font-weight: 400; color: var(--muted); }
@@ -272,7 +274,8 @@
   .section > h2 { margin: -8px 0 12px; padding: 10px 0; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); background: #0d1117; border-bottom-color: #21262d; border-radius: 0; }
   .section.sub > h2 { font-size: 12px; }
   .section.folded > h2 { border-radius: 0; }
-  .shotstage .cap { font-weight: 600; color: var(--muted); }
+  /* A side's name at its column's left edge: the notes and their arrows come down the middle. */
+  .shotstage .cap { font-weight: 600; color: var(--muted); text-align: left; }
   /* A decision's screenshots are named by the cards above and the outcomes below; the notes take the caption's place. */
   .shotrow.cols .cap { display: none; }
   .floats.floating { background: rgba(13,17,23,.94); box-shadow: 0 1px 5px rgba(0,0,0,.6); }
@@ -292,7 +295,8 @@
   table.diff tr.more button, .file > .path button.view { color: #58a6ff; background: var(--panel-2); border-color: rgba(56,139,253,.4); }
   table.diff.md .pre, table.diff.md .li, table.diff.md .quote, table.diff.multi td.ghost, .custom .asked { color: var(--muted); }
   table.diff.md .quote, .custom-body td, .custom-body th, .cast-side video, .cast-bar button { border-color: var(--line); }
-  .cast-side video, .cast-cap, .cast-bar button { background: var(--panel); } .cast-bar button.on { background: rgba(56,139,253,.15); }
+  .cast-side video, .cast-cap, .cast-bar button { background: var(--panel); }
+  .cast-bar button { color: var(--ink); } .cast-bar input { accent-color: #58a6ff; } .cast-bar button.on { background: rgba(56,139,253,.15); }
   /* The ask: the Pick bar, the wait, the warnings. */
   #pickbar { background: var(--panel); box-shadow: 0 6px 20px #0009; }
   #pickbar button:disabled { background: #484f58; }
@@ -538,7 +542,7 @@
     // A dragged note slides along its arrow only: `k` is how far, as a share of the arrow, kept between its ends.
     const len2 = ex * ex + ey * ey || 1;
     const k = NOTE_MOVED.get(key) ?? 0;
-    const along = (dk) => Math.min(0.95 - ks[0], Math.max(0.1 - ks[0], dk));
+    const along = (dk) => Math.min(0.95 - ks[0], Math.max(Math.min(0, 0.1 - ks[0]), dk));
     // Where the user dragged it is theirs: the checks that refuse a report look at where the script put it.
     if (k) text.classList.add('moved');
     taken.push(put(x + ex * along(k), y + ey * along(k)));
@@ -1002,7 +1006,11 @@
         c.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[t.arrow_color]);
         const r = c.getBoundingClientRect();
         return { x: r.left - bx.left + Math.min(60, r.width / 2), y: r.top - bx.top };
-      }, 0.5, box.draw);
+      }, 0.5, box.draw, (t) => {
+        // Each note straight above its own line, in its option's column.
+        const r = table.querySelector(`td[data-col="${t.side}"][data-line="${t.line}"]`).getBoundingClientRect();
+        return r.left - bx.left + Math.min(60, r.width / 2);
+      });
     };
     return box;
   }
@@ -1141,8 +1149,8 @@
     const svg = overlay(stage, size.width, size.height);
     captionsTaken(stage, svg, size);
     // One label above the row, one below (copies() splits the rest), an arrow to each target.
-    // A decision's arrows stay in their own column: each starts at its note, over its option's screenshot.
-    const column = R.kind === 'decision' ? (t) => { const r = frames[t.shot].box.getBoundingClientRect(); return r.left - size.left + r.width / 2; } : null;
+    // Each arrow stays in its own column: it starts at its note, over its own side's screenshot.
+    const column = (t) => { const r = frames[t.shot].box.getBoundingClientRect(); return r.left - size.left + r.width / 2; };
     bands(svg, stage.querySelector('.shotrow').getBoundingClientRect(), size, anns, (t) => at(frames[t.shot], t), 0.6, stage.draw, column);
   }
   /**
@@ -1238,7 +1246,9 @@
         const to = point(target);
         const start = column ? { x: column(target), y: a.at === 'above' ? head.bottom + 16 : head.top - 10 } : from;
         const { t, ex, ey, line } = arrow(g, start, to, target);
-        const ks = column ? [0.1, 0.12, 0.15, 0.2, 0.25] : [noteAt, noteAt + 0.05, noteAt + 0.1, noteAt - 0.05, noteAt + 0.15, noteAt - 0.1, noteAt + 0.2];
+        // In columns, the note sits just below where its arrow starts: a fixed 14 px, however long the arrow.
+        const k0 = Math.min(0.1, 14 / (Math.hypot(ex, ey) || 1));
+        const ks = column ? [k0, k0 + 0.03, k0 + 0.06, k0 + 0.1, k0 + 0.15] : [noteAt, noteAt + 0.05, noteAt + 0.1, noteAt - 0.05, noteAt + 0.15, noteAt - 0.1, noteAt + 0.2];
         if (!target.note) continue;
         const note = placeNote(g, target, t, start, ex, ey, ks, taken, redraw);
         texts.push(note);
