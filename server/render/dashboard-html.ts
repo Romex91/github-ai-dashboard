@@ -121,13 +121,54 @@ function dashHeadings(kind: RowKind, query: string): Record<string, Heading> {
   };
 }
 
+/** The filter chips over a table of pull requests: each shows the rows whose state chip (stateCell) is one of its states. */
+const PR_FILTERS: { id: string; label: string; states: string[] }[] = [
+  { id: 'needs', label: 'Needs you', states: ['needs', 'ci'] },
+  { id: 'waiting', label: 'Waiting', states: ['waiting'] },
+  { id: 'ready', label: 'Ready', states: ['ready'] },
+  { id: 'draft', label: 'Draft', states: ['draft'] },
+];
+
+/**
+ * A table of pull requests' heading: its name and count, the filter chips, and
+ * Collapse. The choice is `$_prFilter.<table>`, which the table carries as
+ * `data-filter`; the stylesheet hides every row whose chip is not one of the
+ * chosen states. Read off the chip, not the row: a chip is patched with every
+ * new verdict, a row never is, so a row judged after the page was drawn moves
+ * in or out of the filter with it.
+ */
+function prSectionHeading(key: 'myPrs' | 'reviewPrs', label: string, count: number): string {
+  const chip = (id: string, text: string) =>
+    `<span class="filter-chip" data-testid="filter-${key}-${id || 'all'}" data-class:on="$_prFilter.${key} === '${id}'" data-on:click="$_prFilter.${key} = '${id}'">${text}</span>`;
+  return (
+    `<h2 id="section-${key}" data-testid="section-${key}" class="pr-section"`
+      + ` data-class:folded="$_fold.prs.${key}" data-on:click="$_fold.prs.${key} = !$_fold.prs.${key}">`
+      + `<span>${escapeHtml(label)} <span class="section-count">${count}</span></span>`
+      // A chip filters; only the heading around it folds.
+      + `<span class="filter-chips" data-testid="filter-chips-${key}" data-on:click="evt.stopPropagation()">`
+        + chip('', `All <em>${count}</em>`)
+        + PR_FILTERS.map(({ id, label: text }) => chip(id, text)).join('')
+      + `</span>`
+      + `<span class="section-fold" data-text="$_fold.prs.${key} ? 'Expand' : 'Collapse'">Collapse</span>`
+    + `</h2>`
+  );
+}
+
+/** No filter on either table: every row shown. */
+const PR_FILTER_SIGNAL = "{myPrs: '', reviewPrs: ''}";
+
+/** What hides the rows a filter chip leaves out, for each table of pull requests. */
+const PR_FILTER_CSS = ['myPrs', 'reviewPrs'].map((key) => PR_FILTERS.map(({ id, states }) =>
+  `table.cw-${key}[data-filter="${id}"] tr[data-testid="pr-row"]:not(:has(${states.map((state) => `[data-state="${state}"]`).join(', ')}))`).join(',\n        ')).join(',\n        ')
+  + ' { display: none; }';
+
 /** Which kind of row each dashboard table holds: whose column layout its headings follow. */
 const TABLE_KINDS: Partial<Record<SortKey, RowKind>> = { repos: 'Checkout', myPrs: 'Pr', reviewPrs: 'Pr', assignedIssues: 'Issue', createdIssues: 'Issue' };
 
-function dashTable(sort: SortKey, rows: string[], query: string, layouts: ColumnLayouts, groups: string[] = []): string {
+function dashTable(sort: SortKey, rows: string[], query: string, layouts: ColumnLayouts, groups: string[] = [], more = ''): string {
   const kind = TABLE_KINDS[sort]!;
   return (
-    `<table class="cw-${attr(sort)}"${sortEffect(sort)}>`
+    `<table class="cw-${attr(sort)}"${sortEffect(sort)}${more}>`
         + `<thead>${headingRow(sort, kind, layouts, dashHeadings(kind, query), query)}</thead>`
         + groups.join('')
         + `<tbody>${rows.join('')}</tbody>`
@@ -283,9 +324,9 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
 
   /** A section's table, its headings in the layout of the kind of row it holds. */
   const table = (sort: SortKey, rows: string[]): string => dashTable(sort, rows, query, columnLayouts);
-  const prTable = (sort: SortKey, prs: DashItem[], review: boolean): string => {
+  const prTable = (sort: 'myPrs' | 'reviewPrs', prs: DashItem[], review: boolean): string => {
     const { groups, rest } = stackGroups(prs, model.stacks, (pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), review), columnGroups(columnLayouts.Pr).length);
-    return dashTable(sort, rest, query, columnLayouts, groups);
+    return dashTable(sort, rest, query, columnLayouts, groups, ` data-attr:data-filter="$_prFilter.${sort}"`);
   };
 
   return '<!DOCTYPE html>\n' + (
@@ -308,7 +349,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _prFilter: ${attr(PR_FILTER_SIGNAL)}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
         + ` data-effect="document.cookie = 'tab=' + $_tab + '; path=/; max-age=31536000; samesite=lax'; localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
@@ -413,9 +454,9 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + `<a data-testid="unfold-all" data-on:click="@setAll(false, {include: \`^_fold[.]\${$_tab}[.]\`})">Unfold all</a>`
         + `</div>`
         + tabPanel('prs', `<h1 class="section-heading">Pull Requests</h1>`
-          + sectionHeading('prs', 'myPrs', `My Open PRs (${myPRs.length})`)
+          + prSectionHeading('myPrs', 'My open PRs', myPRs.length)
           + prTable('myPrs', myPRs, false)
-          + sectionHeading('prs', 'reviewPrs', `PRs Waiting for My Review (${reviewPRs.length})`)
+          + prSectionHeading('reviewPrs', 'PRs waiting for my review', reviewPRs.length)
           + prTable('reviewPrs', reviewPRs, true))
         + tabPanel('issues', `<h1 class="section-heading">Issues</h1>`
           + sectionHeading('issues', 'assignedIssues', `Issues Assigned to Me (${assignedIssues.length})`)
@@ -512,7 +553,19 @@ ${ROW_CSS}
         #tab-prs { font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif; }
         #tab-prs .branch-name, #tab-prs .pr-num, #tab-prs .clone-badge { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; }
         #tab-prs h1.section-heading { display: none; }
-        #tab-prs h2 { font-size: 15px; font-weight: 600; color: #e6edf3; margin: 18px 0 10px; }
+        #tab-prs h2 { font-size: 15px; font-weight: 600; color: #e6edf3; margin: 18px 0 10px; display: flex; align-items: center; gap: 14px; }
+        #tab-prs h2::before { content: none; }
+        #tab-prs .section-count { color: #8b949e; font-weight: 500; }
+        .filter-chips { display: flex; gap: 6px; }
+        .filter-chip { font-size: 12.5px; font-weight: 400; padding: 3px 10px; border-radius: 999px; border: 1px solid #262f3b; color: #8b949e; cursor: pointer; }
+        .filter-chip:hover { color: #e6edf3; border-color: #3a4554; }
+        .filter-chip.on { background: #1c2430; color: #e6edf3; border-color: #3a4554; }
+        .filter-chip em { font-style: normal; color: #6e7681; margin-left: 4px; }
+        .section-fold { margin-left: auto; font-size: 13px; font-weight: 400; color: #8b949e; }
+        .section-fold:hover { color: #e6edf3; }
+        ${PR_FILTER_CSS}
+        /* A stack's title says nothing while a filter picks rows out of it. */
+        #tab-prs table[data-filter]:not([data-filter=""]) tr.stack-title { display: none; }
         #tab-prs hr.subdivider { border: 0; margin: 0 0 18px; }
         #tab-prs table { border-collapse: separate; border-spacing: 0; background: #151b23; border: 1px solid #262f3b; border-radius: 10px; overflow: hidden; }
         #tab-prs th { font-size: 12px; font-weight: 500; text-transform: none; color: #6e7681; padding: 9px 12px; border-bottom: 1px solid #262f3b; }
