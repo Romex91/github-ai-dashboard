@@ -854,6 +854,8 @@ export const ROW_CSS = `
             table.cw-view, table.cw-view > tbody { display: block; width: 100%; }
             table.cw-view tr { display: flex; }
             table.cw-view td { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
+            /* A pull request's state chip takes its own width, never a share of the row. */
+            .cw-view .state-col { flex: 0 0 auto; }
             .cw-view .repo-col { flex-grow: 6; } .cw-view .title-col { flex-grow: 22; } .cw-view .path-col { flex-grow: 14; } .cw-view .branch-col { flex-grow: 16; }
             .cw-view .status-col { flex-grow: 34; } .cw-view .artifacts-col { flex-grow: 16; } .cw-view .questions-col { flex-grow: 16; } .cw-view .ci-col { flex-grow: 10; } .cw-view .days-col { flex-grow: 4; }
             tr[data-cw] > td { position: relative; }
