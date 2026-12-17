@@ -24,9 +24,9 @@
 // Claude Code sets in every command it runs.
 import { existsSync, readFileSync, appendFileSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { askJson } from './claude.ts';
-import { CHECKS, judgePrompt, turnText, type CheckName } from './checks.ts';
+import { CHECKS, judgeRulesPrompt, REPORT_READS, turnText, type CheckName } from './checks.ts';
 import { loadContext } from './context.ts';
 import { readCheck, refusal } from './rules.ts';
 
@@ -49,13 +49,34 @@ const before = rounds
     `- The more rounds, the higher the bar: refuse only for what would mislead the user or keep them from picking.\n` +
     `- The agent may have replied to a round ("The agent's reply"). Weigh it: when it says why a finding cannot be met, or costs more than the decision is worth, and the report still lets the user pick, accept it and find nothing more there. Disagree only with a cheaper way to the same insight, never by asking the same thing again.\n\n${earlier}\n</earlier-rounds>`
   : '';
+// The report's chat as the dashboard shows it: the words the user typed on its versions (not a pick), since the chat last
+// started over (chat-since in its folder, written by `report ask --unique-chat-id new`).
+const sinceFile = join(dir, 'chat-since');
+// In whole seconds, as a version's `created` is (2026-12-16: one written with milliseconds dropped its own version's words).
+const since = existsSync(sinceFile) ? Math.floor(Date.parse(readFileSync(sinceFile, 'utf8').trim()) / 1000) * 1000 : 0;
+const store = context ? join(context.dir, 'artifacts') : '';
+const chatLines = (store && existsSync(store) ? readdirSync(store).sort() : []).flatMap((id) => {
+  const folder = join(store, id);
+  const meta = existsSync(join(folder, 'meta')) ? Object.fromEntries(readFileSync(join(folder, 'meta'), 'utf8').split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])) : {};
+  if (meta.file !== `${basename(dir)}.html` || meta.terminal_id !== context!.terminalId || !existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer'))) return [];
+  if (Date.parse(meta.created ?? '') < since) return [];
+  const { options = [] } = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8')) as { options?: { key: string; name: string }[] };
+  const said = readFileSync(join(folder, 'answer'), 'utf8').trim();
+  // A pick alone is no chat line; a note after it is ("B: Two fields — but shorter").
+  const words = options.reduce((rest, o) => rest.startsWith(`${o.key}: ${o.name}`) ? rest.slice(`${o.key}: ${o.name}`.length).replace(/^\s*[—-]\s*/, '') : rest, said).trim();
+  return words ? [`- ${words} (written on "${meta.title}")`] : [];
+});
+const chatPart = chatLines.length ? `\n\n<report-chat>\n${chatLines.join('\n')}\n</report-chat>` : '';
 const report = `<report-about-to-be-asked>\n### ${title}\n${readFileSync(join(dir, 'report.md'), 'utf8')}\n</report-about-to-be-asked>`;
-const names = (Object.keys(CHECKS) as CheckName[]).filter((name) => CHECKS[name].level === 'report');
-const found = await Promise.all(names.map(async (name) => {
-  const data = `${report}\n\n${context ? turnText(context, CHECKS[name].reads) : ''}${before}`;
-  const parsed = await askJson('opus', judgePrompt(name, readCheck(name).says, data), 'You check one report an AI agent is about to show the user.');
-  return { name, found: ((parsed.found as string[] | undefined) ?? []).map((one) => String(one).trim()).filter(Boolean) };
-}));
+// The report's first ask: never refused (refusals.md) and never asked (`asking`, written once a check passes).
+const firstAsk = !existsSync(history) && !existsSync(join(dir, 'asking'));
+// The "insight" check judges the first ask only (the user, 2026-12-16): it gave 24 of the day's 38 refusals, and 7 of the
+// 16 rounds after a first refusal; the other checks judge every ask.
+const names = (Object.keys(CHECKS) as CheckName[]).filter((name) => CHECKS[name].level === 'report' && (name !== 'insight' || firstAsk));
+// One call judges every rule, each on its own list (checks.ts judgeRulesPrompt).
+const data = `${report}${chatPart}\n\n${context ? turnText(context, REPORT_READS) : ''}${before}`;
+const parsed = await askJson(judgeRulesPrompt(names, Object.fromEntries(names.map((name) => [name, readCheck(name).says])), data), 'You check one report an AI agent is about to show the user.', 'report all rules');
+const found = names.map((name) => ({ name, found: ((parsed[name] as string[] | undefined) ?? []).map((one) => String(one).trim()).filter(Boolean) }));
 const reasons = found.filter(({ found: what }) => what.length).map(({ name, found: what }) => refusal(readCheck(name), { found: what.join('; ') }));
 if (!reasons.length) { rmSync(history, { force: true }); process.exit(0); }
 appendFileSync(history, `## Round ${rounds + 1}, ${new Date().toTimeString().slice(0, 5)}\n\n${reasons.join('\n\n')}\n\n`);

@@ -5,11 +5,6 @@ BAD: a decision report whose options were never built: "C: A gear per check — 
 GOOD: the judge names it:
   stop-gear: option C is described, not built; build it and screenshot it
 
-# AI-written text is never drawn as a picture.
-BAD: a report showed the judge's findings as a console screenshot, "report console --left-output-file findings.txt".
-GOOD: the judge names it:
-  insight-check: a model's output drawn as a console; show how often it fired as a measurement instead
-
 # Code is shown as a diff, never as a screenshot.
 BAD: a report's pair was two screenshots of an editor, before and after the change.
 GOOD: the judge names it:

@@ -24,6 +24,9 @@ import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
 import type { Look } from './terminal-activity.ts';
 import type { Agent } from './cooperation.ts';
 
+/** Claude Code's classic renderer, in the main screen: tmux keeps what it printed (scripts/tmux-picker.sh says the same). */
+const CLASSIC_SCREEN = 'CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1';
+
 /**
  * tmux exits 1 with one of these when there is simply no session anywhere. Anything else is a real failure.
  * "no current target": a server still up with no session left (kept alive by a client attached to a session
@@ -289,7 +292,9 @@ async function requireSession(addr: string, id: string): Promise<TmuxSession> {
 export async function createSession(addr: string): Promise<void> {
   const { host, path } = parseCloneAddr(addr);
   const name = `new-terminal-${randomBytes(2).toString('hex')}`;
-  const id = await tmux(host, ['new-session', '-d', '-P', '-F', '#{session_id}', '-s', name, '-c', path, '-x', '120', '-y', '32'], `new terminal in ${addr}`);
+  // Claude Code in it keeps to the main screen, so tmux keeps its scrollback: its fullscreen renderer (alternate screen)
+  // left a few lines to scroll back through (2026-12-16, romex-ubuntu). The picker starts its sessions the same way.
+  const id = await tmux(host, ['new-session', '-d', '-P', '-F', '#{session_id}', '-s', name, '-c', path, '-x', '120', '-y', '32', '-e', CLASSIC_SCREEN], `new terminal in ${addr}`);
   // set-titles: tmux passes the pane's title (Claude Code's status, spinner and
   // task) on to the terminal around it, for a VS Code tab set to show it
   // (terminal.integrated.tabs.title: ${sequence}). A pane nothing titled

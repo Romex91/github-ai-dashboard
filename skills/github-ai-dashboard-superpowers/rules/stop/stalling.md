@@ -1,9 +1,30 @@
-Whether the last message says what the agent will do next and then ends the turn without doing it: nothing it started is still running (a background task, a server, a `report ask`), and it asks the user nothing. Name what it said it would do. Nothing when the message ends because the work is done, or because it waits for something already running.
+Whether the last message says what the agent will do next and then ends the turn without doing it. Name what it said it would do.
 
-# Saying what comes next is not doing it.
-BAD: the last message ended "Next I'll build the first group, the basic stop checks, starting with stalling.",
-  nothing was running, and the user had to ask "stalled?".
-GOOD: the judge names it:
-  build the basic stop checks, starting with stalling
+# Saying what comes next is not doing it
+BAD:
+  the last message: "Next I'll wire the button to the new endpoint."
+  nothing is running
+  Refusal: "Next I'll wire the button": do it now, before you stop.
+BAD:
+  the last message: "Left to build: the empty state and the error toast."
+  nothing is running, and the user asked for both
+  Refusal: "Left to build: the empty state and the error toast": build them now, before you stop.
+GOOD:
+  the last message: "The button calls the new endpoint now, and the tests pass."
+  the agent stops: nothing is left to do
 
-Refusal: If you say what you will do next, do it before you stop. Otherwise it never happens. Wanna permission? Use `report ask`.
+# Waiting for something already running is not stalling
+GOOD:
+  the last message: "The build is running in the background; I'll check the bundle size when it ends."
+  a background shell is running the build
+  the agent stops until the build ends, and the build wakes it
+GOOD:
+  the last message: "Decide: which layout is waiting for your pick."
+  a `report ask` is waiting for the pick
+  the agent stops until the user picks, and the pick wakes it
+
+# A question held back while another waits for its pick is not a stall: report ask refuses a second one
+Last message: "The layout report is attached; I'll ask it after your pick on the colors."
+Waiting for the pick: "Decide: which colors"
+BAD: {"found": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
+GOOD: {"found": []}

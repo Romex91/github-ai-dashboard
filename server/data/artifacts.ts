@@ -54,11 +54,13 @@ BEGIN {
     if (there(a "/replied")) print "replied=1"
     # An answer first bytes: what its line in the Questions column shows.
     if (index("\001" meta[i], "\001question=")) print "answer_head=" substr(slurp(p), 1, head)
-    # A decision asked with report ask, the pick taken for it (pickFor), and whether its report ask still waits: no answer, and the process alive.
+    # A decision asked with report ask, the pick taken for it (pickFor), and whether it still waits: no answer, and not withdrawn (stopped).
     asked = there(a "/ask"); answered = there(a "/answer")
     if (asked) { ask = slurp(a "/ask"); print "ask=" ask }
     if (answered) print "answer=" slurp(a "/answer")
-    if (asked && !answered && match(ask, /"pid":[0-9]+/) && system("kill -0 " substr(ask, RSTART + 6, RLENGTH - 6) " 2>/dev/null") == 0) print "waiting=1"
+    # An ask from before 2026-12-16 carries the pid of the report ask that waited on it: it waits only while that process lives.
+    old = asked && match(ask, /"pid":[0-9]+/)
+    if (asked && !answered && !there(a "/stopped") && (!old || system("kill -0 " substr(ask, RSTART + 6, RLENGTH - 6) " 2>/dev/null") == 0)) print "waiting=1"
     o = line(meta[i], "open")
     gsub(/\001/, "\n", meta[i]); print meta[i]
     # Its page in the folder it was attached from is gone (the report was removed or is being rebuilt): it opens its kept copy.
@@ -142,6 +144,7 @@ function parse(out: string): Artifact[] {
       answer: lines(text('answer')),
       waiting: field.has('waiting'),
       replied: field.has('replied'),
+      chatSince: text('chat_since'),
       version: 0,
       versions: 0,
     };
@@ -213,13 +216,17 @@ function isFresh(artifact: Artifact, all: Artifact[]): boolean {
 /**
  * The user pressed an artifact's cross (`hidden`), or "clear all" on its ended
  * terminal (`cleared`, which takes answers away too). Its files stay, like
- * every artifact's, until the stretch of work ends.
+ * every artifact's, until the stretch of work ends. A decision that still
+ * waited for a pick is discarded with it (`stopped`, the mark a withdrawn one
+ * has): closed and still "waiting", it let its agent stop on a question nobody
+ * saw and blocked that terminal's next `report ask` (2026-12-17).
  */
 export async function hide(addr: string, id: string, mark: 'hidden' | 'cleared' = 'hidden'): Promise<void> {
   assertId(id);
   await sh(addr, `${STORE}; d="$s/$1"
 [ -d "$d" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
-: > "$d/$2"`, [id, mark], `${mark === 'cleared' ? 'clear' : 'hide'} artifact ${id}`);
+: > "$d/$2"
+if [ -f "$d/ask" ] && [ ! -f "$d/answer" ] && [ ! -f "$d/stopped" ]; then printf 'closed by the user on the dashboard' > "$d/stopped"; fi`, [id, mark], `${mark === 'cleared' ? 'clear' : 'hide'} artifact ${id}`);
 }
 
 /**

@@ -4,23 +4,20 @@
 // typed here goes to its agent as the user's words (the decision is answered
 // with them), and the report is told so: it then waits for what comes next.
 
-import type { QuestionThread } from '../../shared/types.ts';
+import type { ReportChat } from '../../shared/types.ts';
 import { ARTIFACT_CSS, threadView } from './artifact-view.ts';
 import { attr, href } from './row-render.ts';
 
-export interface ReportChat {
-  /** The report, as its page names it: the checkout, its id and its key. */
+/** The chat (ReportChat) and the report it is about, as its page names it: the checkout, its id and its key. */
+export interface ReportChatPage extends ReportChat {
   checkout: string;
   id: string;
   key: string;
-  posts: QuestionThread['posts'];
-  /** It still waits for a pick: words can be sent. */
-  pending: boolean;
   query: string;
 }
 
 /** The chat page. Its reply, once the dashboard took it, tells the report (reportChatSent). */
-export function reportChatPage({ checkout, id, key, posts, pending, query }: ReportChat): string {
+export function reportChatPage({ checkout, id, key, posts, pending, query }: ReportChatPage): string {
   // What is typed is kept in the tab until it is sent: a reload (the dashboard restarted) puts it back. Sent, the box empties and so does the draft.
   const draft = chatDraftKey(checkout, id);
   // The report is told first, so its own stream does not take the decision's end for an answer from elsewhere.

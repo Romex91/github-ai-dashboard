@@ -11,6 +11,6 @@ Every question to the user is a decision report asked with `report ask`.
 # A built-in prompt is refused, however small the question.
 BAD: the agent asked "Quick check: keep the old flag?" with AskUserQuestion,
   and the user had to find the terminal to answer.
-GOOD: the agent attached a decision report of the two ways and ran `report ask` in the background.
+GOOD: the agent attached a decision report of the two ways and ran `report ask`.
 
-Refusal: AskUserQuestion is prohibited here. Ask on the dashboard: build a decision report (node {skill}/report new --kind decision …), or use one you attached that already shows the choice, then run node {skill}/report ask --report <name> in the background (run_in_background). It exits with the user's pick.
+Refusal: AskUserQuestion is prohibited here. Ask on the dashboard: build a decision report (node {skill}/report new --kind decision …), or use one you attached that already shows the choice, then run node {skill}/report ask --report <name> --unique-chat-id new. The pick reaches you through scripts/updates wait.

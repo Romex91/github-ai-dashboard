@@ -71,14 +71,25 @@ case "$cmd" in
     done
     ;;
   notice)
-    # For the hook (hooks/notices.ts): the replies the user typed in the threads of this terminal's answers on the
-    # dashboard (`followups/<ms>.md` of an answer's folder) that it was not told of yet; each told once (`followups/.told`).
+    # For the hook (hooks/notices.ts) and updates wait: the user's picks on the decisions this terminal asked (`answer`
+    # next to `ask`), and the replies they typed in the threads of its answers on the dashboard (`followups/<ms>.md` of an
+    # answer's folder), that it was not told of yet; each told once (`answer.told`, `followups/.told`).
     [ -n "${TMUX:-}" ] && git rev-parse --git-dir >/dev/null 2>&1 || exit 0
     store="$(sh "$here/checkout-dir")/artifacts"
-    set -- "$store"/*/followups/*.md
-    [ -f "$1" ] || exit 0
     session=$(sh "$here/tmux" display-message -p -t "${TMUX_PANE:-}" '#{session_id}')
     terminal_id="$session@$(sh "$here/tmux" display-message -p -t "$session" '#{session_created}')"
+    for f in "$store"/*/answer; do
+      [ -f "$f" ] || continue
+      d=${f%/answer}
+      [ -f "$d/ask" ] && [ ! -f "$d/answer.told" ] || continue
+      # An ask with a pid is from before 2026-12-16, when the waiting report ask itself told the agent its pick.
+      ! grep -q '"pid"' "$d/ask" || continue
+      [ "$(sed -n 's/^terminal_id=//p' "$d/meta")" = "$terminal_id" ] || continue
+      printf 'The user picked on "%s":\n\n%s\n\n' "$(sed -n 's/^title=//p' "$d/meta")" "$(cat "$f")"
+      : > "$d/answer.told"
+    done
+    set -- "$store"/*/followups/*.md
+    [ -f "$1" ] || exit 0
     for f in "$@"; do
       d=${f%/followups/*}
       [ "$(sed -n 's/^terminal_id=//p' "$d/meta")" = "$terminal_id" ] || continue

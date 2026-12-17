@@ -35,7 +35,7 @@ export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
   {
     name: SKILL_NAME,
-    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/question', 'scripts/updates', 'scripts/terminals', 'rules/ask.md', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/agents/README', 'scripts/agents/who.sh', 'scripts/agents/name.sh', 'scripts/agents/names.awk', 'assets/report.html', 'assets/console-screenshot.html'],
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/question', 'scripts/updates', 'scripts/terminals', 'rules/ask.md', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/agents/README', 'scripts/agents/who.sh', 'scripts/agents/name.sh', 'scripts/agents/names.awk', 'assets/report.html'],
     commands: ['scripts/artifact', 'scripts/question', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/updates'],
   },
   { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
@@ -102,7 +102,7 @@ export function agentLineScript(): string {
 /**
  * Registers the Decisions hooks in ~/.claude/settings.json: scripts/hooks/ask-hook.ts on
  * AskUserQuestion and scripts/hooks/stop-hook.ts on Stop, each held to its
- * rules/ask.md, rules/stop/ and rules/report/ (the `askHook` and the AI checks' prompts). Held by the harness, not left to an
+ * rules/ask.md, rules/start/, rules/stop/ and rules/report/ (the `askHook` and the AI checks' prompts). Held by the harness, not left to an
  * agent's memory of the Decisions rules. Run with
  * each new version, in a login shell with npx's folder first, as the install
  * itself: a version manager's node is a shim that works only there. The hook
@@ -131,6 +131,8 @@ export function hooksScript(): string {
     "for (const [event, matcher] of [['SessionStart'], ['UserPromptSubmit'], ['PreToolUse'], ['Interrupt'], ['Notification', 'idle_prompt'], ['SessionEnd']]) register(event, 'turn-state', { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: command('turn-state') }] });",
     // What reached the agent from outside since it last heard (other agents' log lines, the user's replies to its answers): told at a turn's start and after each tool (notices.ts).
     "for (const event of ['UserPromptSubmit', 'PostToolUse']) register(event, 'notices', { hooks: [{ type: 'command', command: command('notices') }] });",
+    // The questions in each prompt go on the terminal's list (prompt-questions.ts); detached, so it holds no prompt back.
+    "register('UserPromptSubmit', 'prompt-questions', { hooks: [{ type: 'command', command: command('prompt-questions') }] });",
     "fs.writeFileSync(f, JSON.stringify(s, null, 2) + '\\n');",
   ].join(' ');
   return `"\${SHELL:-sh}" -lc ${shq(`PATH="$GHD_NPX_DIR:$PATH" node -e ${shq(merge)}`)}`;
@@ -171,7 +173,7 @@ function skillFiles(): { skill: string; name: string; bytes: Buffer }[] {
   // The hooks and their stop checks as their folders hold them NOW: a file added while the server runs is installed with
   // the rest, never a hook without the file it imports or the check it reads.
   const folder = (dir: string, ext: string): string[] => readdirSync(new URL(`../../skills/${SKILL_NAME}/${dir}/`, import.meta.url)).filter((file) => file.endsWith(ext)).map((file) => `${dir}/${file}`);
-  const hooks = [...folder('scripts/hooks', '.ts'), ...folder('rules/stop', '.md'), ...folder('rules/report', '.md')];
+  const hooks = [...folder('scripts/hooks', '.ts'), ...folder('rules/start', '.md'), ...folder('rules/stop', '.md'), ...folder('rules/report', '.md')];
   return SKILLS.flatMap(({ name: skill, files }) => (skill === SKILL_NAME ? [...files, ...hooks] : files).map((name) => {
     const rules = skill === SKILL_NAME ? RULES[name] : undefined;
     return {

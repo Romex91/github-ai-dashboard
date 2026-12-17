@@ -3,19 +3,18 @@
 // the data it reads from what the checkout holds (context.ts), all at once. The
 // turn does not end while a check finds something; each refusal says what to run.
 //
-// "Unanswered questions" is checked at EVERY stop: it cannot loop, since an
+// Unanswered questions are checked in code at EVERY stop: it cannot loop, since an
 // answer lands among the artifacts and the next check passes. "Needs the user"
 // judges wording, so a second refusal of it could go on forever: once the hook
 // sent the agent back, it is judged again only after the user spoke.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
-import { linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
+import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
 import { CHECKS, judgePrompt, turnText, type CheckName } from './checks.ts';
-import { chatQuestions, newWords, open, readQuestions, writeQuestions } from './questions.ts';
+import { awaitListing, chatQuestions, listingErrors, listQuestions, open, pickedWords, readQuestions, writeQuestions } from './questions.ts';
 import { readCheck, refusal } from './rules.ts';
-import { lastSpoke, modelFor } from './tier.ts';
 import { writeTurnState } from './turn-state.ts';
 
 // The claude this hook runs reads the same settings: it must not judge itself.
@@ -38,64 +37,64 @@ const shellQuote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 const SCRIPTS = join(dirname(new URL(import.meta.url).pathname), '..');
 /** What a refusal's {placeholders} take, from what its check found. */
 const fill: Partial<Record<CheckName, (found: string[]) => Record<string, string>>> = {
-  unanswered: (found) => ({
-    commands: found.map((question) => `sh ${SCRIPTS}/question answer ${shellQuote(question)} - <<'EOF'\n<your whole answer: what, why, and how you know>\nEOF`).join('\n\n'),
-  }),
-  needs: (found) => ({ needs: found.join('; ') }),
+  // Each finding is its own refusal (the Refusal: lines of its rule's BAD examples): one a line.
+  needs: (found) => ({ found: found.join('\n') }),
+  stalling: (found) => ({ found: found.join('\n') }),
   // Each finding is its own fix (the found: lines of its rule's BAD examples): one a line.
   'reports-attached': (found) => ({ found: found.join('\n') }),
   // One line per action, in the user's words (2026-12-15).
+  'gave-up': ([report]) => ({ report: report! }),
   'coop-write': (found) => ({ found: found.map((action) => `${action.replace(/\.?$/, '.')} I think it should be logged with \`coop log <your name> "…"\`.`).join('\n') }),
 };
 
 const turn = context;
-/** What one check finds in this turn, asked of `model`. */
-async function judge(name: CheckName, model: 'haiku' | 'opus'): Promise<string[]> {
-  // Opus always: it reads only the new words, so it is as fast as Haiku here (5.4-5.9 s against 4.9 s), and Haiku listed a
-  // plain sentence of the user's as a question in 1 of 2 runs (2026-12-15).
-  if (name === 'unanswered') return unanswered('opus');
-  const parsed = await askJson(model, judgePrompt(name, readCheck(name).says, turnText(turn, CHECKS[name].reads)), 'You check one AI agent turn.');
-  return ((parsed.found as string[] | undefined) ?? []).map((one) => String(one).trim()).filter(Boolean);
+/** What one check finds in this turn. */
+async function judge(name: CheckName): Promise<string[]> {
+  const parsed = await askJson(judgePrompt(name, readCheck(name).says, turnText(turn, CHECKS[name].reads)), 'You check one AI agent turn.', `stop ${name}`);
+  // Gave-up answers yes or no; the report is the one `report ask` refused last.
+  if (name === 'gave-up') return parsed.gave_up === true ? [/^(\S+): NOT asked: /m.exec(turn.reportAttempt?.answer ?? '')?.[1] ?? 'your report'] : [];
+  // Coop-write answers files and commands; the words are code's, a long command cut short.
+  if (name === 'coop-write') {
+    const short = (command: string) => (command.length > 120 ? `${command.slice(0, 120)}…` : command);
+    return [...((parsed.edited as unknown[] | undefined) ?? []).map((file) => `You edited ${String(file)}`), ...((parsed.ran as unknown[] | undefined) ?? []).map((command) => `You ran \`${short(String(command))}\``)];
+  }
+  // A finding with its words and its fix as fields (stalling's answers) is one line, as the Refusal: lines show it.
+  return ((parsed.found as unknown[] | undefined) ?? []).map((one) => (typeof one === 'object' && one ? `"${(one as { words: string }).words}": ${(one as { fix: string }).fix}` : String(one)).trim()).filter(Boolean);
 }
 
 /**
- * The questions still open (questions.ts). The judge reads only the user's words since it last ran, and
- * puts their questions on the list, each with the answer that answers it; no new words, no call.
+ * The questions still open (questions.ts), by code. Typed words were listed on their prompt (prompt-questions.ts):
+ * wait for that list. Words picked on a report or in the prompt tool never come as a prompt: they are listed here.
  */
-async function unanswered(model: 'opus'): Promise<string[]> {
-  const list = readQuestions(turn);
-  const words = newWords(turn, list.seen);
+async function unanswered(): Promise<string[]> {
+  awaitListing(turn, 120_000);
+  const before = readQuestions(turn);
+  const picked = pickedWords(turn, before.seen);
   // Typed in a report's chat: on the list as it is, no judge (chatQuestions).
-  const chats = chatQuestions(turn, list.seen);
-  for (const one of chats) list.questions.push({ text: one.text, at: Date.now(), answeredBy: null });
-  if (chats.length && !words.length) {
-    list.seen = Math.max(list.seen, ...chats.map((one) => one.at));
-    writeQuestions(turn, list);
-  }
-  if (words.length) {
-    const parsed = await askJson(model, judgePrompt('unanswered', readCheck('unanswered').says, turnText(turn, CHECKS.unanswered.reads)), 'You check one AI agent turn.');
-    for (const one of (parsed.found as { question?: unknown; answeredBy?: unknown }[] | undefined) ?? []) {
-      const text = String(one.question ?? '').trim();
-      if (text) list.questions.push({ text, at: Date.now(), answeredBy: typeof one.answeredBy === 'string' && one.answeredBy.trim() ? one.answeredBy.trim() : null });
-    }
-    list.seen = Math.max(words.at(-1)!.at, ...chats.map((one) => one.at));
-    writeQuestions(turn, list);
-  }
+  const chats = chatQuestions(turn, before.seen);
+  await listQuestions(turn, picked, 'stop picked questions');
+  const list = readQuestions(turn);
+  for (const one of chats) list.questions.push({ text: one.text, at: Date.now(), typed: one.at });
+  list.seen = Math.max(list.seen, ...picked.map((one) => one.at), ...chats.map((one) => one.at));
+  writeQuestions(turn, list);
   return open(turn, list).map((q) => q.text);
 }
 
-const model = modelFor(Date.now() - lastSpoke(turn));
 // 'Gave up' judges a refused report: with none since the last `report ask`, there is nothing to judge, and no call.
 const refused = / NOT asked: /.test(context.reportAttempt?.answer ?? '');
 // 'Cooperation log written' judges what the agent did since it last logged: with nothing done, no call.
 const names = (Object.keys(CHECKS) as CheckName[]).filter((name) => CHECKS[name].level === 'stop' && (name !== 'needs' || judgeNeeds) && (name !== 'gave-up' || refused) && (name !== 'coop-write' || context.unlogged.length > 0));
-const found = await Promise.all(names.map(async (name) => ({ name, found: await judge(name, model) })));
+const [still, found] = await Promise.all([unanswered(), Promise.all(names.map(async (name) => ({ name, found: await judge(name) })))]);
 const reasons = found.filter(({ found: what }) => what.length)
   .map(({ name, found: what }) => refusal(readCheck(name), fill[name]?.(what) ?? { found: what.join('; ') }));
-// Checked in code, no judge: a `report ask` sent off with `&` waits for a pick nobody will tell the agent of
-// (2026-12-15: the user answered, and the agent never heard it).
-const untracked = readTranscript(input.transcript_path).untracked;
-if (untracked.length) reasons.push(`You started \`report ask\` for ${untracked.join(', ')} with \`&\` inside a command: when the user picks, nothing tells you. Kill that ask (\`pkill -f "report ask --report <name>"\`), read the artifact's \`answer\` file in case the pick is already in, and if it is not, run the ask again as its own Bash call with run_in_background: true.`);
+// Checked in code, no judge: each question on the list with no answer under its words since it was asked (questions.ts).
+if (still.length) {
+  reasons.unshift(`These questions of the user are not answered yet:\n${still.map((question) => `- ${question}`).join('\n')}\n\nAnswer each with \`question answer\`. Otherwise the user will not see the answer.\n\n${still.map((question) => `sh ${SCRIPTS}/question answer ${shellQuote(question)} - <<'EOF'\n<your whole answer: what, why, and how you know>\nEOF`).join('\n\n')}`);
+}
+// A listing that failed on a prompt (prompt-questions.ts): its questions are not on the list. Shown once.
+const failed = existsSync(listingErrors(turn)) ? readFileSync(listingErrors(turn), 'utf8').trim() : '';
+rmSync(listingErrors(turn), { force: true });
+if (failed) reasons.push(`Listing the user's questions from their prompt failed, so some may be missing from the list: tell the user, with this:\n${failed}`);
 // Checked in code, no judge: the message ends with a link to everything attached since the user last spoke and to every
 // decision still waiting, each the dashboard's own (scripts/artifact url), so a VS Code terminal opens it with a click too.
 // Not an answer to the user's question: the Questions column shows it, and its link is the agent's to give or not.

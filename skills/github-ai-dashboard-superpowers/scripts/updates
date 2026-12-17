@@ -1,8 +1,8 @@
 #!/bin/sh
 # updates — what reaches this terminal's agent from outside, while it is idle.
 #
-#   updates wait    ends when the user replies in the thread of one of your answers on the dashboard. It
-#                   prints what came and what to do; run it again after.
+#   updates wait    ends when the user picks on a decision you asked, or replies in the thread of one of your
+#                   answers on the dashboard. It prints what came and what to do; run it again after.
 #
 # The other agents' log lines wake no one: an agent hears of them when its next turn starts (hooks/notices.ts).
 #
@@ -30,6 +30,6 @@ while :; do
   fi
   sleep 2
   check=0
-  if [ -d "$dir/artifacts" ] && [ -n "$(find "$dir/artifacts" -path '*/followups/*.md' -newer "$pid_file" 2>/dev/null | head -n 1)" ]; then check=1
+  if [ -d "$dir/artifacts" ] && [ -n "$(find "$dir/artifacts" \( -path '*/followups/*.md' -o -name answer \) -newer "$pid_file" 2>/dev/null | head -n 1)" ]; then check=1
   fi
 done

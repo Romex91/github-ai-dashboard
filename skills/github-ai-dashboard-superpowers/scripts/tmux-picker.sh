@@ -108,7 +108,8 @@ _ghd_picker() {
   # the wheel and, on a Mac, putting a drag on the clipboard (pbcopy) when the
   # user set no copy-command.
   if [ -z "$_ghd_session" ]; then
-    _ghd_session=$(_ghd_tmux new-session -d -P -F '#{session_id}' -s "new-terminal-$$" -c "$_ghd_top" 2>/dev/null) &&
+    # -e: Claude Code keeps to the main screen, so tmux keeps its scrollback (CLASSIC_SCREEN in server/data/tmux.ts).
+    _ghd_session=$(_ghd_tmux new-session -d -P -F '#{session_id}' -s "new-terminal-$$" -c "$_ghd_top" -e CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 2>/dev/null) &&
       _ghd_tmux set-option -t "$_ghd_session" @ghs_checkout "$_ghd_top" \; set-option -t "$_ghd_session" @ghs_autoname 1 \
         \; set-option -t "$_ghd_session" set-titles on \; set-option -t "$_ghd_session" set-titles-string '#{?#{==:#{pane_title},#{host}},#S,#T}' \; set-option -t "$_ghd_session" mouse on
     [ -n "$_ghd_session" ] && [ "$(uname)" = Darwin ] && _ghd_tmux if-shell -F '#{==:#{copy-command},}' 'set-option -s copy-command pbcopy'

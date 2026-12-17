@@ -14,7 +14,7 @@ if (!process.env.GHD_STOP_HOOK) {
   const scripts = join(dirname(new URL(import.meta.url).pathname), '..');
   const notice = (script: string): string => execFileSync('sh', [join(scripts, script), 'notice'], { cwd: input.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const hanging = input.hook_event_name === 'UserPromptSubmit' ? waitingDecisions(input)
-    .map(({ title, report }) => `User still hasn't decided on "${title}". In case it's outdated, run \`pkill -f "report ask --report ${report}"\`.`) : [];
+    .map(({ title, report }) => `User still hasn't decided on "${title}". In case it's outdated, run \`report withdraw --report ${report}\`.`) : [];
   const said = [notice('question'), notice('coop'), ...hanging].filter(Boolean).join('\n\n');
   // Added to what the agent reads next, as the hook's own output (Claude Code's additionalContext).
   if (said) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: said } }));

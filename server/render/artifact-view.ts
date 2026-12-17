@@ -464,7 +464,8 @@ export const ARTIFACT_CSS = `
         @keyframes qa-spin { to { transform: rotate(360deg); } }
         .q-open .qa-wait { display:flex;padding-left:0;margin-top:3px;font-size:11px;gap:6px; }
         .q-open .qa-spinner { width:9px;height:9px;border-width:1.5px; }
-        .qa-reply textarea { flex:1;box-sizing:border-box;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:8px;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;resize:vertical; }
+        /* Grows with what is typed, from three lines: no scroll bar inside, no resize handle (the user, 2026-12-16). */
+        .qa-reply textarea { flex:1;box-sizing:border-box;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:8px;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;field-sizing:content;min-height:calc(3lh + 18px);resize:none;overflow:hidden; }
         .qa-reply button { background:#238636;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer; }
         /* Stacked cells (the narrow page, the tray): the widths above come after ROW_CSS and would win over its own narrow rule. */
         @media (max-width: 900px) {

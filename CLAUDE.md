@@ -297,6 +297,15 @@ GOOD: <what should have happened, in plain words>
 Pairs are for people first: plain sentences, no JSON (`[]`, `["…"]`), a line
 break wherever a sentence or a quoted output ends.
 
+BAD is an example of the problematic output itself, never a restatement of
+the rule, and short: the user's own words, 2026-12-16:
+
+```
+# All nouns used in the report should be specific.
+BAD: Run the AI check every ask?
+GOOD: Run the `insight` AI check for every call of `report ask`?
+```
+
 Show it as a decision report (`report code` of the rules file as it is, and
 with the rule added) and ask; on approval add it to the rule it sharpens,
 after what that rule says and before its `Refusal:` line (everything after

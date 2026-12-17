@@ -788,6 +788,8 @@ export interface Artifact {
   waiting: boolean;
   /** An answer the user replied to (its `replied` mark): the agent's next answer, a new artifact, has not come yet. */
   replied: boolean;
+  /** A decision report's chat starts here (ISO time): `report ask` found its earlier lines about another decision. Empty: from its first version. */
+  chatSince: string;
 }
 
 /** What `report ask` writes next to the report it asks about: what the dashboard needs to take a pick for it. */
@@ -808,7 +810,7 @@ export interface NextAsk {
   where: string;
 }
 
-/** A decision report's page, as the dashboard sees it: whether a pick is taken for it, and what was said about its earlier versions. */
+/** A decision report's page, as the dashboard sees it: whether a pick is taken for it. */
 export interface PickState {
   state: 'pending' | 'answered' | 'replaced' | 'ended' | 'stopped';
   /** Decisions of this report's checkout still waiting for a pick, this one included: Next shows only at 0. */
@@ -819,12 +821,12 @@ export interface PickState {
   answer: string;
   /** The newest version's number, when replaced. */
   newest: number;
-  /**
-   * The "Chat about it" column, oldest first, from the report's first version on:
-   * each earlier version's answer (yours), and each question you asked in its
-   * terminal meanwhile with the agent's reply (`scripts/question answer`).
-   */
-  history: { who: 'you' | 'agent'; version: number; text: string; at: string }[];
+}
+
+/** A decision report's "Chat about it" (`reportChat`): what was said, oldest first, and whether words can still be sent (it waits for a pick). */
+export interface ReportChat {
+  pending: boolean;
+  posts: QuestionThread['posts'];
 }
 
 /**

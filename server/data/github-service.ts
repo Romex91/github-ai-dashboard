@@ -39,6 +39,7 @@ import { models } from './models.ts';
 import { backgroundWork, createSession, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
 import { NEW_LINES_SHOWN, sessionStates, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type SessionState, type StatusLine } from './checkout-status.ts';
 import { PortForwards, type DisplayPort } from './port-forwards.ts';
+import type { MainPort } from './peer.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines, named as namedAgents, userEntered, type Agent } from './cooperation.ts';
 import { clearArtifacts, clearWork } from './checkout-dir.ts';
@@ -58,7 +59,7 @@ import { Voice } from './voice.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow, type Attention,
   checkoutId, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type QuestionThread, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
-  type ModelPick, type PeriodValue, type PortForward, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StatusClass, type PickState, type NextAsk, type Artifact, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
+  type ModelPick, type PeriodValue, type PortForward, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StatusClass, type PickState, type ReportChat, type NextAsk, type Artifact, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
   type AgentSetupView,
 } from '../../shared/types.ts';
 import {
@@ -328,6 +329,9 @@ const MANUAL_NEXT = 'Decide the next step yourself';
 function folderOf(addr: string): string {
   return parseCloneAddr(addr).path.split('/').filter(Boolean).pop() ?? '';
 }
+
+/** Words compared as the user meant them: case and spacing aside. */
+const flat = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
 export class GithubService {
   /** One search pass per period. The selector changes it, and a test run can sit on a period of its own. */
@@ -1676,9 +1680,9 @@ export class GithubService {
     return viewer === this.machine ? ports : this.forwards.forDisplay(ports, viewer);
   }
 
-  /** Every port this machine opens, as the URL it opens at here: what its displays hold tunnels to. */
-  portsOpenHere(): string[] {
-    return this.forwards.openHere();
+  /** Every port this machine opens, as the URL it opens at here, and the machine it comes from: what its displays hold tunnels to. */
+  portsOpenHere(): MainPort[] {
+    return this.forwards.openHere((host) => this.nameOf(host));
   }
 
   /** The display `viewer` says where it holds each of this machine's ports. */
@@ -1765,29 +1769,9 @@ export class GithubService {
     return { addr, artifact: row.artifact, terminated: row.terminated };
   }
 
-  /** What a decision report's page shows: whether it takes a pick, and its earlier versions' answers. */
+  /** What a decision report's page shows: whether it takes a pick. */
   pickState(checkout: string, id: string, key: string): PickState {
     const { addr, artifact, terminated } = this.askedReport(checkout, id, key);
-    // This checkout's artifacts, picked out once: testing each one against every artifact made a page's state cost seconds.
-    const here = this.artifacts.filter((row) => row.addr === addr).map((row) => row.artifact);
-    const versions = here.filter((each) => each.terminalId === artifact.terminalId && each.file === artifact.file);
-    // Which version stood when something was said: the newest one created before it.
-    const first = Math.min(...versions.map((each) => Date.parse(each.created)));
-    const standing = (at: string) => Math.max(1, ...versions.filter((each) => Date.parse(each.created) <= Date.parse(at)).map((each) => each.version));
-    // Every version's answer, this one's included: the page draws only the history.
-    const answers = versions.filter((each) => each.version <= artifact.version && each.answer)
-      .map((each) => ({ who: 'you' as const, version: each.version, text: each.answer, at: each.created }));
-    const asked = here
-      .filter((each) => each.question && each.terminalId === artifact.terminalId && Date.parse(each.created) >= first)
-      .sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
-    const replies = asked
-      .flatMap((each, n) => [
-        // Words typed on the page since the reply before are already there as that version's answer: the reply's
-        // question repeats them, often in the agent's own spelling, so it is never compared word for word.
-        ...(answers.some((said) => Date.parse(said.at) <= Date.parse(each.created) && (n === 0 || Date.parse(said.at) > Date.parse(asked[n - 1]!.created)))
-          ? [] : [{ who: 'you' as const, version: standing(each.created), text: each.question, at: each.created }]),
-        { who: 'agent' as const, version: standing(each.created), text: each.answerHead, at: each.created },
-      ]);
     const state = this.askState(artifact, terminated);
     return {
       state,
@@ -1797,8 +1781,49 @@ export class GithubService {
       status: state === 'pending' ? 'bad' : this.checkoutRow(addr)?.ai?.statusClass ?? '',
       answer: artifact.answer,
       newest: artifact.versions,
-      history: [...answers, ...replies].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
     };
+  }
+
+  /**
+   * A decision report's "Chat about it", oldest first, from the report's first
+   * version on: each version's answer (the user's), and each question the user
+   * asked in its terminal meanwhile with the agent's reply, whole
+   * (`scripts/question answer`). `pending`: it still waits for a pick.
+   */
+  async reportChat(checkout: string, id: string, key: string): Promise<ReportChat> {
+    const { addr, artifact, terminated } = this.askedReport(checkout, id, key);
+    // This checkout's artifacts, picked out once: testing each one against every artifact made a page's state cost seconds.
+    const here = this.artifacts.filter((row) => row.addr === addr).map((row) => row.artifact);
+    const versions = here.filter((each) => each.terminalId === artifact.terminalId && each.file === artifact.file);
+    // Which version stood when something was said: the newest one created before it.
+    // Where the chat starts: its first version, or where `report ask` started it over (chatSince: its earlier lines were about another decision).
+    // chatSince in whole seconds, as `created` is: one written with milliseconds came after its own version (2026-12-16).
+    const first = Math.max(Math.min(...versions.map((each) => Date.parse(each.created))), artifact.chatSince ? Math.floor(Date.parse(artifact.chatSince) / 1000) * 1000 : 0);
+    const standing = (at: string) => Math.max(1, ...versions.filter((each) => Date.parse(each.created) <= Date.parse(at)).map((each) => each.version));
+    // Every version's answer, this one's included.
+    const answers = versions.filter((each) => each.version <= artifact.version && each.answer && Date.parse(each.created) >= first)
+      .map((each) => ({ who: 'user' as const, version: each.version, text: each.answer, at: Date.parse(each.created) }));
+    // Only the answers to words typed on THIS report: the terminal's answers to anything else since its first version
+    // bled into its chat (2026-12-16: a note on one report showed on the next). The question is those words, or a part
+    // of them (the stop hook lists each question in them, in the user's words).
+    // Written after those words: a note may quote an older question, whose answer came before it.
+    const typedHere = answers.map((said) => ({ text: flat(said.text), at: said.at }));
+    const asked = here
+      .filter((each) => each.question && each.terminalId === artifact.terminalId && Date.parse(each.created) >= first
+        && typedHere.some((typed) => typed.text.includes(flat(each.question!)) && Date.parse(each.created) >= typed.at))
+      .sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
+    const replies = (await Promise.all(asked.map(async (each, n) => {
+      const at = Date.parse(each.created);
+      return [
+        // Words typed on the page since the reply before are already there as that version's answer: the reply's
+        // question repeats them, often in the agent's own spelling, so it is never compared word for word.
+        ...(answers.some((said) => said.at <= at && (n === 0 || said.at > Date.parse(asked[n - 1]!.created)))
+          ? [] : [{ who: 'user' as const, version: standing(each.created), text: each.question, at }]),
+        // The whole answer, as a question's dialog shows it: the listing carries only its first bytes (answerHead), which cut it mid-sentence here.
+        { who: 'agent' as const, version: standing(each.created), text: (await artifactFile(addr, each.id, each.open)).toString('utf8'), at },
+      ];
+    }))).flat();
+    return { pending: this.askState(artifact, terminated) === 'pending', posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
   }
 
   /**

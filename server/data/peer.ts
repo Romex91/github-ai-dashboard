@@ -22,9 +22,12 @@ export interface PeerInfo {
   connects: string[];
   /** It met another main host and waits for the user to pick one of the two: it is no one's main until then. */
   paused?: boolean;
-  /** The ports a main opens on its machine, as URLs there (port-forwards.ts openHere): its displays hold a tunnel to each (display-ports.ts). */
-  ports?: string[];
+  /** The ports a main opens on its machine (port-forwards.ts openHere): its displays hold a tunnel to each (display-ports.ts), but to none from their own machine. */
+  ports?: MainPort[];
 }
+
+/** A port a main opens: the URL it opens at there, and the name of the machine it comes from. */
+export interface MainPort { url: string; machine: string }
 
 /** The main host another dashboard is part of, when that is not `me`: itself if it is a main, its main if it is a display. Null for a paused one. */
 export function mainOf(info: PeerInfo, me: string): string | null {

@@ -108,6 +108,12 @@ function named(dir: string, log: string[]): string[] {
  * The hook's context, or null outside a terminal the dashboard opened in a
  * git checkout: there the skill's rules are not in play.
  */
+/** When the user spoke to this terminal `nth` time from the end (1: last): a typed line, or an answer on the dashboard. 0 when never. */
+export function lastSpoke(of: HookContext, nth = 1): number {
+  const times = [...of.said.map((one) => one.at), ...of.artifacts.map((a) => a.answeredAt ?? 0)].filter(Boolean).sort((a, b) => b - a);
+  return times[nth - 1] ?? 0;
+}
+
 export function loadContext(input: HookInput): HookContext | null {
   const where = terminalOf(input);
   if (!where) return null;
@@ -198,20 +204,28 @@ export function waitingDecisions(input: Pick<HookInput, 'session_id' | 'cwd'>): 
   const where = terminalOf(input);
   if (!where) return [];
   const store = join(where.dir, 'artifacts');
-  return (existsSync(store) ? readdirSync(store).sort() : []).flatMap((id) => {
+  // Only a report's newest ask, and none of a report answered on any version (as `report ask` counts them, pendingAsk).
+  const newest = new Map<string, { id: string; title: string }>();
+  const answered = new Set<string>();
+  for (const id of existsSync(store) ? readdirSync(store).sort() : []) {
     const m = meta(join(store, id, 'meta'));
-    if (m.terminal_id !== where.terminalId || !m.source || !waits(join(store, id))) return [];
+    if (m.terminal_id !== where.terminalId || !m.source || !existsSync(join(store, id, 'ask'))) continue;
     // scripts/report builds each report in reports/<name>/.
-    return [{ title: m.title ?? id, report: basename(dirname(m.source)) }];
-  });
+    const report = basename(dirname(m.source));
+    if (existsSync(join(store, id, 'answer'))) answered.add(report);
+    newest.set(report, { id, title: m.title ?? id });
+  }
+  return [...newest].filter(([report, { id }]) => !answered.has(report) && waits(join(store, id))).map(([report, { title }]) => ({ title, report }));
 }
 
-/** scripts/report ask writes `ask` (with its pid) into the artifact's folder; the dashboard writes `answer` there on a pick. */
+/**
+ * scripts/report ask writes `ask` into the artifact's folder, the dashboard `answer` on a pick, and report withdraw `stopped`.
+ * An ask from before picks came through `updates wait` carries the pid of the process that waited for it: gone, it waits no more.
+ */
 function waits(folder: string): boolean {
-  if (!existsSync(join(folder, 'ask')) || existsSync(join(folder, 'answer'))) return false;
-  const { pid } = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8')) as { pid: number };
-  // kill -0 only asks whether the process is there: exit 0 when it is.
-  return spawnSync('kill', ['-0', String(pid)]).status === 0;
+  if (!existsSync(join(folder, 'ask')) || existsSync(join(folder, 'answer')) || existsSync(join(folder, 'stopped'))) return false;
+  const { pid } = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8')) as { pid?: number };
+  return !pid || spawnSync('kill', ['-0', String(pid)]).status === 0;
 }
 
 /** The session's transcript, as far as Claude Code has written it. */
@@ -227,11 +241,6 @@ export interface Transcript {
   ended: boolean;
   /** The user spoke after a Stop hook last sent the agent back (true when none did). */
   heard: boolean;
-  /**
-   * Since the user last spoke: the reports whose latest `report ask` the agent sent off with a bare `&` inside a command,
-   * not as a background task (`run_in_background`): the pick lands, and nothing tells the agent.
-   */
-  untracked: string[];
   /**
    * The agent's last `report ask` in this session and the chat since: what it answered (refused, or asked), then
    * every word of the user's and every message of the agent's after it, in order. Null: it never ran one.
@@ -258,8 +267,6 @@ export function readTranscript(transcript: string): Transcript {
   let ended = false;
   let heard = true;
   let reportAttempt: Transcript['reportAttempt'] = null;
-  /** Since the user last spoke, by report name: whether its latest `report ask` was sent off untracked. */
-  const asks = new Map<string, boolean>();
   /** Background shells: tool call id -> what it does, then task id -> what it does, until its end notice. */
   const described = new Map<string, string>();
   const running = new Map<string, string>();
@@ -269,7 +276,7 @@ export function readTranscript(transcript: string): Transcript {
   let unlogged: string[] = [];
   let waitSentOff = false;
   const spoke = (one: Omit<Said, 'at'>, at: string): void => {
-    said.push({ ...one, at: Date.parse(at) }); lastMessage = ''; heard = true; asks.clear();
+    said.push({ ...one, at: Date.parse(at) }); lastMessage = ''; heard = true;
     reportAttempt?.since.push(one.how === 'typed' ? `USER: ${one.text}` : `USER, in the prompt tool, to "${one.asked}": ${one.text}`);
   };
   for (const line of lines(transcript)) {
@@ -323,17 +330,17 @@ export function readTranscript(transcript: string): Transcript {
         if (part.type === 'tool_use' && !READ_ONLY.has(part.name)) {
           const input = part.input ?? {};
           // A command that logs covers what it does, and everything before it; a heredoc that mentions `coop log` does not log.
-          if (/scripts\/coop log\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged = [];
+          // The script by any path: `scripts/coop log`, `$S/coop log` (a log through a variable went unseen, roman-cc 2026-12-16).
+          if (/\/coop log\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged = [];
           // Reading the log (`coop new`, `read`) never counts as a change (the user, 2026-12-15).
-          else if (!/scripts\/coop\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged.push(`${part.name}: ${String(input.command ?? input.file_path ?? JSON.stringify(input)).replace(/\s+/g, ' ')}`);
+          else if (!/\/coop\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged.push(`${part.name}: ${String(input.command ?? input.file_path ?? JSON.stringify(input)).replace(/\s+/g, ' ')}`);
         }
         const command = part.type === 'tool_use' && part.name === 'Bash' ? String(part.input?.command ?? '').replace(HEREDOC, '') : '';
         if (/scripts\/updates wait\b/.test(command)) waitSentOff = sendsOff(command) && part.input?.run_in_background !== true;
-        for (const [, name] of command.matchAll(/report ask\b[^\n]*?--report[ =]['"]?([\w.-]+)/g)) asks.set(name!, sendsOff(command) && part.input?.run_in_background !== true);
       }
     }
   }
-  return { said, lastMessage, ended, heard, untracked: [...asks].filter(([, off]) => off).map(([name]) => name), reportAttempt, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
+  return { said, lastMessage, ended, heard, reportAttempt, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
 }
 
 // `node context.ts <hook input as JSON>`: print the context a hook would get.

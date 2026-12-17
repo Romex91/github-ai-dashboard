@@ -44,6 +44,10 @@ BAD: the stop-checks report, and the check let it through:
 GOOD: the check names the report and what it must say instead:
   judge-nothing: "the judge" is any of the 6 stop-hook checks; name the one that misfires, the "unanswered questions" check, in the problem and the options
 
+# All nouns used in the report should be specific.
+BAD: Run the AI check every ask?
+GOOD: Run the `insight` AI check for every call of `report ask`?
+
 # An option says who does what: who asks, who picks, who runs it.
 (The user, 2026-12-15, on the asking-counts report: "What is being asked by whom? By the agent or me?")
 BAD: the asking-counts report's option, and the check let it through:

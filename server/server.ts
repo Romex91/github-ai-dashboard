@@ -1425,9 +1425,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handleGet(req, res, async () => {
       await githubService.artifactsReady();
       const [checkout, id, key] = [param(req, 'checkout'), param(req, 'id'), param(req, 'key')];
-      const state = githubService.pickState(fromPath(checkout), id, key);
-      const posts = state.history.map((said) => ({ who: said.who === 'you' ? 'user' as const : 'agent' as const, at: Date.parse(said.at), version: said.version, text: said.text }));
-      return reportChatPage({ checkout, id, key, posts, pending: state.state === 'pending', query: requestQuery(req) });
+      return reportChatPage({ checkout, id, key, ...await githubService.reportChat(fromPath(checkout), id, key), query: requestQuery(req) });
     });
   } else if (pathname === '/api/report-chat' && req.method === 'POST') {
     // Words typed in a report's chat: the decision answered with them, and the report around the frame told.
@@ -1993,7 +1991,17 @@ http.createServer((req, res) => {
     }
     const bytes = await artifacts.file(addr, id, path.join('/'));
     const mime = artifactMime(path.at(-1)!);
-    res.writeHead(200, { ...headers, 'Content-Type': mime });
+    // A video seeks by asking for a byte range (`Range: bytes=…`); a server that sends the whole file instead leaves it unseekable.
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, bytes.length - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
+      if (start > end) { res.writeHead(416, { ...headers, 'Content-Range': `bytes */${bytes.length}` }); res.end(); return; }
+      res.writeHead(206, { ...headers, 'Content-Type': mime, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${bytes.length}`, 'Content-Length': end - start + 1 });
+      res.end(bytes.subarray(start, end + 1));
+      return;
+    }
+    res.writeHead(200, { ...headers, 'Content-Type': mime, 'Accept-Ranges': 'bytes', 'Content-Length': bytes.length });
     res.end(bytes);
   });
 }).listen(ARTIFACTS_PORT);

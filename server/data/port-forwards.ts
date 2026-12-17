@@ -27,6 +27,7 @@ import type { ChildProcess } from 'node:child_process';
 import { shOn, spawnSsh } from '../lib/helpers.ts';
 import type { PortForward } from '../../shared/types.ts';
 import { machineName } from './machine-name.ts';
+import type { MainPort } from './peer.ts';
 
 /** The dashboard's state folder on every machine: ports.md and ports-open.md are in it. */
 const PORTS_DIR = '"$HOME/.local/state/github-ai-dashboard"';
@@ -193,9 +194,13 @@ export class PortForwards {
     mine.set(ask.port, held);
   }
 
-  /** Every port this machine opens now, as the URL it opens at here: what a display forwards to (peer.ts PeerInfo.ports). */
-  openHere(): string[] {
-    return [...this.held.values()].flatMap((ports) => [...ports.values()]).filter((held) => held.state === 'open' && held.url).map((held) => held.url!).sort();
+  /**
+   * Every port this machine opens now: the URL it opens at here, what a display forwards to (peer.ts PeerInfo.ports),
+   * and the name of the machine it comes from (`nameOf` its host), which needs no tunnel to its own port.
+   */
+  openHere(nameOf: (host: string | null) => string): MainPort[] {
+    return [...this.held].flatMap(([host, ports]) => [...ports.values()].filter((held) => held.state === 'open' && held.url).map((held) => ({ url: held.url!, machine: nameOf(host) })))
+      .sort((a, b) => a.url.localeCompare(b.url));
   }
 
   /** What each display said about the ports it holds: by its machine's name. */

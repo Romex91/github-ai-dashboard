@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { rmSync } from 'node:fs';
 import { spawnSsh } from '../lib/helpers.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
-import type { PeerInfo } from './peer.ts';
+import type { MainPort, PeerInfo } from './peer.ts';
 
 /** This machine as a display: which machine is its main, how it reaches it, and the main's ports. Per machine: never synced. */
 export interface PeerLink {
@@ -85,7 +85,7 @@ export class MainLink {
   /** Run when the main says another machine is the main host now: this display follows it, rather than show it through the old one. */
   onMoved: (main: string) => void = () => undefined;
   /** Run each time the main says what it is: the ports it opens (URLs there), for the display to hold tunnels to. */
-  onPorts: (ports: string[]) => void = () => undefined;
+  onPorts: (ports: MainPort[]) => void = () => undefined;
 
   constructor(link: PeerLink, myPort: number) {
     this.link = link;

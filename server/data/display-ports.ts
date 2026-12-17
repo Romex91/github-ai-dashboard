@@ -17,6 +17,7 @@
 // one whose link the main holds (`-R`) says each port failed, and why.
 import { closeTunnel, localPorts, openTunnel, type DisplayPort, type Tunnel } from './port-forwards.ts';
 import { machineName } from './machine-name.ts';
+import type { MainPort } from './peer.ts';
 
 export class DisplayPorts {
   /** By the port's URL on the main. */
@@ -35,12 +36,13 @@ export class DisplayPorts {
   /** One change at a time: two quick ones would open the same tunnel twice. */
   private queue: Promise<void> = Promise.resolve();
 
-  /** The main opens exactly these (URLs there) now: hold a tunnel to each, close the rest, and say where they open. */
-  want(urls: string[]): void {
-    this.queue = this.queue.then(() => this.hold(urls)).catch((err: Error) => console.error(`ports of ${this.main}: could not be held here —`, err.message));
+  /** The main opens exactly these now: hold a tunnel to each, close the rest, and say where they open. */
+  want(ports: MainPort[]): void {
+    this.queue = this.queue.then(() => this.hold(ports)).catch((err: Error) => console.error(`ports of ${this.main}: could not be held here —`, err.message));
   }
 
-  private async hold(urls: string[]): Promise<void> {
+  private async hold(ports: MainPort[]): Promise<void> {
+    const urls = ports.map((port) => port.url);
     for (const [at, tunnel] of this.held) {
       if (urls.includes(at)) continue;
       closeTunnel(tunnel);
@@ -51,6 +53,12 @@ export class DisplayPorts {
       if (held && held.state !== 'failed') continue;
       if (held) closeTunnel(held);
       const remote = Number(new URL(at).port);
+      // A port from this machine is already here, at its own number: a tunnel onto it would find it busy, and the
+      // agent that asked for it was refused (linux-fast, 2026-12-16: twin servers on 7200/7202).
+      if (ports.find((port) => port.url === at)?.machine === machineName()) {
+        this.held.set(at, { url: `http://localhost:${remote}`, state: 'open', child: null });
+        continue;
+      }
       if (!this.alias) {
         this.held.set(at, { url: null, state: 'failed', error: `${this.main} holds this display's link, so ${machineName()} has no ssh to ${this.main} to forward its ports through`, child: null });
         continue;

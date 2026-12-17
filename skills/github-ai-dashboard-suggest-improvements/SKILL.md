@@ -37,19 +37,12 @@ Each idea is a decision report (`report new --kind decision`) of three or four o
 
 Run `report show` on each and fix every rule it lists.
 
-## 3. Two modes
-
-The superpowers skill's "Deep-review-driven development" decides which, from how the user engages:
-
-- **Micromanagement** (the user is here and answers fast): build ONE idea's report, attach it, ask, then the next. Never sit on a finished report while you build the next.
-- **Long task** (the user is away or answers slowly): build every idea's report first, attach none, then walk through them in order.
-
-## 4. Walk through them, one at a time
+## 3. Walk through them, one at a time
 
 For each idea in order:
 
 1. **Attach ONE report**, titled by the idea: `report attach --report <name> --artifact-title "Idea: <the idea in a few words>"`. Make the row red: `status ask <name> "Idea: <a few words> — answer in terminal <tmux session>"`.
-2. **Ask ONE question** with `report ask`, in the background. Start it with the report's file name (`Report <name>.html.`), then the idea in plain words, word for word the report's title. Options in the report's order, with the same letters and names: **"Keep current behavior"** first, as superpowers' Decisions says, then the implementations. Mark the one you recommend "(Recommended)", wherever it is — "Keep current behavior" too, when the evidence says so. Each option reads alone, without the report.
+2. **Ask ONE question** with `report ask`. Start it with the report's file name (`Report <name>.html.`), then the idea in plain words, word for word the report's title. Options in the report's order, with the same letters and names: **"Keep current behavior"** first, as superpowers' Decisions says, then the implementations. Mark the one you recommend "(Recommended)", wherever it is — "Keep current behavior" too, when the evidence says so. Each option reads alone, without the report.
 3. **"Keep current behavior":** log it and go to the next idea. Delete nothing: the report stays as history.
 4. **An implementation picked:** apply its patch (`git apply <letter>.patch`), finish it, check it, and log it. If it changes what another idea's report shows, rebuild that report before you attach it.
 5. **A typed answer or a change to an option:** a new round. Rebuild the report with their change, attach it again under the same name, ask again.
