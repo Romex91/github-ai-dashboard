@@ -28,11 +28,16 @@ mkdirSync(AI_CACHE_DIR, { recursive: true });
  * was deleted 3 days on, and the next restart asked opus the same question again.
  */
 export function readCacheEntry(key: string): CacheEntry | null {
+  return touchCacheEntry(key) ? readJson(`${AI_CACHE_DIR}${key}.json`, null) : null;
+}
+
+/** Mark the answer under `key` as in use, as reading it does; false when there is none. For an answer held in memory too. */
+export function touchCacheEntry(key: string): boolean {
   const path = `${AI_CACHE_DIR}${key}.json`;
-  if (!existsSync(path)) return null;
+  if (!existsSync(path)) return false;
   const now = new Date();
   utimesSync(path, now, now);
-  return readJson(path, null);
+  return true;
 }
 
 export function writeCacheEntry(key: string, entry: CacheEntry): void {
