@@ -106,6 +106,12 @@ function stackGroups(items: DashItem[], stacks: PrStack[], row: (item: DashItem)
 
 /** The headings of a dashboard table; a table of issues has no CI, and its column stays for the others' sake. */
 function dashHeadings(kind: RowKind, query: string): Record<string, Heading> {
+  // A pull request's table reads as one: its state, the pull request (title over repo and branch), the AI's summary.
+  if (kind === 'Pr') return {
+    'state-col': { label: 'Status', sorts: true }, 'title-col': { label: 'Pull request', sorts: true },
+    'repo-col': { label: 'Repo', sorts: true, quiet: true }, 'branch-col': { label: 'Branch', sorts: true, quiet: true },
+    'status-col': { label: 'AI summary', sorts: true }, 'ci-col': { label: 'CI', sorts: true }, 'days-col': { label: 'Age', sorts: true },
+  };
   return {
     'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: kind === 'Checkout' ? 'PR' : 'Title', sorts: true },
     'path-col': { label: 'Path', sorts: true }, 'branch-col': { label: 'Branch', sorts: true },
@@ -502,6 +508,31 @@ ${ROW_CSS}
         .nav-tab:hover { color: #c9d1d9; }
         .nav-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
         .nav-focus { align-self: center; margin-left: 8px; }
+        /* The Pull Requests tab: a card table in the app's sans face, branch and numbers in mono. */
+        #tab-prs { font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif; }
+        #tab-prs .branch-name, #tab-prs .pr-num, #tab-prs .clone-badge { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; }
+        #tab-prs h1.section-heading { display: none; }
+        #tab-prs h2 { font-size: 15px; font-weight: 600; color: #e6edf3; margin: 18px 0 10px; }
+        #tab-prs hr.subdivider { border: 0; margin: 0 0 18px; }
+        #tab-prs table { border-collapse: separate; border-spacing: 0; background: #151b23; border: 1px solid #262f3b; border-radius: 10px; overflow: hidden; }
+        #tab-prs th { font-size: 12px; font-weight: 500; text-transform: none; color: #6e7681; padding: 9px 12px; border-bottom: 1px solid #262f3b; }
+        #tab-prs td { padding: 10px 12px; border-bottom: 1px solid #262f3b; }
+        #tab-prs tbody:last-child tr:last-child td { border-bottom: 0; }
+        #tab-prs tbody tr:hover { background: #1c2430; }
+        #tab-prs a.pr-title { color: #e6edf3; font-weight: 600; font-size: 13.5px; }
+        #tab-prs a.pr-title:hover { color: #58a6ff; }
+        #tab-prs .repo-col { color: #8b949e; font-weight: 400; font-size: 12px; }
+        #tab-prs .branch-col { color: #6e7681; }
+        /* The AI's words are the summary, quiet beside the chip that carries the colour. */
+        #tab-prs td.status-col, #tab-prs td.status-col.status-good, #tab-prs td.status-col.status-bad { color: #c9d1d9; font-size: 13px; }
+        #tab-prs .status-text.loading { color: #8b949e; }
+        #tab-prs .ci-col { text-align: center; font-size: 12px; }
+        #tab-prs .days-col { text-align: left; font-size: 12.5px; }
+        table.cw-myPrs th.state-col, table.cw-reviewPrs th.state-col { width: 10%; }
+        table.cw-myPrs th.title-col, table.cw-reviewPrs th.title-col { width: 38%; }
+        table.cw-myPrs th.status-col, table.cw-reviewPrs th.status-col { width: 38%; }
+        table.cw-myPrs th.ci-col, table.cw-reviewPrs th.ci-col { width: 7%; }
+        table.cw-myPrs th.days-col, table.cw-reviewPrs th.days-col { width: 7%; }
         .tab-panel { display: none; }
         .tab-panel.active { display: block; }${SKILLS_CSS}${PROMPT_CSS}${COLUMNS_MENU_CSS}
         .action-btn-archive { color: #f85149; border-color: #f85149; position: relative; }

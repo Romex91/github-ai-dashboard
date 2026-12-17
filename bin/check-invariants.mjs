@@ -2483,7 +2483,7 @@ check('an unreachable host is walked again by itself, and an open page sees its 
   // A column sort moves the last <tbody> only; a stack is a <tbody> before it, so it keeps its own order.
   check('a stack keeps its order whatever column the table is sorted by',
     /const b = el\.tBodies\[el\.tBodies\.length - 1\];/.test(read('server/render/row-render.ts'))
-      && /<tbody class="stack" data-testid="stack-group">[\s\S]*?<td colspan="6">[\s\S]*?<\/tbody>[\s\S]*?<tbody>/.test(rendered)
+      && /<tbody class="stack" data-testid="stack-group">[\s\S]*?<td colspan="5">[\s\S]*?<\/tbody>[\s\S]*?<tbody>/.test(rendered)
       && /Stack #7/.test(rendered) && /stack is missing locally/.test(rendered),
     'stacked PRs that a column sort scatters among the others');
 }
@@ -2699,12 +2699,16 @@ let failed = 0;
 
 // --- a row's columns: shown, ordered and connected per kind, from its right-click menu ---------
 {
-  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { ColumnLayoutStore } = await import('../server/data/column-layout.ts');
   const { prRow, ctxFor, fitCell, branchCell, headingRow } = await import('../server/render/row-render.ts');
   const dir = mkdtempSync(join(tmpdir(), 'ghd-columns-'));
+  // A layout saved flat, every column its own: the default connects a pull request's title, repo and branch.
+  const flat = { order: ['repo-col', 'title-col', 'branch-col', 'status-col', 'ci-col', 'days-col', 'state-col'], hidden: [], joined: [] };
+  writeFileSync(join(dir, 'column-layout.json'), JSON.stringify({ Pr: flat }));
+  const fresh = new ColumnLayoutStore(mkdtempSync(join(tmpdir(), 'ghd-columns-'))).all().Pr;
   const store = new ColumnLayoutStore(dir);
   store.join('Pr', 'branch-col');
   store.toggle('Pr', 'days-col');
@@ -2721,7 +2725,10 @@ let failed = 0;
       // The menu opens from the headings; a row keeps the browser's menu (open a link in a new tab, copy a text).
       && !/contextmenu/.test(row) && /^<tr data-on:contextmenu="[^"]*\/api\/columns-menu\?kind=Pr/.test(headingRow('mine', 'Pr', layouts, {}, ''))
       && fitCell({ layouts }, 'Pr', 'branch-col', branchCell(3, 'b')).startsWith('<div class="branch-col')
-      && fitCell({ layouts: DEFAULT_COLUMN_LAYOUTS }, 'Pr', 'branch-col', branchCell(3, 'b')).startsWith('<td class="branch-col'),
+      && fitCell({ layouts: { ...DEFAULT_COLUMN_LAYOUTS, Pr: flat } }, 'Pr', 'branch-col', branchCell(3, 'b')).startsWith('<td class="branch-col')
+      // Nothing saved: one Pull request column, the title over its repo and branch.
+      && JSON.stringify(fresh.joined) === JSON.stringify([['title-col', 'repo-col'], ['repo-col', 'branch-col']])
+      && fitCell({ layouts: DEFAULT_COLUMN_LAYOUTS }, 'Pr', 'branch-col', branchCell(3, 'b')).startsWith('<div class="branch-col'),
     'a patch that sends a <td> into a connected column, a hidden column whose cell is gone, or a row whose right-click no longer opens the browser\'s menu');
   check('a column moved out of its pair lets go of the pair; only neighbours connect; the layout is a synced setting',
     joined.joined.some(([a, b]) => a === 'branch-col' && b === 'status-col') && split.joined.length === 0 && split.order[0] === 'status-col'

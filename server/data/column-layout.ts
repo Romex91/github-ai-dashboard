@@ -4,7 +4,7 @@
 // (settings-sync.ts) and every machine lays its rows out the same way.
 import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
-import { ROW_COLUMNS, ROW_KINDS, type ColumnLayout, type ColumnLayouts, type RowKind } from '../../shared/types.ts';
+import { DEFAULT_COLUMN_LAYOUTS, ROW_COLUMNS, ROW_KINDS, type ColumnLayout, type ColumnLayouts, type RowKind } from '../../shared/types.ts';
 
 /** Pairs that are still neighbours in `order`: moving a column away from its partner lets go of the pair. */
 const neighbours = (order: string[], joined: [string, string][]): [string, string][] =>
@@ -16,7 +16,9 @@ const neighbours = (order: string[], joined: [string, string][]): [string, strin
  * place, and a pair that is no longer two neighbours is dropped. So a file from
  * another machine, or from before a column existed, still lays out every column.
  */
-function normal(kind: RowKind, saved: Partial<ColumnLayout> | undefined): ColumnLayout {
+function normal(kind: RowKind, given: Partial<ColumnLayout> | undefined): ColumnLayout {
+  // A kind nobody laid out yet starts from its default layout.
+  const saved = given ?? DEFAULT_COLUMN_LAYOUTS[kind];
   const columns = ROW_COLUMNS[kind];
   const order = [...new Set((saved?.order ?? []).filter((column) => columns.includes(column)))];
   for (const column of columns) {

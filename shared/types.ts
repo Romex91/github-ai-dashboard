@@ -18,6 +18,8 @@ export interface GithubItem {
   number: number;
   updated_at: string;
   author?: string;
+  /** A pull request still marked draft on GitHub, from the list that found it. Absent on issues and on lists saved before it was read. */
+  draft?: boolean;
 }
 
 /**
@@ -427,7 +429,7 @@ export type RowKind = typeof ROW_KINDS[number];
 /** The columns each kind of row has, by their class, in the order they start in. */
 export const ROW_COLUMNS: Record<RowKind, readonly string[]> = {
   Checkout: ['repo-col', 'title-col', 'path-col', 'branch-col', 'status-col', 'artifacts-col', 'questions-col', 'ci-col', 'days-col'],
-  Pr: ['repo-col', 'title-col', 'branch-col', 'status-col', 'ci-col', 'days-col'],
+  Pr: ['state-col', 'title-col', 'repo-col', 'branch-col', 'status-col', 'ci-col', 'days-col'],
   Issue: ['repo-col', 'title-col', 'status-col', 'ci-col', 'days-col'],
   Correspondence: ['repo-col', 'title-col', 'status-col', 'ci-col', 'days-col'],
 };
@@ -443,10 +445,13 @@ export interface ColumnLayout {
   joined: [string, string][];
 }
 export type ColumnLayouts = Record<RowKind, ColumnLayout>;
-/** Every column shown, in its first order, none connected: the layout nobody has changed. */
+/**
+ * The layout nobody has changed: every column shown, in its first order. A pull
+ * request's title, repo and branch are one column, the title over `repo #N · branch`.
+ */
 export const DEFAULT_COLUMN_LAYOUTS: ColumnLayouts = {
   Checkout: { order: [...ROW_COLUMNS.Checkout], hidden: [], joined: [] },
-  Pr: { order: [...ROW_COLUMNS.Pr], hidden: [], joined: [] },
+  Pr: { order: [...ROW_COLUMNS.Pr], hidden: [], joined: [['title-col', 'repo-col'], ['repo-col', 'branch-col']] },
   Issue: { order: [...ROW_COLUMNS.Issue], hidden: [], joined: [] },
   Correspondence: { order: [...ROW_COLUMNS.Correspondence], hidden: [], joined: [] },
 };
