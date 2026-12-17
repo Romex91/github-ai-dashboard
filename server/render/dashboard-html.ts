@@ -579,6 +579,21 @@ ${ROW_CSS}
         /* The AI's words are the summary, quiet beside the chip that carries the colour. */
         #tab-prs td.status-col, #tab-prs td.status-col.status-good, #tab-prs td.status-col.status-bad { color: #c9d1d9; font-size: 13px; }
         #tab-prs .status-text.loading { color: #8b949e; }
+        /* A row's buttons and its prompt tools show while the row is pointed at, or holds the focus. Faded, not
+           removed: they keep their place, and anything that clicks them still can. */
+        #tab-prs tr[data-testid="pr-row"] .row-actions-break { display: none; }
+        #tab-prs tr[data-testid="pr-row"] .row-actions { position: absolute; bottom: 6px; right: 8px; padding: 2px 0 2px 10px; background: #1c2430; white-space: nowrap; }
+        #tab-prs tr[data-testid="pr-row"] .row-actions:not(:has(.action-btn, .inline-action)) { display: none; }
+        #tab-prs tr[data-testid="pr-row"] :is(.row-actions, .prompt-tools) { opacity: 0; transition: opacity .12s; }
+        #tab-prs tr[data-testid="pr-row"]:is(:hover, :focus-within) :is(.row-actions, .prompt-tools) { opacity: 1; }
+        #tab-prs .row-actions .action-btn, #tab-prs .row-actions .inline-action { font: 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; padding: 6px 10px; border-radius: 6px; text-transform: capitalize; }
+        #tab-prs .row-actions .action-btn-accent { color: #e6edf3; background: #0d1117; border-color: #30363d; }
+        #tab-prs .row-actions .action-btn-accent:hover { border-color: #8b949e; background: #161b22; }
+        @media (hover: none), (max-width: 900px) {
+            #tab-prs tr[data-testid="pr-row"] .row-actions { position: static; background: none; padding: 0; }
+            #tab-prs tr[data-testid="pr-row"] .row-actions-break { display: inline; }
+            #tab-prs tr[data-testid="pr-row"] :is(.row-actions, .prompt-tools) { opacity: 1; }
+        }
         #tab-prs .ci-col { text-align: center; font-size: 12px; }
         #tab-prs .days-col { text-align: left; font-size: 12.5px; }
         table.cw-myPrs th.state-col, table.cw-reviewPrs th.state-col { width: 10%; }

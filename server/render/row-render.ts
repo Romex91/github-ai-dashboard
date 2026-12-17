@@ -506,11 +506,14 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
       + (item._pluginChips ?? []).map((plugin) => `<span data-testid="plugin-chip" title="${attr(plugin.title)}">${chip(escapeHtml(plugin.text), 'blue')}</span> `).join('')
       + `<span class="${attr(textCls)}" data-testid="status-text"${attrs({ 'data-ghd-error': isFailed, title: isFailed ? 'Click to copy' : undefined })}>${escapeHtml(text)}</span>${judging}${promptGear({ key }, query)}`
       + (isCorrespondence ? citations(i, ai?.correspondence) : '')
-      + `<br/>`
-      + `<span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span> `
-      + `${archiveBtn} `
-      + (item.section === 'checkout' ? checkoutActions(key, query) : '')
-      + (showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogFor = ${attr(jsString(key))}; $_dialogReady = false; $_dialogOpen = true; ${attr(pickerGet(key, query))}">checkout</span>` : '')
+      + `<br class="row-actions-break"/>`
+      // The row's buttons, together: the Pull Requests tab shows them only while the row is pointed at.
+      + `<span class="row-actions" data-testid="row-actions">`
+        + `<span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span> `
+        + `${archiveBtn} `
+        + (item.section === 'checkout' ? checkoutActions(key, query) : '')
+        + (showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogFor = ${attr(jsString(key))}; $_dialogReady = false; $_dialogOpen = true; ${attr(pickerGet(key, query))}">checkout</span>` : '')
+      + `</span>`
       + toastSlot(`p${i}`)
     + `</td>`
   );
