@@ -801,11 +801,14 @@ export const ROW_CSS = `
         .state-loading { animation: pulse 1.5s ease-in-out infinite; }
         /* A pull request's title over its repo, number and branch (the default Pr layout connects the three). */
         .repo-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+        /* Never broken inside a word: in its own column a long name is cut with an ellipsis instead. */
         .repo-name { white-space: nowrap; }
+        td.repo-col:has(.repo-name) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
         .pr-num { color: #6e7681; }
         td.cell-group > div { width: auto; }
         td.cell-group > div.title-col + div.repo-col { margin-top: 3px; }
         td.cell-group > div.repo-col, td.cell-group > div.repo-col + div.branch-col { display: inline; }
+        td.cell-group > div.repo-col + div.branch-col::before { content: ' '; }
         td.cell-group > div.repo-col + div.branch-col:has(.branch-name)::before { content: ' · '; color: #6e7681; }
         .ci-mark { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 700; cursor: default; }
         .ci-failing { color: #ff7b72; background: rgba(248,81,73,.14); }

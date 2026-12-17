@@ -70,6 +70,7 @@ export const AGENT_SETUP_CSS = `
         .agent-offer-line { display: flex; align-items: center; gap: 12px; }
         .agent-offer-short { flex: 1; min-width: 0; }
         .agent-offer-details { margin-top: 6px; color: #8b949e; }
+        @media (max-width: 800px) { .agent-offer-line { flex-wrap: wrap; } .agent-offer-short { flex-basis: 100%; order: 1; } }
         .agent-offer code, #agent-setup code { font-size: 12px; }
         .agent-offer-buttons { display: flex; gap: 6px; flex-shrink: 0; }
         .agent-offer .dlg-btn { font: 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; padding: 7px 12px; border-radius: 7px; }

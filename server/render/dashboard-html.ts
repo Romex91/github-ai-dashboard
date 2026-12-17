@@ -159,7 +159,7 @@ const PR_FILTER_SIGNAL = "{myPrs: '', reviewPrs: ''}";
 
 /** What hides the rows a filter chip leaves out, for each table of pull requests. */
 const PR_FILTER_CSS = ['myPrs', 'reviewPrs'].map((key) => PR_FILTERS.map(({ id, states }) =>
-  `table.cw-${key}[data-filter="${id}"] tr[data-testid="pr-row"]:not(:has(${states.map((state) => `[data-state="${state}"]`).join(', ')}))`).join(',\n        ')).join(',\n        ')
+  `table.cw-${key}[data-filter="${id}"] tr[data-testid="pr-row"]:not(:has(${states.map((state) => `.state-pill[data-state="${state}"]`).join(', ')}))`).join(',\n        ')).join(',\n        ')
   + ' { display: none; }';
 
 /** Which kind of row each dashboard table holds: whose column layout its headings follow. */
@@ -542,16 +542,18 @@ ${ROW_CSS}
         @keyframes scan-spin { to { transform: rotate(360deg); } }
         /* The app bar runs the page's full width, over the body's padding. */
         .sticky-header { position: sticky; top: 0; z-index: 100; background: #0d1117; padding-bottom: 0; margin: -10px -10px 0; }
-        .app-bar { height: 52px; display: flex; align-items: stretch; gap: 24px; padding: 0 20px; background: #151b23; border-bottom: 1px solid #262f3b;
+        .app-bar { min-height: 52px; display: flex; flex-wrap: wrap; align-items: stretch; column-gap: 24px; padding: 0 20px; background: #151b23; border-bottom: 1px solid #262f3b;
             font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif; }
         .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; color: #e6edf3; white-space: nowrap; }
         .brand-mark { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #4493f8, #a371f7); }
-        .nav-tabs { display: flex; gap: 2px; min-width: 0; }
+        .nav-tabs { display: flex; gap: 2px; min-width: 0; height: 52px; overflow-x: auto; scrollbar-width: none; }
         .nav-tab { display: flex; align-items: center; gap: 7px; color: #8b949e; text-decoration: none; padding: 0 12px; font-weight: 500; font-size: 13.5px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
         .nav-tab:hover { color: #e6edf3; }
         .nav-tab.active { color: #e6edf3; border-bottom-color: #4493f8; }
         .tab-count { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: #1c2430; color: #8b949e; }
-        .app-bar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; color: #6e7681; font-size: 12.5px; white-space: nowrap; }
+        .app-bar-right { margin-left: auto; min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: #6e7681; font-size: 12.5px; white-space: nowrap; }
+        /* The dialogs the bar's buttons open are not the bar: they keep the page's own text. */
+        .app-bar :is(.focus-dialog, .term-attn-panel) { white-space: normal; color: #c9d1d9; font: 12px/1.5 'JetBrains Mono', monospace; text-align: left; }
         .app-bar-right .update-btn, .app-bar-right .push-btn { margin-left: 0; }
         .scan-status { color: #8b949e; }
         .refresh-all, .app-bar .term-focus { height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid #262f3b; background: #1c2430; color: #e6edf3; font: inherit; font-size: 13px; cursor: pointer; }
@@ -569,10 +571,12 @@ ${ROW_CSS}
         #tab-prs { font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif; }
         #tab-prs .branch-name, #tab-prs .pr-num, #tab-prs .clone-badge { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; }
         #tab-prs h1.section-heading { display: none; }
-        #tab-prs h2 { font-size: 15px; font-weight: 600; color: #e6edf3; margin: 18px 0 10px; display: flex; align-items: center; gap: 14px; }
+        #tab-prs h2 { font-size: 15px; font-weight: 600; color: #e6edf3; margin: 18px 0 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+        #tab-prs h2 > span:first-child { white-space: nowrap; }
         #tab-prs h2::before { content: none; }
         #tab-prs .section-count { color: #8b949e; font-weight: 500; }
-        .filter-chips { display: flex; gap: 6px; }
+        .filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+        .filter-chip { white-space: nowrap; }
         .filter-chip { font-size: 12.5px; font-weight: 400; padding: 3px 10px; border-radius: 999px; border: 1px solid #262f3b; color: #8b949e; cursor: pointer; }
         .filter-chip:hover { color: #e6edf3; border-color: #3a4554; }
         .filter-chip.on { background: #1c2430; color: #e6edf3; border-color: #3a4554; }
@@ -588,6 +592,8 @@ ${ROW_CSS}
         #tab-prs td { padding: 10px 12px; border-bottom: 1px solid #262f3b; }
         #tab-prs tbody:last-child tr:last-child td { border-bottom: 0; }
         #tab-prs tbody tr:hover { background: #1c2430; }
+        /* A stack's line down its left: a <tbody> border is not drawn in a table whose borders are separate. */
+        #tab-prs tbody.stack > tr > td:first-child { box-shadow: inset 2px 0 #8957e5; }
         #tab-prs a.pr-title { color: #e6edf3; font-weight: 600; font-size: 13.5px; }
         #tab-prs a.pr-title:hover { color: #58a6ff; }
         #tab-prs .repo-col { color: #8b949e; font-weight: 400; font-size: 12px; }
@@ -598,6 +604,8 @@ ${ROW_CSS}
         /* A row's buttons and its prompt tools show while the row is pointed at, or holds the focus. Faded, not
            removed: they keep their place, and anything that clicks them still can. */
         #tab-prs tr[data-testid="pr-row"] .row-actions-break { display: none; }
+        /* Room on the right of the summary, so the buttons that appear there cover none of its words. */
+        #tab-prs tr[data-testid="pr-row"] > td.status-col:has(.row-actions :is(.action-btn, .inline-action)) { padding-right: 120px; }
         #tab-prs tr[data-testid="pr-row"] .row-actions { position: absolute; bottom: 6px; right: 8px; padding: 2px 0 2px 10px; background: #1c2430; white-space: nowrap; }
         #tab-prs tr[data-testid="pr-row"] .row-actions:not(:has(.action-btn, .inline-action)) { display: none; }
         #tab-prs tr[data-testid="pr-row"] :is(.row-actions, .prompt-tools) { opacity: 0; transition: opacity .12s; }
@@ -605,13 +613,20 @@ ${ROW_CSS}
         #tab-prs .row-actions .action-btn, #tab-prs .row-actions .inline-action { font: 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; padding: 6px 10px; border-radius: 6px; text-transform: capitalize; }
         #tab-prs .row-actions .action-btn-accent { color: #e6edf3; background: #0d1117; border-color: #30363d; }
         #tab-prs .row-actions .action-btn-accent:hover { border-color: #8b949e; background: #161b22; }
+        /* A narrow window: each row stacks, its chip, then the pull request, then the summary, CI and age on a line. */
+        @media (max-width: 900px) {
+            #tab-prs tr[data-testid="pr-row"] { border-bottom: 1px solid #262f3b; }
+            #tab-prs tr[data-testid="pr-row"] > td { width: auto; border-bottom: 0; }
+            #tab-prs tr[data-testid="pr-row"] > td:is(.title-col, .status-col) { width: 100%; }
+        }
         @media (hover: none), (max-width: 900px) {
             #tab-prs tr[data-testid="pr-row"] .row-actions { position: static; background: none; padding: 0; }
             #tab-prs tr[data-testid="pr-row"] .row-actions-break { display: inline; }
+            #tab-prs tr[data-testid="pr-row"] > td.status-col { padding-right: 12px; }
             #tab-prs tr[data-testid="pr-row"] :is(.row-actions, .prompt-tools) { opacity: 1; }
         }
         #tab-prs .ci-col { text-align: center; font-size: 12px; }
-        #tab-prs .days-col { text-align: left; font-size: 12.5px; }
+        #tab-prs .days-col { text-align: left; font-size: 12.5px; white-space: nowrap; }
         table.cw-myPrs th.state-col, table.cw-reviewPrs th.state-col { width: 10%; }
         table.cw-myPrs th.title-col, table.cw-reviewPrs th.title-col { width: 38%; }
         table.cw-myPrs th.status-col, table.cw-reviewPrs th.status-col { width: 38%; }

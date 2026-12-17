@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { DEFAULT_COLUMN_LAYOUTS, ROW_COLUMNS, ROW_KINDS, type ColumnLayout, type ColumnLayouts, type RowKind } from '../../shared/types.ts';
 
+/** The pull request layout every data directory had before the Pull request column: each column on its own. */
+const OLD_PR_DEFAULT = JSON.stringify({ order: ['repo-col', 'title-col', 'branch-col', 'status-col', 'ci-col', 'days-col'], hidden: [], joined: [] });
+
 /** Pairs that are still neighbours in `order`: moving a column away from its partner lets go of the pair. */
 const neighbours = (order: string[], joined: [string, string][]): [string, string][] =>
   joined.filter(([a, b]) => order.indexOf(a) >= 0 && order.indexOf(b) === order.indexOf(a) + 1);
@@ -17,8 +20,10 @@ const neighbours = (order: string[], joined: [string, string][]): [string, strin
  * another machine, or from before a column existed, still lays out every column.
  */
 function normal(kind: RowKind, given: Partial<ColumnLayout> | undefined): ColumnLayout {
-  // A kind nobody laid out yet starts from its default layout.
-  const saved = given ?? DEFAULT_COLUMN_LAYOUTS[kind];
+  // A kind nobody laid out yet starts from its default layout. Every change saves all kinds, so a pull
+  // request layout saved exactly as the old untouched default was never laid out by anyone either.
+  const untouched = !given || (kind === 'Pr' && JSON.stringify(given) === OLD_PR_DEFAULT);
+  const saved = untouched ? DEFAULT_COLUMN_LAYOUTS[kind] : given;
   const columns = ROW_COLUMNS[kind];
   const order = [...new Set((saved?.order ?? []).filter((column) => columns.includes(column)))];
   for (const column of columns) {
