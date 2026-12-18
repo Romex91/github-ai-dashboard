@@ -1,6 +1,6 @@
 // The page the tray app's window shows (tray/main.mjs loads `/tray`): the TODO
 // panel (the next step for every PR that is checked out somewhere, from the
-// in-depth judge, with a button that opens that checkout in VS Code), the event feed, newest first, a link that opens the full
+// in-depth judge, with a button that opens that checkout in the user's editor), the event feed, newest first, a link that opens the full
 // dashboard in the browser, the stream that keeps both lists current, and the switches for which kinds of event are
 // shown and notified about.
 //
@@ -18,6 +18,7 @@ import { focusButton, focusDialog, focusPanel, terminalHost, TERMINAL_CSS } from
 import { addItem, checklistRows, checklistToggle, stepId, untick } from './checklist-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
+import { editorDialogHost } from './editor-view.ts';
 import { answerDialogHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
 import { hostLoadValue, hostStyle, type PageHosts } from './host-view.ts';
@@ -31,8 +32,8 @@ export interface TrayView {
   todos: Todo[] | null;
   /** "focus on projects": every checked-out project, checked or not (the TODO bar's button and dialog). */
   focus: Attention['focus'];
-  /** VS Code is installed: a TODO's checkout gets a button to open it there. */
-  vscode: boolean;
+  /** This machine's editor, or null: a TODO's checkout gets a button to open it there. */
+  editor: string | null;
   /** The column widths dragged in the tray's rows and its terminals page's (viewResize). */
   columnWidths: ColumnWidthMap;
   /** How each kind of row lays out its columns. */
@@ -147,7 +148,7 @@ function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
 /** A row's context in the tray: with its PR's place in a stack, which no stack group around it says here. */
 function trayCtx(row: DashItem, view: TrayView): RowCtx {
   const stack = view.stacks[row.html_url];
-  return { ...ctxFor(row, view.query, view.vscode, view.columnLayouts, view.rowView), ...(stack && { stack }) };
+  return { ...ctxFor(row, view.query, view.editor, view.columnLayouts, view.rowView), ...(stack && { stack }) };
 }
 
 function notice({ event, row, drawn }: Notice, view: TrayView): string {
@@ -166,7 +167,7 @@ function notice({ event, row, drawn }: Notice, view: TrayView): string {
 /**
  * One TODO: the step the judge would take first, and under it the checkout to
  * take it in — the very row the Checkouts tab draws (checkoutRow), so the
- * branch, its chips, the status, the failing checks and the VS Code button are the
+ * branch, its chips, the status, the failing checks and the open-in-editor button are the
  * same here and there, and a patch to one reaches the other. Its tmux button
  * opens the terminals page in this window, and what the agents attached to
  * the checkout follows as links.
@@ -463,7 +464,7 @@ export function buildTrayHtml(view: TrayView): string {
         + columnWidthStyle(view.columnWidths)
       + `</head>`
       /* The open tab outlives a reload — a branch change from a TODO reloads the page — as the dashboard's tab does. */
-      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _hiddenOpen: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _qOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}', _hostLoad: ${hostLoadValue(view.pageHosts)}}"`
+      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _hiddenOpen: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _qOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _edOpen: false, _edBusy: false, edCommand: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}', _hostLoad: ${hostLoadValue(view.pageHosts)}}"`
         + ` data-effect="localStorage.setItem('trayPane', $_pane)">`
         + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
@@ -540,6 +541,7 @@ export function buildTrayHtml(view: TrayView): string {
         /* What a row's checkout button opens, as on the dashboard. */
         + dialogHost()
         + checkoutDialogHost()
+        + editorDialogHost()
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
         /* Defines the tmux-term element the terminals dialog is made of, as on the dashboard. */
         + `<script defer src="/public/terminal.ts"></script>`

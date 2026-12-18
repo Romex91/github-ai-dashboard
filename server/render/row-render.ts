@@ -30,7 +30,8 @@ export interface RowCtx {
   i: number;
   key: string;
   query: string;
-  vscode: boolean;
+  /** This machine's editor (editors.ts): the open button's word. Null: none found or picked yet, and the button offers to pick one. False: no button (the TV, which only looks). */
+  editor: string | null | false;
   /** Drawn outside the dashboard's tables, in a dialog or the tray: the row's columns are resized there, per view (viewResize). */
   view?: RowView;
   /** Its PR's place in a stack, said after the title. Only where the stack's own group is not drawn around it: the tray. */
@@ -145,9 +146,9 @@ export function rowSlot(key: string): number {
   return parseInt(createHash('md5').update(key).digest('hex').slice(0, 8), 16);
 }
 
-export function ctxFor(item: DashItem, query: string, vscode: boolean, layouts: ColumnLayouts, view?: RowView): RowCtx {
+export function ctxFor(item: DashItem, query: string, editor: string | null | false, layouts: ColumnLayouts, view?: RowView): RowCtx {
   const key = rowKey(item);
-  return { i: rowSlot(key), key, query, vscode, layouts, ...(view && { view }) };
+  return { i: rowSlot(key), key, query, editor, layouts, ...(view && { view }) };
 }
 
 /**
@@ -480,7 +481,7 @@ export function promptGear(of: { id?: string } & PromptAt, query: string): strin
   return `<span class="prompt-tools">\u2060<span class="prompt-gear" data-testid="prompt-gear" role="button" title="customize AI prompt" data-on:click="@get('${href('/api/prompt-editor', of, query)}')">⚙</span>${bad}</span>`;
 }
 
-/** The tmux / artifacts / VS Code buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
+/** The tmux / artifacts / open-in-editor buttons a row earns: a checkout row's own path, or wherever the scan found the PR checked out. */
 export function rowActions(item: DashItem, ctx: RowCtx): string {
   if (item._checkoutPath) return inlineActions(ctx, item._checkoutPath);
   return cloneDecorations(ctx, item.clones ?? []).actions;
@@ -595,24 +596,31 @@ export function liveStream(query: string, live: boolean, build: string): string 
 }
 
 /**
- * A row's tmux / artifacts / open-in-VS Code buttons for the clone at `clonePath`.
+ * A row's tmux / artifacts / open-in-editor buttons for the clone at `clonePath`.
  *
  * The tmux button is a link to the clone's terminals page (terminals-page-html.ts).
  * In the tray the tray app opens that page in the browser (tray/main.mjs).
  * Also the checkout dialog's, for a clone it cannot switch (repo-picker-view.ts).
  */
-export function inlineActions({ query, vscode }: Pick<RowCtx, 'query' | 'vscode'>, clonePath: string): string {
+export function inlineActions({ query, editor }: Pick<RowCtx, 'query' | 'editor'>, clonePath: string): string {
   return (
     `<a class="inline-action" data-testid="tmux-action" href="${href('/terminals', { clonePath }, query)}">tmux terminals${terminalActivityIcon(clonePath)}</a>`
-      + vscodeAction(vscode, clonePath, query)
+      + editorAction(editor, clonePath, query)
   );
 }
 
-/** The open-in-VS Code button for the clone at `clonePath`, when VS Code is installed: on its row and in its terminals page. */
-export function vscodeAction(vscode: boolean, clonePath: string, query: string): string {
-  return vscode
-    ? `<span class="inline-action" data-testid="vscode-action" data-on:click="@post('${href('/api/open-vscode', { clonePath }, query)}')">VS Code</span>`
-    : '';
+/**
+ * The open-in-editor button for the clone at `clonePath`, on its row and in its
+ * terminals page: named after this machine's editor, with a ▾ that picks
+ * another one or a command of the user's own (editorDialog). With none found
+ * and none picked yet, the button is the picker.
+ */
+export function editorAction(editor: string | null | false, clonePath: string, query: string): string {
+  if (editor === false) return '';
+  const pick = `$_edOpen = true; @get('${href('/api/editor-dialog', {}, query)}')`;
+  if (!editor) return `<span class="inline-action" data-testid="editor-pick" title="Pick the app checkouts open in" data-on:click="${attr(pick)}">open in…</span>`;
+  return `<span class="inline-action" data-testid="editor-action" title="Open in ${escapeHtml(editor)}" data-on:click="@post('${href('/api/open-editor', { clonePath }, query)}')">${escapeHtml(editor)}</span>`
+    + `<span class="inline-action editor-pick" data-testid="editor-pick" title="Open checkouts in another app" data-on:click="${attr(pick)}">▾</span>`;
 }
 
 /**
@@ -785,6 +793,8 @@ export const ROW_CSS = `
         td[hidden], th[hidden] { display: none !important; }
         .sort-mark { color: #58a6ff; }
         .inline-action:hover { color: #56d364; border-color: #56d364; background: #223d22; }
+        /* The ▾ that picks the editor sits against its button, as one control. */
+        .inline-action.editor-pick { margin-left: -6px; border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 2px 4px; }
         .term-activity { margin-left: 5px; vertical-align: middle; }
         .term-frozen { color: #79c0ff; font-size: 12px; line-height: 1; }
         .term-active { display: inline-block; width: 10px; height: 10px; box-sizing: border-box; border: 2px solid #3fb950; border-right-color: transparent; border-radius: 50%; animation: term-turn 6s linear infinite; }

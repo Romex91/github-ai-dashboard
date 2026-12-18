@@ -54,6 +54,14 @@ A PR whose branch is checked out in a clone — on this machine or on a connecte
 - It runs again only when something changed: a new commit on the PR or in the checkout, a new comment, a CI result, or an edited prompt.
 - On an ssh host, `claude` must be installed and signed in there.
 
+## Open in your editor
+
+A row with a checkout has a button named after your editor, and a **▾** next to it that picks another one.
+
+- The dashboard finds VS Code, Cursor, Windsurf, VSCodium, Zed, Sublime Text, the JetBrains IDEs and T3 Code: their command on PATH, where their installer puts it, or (macOS) the app in /Applications. The first one found is used until you pick.
+- **Your own command** opens any other app: `{path}` is the checkout's folder and `{host}` its ssh host, for example `open -a "Nova" {path}`.
+- The pick is kept per machine (`data/editor.json`), and not synced: each machine opens what it has.
+
 ## tmux terminals
 
 Every row with a checkout has a **tmux terminals** button. It opens a dialog with the tmux terminals of that checkout side by side, live: you type in them from the page. A checkout with no terminal yet gets its first one when you open the dialog. Close the dialog before opening another checkout's.
@@ -108,13 +116,14 @@ The Checkouts tab has an **ssh hosts…** button. It lists the hosts from
 directory for git clones, the same way the local ones are found. From then on
 its clones are listed next to the local ones — on the Checkouts tab, on a PR's
 row, and in the checkout dialog — shown as `host:~/path`, and everything works
-on them: AI status, checkout, pull, a new clone, tmux terminals, open in VS Code.
+on them: AI status, checkout, pull, a new clone, tmux terminals, open in your editor.
 
 - The host must log in **without a prompt** (a key in your agent, or an entry
   in `~/.ssh/config`). The server has no terminal to answer a password on.
 - **tmux terminal** runs `tmux` on that machine, so it must be installed there.
-- **Open in VS Code** needs the Remote-SSH extension. VS Code is the only
-  editor the dashboard opens.
+- **Open in your editor** works over ssh in VS Code, Cursor, Windsurf and
+  VSCodium (with their Remote-SSH extension) and in Zed. The others open local
+  checkouts only, unless your own command uses `{host}`.
 - **New clone** on a host reuses the address of a clone of the same repo that
   is already there; with none, it runs `gh repo clone` on that machine.
 - Looking is read-only: connecting and refreshing never write to the machine.

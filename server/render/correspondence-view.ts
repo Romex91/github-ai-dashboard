@@ -69,7 +69,7 @@ export interface CorrespondenceView {
   username: string;
   triage: TriageState;
   repoColors: RepoColorMap;
-  vscode: boolean;
+  editor: string | null;
   query: string;
   /** How each kind of row lays out its columns. */
   columnLayouts: ColumnLayouts;
@@ -113,7 +113,7 @@ export function correspondenceFragments(view: CorrespondenceView): { sections: s
     const shown = items.filter((item) => !ctx.archived.has(item.html_url) && !ctx.unimportant.has(item.html_url)).length;
     visible += shown;
     const withAuthor = WITH_AUTHOR.includes(section);
-    const rows = items.map((item) => correspondenceRow(item, ctxFor(item, query, view.vscode, view.columnLayouts), { includeAuthor: withAuthor, includeState: withAuthor }, ctx));
+    const rows = items.map((item) => correspondenceRow(item, ctxFor(item, query, view.editor, view.columnLayouts), { includeAuthor: withAuthor, includeState: withAuthor }, ctx));
     return correspondenceSection(key, label(user, shown), rows.join('\n'), query, view.columnLayouts);
   });
   return {

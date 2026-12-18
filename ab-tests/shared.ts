@@ -127,6 +127,8 @@ const MUTATING_ENDPOINTS = [
   '/api/terminals',                  // create, kill or rename a tmux session, or type into one
   '/api/open-ide',                   // control's name for /api/open-vscode
   '/api/open-vscode',
+  '/api/open-editor',                // opens the checkout in this machine's editor
+  '/api/editor-choice',              // which editor this machine opens checkouts in
   '/api/repo-sync',                  // mutate a local clone's working tree/branch
   '/api/correspondence-archive',
   '/api/correspondence-unimportant',

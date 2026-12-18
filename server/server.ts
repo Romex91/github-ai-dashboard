@@ -58,6 +58,7 @@ import { buildTrayHtml, todoOrderSetting, trayLive, type TrayView } from './rend
 import { promptDialog, promptMeta, promptPreview } from './render/prompt-view.ts';
 import { badAsk, badDialog, badPending } from './render/bad-output-view.ts';
 import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
+import { editorCommandSignal, editorDialog } from './render/editor-view.ts';
 import { skillBar, skillDialogBody, skillDialogLooking, skillDecisions, skillDone, skillHunkPicks } from './render/skills-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
@@ -164,7 +165,7 @@ function todoAnswer(req: http.IncomingMessage): string {
 function trayView(req: http.IncomingMessage): TrayView {
   const kinds = eventSettingsFor(req).kinds();
   const todoOrder = todoOrderFor(req).order();
-  return { todos: todosOf(req), focus: githubService.focusOn(hostsOf(req)), todoOrder, stacks: githubService.stackPlaces(triageFor(req).period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), machine: viewerOf(req), version: VERSION, hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, vscode: githubService.vscode, columnWidths: columnWidthsFor(req).all(), columnLayouts: columnLayoutFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(), historyKeys: terminalKeysFor(req).historyKeys(),
+  return { todos: todosOf(req), focus: githubService.focusOn(hostsOf(req)), todoOrder, stacks: githubService.stackPlaces(triageFor(req).period()), ignoredCheckouts: ignoredCheckoutsFor(req).pieces(), machine: viewerOf(req), version: VERSION, hiddenCheckouts: checkoutsFor(req, hostsOf(req)).hidden, editor: githubService.editor, columnWidths: columnWidthsFor(req).all(), columnLayouts: columnLayoutFor(req).all(), repoColors: githubService.repoColors, ...githubService.notices(kinds), kinds, windowShare: trayWindowFor(req).share(), historyKeys: terminalKeysFor(req).historyKeys(),
     artifacts: githubService.artifactRows(hostsOf(req)), artifactsOrigin: artifactsOriginOf(req), activity: githubService.terminalActivity(hostsOf(req)), now: Date.now(), query: requestQuery(req),
     pageHosts: pageHostsFor(req),
     // An A/B capture waits for the page to go quiet; a stream held open never does.
@@ -184,10 +185,10 @@ function tvView(req: http.IncomingMessage): TvView {
 }
 
 /** What a terminals page draws its checkout's row from — the row, the colours, the artifacts — as this request sees them. */
-function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'terminalArtifacts' | 'artifactsOrigin' | 'query' | 'vscode' | 'columnLayouts' | 'attention' | 'todo' | 'ports' | 'hookPrompts'> {
+function checkoutFor(req: http.IncomingMessage, addr: string): Pick<TerminalDialog, 'checkout' | 'shown' | 'repoColors' | 'terminalArtifacts' | 'artifactsOrigin' | 'query' | 'editor' | 'columnLayouts' | 'attention' | 'todo' | 'ports' | 'hookPrompts'> {
   return {
     checkout: githubService.checkoutOf(addr), shown: githubService.shownOf(addr), repoColors: githubService.repoColors,
-    terminalArtifacts: githubService.terminalArtifacts(addr), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), vscode: githubService.vscode,
+    terminalArtifacts: githubService.terminalArtifacts(addr), artifactsOrigin: artifactsOriginOf(req), query: requestQuery(req), editor: githubService.editor,
     columnLayouts: columnLayoutFor(req).all(), attention: githubService.attention(hostsOf(req), todosOf(req)), todo: githubService.checkoutTodo({ addr }),
     ports: githubService.portsOf(addr, viewerOf(req)), hookPrompts: hookPrompts(),
   };
@@ -364,7 +365,7 @@ function requireRow(req: http.IncomingMessage): DashItem {
   return row;
 }
 
-const rowCtx = (req: http.IncomingMessage, item: DashItem): RowCtx => ctxFor(item, requestQuery(req), githubService.vscode, columnLayoutFor(req).all());
+const rowCtx = (req: http.IncomingMessage, item: DashItem): RowCtx => ctxFor(item, requestQuery(req), githubService.editor, columnLayoutFor(req).all());
 
 /** Everything the correspondence rows are rendered from; `state` overrides the directory's when a route knows better. */
 async function correspondenceView(req: http.IncomingMessage, triage: Triage, state = triage.state()): Promise<CorrespondenceView> {
@@ -374,7 +375,7 @@ async function correspondenceView(req: http.IncomingMessage, triage: Triage, sta
     username: githubService.username,
     triage: state,
     repoColors: githubService.repoColors,
-    vscode: githubService.vscode,
+    editor: githubService.editor,
     query: requestQuery(req),
     columnLayouts: columnLayoutFor(req).all(),
   };
@@ -401,7 +402,7 @@ function patchPicker(patch: Patcher, item: DashItem, ctx: RowCtx, scan: Scan, fi
     cloneTargets: scan.cloneTargets,
     machines: githubService.machinesOf([...scan.cloneTargets, ...scan.clones.map((clone) => clone.path)]),
     query: ctx.query,
-    vscode: githubService.vscode,
+    editor: githubService.editor,
     checking: scan.quick,
   }));
   if (first) signals(patch, { clonePath: scan.cloneTargets[0], _dialogReady: true });
@@ -510,10 +511,10 @@ function fromThisMachine(req: http.IncomingMessage): boolean {
 
 /**
  * What a display answers itself rather than its main: what is about THIS
- * machine — who the main host is, the waiting and update pages, VS Code here, the tray window's
+ * machine — who the main host is, the waiting and update pages, the editor here and its pick, the tray window's
  * size here. (`/public/` too: the same files on both, by the same version.)
  */
-const DISPLAY_LOCAL = new Set(['/api/peer', '/api/display-live', '/api/display/become-main', '/api/display/install-update', '/api/open-vscode', '/api/tray-window']);
+const DISPLAY_LOCAL = new Set(['/api/peer', '/api/display-live', '/api/display/become-main', '/api/display/install-update', '/api/open-editor', '/api/editor-dialog', '/api/editor-choice', '/api/tray-window']);
 /** What a paused machine answers: who it is, the user's pick, and its page's stream. */
 const PAUSED_LOCAL = new Set(['/api/peer', '/api/peer/meet', '/api/peer/picked', '/api/pick-main', '/api/paused-live']);
 
@@ -601,7 +602,7 @@ async function displayAddr(mainAddr: string): Promise<string> {
   // The main holds the link, or the checkout is on a third machine: one of this machine's own ssh hosts may still be it.
   const { alias, failures } = await sshAliasNamed(name, new SshHosts(DATA_DIR).connected());
   if (alias) return cloneAddr(alias, path);
-  throw new Error(`${githubService.machine} cannot open ${name}'s checkouts in VS Code: none of its ssh hosts is ${name}.${failures.length ? ` Not reached: ${failures.join('; ')}` : ''}`);
+  throw new Error(`${githubService.machine} cannot open ${name}'s checkouts in an editor: none of its ssh hosts is ${name}.${failures.length ? ` Not reached: ${failures.join('; ')}` : ''}`);
 }
 
 /**
@@ -761,7 +762,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     // The tab this browser had open last: the page is drawn open on it.
     tab: /(?:^|;\s*)tab=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '',
     repoColors: githubService.repoColors,
-    vscode: githubService.vscode,
+    editor: githubService.editor,
     query: requestQuery(req),
     pluginTabs: pluginTabsFor(req),
   });
@@ -1012,7 +1013,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (githubService.checkoutsChangedSince(since) || hiddenMoved) {
           patchCheckouts(patch, {
             checkouts: pageCheckoutsFor(req, hosts), artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
-            sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
+            sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)), repoColors: githubService.repoColors, editor: githubService.editor, query: requestQuery(req),
             columnLayouts: columnLayoutFor(req).all(),
           });
         }
@@ -1102,7 +1103,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       return sendPatches(req, res);
     });
   } else if (pathname === '/api/peer/checkout-id' && req.method === 'GET') {
-    // A display asking which checkout one of this machine's clone addresses is (its VS Code button).
+    // A display asking which checkout one of this machine's clone addresses is (its open-in-editor button).
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end(githubService.checkoutId(param(req, 'clonePath')));
   } else if (pathname === '/api/peer' && req.method === 'GET') {
@@ -1359,7 +1360,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         const hosts = hostsOf(req);
         patchCheckouts(patch, {
           checkouts: pageCheckoutsFor(req, hosts), artifacts: githubService.artifactRows(hosts), artifactsOrigin: artifactsOriginOf(req),
-          sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req),
+          sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)), repoColors: githubService.repoColors, editor: githubService.editor, query: requestQuery(req),
             columnLayouts: columnLayoutFor(req).all(),
         });
       });
@@ -1791,11 +1792,26 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       await githubService.deleteCheckout(requireRow(req));
       return reloadPage(req, res);
     });
-  } else if (pathname === '/api/open-vscode' && req.method === 'POST') {
+  } else if (pathname === '/api/open-editor' && req.method === 'POST') {
     handlePost(req, res, async () => {
-      if (DISPLAY) await githubService.openVsCodeAt(await displayAddr(param(req, 'clonePath')));
-      else await githubService.openVsCode(param(req, 'clonePath'));
+      if (DISPLAY) await githubService.openEditorAt(await displayAddr(param(req, 'clonePath')));
+      else await githubService.openEditor(param(req, 'clonePath'));
       return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/editor-dialog' && req.method === 'GET') {
+    // The ▾ next to the open button: this machine's editors, and the user's command. A display answers it
+    // itself (DISPLAY_LOCAL): what opens is the clicking machine's.
+    sendPatches(req, res, async (patch) => {
+      const { found, saved, chosen } = await githubService.editorChoices();
+      patch.patchElements(editorDialog({ machine: githubService.machine, found, saved, chosen, query: requestQuery(req) }));
+      signals(patch, { edCommand: editorCommandSignal(saved) });
+    });
+  } else if (pathname === '/api/editor-choice' && req.method === 'POST') {
+    handlePost(req, res, (data) => {
+      const id = param(req, 'id');
+      githubService.chooseEditor(id === 'custom' ? { id, command: String(data.edCommand ?? '') } : { id });
+      // Every open button on the page names the editor: the page is drawn again.
+      return reloadPage(req, res);
     });
   } else if (pathname === '/api/skill-host' && req.method === 'GET') {
     // A click on a host's "Resolve … differing skills" button: every one of them, to decide about.

@@ -39,8 +39,8 @@ export interface TerminalDialog {
   shown: string;
   list: TerminalList;
   query: string;
-  /** VS Code is installed: the checkout's open-in-VS Code button, as on its row. */
-  vscode: boolean;
+  /** This machine's editor, or null: the checkout's open button, as on its row. */
+  editor: string | null;
   /** How each kind of row lays out its columns: the checkout's row follows its kind's. */
   columnLayouts: ColumnLayouts;
   /** Offer to show terminal titles in VS Code (see vscode-settings.ts). */
@@ -187,7 +187,7 @@ function lostWork(sessions: number, log: boolean): string {
  * another branch ends them, and the user gets to look at what they are doing
  * before agreeing.
  */
-export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention, todo, ports, hookPrompts }: TerminalDialog): string {
+export function terminalDialog({ addr, shown, list, query, editor, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention, todo, ports, hookPrompts }: TerminalDialog): string {
   const { sessions, install } = list;
   const blocks = terminalArtifactBlocks(terminalArtifacts, artifactsOrigin, query);
   const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? terminalBar(session.id, [], artifactsOrigin, query);
@@ -205,7 +205,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + todoView(todo, query)
         + portsView(addr, ports, query)
         + attentionView(attention, query, artifactsOrigin);
-  // Bottom right, where the eye lands after the terminals: the yes to the question. The VS Code button is the row's.
+  // Bottom right, where the eye lands after the terminals: the yes to the question. The open-in-editor button is the row's.
   const actions = confirm ? confirmButton(addr, confirm, query) : promptsGear(hookPrompts, query);
   // A new terminal: a tall box right after the last one, where the next card will stand.
   const newBox = confirm || install ? ''
@@ -240,7 +240,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         // signal: a redraw of the dialog (a terminal ends, one is added) keeps it.
         + `<div class="term-row-box" data-testid="term-row-box" data-signals__ifmissing="{_termRowH: 100}" data-style:height="$_termRowH + 'px'">`
           + `<div class="term-row-grip" data-testid="term-row-grip" title="Drag to resize the row" data-on:pointerdown="${attr(ROW_DRAG)}"></div>`
-          + terminalRow(addr, { checkout, repoColors, query, vscode, columnLayouts })
+          + terminalRow(addr, { checkout, repoColors, query, editor, columnLayouts })
         + `</div>`
         + `<span class="term-actions">${actions}</span>`
       + `</div>`
@@ -273,10 +273,10 @@ const ROW_DRAG = 'evt.preventDefault(); const y0 = evt.clientY, h0 = $_termRowH;
  * a slot of its own: the tab or a TODO may hold the very same row on this page,
  * and a page holds an id once. Its stream (`/api/terminals/row`) hands it again whole.
  */
-export function terminalRow(addr: string, { checkout, repoColors, query, vscode, columnLayouts }: Pick<TerminalDialog, 'checkout' | 'repoColors' | 'query' | 'vscode' | 'columnLayouts'>): string {
+export function terminalRow(addr: string, { checkout, repoColors, query, editor, columnLayouts }: Pick<TerminalDialog, 'checkout' | 'repoColors' | 'query' | 'editor' | 'columnLayouts'>): string {
   const id = `term-row-${rowSlot(`terminals\0${addr}`)}`;
   if (!checkout) return terminalRowLoading(addr);
-  const ctx = { ...ctxFor(checkout, query, vscode, columnLayouts, 'terminals'), i: rowSlot(`terminals\0${rowKey(checkout)}`) };
+  const ctx = { ...ctxFor(checkout, query, editor, columnLayouts, 'terminals'), i: rowSlot(`terminals\0${rowKey(checkout)}`) };
   const color = repoColors[checkout.repo.split('/').pop() ?? checkout.repo] || '#8b949e';
   return `<table class="term-row cw-view" id="${id}" data-testid="term-row"><tbody>${checkoutRow(checkout, ctx, color)}</tbody></table>`;
 }
