@@ -2546,7 +2546,8 @@ export class GithubService {
   addItem(subject: string, title: string): void {
     const item = title.trim();
     if (!item) throw new Error('The new TODO item is empty.');
-    if (!this.deeps.has(subject)) throw new Error('That checkout has no checklist. Reload the page.');
+    // The list is the saved one (TodoProgress), there before the judge has read the checkout, and for good where terminals keep the judge away.
+    if (![...this.rows.values()].some((row) => deepSubject(row) === subject)) throw new Error('That checkout is gone. Reload the page.');
     this.progress.add(subject, item, false);
     this.redeepen(subject);
   }
