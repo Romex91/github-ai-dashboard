@@ -377,6 +377,22 @@ the terminals take 37 seconds to open (2026-12-03). Requests a page fires on its
 own go one at a time (`scanTrigger`), and a command per item over ssh is one
 command per host (`readHostHeads`).
 
+## AI calls per event
+
+`node bin/ai-bench.mjs <checkout> [<checkout> ...]` counts the `claude` calls,
+their model and their prompt size (characters; tokens ≈ characters / 4) for each
+thing that asks a model: a cold start, a page open with everything cached, the
+refresh button, prompt saves, a restart, the same with every call failing, and
+the hooks at a typed prompt and at a turn end. `claude` is a stand-in that
+records each call and answers with a canned reply (or an error), so nothing
+reaches Anthropic. `gh` is the real one, read-only and cached on disk
+(`--gh-cache <dir>`), so two checkouts on two branches see the same GitHub data.
+Each checkout's `data/` is deleted: give it copies made for the run
+(`git worktree add ../bench-a <branch>`), never the dashboard you use. A
+checkout whose broken `.git` takes the page down goes in `--ignore <piece,...>`.
+Run it before and after a change that could add model calls; a cached page,
+a refresh and a restart should each stay at 0.
+
 ## Prompts as defaults (development mode)
 
 With `{"promptsAsDefaults": true}` in this checkout's `data/dev.json`, a prompt
