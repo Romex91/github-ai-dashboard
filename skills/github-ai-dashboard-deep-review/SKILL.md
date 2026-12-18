@@ -5,7 +5,7 @@ description: Use whenever the user wants to review something — a diff, a branc
 
 # Deep review
 
-The user reviews a change chunk by chunk, ONE report and ONE question at a time: you attach a chunk's HTML report, ask one question about it, and only then show the next. You change the code as they decide.
+The user reviews a change chunk by chunk, ONE report and ONE question at a time: publish one decision with the annotated diff, then wait for the pick. Name what each pick does. In a PR review, A keeps the base and B saves the candidate. In a checkout review, A removes the hunk and B keeps it.
 
 This skill builds on **github-ai-dashboard-superpowers**: its cooperation log, `status` and `artifact` scripts are used here. Read that skill first if you have not this session.
 
@@ -36,6 +36,23 @@ The PR is stacked. What do you want me to review?
 
 Log it: `sh <superpowers>/scripts/coop log <name> "Review: <what>, <N> files"`.
 
+### Check the checkout before starting
+
+Run `git status --short --untracked-files=all`. If the checkout has unstashed changes, pause the deep review and ask this decision before preparing any hunk. List the affected paths in the steps or a text section. Scope “discard” to the listed changes. Keep ignored files and existing stashes outside this action.
+
+```sh
+report() { node "$SKILL/scripts/report" "$@"; }
+report new --report review-dirty-checkout --kind decision --title "How should I handle unstashed changes before review?" --what-problem "This checkout has changes outside the pinned review source."
+report option --report review-dirty-checkout --letter A --name "Discard changes" --summary "Discard the listed staged, unstaged and untracked changes."
+report option --report review-dirty-checkout --letter B --name "Commit changes" --summary "Review the listed paths, then commit them before starting."
+report option --report review-dirty-checkout --letter C --name "Cancel deep dive" --summary "Leave the checkout as it is and end this review."
+report steps --report review-dirty-checkout --step "Run git status and inspect the listed paths" --outcomes "Discard the listed changes,Commit the listed changes,Stop and leave all files in place"
+report ask --report review-dirty-checkout
+sh "$SKILL/scripts/updates" wait
+```
+
+Execute only the chosen action. Recheck status before resuming and pin the resulting HEAD after a commit. If status changes while the decision waits, show the new list before acting on it.
+
 ## 2. Split it into chunks
 
 A chunk is the set of hunks that must be read together to judge one change in behaviour: a new endpoint with its renderer and its test; a rename across twenty files is one chunk; a fix and an unrelated cleanup in the same file are two. Split by your own judgment, and order the chunks so each one only needs the ones before it.
@@ -48,21 +65,27 @@ In each report, sort the diffs starting from the most interesting to the least i
 
 For every chunk, build the report with superpowers' `scripts/report`, one call per piece (`report help` lists them all). Never write a diff, a line number, JSON or HTML by hand: the diff is git's, and a note finds its line by a piece of the line's text.
 
+For a PR or branch compared against a separate base, A is the confirmed base branch. Pin its commit before preparing candidates. In a clean isolated worktree at that commit, apply just the selected PR change and any companion lines required for the same behavior. Verify the resulting Git diff and save B as an immutable file snapshot.
+
+Set `SKILL` to the superpowers directory, `BASE_REF` to the confirmed base, and `CANDIDATE` to the saved B file. This example uses a timeout change.
+
 ```sh
-R="node <superpowers>/scripts/report"
-$R new --report scan-timeout --kind change --title "Scan timeout raised to 2 s" --summary "…"
-$R option --report scan-timeout --letter A --name "master"
-$R option --report scan-timeout --letter B --name "this branch" [--url <its pull request>]   (a name may carry text to copy in backticks, single-quoted: 'this branch `fix-x`')
-$R code --report scan-timeout --file server/scan.ts [--old-version HEAD] [--new-version worktree]
-$R note --report scan-timeout --section s1 --file server/scan.ts --label "Timeout raised" \
-   --old-line-containing "timeout = 500" --old-note "too short" --new-line-containing "timeout = 2000" --new-note "waits 2 s"
-$R screenshots --report scan-timeout --title "A slow host" --image before.png --image after.png
-$R mark --report scan-timeout --section s2 --label "Slow host" \
-   --target-screenshot 1 --target-x 210 --target-y 140 --target-note "unreachable" \
-   --target-screenshot 2 --target-x 210 --target-y 140 --target-note "listed"
-$R steps --report scan-timeout --under s2 --step "Connect a host that answers in 1 s" --step "Open the Checkouts tab" \
-   --outcomes "Host listed as unreachable, Host listed with its checkouts"
-$R show --report scan-timeout
+report() { node "$SKILL/scripts/report" "$@"; }
+base=$(git rev-parse --verify "${BASE_REF:?Set the confirmed base ref}^{commit}")
+report new --report scan-timeout --kind decision --title "Raise the host scan timeout to two seconds?" --what-problem "Slow hosts can be marked unreachable."
+report option --report scan-timeout --letter A --name "Keep base" --summary "Drop the timeout change. Hosts have 500 ms to answer."
+report option --report scan-timeout --letter B --name "Stash timeout change" --summary "Save only this change. Hosts have two seconds to answer."
+report code --report scan-timeout --file server/scan.ts --old-version "$base" --new-version "file:$CANDIDATE"
+report note --report scan-timeout --section s1 --file server/scan.ts --label "Timeout raised" \
+  --old-line-containing "timeout = 500" --old-note "Slow hosts can time out" \
+  --new-line-containing "timeout = 2000" --new-note "Allows slower responses"
+report screenshots --report scan-timeout --title "A slow host" --image before.png --image after.png
+report mark --report scan-timeout --section s2 --label "Slow host" \
+  --target-screenshot 1 --target-x 210 --target-y 140 --target-note "Unreachable" \
+  --target-screenshot 2 --target-x 210 --target-y 140 --target-note "Listed"
+report steps --report scan-timeout --under s2 --step "Connect a host that answers in one second" --step "Open the Checkouts tab" \
+  --outcomes "Host listed as unreachable,Host listed with its checkouts"
+report show --report scan-timeout
 ```
 
 A side of a note may be a range of lines: `--old-last-line-containing "text on its last line"`, `--new-last-line-containing "…"`. Use one when the decision is a block (a function, a YAML entry, a group of lines): the range is boxed, and the arrow points at its middle. Every line in a range counts as explained. Identical lines (two entries with the same text): the refusal lists them, and `--old-match <n>` / `--new-match <n>` picks one, counted from the top; a range's last line is looked for from its first line on. A new file has no old side: its note takes only the `--new-…` flags (a deleted file only `--old-…`). A renamed file is shown against its old path: `report code --file <new path> --old-file <old path>`.
@@ -79,25 +102,52 @@ New sections print their ids for `--section`. Use subagents, one per chunk, in p
 
 What goes in, only where it applies:
 
-1. **ONE decision.** The one choice in the chunk the user might want otherwise: a name, a data shape, where code lives, a default, what is NOT done, with at most three alternatives. A chunk with two choices is two chunks: split it; a report holds one decision. A chunk with no choice still gets one: "Accept this chunk as it is". What the user already asked for is not a decision: never list it as one. The decision and its alternatives live in your question (step 2 below), never in the report: the report shows only the difference between its two sides. Everything in it serves that one decision: only its lines get red and green arrows. Another change in the same lines is another report.
+1. **ONE decision.** The one choice in the chunk the user might want otherwise: a name, a data shape, where code lives, a default, what is NOT done, with at most three alternatives. A chunk with two choices is two chunks: split it; a report holds one decision. A chunk with no choice still gets one: "Accept this chunk as it is". What the user already asked for is not a decision: never list it as one. The title asks about the one change shown in the paired diff. Annotate only the lines that explain the decision. Another change in the same lines is another report.
 2. **code**: ALWAYS, even when the diff is large: never leave it out or replace it with a summary. The chunk's hunks; each changed file is drawn as its own side-by-side diff. Annotate only the lines of this report's decision: its label sits in a band over the lines, with an arrow to the old line and one to the new line, each with its note. The script diffs the whole file and leaves out every hunk no note of yours points into: it is not this decision, and `report coverage` lists it until the report it belongs to notes it. Annotations say what the diff cannot: why, what else depends on it. Never one that repeats the code.
 3. **shots**: ALWAYS when the chunk alters behaviour, even if it is only a refactor that should not. A `pair` of the real app before and after, by the report rules. Where a screenshot cannot show the behaviour, show it another way: the output of the same command on both sides (`report console`), or a measurement. A chunk that alters behaviour with none of these is not ready to show.
-4. **steps**: with every pair of a bug fix or a feature: the reproduction steps that lead to those screenshots, and `--outcomes`, what each side shows after the last step (comma-separated, left then right). Give them `--under` that pair: a section of their own, drawn inside it, each outcome in its side's color (`--left-side-color`, `--right-side-color`: a fix is red then green).
-5. **pr**: when the chunk is pushed and has a PR, give its URL as `--url` of side B (`report option --letter B`); every file and line number then links to its lines on GitHub.
+4. **steps**: with every pair of a bug fix or a feature: the reproduction steps that lead to those screenshots, and `--outcomes`, what each side shows after the last step (comma-separated, left then right). Give them `--under` that pair: a section of their own, drawn inside it.
+5. **pr**: when the chunk is pushed and has a PR, put the PR URL directly in the decision summary.
 6. **measure**: when the chunk is about speed or size: a profile, a benchmark, a count — run it on both sides and put in the numbers.
 
-Run `report show --report <name>` on each report and fix every rule it lists, with the same calls. `report attach` (step 1 below) checks again and loads the page in headless Chrome: a red box or a console error is a problem. A refused report is not attached: fix every problem it prints and attach again before you ask the question.
+Run `report show --report <name>` on each report and fix every rule it lists, with the same calls. `report ask` checks again and loads the page in headless Chrome: a red box or a console error is a problem. Address any refusal and retry the same decision.
 
 Build every chunk's report before the walk-through, and attach none of them yet: the walk-through attaches them one at a time. Then run `report coverage --old-version <the base under review>`: every line it lists goes into a report (a note in the chunk it belongs to, or a chunk of its own) before the walk-through starts.
+
+### Review the currently checked-out branch
+
+Pin the clean branch tip and identify the exact stashes included in this review. Apply those stashes in order to an isolated worktree at the pinned tip. Record the selected stash IDs and resolve any conflicts before reviewing the resulting changes. Keep that worktree as the review candidate across picks. B is the candidate as it stands, including the selected stash changes and earlier picks. A is a snapshot of B with only the current hunk reversed.
+
+Use the same two-file diff API. In the example `REVIEW_TREE` is the isolated worktree, `PATCH` is the verified forward patch for this hunk, and `SNAPSHOTS` is a stable folder. Confirm the patch targets exactly the files under review. The example shows one tracked file. For a multi-file hunk save each file on both sides and restore the forward patch after capturing A.
+
+```sh
+file=src/retry.ts
+mkdir -p "$SNAPSHOTS"
+cp "$REVIEW_TREE/$file" "$SNAPSHOTS/keep.ts"
+git -C "$REVIEW_TREE" apply --reverse --check "$PATCH"
+git -C "$REVIEW_TREE" apply --reverse "$PATCH"
+cp "$REVIEW_TREE/$file" "$SNAPSHOTS/drop.ts"
+git -C "$REVIEW_TREE" apply "$PATCH"
+
+report new --report checkout-retry --kind decision --title "Keep the retry after a timeout?" --what-problem "This checkout adds a retry that can repeat a slow request."
+report option --report checkout-retry --letter A --name "Remove retry hunk" --summary "Keep the current review candidate without this hunk."
+report option --report checkout-retry --letter B --name "Keep retry hunk" --summary "Keep the current review candidate including this hunk."
+report code --report checkout-retry --file "$file" --old-version "file:$SNAPSHOTS/drop.ts" --new-version "file:$SNAPSHOTS/keep.ts"
+report note --report checkout-retry --section s1 --file "$file" --label "One retry after timeout" --new-line-containing "retryOnce()" --new-note "Can repeat a slow request"
+report show --report checkout-retry
+report ask --report checkout-retry
+sh "$SKILL/scripts/updates" wait
+```
+
+For an added or deleted file use an empty snapshot on the missing side. When edits overlap, rebuild the candidate and the hunk against the latest review state before showing it. Generate and compare the snapshots locally. One `report ask` publishes the pair and opens its discussion.
 
 ## 4. Walk the user through it, one chunk at a time
 
 For each chunk in order:
 
-1. **Attach ONE report**, this chunk's, titled by its decision: `report attach --report red-branch-button --artifact-title "Review: red change-branch button"` (refused: fix what it prints and attach again), then make the row red: `sh <superpowers>/scripts/status ask <name> "Decide: red change-branch button — answer in terminal <tmux session>"`.
-2. **Ask ONE question** with `report ask`. Start it with the report's file name (`Report review-red-branch-button.html.`): the dashboard lists reports by file name, not by title. Then the decision, in plain words ("The change-branch button turns red while … OK?"), word for word the report's title; its options are "Approve", then the decision's alternatives in a few words each, ordered and marked as superpowers' Decisions says: "Approve" first, never "(Recommended)"; an alternative is marked only when you recommend it over your own change. Write the question and each option so they read alone, without the report: say what the choice does in plain words, no names that only the report explains.
-3. **Approved: go to 1 with the next chunk.** Nothing to weigh: log what was approved, by name, and attach the next report.
-4. **An alternative or a typed answer:** the decision is not settled, so do not move on (unless the work is long: 5). Implement it now, then regenerate this report so it shows the new difference: the same calls under the same `--report` name (`report remove --part` takes a piece back; a `code` section re-reads git at every build), and attach it again (the dashboard keeps the history and shows the newest). Ask again: "Approve" now approves what you just implemented, and the version it replaced becomes one of the alternatives ("Back to …"), next to the ones not picked. Repeat until it is approved. Rush each round as superpowers' Decisions says: tests, linters and the like wait until every report is approved. If the change made a report still to come outdated, rebuild it before you show it, or split the chunks again.
-5. **Long work in the background.** When an answer needs long work (new screenshots, a rebuild, a twin-server run) and other reports are ready, start the work in the background and go to 1 with the next ready report. When the work is done, its report is next: attach it again and ask about it as soon as the question now open is answered, ahead of every report still waiting. It keeps its place in the queue and never moves to the end.
+1. **Publish one interactive decision** with `report ask --report scan-timeout`. Keep A and B in base/candidate order. Start `sh "$SKILL/scripts/updates" wait` immediately after publishing and again after each reply.
+2. **A drops the hunk.** In a PR review, discard the isolated candidate. In a checkout review, reverse the verified patch in the review worktree and keep the result for the next hunk.
+3. **B keeps the hunk.** In a checkout review, leave the hunk in the review worktree for subsequent decisions. In a PR review, verify the isolated worktree contains exactly the candidate. Run `git stash push -u -m "$review_label"` there, record the stash object ID, verify the stash patch and advance. Leave earlier stashes, the source branch and the main checkout alone. At the end list accepted stash IDs and dropped changes. For a checkout review, save the final reviewed tree as a patch or ref and report where it is. Applying it to the checked-out branch and dropping the original stashes require a separate instruction.
+4. **An alternative or a typed answer:** revise the same decision and diff. Ask again under the same report name to keep the discussion. If the revision affects another prepared chunk, regenerate that chunk before showing it.
+5. **Long work in the background.** When an answer needs long work (new screenshots, a rebuild, a twin-server run) and other reports are ready, start the work in the background and go to the next ready report. When the work is done, publish its revised decision as soon as the open question is answered, ahead of the remaining reports.
 
-The user may say "approve the rest" or "skip": take them at their word and move on. They may also stop the review: name the decisions left. When the last one is approved, `status set` with what the answers changed.
+The user may say "approve the rest" or "skip": take them at their word and move on. If they stop the review, name the decisions left. When the last decision is settled, use `status set` to record the outcome.
