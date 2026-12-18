@@ -337,7 +337,7 @@ Use Markdown for plans and investigations without changes.
   ...Object.fromEntries(Object.values(CHECKS).map((check): [CheckPromptId, Definition] => [check.id, {
     title: `${(check as Check).level === 'report' ? 'Report check' : 'Stop check'}: ${check.title}`,
     usedBy: (check as Check).level === 'report'
-      ? 'quality feedback once per report per session. Follow-ups also check for a subject change against prior versions and discussion'
+      ? 'one review per report per session, including subject continuity when earlier versions and discussion are available'
       : 'every turn an agent ends in a dashboard terminal: Opus judges it by this one rule, at the same time as the other checks, and the agent is sent back when it finds something. The "Refusal:" is what the agent is told',
     placeholders: [],
     onSave: 'Saving installs the skill again, on the dashboard machine and on every connected ssh host. The next turn is judged with the new text.',

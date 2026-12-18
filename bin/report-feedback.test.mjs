@@ -35,19 +35,19 @@ test('one AI verdict per report and agent session', (t) => {
   assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), 'reject\npass\ninvalid\npass\n');
 });
 
-test('follow-ups send snapshots and discussion, warn once, and reset explicitly', (t) => {
+test('one review uses the active thread and a reset excludes earlier discussions', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'decision-thread-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const skill = new URL('../skills/github-ai-dashboard-superpowers/', import.meta.url);
   for (const path of ['scripts', 'rules', 'assets']) cpSync(new URL(path, skill), join(dir, path), { recursive: true });
-  const env = { ...process.env, HOME: dir, TMUX: '', CLAUDE_CODE_SESSION_ID: 'one', CHROME: join(dir, 'chrome') };
+  const env = { ...process.env, REPORT_TEST_STATE: join(dir, 'state'), TMUX: '', CLAUDE_CODE_SESSION_ID: 'one', CHROME: join(dir, 'chrome') };
   writeFileSync(env.CHROME, '#!/bin/sh\necho ok\n', { mode: 0o755 });
-  writeFileSync(join(dir, 'scripts/checkout-dir'), 'echo "$HOME/state"\n');
+  writeFileSync(join(dir, 'scripts/checkout-dir'), 'echo "$REPORT_TEST_STATE"\n');
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
     import { appendFileSync } from 'node:fs';
     export async function askJson(prompt, system) {
       appendFileSync('calls', JSON.stringify({prompt, system}) + '\\n');
-      return {found: [], changed: prompt.includes('Theme')};
+      return {found: prompt.includes('Current decision:\\n### Decide: Theme') ? ['Use --new-decision for the theme question.'] : []};
     }`);
   function run(cmd, args, status = 0) {
     const result = spawnSync(cmd, args, { cwd: dir, env, encoding: 'utf8' });
@@ -70,18 +70,18 @@ test('follow-ups send snapshots and discussion, warn once, and reset explicitly'
   delete env.ARTIFACT_QUESTION;
   report('set', ['--title', 'Wait for tests?']);
   report('ask');
-  assert.match(calls()[1].prompt, /Run tests\?/);
-  assert.match(calls()[1].prompt, /How long\?/);
-  assert.match(calls()[1].prompt, /Twenty minutes/);
-  assert.doesNotMatch(calls()[1].prompt, /Feedback for BAD/);
+  assert.equal(calls().length, 1);
+  env.CLAUDE_CODE_SESSION_ID = 'two';
   report('set', ['--title', 'Theme', '--what-problem', 'Contrast']);
   const prior = latest();
   assert.match(report('ask', [], 1), /--new-decision/);
   assert.equal(latest(), prior);
-  assert.match(calls()[2].prompt, /Run tests\?/);
-  assert.match(calls()[2].prompt, /Wait for tests\?/);
+  const reportPrompt = calls()[1].prompt;
+  for (const text of ['Run tests?', 'Wait for tests?', 'How long?', 'Twenty minutes', 'Feedback for BAD']) {
+    assert.ok(reportPrompt.includes(text), text);
+  }
   report('ask');
-  assert.equal(calls().length, 3);
+  assert.equal(calls().length, 2);
   // The first version has an answer, but the newest is still pending.
   function blocked(args) {
     const failure = spawnSync(process.execPath, ['scripts/report', 'ask', ...args], { cwd: dir, encoding: 'utf8', env });
@@ -95,16 +95,16 @@ test('follow-ups send snapshots and discussion, warn once, and reset explicitly'
   other('steps', '--step', 'Open PR', '--outcomes', 'Wide,Narrow');
   blocked(['--report', 'layout']);
   blocked(['--report', 'review', '--new-decision']);
-  assert.equal(calls().length, 3);
+  assert.equal(calls().length, 2);
   report('withdraw');
   report('ask', ['--new-decision']);
-  assert.equal(calls().length, 3);
-  env.CLAUDE_CODE_SESSION_ID = 'two';
+  assert.equal(calls().length, 2);
+  env.CLAUDE_CODE_SESSION_ID = 'three';
   report('set', ['--title', 'Colors']);
-  report('ask', [], 1);
-  assert.match(calls()[3].prompt, /Theme/);
-  assert.match(calls()[3].prompt, /Feedback for BAD/);
-  assert.doesNotMatch(calls()[3].prompt, /Twenty minutes|How long\?|Run tests\?/);
+  report('ask');
+  assert.match(calls()[2].prompt, /Theme/);
+  assert.match(calls()[2].prompt, /Feedback for BAD/);
+  assert.doesNotMatch(calls()[2].prompt, /Twenty minutes|How long\?|Run tests\?/);
   writeFileSync(join(latest(), 'answer'), 'A');
   // A pending decision belonging to another terminal must not block this one.
   const foreign = join(dir, 'state/artifacts/20260101-000000-1');

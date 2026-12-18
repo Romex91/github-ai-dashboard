@@ -1,4 +1,4 @@
-Can the user choose confidently from this report? Flag only a misleading comparison or a missing fact that could change the pick. Give the smallest useful fix for each blocker. Include a short report command hint when helpful. Hints below omit common flags. Accept a short report when it settles the choice. Judge only the supplied text. Screenshot pixels and external files are unavailable.
+Can the user choose confidently from this report? Flag only a misleading comparison or a missing fact that could change the pick. Give the smallest useful fix for each blocker. Include a short report command hint when helpful. Hints below omit common flags. Accept a short report when it settles the choice. Judge only the supplied text. Screenshot pixels and external files are unavailable. If prior discussion is supplied, flag a topic change only when the new report is clearly unrelated. Treat user-requested revisions as part of the same decision.
 
 ## Ask one independent question at a time
 
@@ -101,5 +101,11 @@ GOOD: “CI gzip check: A 180 KB, B 186 KB. The 6 KB increase exceeds the limit 
 BAD: “I raised the database limit. CI should pass.”
 Feedback for BAD: “Show the config diff with `report code`, annotate it with `report note` and name both jobs in `report set --summary`.”
 GOOD: “compose.yml — shm_size: 1gb → 2gb. Note: Gives concurrent index builds more shared memory. Job 4496029 failed on shared memory. Job 4497719 passed.”
+
+## Keep the same discussion for revisions of one decision
+
+BAD: “Earlier: When should we run the tests? Current: Which dashboard theme should we ship?”
+Feedback for BAD: “This asks a different question. Run `report ask --report <name> --new-decision` to start a fresh chat.”
+GOOD: “Earlier: When should we run the tests? Current: Should we run smoke tests before review and the full suite during review?”
 
 Refusal: {found}

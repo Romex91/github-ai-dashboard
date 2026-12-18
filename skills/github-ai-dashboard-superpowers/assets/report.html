@@ -326,13 +326,24 @@
       for (const t of a.targets || []) t.arrow_color = SIDES[t.shot]?.color;
     }
   }
+  function proseLinks(text) {
+    let html = '', offset = 0;
+    for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
+      let url = match[0].replace(/[.,;:!?]+$/, '');
+      while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1);
+      html += esc(text.slice(offset, match.index));
+      html += `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`;
+      offset = match.index + url.length;
+    }
+    return html + esc(text.slice(offset));
+  }
   // Text in backticks is something to copy (a branch, a commit, a command): drawn as a chip a click copies. The rest is text.
-  const rich = (text) => String(text ?? '').split('`').map((part, i) => (i % 2 ? `<code data-copy="${esc(part)}" title="Click to copy">${esc(part)}</code>` : esc(part))).join('');
+  const rich = (text) => String(text ?? '').split('`').map((part, i) => (i % 2 ? `<code data-copy="${esc(part)}" title="Click to copy">${esc(part)}</code>` : proseLinks(part))).join('');
   // A side's name where it labels something (an outcome, a bar): its text alone; the chips to copy are in its heads.
   const sideName = (side) => esc(side.name.split('`').filter((_, i) => i % 2 === 0).join(' ').replace(/\s+/g, ' ').trim()) || rich(side.name);
   /** A side's head: its name, linked when it has a link, and the pieces of text a click copies. */
   // A side's link is its name's text; what is in backticks stays a chip beside it.
-  const sideHead = (side) => `<span class="sidehead ${TONE[side.color]}">${side.name.split('`').map((part, i) => (i % 2 ? rich(`\`${part}\``) : part.trim() && side.url ? part.replace(/\S(.*\S)?/, (text) => `<a href="${esc(side.url)}" target="_blank" rel="noopener">${esc(text)}</a>`) : esc(part))).join('')}</span>`;
+  const sideHead = (side) => `<span class="sidehead ${TONE[side.color]}">${side.name.split('`').map((part, i) => (i % 2 ? rich(`\`${part}\``) : part.trim() && side.url ? part.replace(/\S(.*\S)?/, (text) => `<a href="${esc(side.url)}" target="_blank" rel="noopener">${esc(text)}</a>`) : proseLinks(part))).join('')}</span>`;
 
   // ---- the checkout's row on top, as its terminals page draws it (the dashboard's artifacts server sends
   // /<checkout>/__terminals on to that page, one port down; `row=1` draws the row alone, and it opens no shell). Its links
@@ -363,7 +374,7 @@
     if (!R.problem) throw new Error('"problem" is missing: every report says what problem it is about (report set --what-problem)');
     limit('the problem', R.problem, 45);
     head.append(el('p', 'problem', `<b>Problem:</b> ${rich(R.problem)}`));
-    head.append(el('h1', '', esc(R.title)));
+    head.append(el('h1', '', rich(R.title)));
     if (R.summary) head.append(el('p', 'summary', rich(R.summary)));
   } catch (err) { fail(head, err); }
 
@@ -545,11 +556,38 @@
     if (!hunks.length) throw new Error('a diff with no @@ hunk');
     return hunks;
   }
-  function marked(a, b) {
+  function changedSpan(a, b) {
     let p = 0; while (p < a.length && p < b.length && a[p] === b[p]) p++;
     let s = 0; while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+    return [p, s];
+  }
+  function marked(a, b) {
+    const [p, s] = changedSpan(a, b);
     const cut = (x) => (p + s >= x.length ? esc(x) : `${esc(x.slice(0, p))}<mark>${esc(x.slice(p, x.length - s))}</mark>${esc(x.slice(x.length - s))}`);
     return [cut(a), cut(b)];
+  }
+  // Compare the visible prose, then mark its text nodes without altering Markdown elements.
+  function markedMarkdown(a, b) {
+    const left = el('div', '', a), right = el('div', '', b);
+    const [start, suffix] = changedSpan(left.textContent, right.textContent);
+    return [left, right].map((line) => {
+      const end = line.textContent.length - suffix;
+      if (start >= end) return line.innerHTML;
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      let offset = 0;
+      for (const node of nodes) {
+        const text = node.data;
+        const from = Math.max(0, start - offset), to = Math.min(text.length, end - offset);
+        offset += text.length;
+        if (from >= to) continue;
+        const mark = document.createElement('mark');
+        mark.textContent = text.slice(from, to);
+        node.replaceWith(text.slice(0, from), mark, text.slice(to));
+      }
+      return line.innerHTML;
+    });
   }
   function pairs(lines) {
     const rows = [];
@@ -702,8 +740,14 @@
     const code = f.md && [fences(typeof f.old === 'string' ? f.old.split('\n') : []), fences(typeof f.new === 'string' ? f.new.split('\n') : [])];
     const row = ([a, b]) => {
       const same = a && b && a === b;
-      const [ma, mb] = f.md ? [a && mdLine(a.s, code[0].has(a.o)), b && mdLine(b.s, code[1].has(b.n))]
-        : a && b && !same ? marked(a.s, b.s) : [a && esc(a.s), b && esc(b.s)];
+      let ma, mb;
+      if (f.md) {
+        ma = a && mdLine(a.s, code[0].has(a.o));
+        mb = b && mdLine(b.s, code[1].has(b.n));
+        if (a && b && !same) [ma, mb] = markedMarkdown(ma, mb);
+      } else {
+        [ma, mb] = a && b && !same ? marked(a.s, b.s) : [a && esc(a.s), b && esc(b.s)];
+      }
       const left = a ? `${num(f, '-', a.o)}<td class="sign">${same ? '' : '-'}</td><td class="${same ? '' : 'del'}" data-left="${a.o}">${ma}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
       const right = b ? `${num(f, '+', b.n)}<td class="sign">${same ? '' : '+'}</td><td class="${same ? '' : 'add'}" data-right="${b.n}">${mb}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
       return `${bandsOver(a, b)}<tr>${left}${gap}${right}</tr>`;

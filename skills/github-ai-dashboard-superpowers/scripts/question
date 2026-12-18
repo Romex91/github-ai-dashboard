@@ -86,6 +86,7 @@ case "$cmd" in
       ! grep -q '"pid"' "$d/ask" || continue
       [ "$(sed -n 's/^terminal_id=//p' "$d/meta")" = "$terminal_id" ] || continue
       printf 'The user picked on "%s":\n\n%s\n\n' "$(sed -n 's/^title=//p' "$d/meta")" "$(cat "$f")"
+      printf '%s\n\n' "To answer a question in this message, run: printf '%s\\n' '<your response>' | sh \"$here/question\" answer '<their exact question>' -"
       : > "$d/answer.told"
     done
     set -- "$store"/*/followups/*.md

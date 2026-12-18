@@ -178,9 +178,21 @@ report ask --report review
 sh "$SKILL/scripts/updates" wait
 ```
 
-Quality feedback runs once per report per agent session. Follow-ups check for a topic change against earlier reports and discussion. Address any feedback and ask again. Every ask checks structure and rendering. `ask` attaches and replaces the pending version. Reuse the slug for follow-ups, or run `report ask --report review --new-decision` for a fresh chat. If a topic warning is mistaken, repeat the unchanged ask to continue.
+Each `ask` publishes and checks rendering. The first AI review per report per session uses any earlier versions and discussion. Later asks in the session skip AI review. Use `report ask --report review --new-decision` for a different topic.
 
-For UI choices, include a running screenshot per option in order. For files or draft replies, compare actual versions with `report code --report reply --file reply.txt --option-version file:a.txt --option-version file:b.txt`.
+After a comment, update the same decision. Run one listener per terminal and restart it after handling each notice.
+
+```sh
+report set --report review --summary "The smoke suite takes two minutes."
+report option --report review --letter B --name "Review after smoke tests" --summary "The full suite runs during review."
+report show --report review
+report ask --report review
+sh "$SKILL/scripts/updates" wait
+```
+
+Paste PR and reference URLs directly into report prose. Keep literal URLs in backticks.
+
+For screens, capture each running option in order. For files, use the paired diff in **deep-review** or the three/four-option example in **suggest-improvements**.
 
 # Code review
 
