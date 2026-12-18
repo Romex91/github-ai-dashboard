@@ -661,9 +661,9 @@ function codeFile(f) {
 }
 
 // ---- the built page
-const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.gif': 'image/gif', '.webp': 'image/webp' };
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.gif': 'image/gif', '.webp': 'image/webp', '.webm': 'video/webm', '.mp4': 'video/mp4' };
 const inline = (slug, name) => `data:${MIME[extname(name)] || 'application/octet-stream'};base64,${readFileSync(join(dirOf(slug), name)).toString('base64')}`;
-/** The report as the page reads it: diffs from git, images inlined. */
+/** The report as the page reads it: diffs from git, images and videos inlined. report.html is the whole report: a copy of that one file shows all of it. */
 function built(slug, r) {
   return {
     ...r,
@@ -678,6 +678,7 @@ function built(slug, r) {
       }
       // A command's output (report console) has no picture: the page draws its text.
       if (s.type === 'shots') return { ...s, shots: s.shots.map(({ image, ...shot }) => ({ ...shot, ...(image ? { src: inline(slug, image) } : {}) })) };
+      if (s.type === 'screencast') return { ...s, sides: s.sides.map((x) => (x?.video ? { ...x, video: inline(slug, x.video) } : x)) };
       return s;
     }),
   };
@@ -1337,10 +1338,11 @@ async function main() {
       refuse(`“${pending.title}” is pending. This terminal allows one pending decision. Ask again after the user answers, or discard the pending decision with report withdraw --report ${pending.report}. ${proseReminder}`);
     }
     // One key for the report, the same for all its versions: its page sends it with the pick, and the dashboard takes no pick without it.
+    // It stays in this file, next to the page: the dashboard's artifacts server hands it to the page there, and a copy of report.html holds none.
     const keyFile = join(dirOf(slug), 'key');
     if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(24).toString('hex'));
     const key = readFileSync(keyFile, 'utf8').trim();
-    r.ask = { key };
+    r.ask = { asked: true };
     const title = a.one('artifact-title') || `Decide: ${r.title}`;
     const { out } = build(slug, r);
     const found = rules(r);

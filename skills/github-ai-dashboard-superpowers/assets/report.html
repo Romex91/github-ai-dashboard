@@ -80,6 +80,8 @@
   [hidden] { display: none !important; }
   /* The checkout's row, as on its terminals page, above the report: its buttons, chips and status. */
   iframe#checkoutrow { display: block; width: calc(100vw - 80px); height: 100px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 12px; }
+  /* Out of the page's flow and see-through, never hidden or of zero size: Chrome does not draw such a frame, and its page would never say its height. */
+  iframe#checkoutrow.unanswered { position: absolute; opacity: 0; pointer-events: none; }
   a.closereport { position: fixed; top: 10px; right: 14px; z-index: 20; width: 36px; height: 36px; display: grid; place-items: center; font: 26px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 50%; text-decoration: none; }
   a.closereport:hover { background: #f5f7f9; }
   /* A pick on its way: the whole page waits under it, the spinner big, until the dashboard took it or said why not. */
@@ -273,6 +275,20 @@
 </main>
 <script>
   const R = JSON.parse(document.getElementById('report').textContent);
+  // A copy the browser saved ("Save page as") holds all this script drew, and the script runs in it again: it starts from the
+  // empty page, or everything is there twice, the first time with videos that are gone (2026-12-18).
+  for (const x of [...document.body.children]) if (x.tagName !== 'MAIN' && x.tagName !== 'SCRIPT') x.remove();
+  for (const x of [...document.querySelector('main').children]) if (!['head', 'choice', 'sections'].includes(x.id)) x.remove();
+  for (const id of ['head', 'choice', 'sections']) { const x = document.getElementById(id); x.textContent = ''; x.removeAttribute('style'); }
+  document.body.removeAttribute('class');
+  document.getElementById('tab-icon')?.remove();
+  // Ctrl+S or ⌘S on the dashboard downloads this one file as it was built. The browser's own save writes the page as drawn,
+  // with a folder of what the dashboard's frames hold (its row, the chat).
+  if (location.protocol.startsWith('http')) addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return;
+    e.preventDefault();
+    Object.assign(document.createElement('a'), { href: location.pathname, download: `${R.slug || 'report'}.html` }).click();
+  });
   const NS = 'http://www.w3.org/2000/svg';
   const KINDS = { change: 'Change', decision: 'Decision' };
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -358,10 +374,13 @@
       row.title = "This checkout's row";
       document.querySelector('main').prepend(row);
       // As tall as the row it shows (its page says, row-height): no empty band under it; again when the row changes.
-      addEventListener('message', (e) => { if (e.source === row.contentWindow && e.data?.ghd === 'row-height') { row.style.height = `${e.data.h + 2}px`; dispatchEvent(new Event('resize')); } });
+      // Not shown until the row's page says so: on another web server (a copy of the report) nothing answers, and neither the row nor the × appears.
+      row.classList.add('unanswered');
+      addEventListener('message', (e) => { if (e.source === row.contentWindow && e.data?.ghd === 'row-height') { row.classList.remove('unanswered'); close.hidden = false; row.style.height = `${e.data.h + 2}px`; dispatchEvent(new Event('resize')); } });
       const close = el('a', 'closereport', '×');
       close.href = terminals;
       close.title = "Close the report: back to this checkout's terminals";
+      close.hidden = true;
       document.body.append(close);
     }
   }
@@ -1264,8 +1283,11 @@
       const col = el('div', 'cast-side');
       col.dataset.side = i;
       const video = el('video');
-      Object.assign(video, { muted: true, preload: 'auto', playsInline: true, src: x.video });
-      video.onerror = () => fail(col, new Error(`${SIDES[i].name}'s video ${x.video} does not load`));
+      // The video is in the page (a data: URL). Played from a blob of its bytes, which seeks; a file name (a report built before) plays as it is.
+      const inlined = /^data:([^;,]+);base64,(.*)$/s.exec(x.video);
+      const src = inlined ? URL.createObjectURL(new Blob([Uint8Array.from(atob(inlined[2]), (c) => c.charCodeAt(0))], { type: inlined[1] })) : x.video;
+      Object.assign(video, { muted: true, preload: 'auto', playsInline: true, src });
+      video.onerror = () => fail(col, new Error(`${SIDES[i].name}'s video does not load`));
       const cap = el('div', 'cast-cap');
       col.append(el('div', `cast-name floats ${TONE[SIDES[i].color]}`, sideName(SIDES[i])), video, cap);
       row.append(col);
@@ -1462,18 +1484,33 @@
 
   // ---- a decision asked with `report ask`: pick a column, Pick, or say something in "Chat about it".
   // Only on the dashboard's artifacts server (/<checkout>/<artifact id>/<file>): the dashboard is one port down,
-  // and it takes a pick only with this report's key (R.ask.key), which the skill wrote into the page.
+  // and it takes a pick only with this report's key, a file next to this page that only that server hands out.
+  // The page holds none of it: a copy of this file, opened anywhere else, is the report alone, with no pick, no chat and no word of either.
   const [, askCheckout = '', askId = ''] = location.protocol.startsWith('http') ? location.pathname.split('/') : [];
-  if (R.ask?.key && askCheckout && askId) {
+  /** The report alone, as a copy of it is: the chat's column given back, nothing of the decision drawn. */
+  let alone = false;
+  const leaveAlone = () => {
+    alone = true;
+    chatColumns = 0;
+    document.getElementById('sections').style.marginLeft = '';
+    document.getElementById('chat')?.remove();
+    document.getElementById('colband')?.remove();
+    const cards = document.querySelector('.options.cols');
+    if (cards) cards.style.marginLeft = '';
+    drawAll();
+  };
+  const ask = (askKey) => {
     const dash = `${location.protocol}//${location.hostname}:${Number(location.port) - 1}`;
-    const who = { checkout: askCheckout, id: askId, key: R.ask.key };
+    const who = { checkout: askCheckout, id: askId, key: askKey };
     // Everything that goes wrong talking to the dashboard ends here: one line on top of the page, and the console. The report
     // stays readable; the line goes once the dashboard answers again. Its streams reconnect by themselves (EventSource).
     const troubleLine = el('div', 'askstate');
     troubleLine.id = 'trouble';
     troubleLine.hidden = true;
     document.body.append(troubleLine);
-    const trouble = (text) => { if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
+    // Silent until the dashboard answered once, and after the page was left alone: a copy on another web server has no dashboard to miss.
+    let reached = false;
+    const trouble = (text) => { if (text && (!reached || alone)) return; if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
     const answered = (res) => (res.ok ? res : res.text().then((why) => { throw new Error(why || `${res.status}`); }));
     const send = (pick, note) => fetch(`${dash}/api/pick`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...who, pick, note }) })
       .then(answered, () => { throw Object.assign(new Error('the dashboard is offline'), { offline: true }); });
@@ -1510,8 +1547,9 @@
     /** A stream from the dashboard: offline, it says so and reconnects; refused for good, it says to reload. */
     const listen = (path, onMessage) => {
       const stream = new EventSource(`${dash}${path}?${new URLSearchParams(who)}`);
-      stream.onopen = () => trouble('');
-      stream.onerror = () => trouble(stream.readyState === EventSource.CLOSED ? 'The dashboard did not answer this page: reload it.' : 'The dashboard is offline: reconnecting…');
+      stream.onopen = () => { reached = true; trouble(''); };
+      // Never reached: no dashboard is there (a copy of the report on another web server). The report alone, and no more tries.
+      stream.onerror = () => !reached ? (stream.close(), leaveAlone()) : trouble(stream.readyState === EventSource.CLOSED ? 'The dashboard did not answer this page: reload it.' : 'The dashboard is offline: reconnecting…');
       stream.onmessage = (e) => { trouble(''); onMessage(JSON.parse(e.data), stream); };
       return stream;
     };
@@ -1544,8 +1582,7 @@
     // sending: this page is sending a pick or words; the state stream's "answered", which may come first, then redraws nothing.
     // The chat's column, from the first paint: the dashboard's answer fills it, and nothing on the page moves then.
     // (drawAll, on the next frame, already leaves its room.)
-    chatColumns = 1;
-    document.getElementById('sections').style.marginLeft = `${CHAT_W + CHAT_GAP}px`;
+    // (Its room is taken below, before the key is asked for.)
     // The dashboard's own conversation view, the one a question's dialog shows: earlier words and answers, and the box to write in.
     const chat = el('div', '', '<div class="inner"><h3>Chat about it</h3><iframe class="thread" scrolling="no"></iframe></div>');
     chat.id = 'chat';
@@ -1568,6 +1605,7 @@
     let picked = null;
     // The columns' place on the page: from the option cards to the bottom of the last section, at the x the cards are scrolled to.
     const place = () => {
+      if (alone) return;
       // The cards stand right above the sections' columns: shifted by what the section boxes add on their left.
       // No section with a column per option (a pair, a chart): above the sections' left edge, right of the chat.
       const row = document.querySelector('.options.cols'), first = document.querySelector('#sections [data-side="0"]') || document.getElementById('sections');
@@ -1596,7 +1634,9 @@
     bar.id = 'pickbar';
     requestAnimationFrame(() => requestAnimationFrame(place));
     let built = false, sending = false, previousState, questionPending;
-    listen('/api/pick-state', (st) => {
+    listen('/api/pick-state', (st, stream) => {
+      // Withdrawn (its agent stopped waiting): nobody asks any more. The report alone, as a copy of it is.
+      if (st.state === 'stopped') { stream.close(); leaveAlone(); return; }
       pendingHere = st.pendingHere;
       tabIcon(st.status);
       for (const b of document.querySelectorAll('button.next')) b.hidden = pendingHere > 0;
@@ -1713,6 +1753,13 @@
         if (e.data?.ghd === 'chat-sent') location.reload();
       });
     };
+  };
+  if (R.ask && askCheckout && askId) {
+    // The chat's room, from the first paint: on the dashboard nothing moves when its answer fills it.
+    chatColumns = 1;
+    document.getElementById('sections').style.marginLeft = `${CHAT_W + CHAT_GAP}px`;
+    // The key, from the file next to this page. No such file (a copy on another web server): the report alone.
+    fetch('key').then((res) => (res.ok ? res.text() : ''), () => '').then((key) => (/^[0-9a-f]{48}\s*$/.test(key) ? ask(key.trim()) : leaveAlone()));
   }
 
   // ---- text in backticks: a click copies it

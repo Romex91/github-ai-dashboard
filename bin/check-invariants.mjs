@@ -2073,6 +2073,19 @@ check('a question\'s dialog and a report\'s "Chat about it" draw the same conver
 // narrower than 500px) lost the end of every long line, and none of its words could be selected (2026-12-17).
 {
   const tool = read('skills/github-ai-dashboard-superpowers/scripts/report'), page = read('skills/github-ai-dashboard-superpowers/assets/report.html');
+  // report.html is the whole report: sent alone (Slack, a web server) it shows its videos and nothing of the dashboard.
+  // Its videos were files next to it, and a copy on another web server drew an empty chat and "the dashboard is offline" (2026-12-18).
+  check('a report is one file: its videos are in it, the pick key is not, and a copy away from the dashboard draws no pick, no chat and no row',
+    /if \(s\.type === 'screencast'\) return \{ \.\.\.s, sides: s\.sides\.map\(\(x\) => \(x\?\.video \? \{ \.\.\.x, video: inline\(slug, x\.video\) \} : x\)\) \};/.test(tool)
+      && /r\.ask = \{ asked: true \};/.test(tool) && !/r\.ask = \{ key/.test(tool) && !/R\.ask\??\.key/.test(page)
+      && /fetch\('key'\)\.then\(/.test(page) && /const ask = \(askKey\) => \{/.test(page)
+      && /if \(st\.state === 'stopped'\) \{ stream\.close\(\); leaveAlone\(\); return; \}/.test(page)
+      && /stream\.onerror = \(\) => !reached \? \(stream\.close\(\), leaveAlone\(\)\) : trouble\(/.test(page)
+      && /row\.classList\.add\('unanswered'\);/.test(page) && /close\.hidden = true;/.test(page)
+      // Saved from the browser: Ctrl+S downloads the built file, and a copy of the drawn page ("Save page as") starts from the empty page.
+      && /for \(const x of \[\.\.\.document\.body\.children\]\) if \(x\.tagName !== 'MAIN' && x\.tagName !== 'SCRIPT'\) x\.remove\(\);/.test(page)
+      && /download: `\$\{R\.slug \|\| 'report'\}\.html`/.test(page),
+    'a report that shows an empty screencast, a dead Pick button or "the dashboard is offline" to whoever it was sent to');
   check('a report\'s console section is drawn as text by the page, never as a picture',
     !/consoleShot|console-screenshot/.test(tool) && !existsSync('skills/github-ai-dashboard-superpowers/assets/console-screenshot.html')
       && /const shots = files\.map\(\(file, i\) => \(\{ output: readFileSync\(/.test(tool)
