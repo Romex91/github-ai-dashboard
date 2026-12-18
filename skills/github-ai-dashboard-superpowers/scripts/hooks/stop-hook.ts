@@ -43,7 +43,6 @@ const fill: Partial<Record<CheckName, (found: string[]) => Record<string, string
   // Each finding is its own fix (the found: lines of its rule's BAD examples): one a line.
   'reports-attached': (found) => ({ found: found.join('\n') }),
   // One line per action, in the user's words (2026-12-15).
-  'gave-up': ([report]) => ({ report: report! }),
   'coop-write': (found) => ({ found: found.map((action) => `${action.replace(/\.?$/, '.')} I think it should be logged with \`coop log <your name> "…"\`.`).join('\n') }),
 };
 
@@ -51,8 +50,6 @@ const turn = context;
 /** What one check finds in this turn. */
 async function judge(name: CheckName): Promise<string[]> {
   const parsed = await askJson(judgePrompt(name, readCheck(name).says, turnText(turn, CHECKS[name].reads)), 'You check one AI agent turn.', `stop ${name}`);
-  // Gave-up answers yes or no; the report is the one `report ask` refused last.
-  if (name === 'gave-up') return parsed.gave_up === true ? [/^(\S+): NOT asked: /m.exec(turn.reportAttempt?.answer ?? '')?.[1] ?? 'your report'] : [];
   // Coop-write answers files and commands; the words are code's, a long command cut short.
   if (name === 'coop-write') {
     const short = (command: string) => (command.length > 120 ? `${command.slice(0, 120)}…` : command);
@@ -80,10 +77,8 @@ async function unanswered(): Promise<string[]> {
   return open(turn, list).map((q) => q.text);
 }
 
-// 'Gave up' judges a refused report: with none since the last `report ask`, there is nothing to judge, and no call.
-const refused = / NOT asked: /.test(context.reportAttempt?.answer ?? '');
 // 'Cooperation log written' judges what the agent did since it last logged: with nothing done, no call.
-const names = (Object.keys(CHECKS) as CheckName[]).filter((name) => CHECKS[name].level === 'stop' && (name !== 'needs' || judgeNeeds) && (name !== 'gave-up' || refused) && (name !== 'coop-write' || context.unlogged.length > 0));
+const names = (Object.keys(CHECKS) as CheckName[]).filter((name) => CHECKS[name].level === 'stop' && (name !== 'needs' || judgeNeeds) && (name !== 'coop-write' || context.unlogged.length > 0));
 const [still, found] = await Promise.all([unanswered(), Promise.all(names.map(async (name) => ({ name, found: await judge(name) })))]);
 const reasons = found.filter(({ found: what }) => what.length)
   .map(({ name, found: what }) => refusal(readCheck(name), fill[name]?.(what) ?? { found: what.join('; ') }));

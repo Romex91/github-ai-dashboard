@@ -311,11 +311,9 @@ when there is more than one thing to look at.
 
 ### Attach a before/after report
 
-**When something changed, show the change.** Not a description of it, and not a text diff: two screenshots side by side, before on the left and after on the right, with arrows from the gap between them pointing at what is different, and under them the steps that get the user there.
+Follow the Reports example above. Show visible changes with marked before/after screenshots and steps, code with an annotated diff. Finish with \`report attach --report logout\`. For decisions, \`report ask --report review\` attaches automatically.
 
-Build it with this skill's \`scripts/report\` (\`--kind change\`), by the Report rules above, and attach it with \`report attach --report <name> --artifact-title "<headline>"\`. It refuses a report with a problem and says what to change: fix it and attach again.
-
-Use plain markdown instead only when nothing changed — a plan, an investigation with no fix yet, a question for the user.
+Use Markdown for plans and investigations without changes.
 
 ### What makes a good artifact
 
@@ -339,7 +337,7 @@ Use plain markdown instead only when nothing changed — a plan, an investigatio
   ...Object.fromEntries(Object.values(CHECKS).map((check): [CheckPromptId, Definition] => [check.id, {
     title: `${(check as Check).level === 'report' ? 'Report check' : 'Stop check'}: ${check.title}`,
     usedBy: (check as Check).level === 'report'
-      ? 'every decision report an agent asks about with report ask: Opus judges it by this one rule before the user is asked, at the same time as the other report checks, and nothing is asked when it finds something. The "Refusal:" is what the agent is told'
+      ? 'quality feedback once per report per session. Follow-ups also check for a subject change against prior versions and discussion'
       : 'every turn an agent ends in a dashboard terminal: Opus judges it by this one rule, at the same time as the other checks, and the agent is sent back when it finds something. The "Refusal:" is what the agent is told',
     placeholders: [],
     onSave: 'Saving installs the skill again, on the dashboard machine and on every connected ssh host. The next turn is judged with the new text.',

@@ -67,7 +67,7 @@ $R show --report scan-timeout
 
 A side of a note may be a range of lines: `--old-last-line-containing "text on its last line"`, `--new-last-line-containing "…"`. Use one when the decision is a block (a function, a YAML entry, a group of lines): the range is boxed, and the arrow points at its middle. Every line in a range counts as explained. Identical lines (two entries with the same text): the refusal lists them, and `--old-match <n>` / `--new-match <n>` picks one, counted from the top; a range's last line is looked for from its first line on. A new file has no old side: its note takes only the `--new-…` flags (a deleted file only `--old-…`). A renamed file is shown against its old path: `report code --file <new path> --old-file <old path>`.
 
-Every call prints the outline with the section ids the next call takes as `--section`. Use subagents, one per chunk, in parallel; give each the chunk's files and diff and the rules above.
+New sections print their ids for `--section`. Use subagents, one per chunk, in parallel; give each the chunk's files and diff and the rules above.
 
 **Moved files** (a file or a folder that changed place): `report move --report <r> --old-path <old> --new-path <new>`, one call per file or folder. Each moved file goes into a code section, diffed against its old path: one with the same content draws folded (the reader opens it like any hidden lines), one that changed too needs a note like any other diff. Coverage counts a moved file by its edits only, never as a deleted file plus a new one. One file may also be given as `report code --file <new path> --old-file <old path>`. Never build a commit or a tree to fake the move.
 

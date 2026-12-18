@@ -272,10 +272,8 @@ skill. Each file of `rules/stop/` and `rules/report/` is one AI check (`CHECKS` 
 `checks.ts`), its own model call with only the data it reads, all run at once.
 `rules/stop/` judges a turn in the stop hook. `rules/report/` judges a decision
 report in `report ask` (`report-check.ts`), BEFORE the user is asked: at the
-stop it came after the question had already reached them. It reads the report
-with the whole session around it (the session `report ask` runs in,
-`CLAUDE_CODE_SESSION_ID`), and the report's earlier refusals (`refusals.md` in
-its folder, cleared on a pass), told how many rounds it took. Each file is the built-in text of a prompt (`askHook`, `stopUnanswered`
+stop it came after the question had already reached them. Follow-ups include the current thread’s prior reports and discussion for a subject check. A pass or refusal marks that
+report reviewed for this agent session. Later asks still check topic, structure and rendering. Use `--new-decision` for a fresh chat. Each file is the built-in text of a prompt (`askHook`, `stopUnanswered`
 and the other `CHECK_PROMPT_IDS`), opened from the gear under a checkout's
 terminals, and the installer puts the text in use on every machine. A new stop
 check is a file, a line in `CHECKS` and its id in `CHECK_PROMPT_IDS`. The "unanswered questions" check keeps a list per terminal (`questions/<terminal id>.json` in the checkout's folder, `questions.ts`): it reads only the user's words since it last ran and puts their questions on the list, each with the answer that answers it; what is open is read in code. One stop check is code, no judge: a `report ask` the agent sent off with a bare `&` since the user last spoke (`untracked` in `context.ts`), whose pick nothing would tell it of. `context.ts` is all a hook knows: what the user

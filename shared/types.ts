@@ -653,7 +653,7 @@ export const MANUAL_REVIEW = 'Review PR manually';
  * - `reviewReason`: why my review was asked for, in a review request's notification
  */
 /** The stop hook's checks, one prompt each: CHECKS in the skill's scripts/hooks/checks.ts names the same ids (check-invariants holds them equal). */
-export const CHECK_PROMPT_IDS = ['stopUnanswered', 'stopNeeds', 'stopStalling', 'stopReportsAttached', 'stopGaveUp', 'stopCoopWrite', 'reportOneDecision', 'reportScreenshots', 'reportRules', 'reportInsight'] as const;
+export const CHECK_PROMPT_IDS = ['stopUnanswered', 'stopNeeds', 'stopStalling', 'stopReportsAttached', 'stopCoopWrite', 'reportDecision'] as const;
 export type CheckPromptId = typeof CHECK_PROMPT_IDS[number];
 export const isCheckPrompt = (id: string): id is CheckPromptId => (CHECK_PROMPT_IDS as readonly string[]).includes(id);
 export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'askHook', ...CHECK_PROMPT_IDS, 'needsMe', 'reviewReason'] as const;
@@ -794,6 +794,8 @@ export interface Artifact {
 
 /** What `report ask` writes next to the report it asks about: what the dashboard needs to take a pick for it. */
 export interface ReportAsk {
+  /** Shared by versions of one decision. Older asks use chatSince. */
+  thread?: string;
   /** The report's key: random, the same for all its versions, written into its page too. A pick without it is thrown away. */
   key: string;
   /** The report's title: the question. */

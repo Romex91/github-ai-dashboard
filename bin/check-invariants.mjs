@@ -1627,27 +1627,6 @@ check('the A/B containers can only "ssh" to the fake host',
         && /\(name !== 'coop-write' \|\| context\.unlogged\.length > 0\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
       'the last message judged against 40 log lines: a change it left out went unlogged');
   }
-  // The 'gave up' check reads only the chat since the agent's last `report ask`, and runs only when that was refused
-  // (the user, 2026-12-15: "Give up is an absence of attached report"). It read every answer in full: 77,000 characters.
-  {
-    const { readTranscript } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts');
-    const { writeFileSync, rmSync } = await import('node:fs');
-    const file = `${(await import('node:os')).tmpdir()}/attempt-${process.pid}.jsonl`;
-    const said = (text) => JSON.stringify({ type: 'user', timestamp: '2026-12-15T06:00:00Z', message: { content: text } });
-    const result = (text) => JSON.stringify({ type: 'user', timestamp: '2026-12-15T06:00:01Z', message: { content: [{ type: 'tool_result', tool_use_id: 't', content: text }] } });
-    const agent = (text) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
-    writeFileSync(file, [said('q'), agent('before'), result('r1: NOT asked: no screenshots'), agent('Reply with a letter.'), said('B')].join('\n') + '\n');
-    const attempt = readTranscript(file).reportAttempt;
-    writeFileSync(file, [said('q'), agent('nothing asked')].join('\n') + '\n');
-    const none = readTranscript(file).reportAttempt;
-    rmSync(file, { force: true });
-    const checks = read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts');
-    check('the gave-up check reads only the chat since the last report ask, and runs only after a refusal',
-      attempt?.answer === 'r1: NOT asked: no screenshots' && attempt.since.join('|') === 'AGENT: Reply with a letter.|USER: B' && none === null
-        && /'gave-up': \{ id: 'stopGaveUp', title: 'Gave up', reads: \['report-attempt'\]/.test(checks)
-        && /\(name !== 'gave-up' \|\| refused\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
-      'every answer in this terminal, 77,000 characters, read at each turn end to judge one refusal');
-  }
   // One waiting command per agent (the user, 2026-12-16): report ask returns once asked, and the pick reaches the agent
   // through updates wait, which question notice feeds; no process of the ask waits, so nothing tracks how it was started.
   check('report ask returns once asked; the pick reaches the agent through updates wait',
@@ -2288,15 +2267,16 @@ check('the settings gist is secret, and an A/B container never syncs',
   const stopPrompt = read(`${hooks}checks.ts`);
   const checkIds = [...stopPrompt.matchAll(/^  '?([\w-]+)'?: \{\s*id: '(\w+)'/gm)];
   const stopIds = (read('shared/types.ts').match(/export const CHECK_PROMPT_IDS = \[([^\]]*)\]/) || [])[1] ?? '';
-  check('the AI checks are one per rules/start, rules/stop or rules/report file; the stop checks each their own model call, run at once, the report checks one call in report ask, before the user is asked; their prompt ids are the shared ones',
+  check('the AI checks are one per rules/start, rules/stop or rules/report file; the stop checks each their own model call, run at once, one quality review per report and session, before the user is asked; their prompt ids are the shared ones',
     checkIds.length > 0
       && checkIds.every(([, name]) => ['start', 'stop', 'report'].some((level) => existsSync(new URL(`../skills/github-ai-dashboard-superpowers/rules/${level}/${name}.md`, import.meta.url))))
       && JSON.stringify(checkIds.map(([, , id]) => id)) === JSON.stringify([...stopIds.matchAll(/'(\w+)'/g)].map(([, id]) => id))
       && !existsSync(new URL('../skills/github-ai-dashboard-superpowers/rules/stop.md', import.meta.url))
       && /const \[still, found\] = await Promise\.all\(\[unanswered\(\), Promise\.all\(names\.map\(async \(name\) => \(\{ name, found: await judge\(name\) \}\)\)\)\]\);/.test(stop)
-      && /await askJson\(judgeRulesPrompt\(names,/.test(read(`${hooks}report-check.ts`))
+      && /await askJson\(prompt, system,/.test(read(`${hooks}report-check.ts`))
       // The report checks run in `report ask`, before the user is asked: judged at the stop, they came after the question.
-      && /CHECKS\[name\]\.level === 'report'/.test(read(`${hooks}report-check.ts`))
+      && (read(`${hooks}checks.ts`).match(/level: 'report' }/g) ?? []).length === 1
+      && !/loadContext|refusals\.md|turnText/.test(read(`${hooks}report-check.ts`))
       && /hooks', 'report-check\.ts'/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
       && /export async function askJson/.test(read(`${hooks}claude.ts`)),
     'one prompt judging every stop rule at once: the rules blur into each other, and one slow call holds every check');
@@ -2307,17 +2287,15 @@ check('the settings gist is secret, and an A/B container never syncs',
 check('a report chat shows only the answers to words typed on that report',
   /typedHere\.some\(\(typed\) => typed\.text\.includes\(flat\(each\.question!\)\) && Date\.parse\(each\.created\) >= typed\.at\)/.test(read('server/data/github-service.ts')),
   'a note the user wrote on one decision shows in the chat of the next one');
-// A report's chat starts over by code, never by a judge: report ask takes --unique-chat-id (new, or the id the last ask printed),
-// new writes chat-since, report ask puts it in the meta, the dashboard starts the chat there (the user, 2026-12-16).
-check('a report asked with --unique-chat-id new starts its chat over; the same id keeps it',
-  /if \(chatId !== 'new' && chatId !== knownChat\) refuse\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
-    && !/chat:/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts'))
+check('a new decision skips prior discussion and isolates dashboard answers',
+  /a.has\('new-decision'\) \? null : decisionThread/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+    && /each.ask\?\.thread === artifact.ask.thread/.test(read('server/data/github-service.ts'))
     && /ARTIFACT_CHAT_SINCE: chatSince/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
     && /printf 'chat_since=%s\\n' "\$ARTIFACT_CHAT_SINCE"/.test(read('skills/github-ai-dashboard-superpowers/scripts/artifact'))
     && /chatSince: text\('chat_since'\)/.test(read('server/data/artifacts.ts'))
     // in whole seconds on both sides, as a version's created is: with milliseconds its own version's words dropped out (2026-12-16)
     && /artifact\.chatSince \? Math\.floor\(Date\.parse\(artifact\.chatSince\) \/ 1000\) \* 1000 : 0/.test(read('server/data/github-service.ts'))
-    && /'chat-since'\), new Date\(\)\.toISOString\(\)\.replace\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/report')),
+    && /const chatSince = history\?\.since \|\| new Date\(\)\.toISOString\(\)\.replace\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/report')),
   'the chat of a rebuilt report about a new subject still shows the notes about the old one');
 
 // The coop-write check answers files and commands, and the stop hook words the refusal (the user, 2026-12-16:
@@ -2328,21 +2306,12 @@ check('the coop-write check answers edited and ran, and code words the refusal',
     && /You edited \$\{String\(file\)\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
   'the AI writes the coop-write refusal in its own words again');
 
-// The gave-up check answers yes or no; the refusal names the report `report ask` refused, by code (the user's pick, 2026-12-16).
-check('the gave-up check answers yes or no, and code names the report',
-  /answers: '\{"gave_up": true or false\}'/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts'))
-    && /if \(name === 'gave-up'\) return parsed\.gave_up === true/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
-    && /\{report\}/.test(read('skills/github-ai-dashboard-superpowers/rules/stop/gave-up.md')),
-  'the gave-up check writes words the agent never sees, and its refusal names no report');
-
-// An old ask never closed must not block the terminal: only a report's newest ask waits, none of a report answered on any
-// version, and an ask that carries the pid of its waiter waits only while that process lives (2026-12-16: four asks from
-// 2026-12-14 refused every new report ask, with no chip on the dashboard).
-check('only a report\'s newest, unanswered, live ask counts as pending',
-  /if \(existsSync\(join\(folder, 'answer'\)\)\) answered\.add\(meta\.file\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+// Earlier answers do not settle a newer question. Exercise the CLI in report-feedback.test.mjs.
+check('only the newest live version can block another decision',
+  /pending.report !== slug \|\| a.has\('new-decision'\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
     && /if \(pid && spawnSync\('kill', \['-0', String\(pid\)\]\)\.status !== 0\) continue;/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
-    && /!answered\.has\(report\) && waits\(join\(store, id\)\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
-  'an old, superseded ask blocks every new report ask from its terminal');
+    && /newest.set\(m.file,/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
+  'an older answer hides a newer pending question or a second decision replaces it');
 
 // A display holds no tunnel onto a port that comes from its own machine: it is already there, and the tunnel would
 // find it busy and refuse the agent that asked (linux-fast, 2026-12-16: twin servers on 7200/7202).

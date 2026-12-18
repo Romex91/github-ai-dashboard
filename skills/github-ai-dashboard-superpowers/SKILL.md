@@ -8,7 +8,6 @@ description: Always load this skill!! github-ai-dashboard project has important 
 You are running inside an IDE called `GitHub AI Dashboard`.
 The scripts are in this skill's directory and run from anywhere inside the checkout.
 
-When facing corrections from stop hooks, learn from them. Try to avoid hitting the same check twice (tokens are expensive, you know?)
 **From your first reply on:** a question from the user is answered with `scripts/question answer` ("Questions"), and anything you need from them is a decision report asked with `report ask` ("Decisions").
 
 # Cooperation log
@@ -87,55 +86,27 @@ sh <skill dir>/scripts/artifact list
 sh <skill dir>/scripts/artifact rm 20261130-101502-4242
 ```
 
-## When you need to present an idea to the user or request information from them.
+## Reports
 
-**A report with screenshots or code is built with `scripts/report`, never by hand, unless the skill you follow makes its own (a QA skill's `reproduction-steps-*.html`, shaka-perf's `full-report.html`)** 
-
-One call per piece: `report new` (its `--what-problem` is required: what goes wrong today, for whom, before any solution; the page opens with it), then `pair` / `screenshots` / `console` for screenshots, `mark` for each arrow, `steps` for the reproduction steps (a section of their own), `code` and `note` for a diff, `measure` for numbers on both sides. Every argument is a named flag. Any section can go inside another with `--under <id>`: it is drawn there, after what that one holds. Every call prints the report's outline with the section ids the next call takes as `--section` and `--under`; `report help` lists every command with an example. You never write its JSON or HTML.
+Use `scripts/report` for changes and decisions. Attach reports made by other skills directly. Set `SKILL` to this skill's directory. Run from the checkout.
 
 ```sh
-R="node <skill dir>/scripts/report"
-$R new --report login-race --kind change --title "Fixed: token refresh raced the logout" --summary "…"
-$R option --report login-race --letter A --name 'master `a1b2c3d`'
-$R option --report login-race --letter B --name 'PR #412 `fix-login-race`' --url https://github.com/<owner>/<repo>/pull/412
-$R screenshots --report login-race --title "Logout" --image before.png --image after.png
-$R mark --report login-race --section s1 --label "Session after logout" \
-   --target-screenshot 1 --target-x 320 --target-y 88 --target-note "still signed in" \
-   --target-screenshot 2 --target-x 320 --target-y 88 --target-note "signed out"
-$R steps --report login-race --under s1 --step "Sign in" --step "Wait for the token refresh" --step "Click Log out" \
-   --outcomes "Still signed in, The sign-in page"
-$R attach --report login-race --artifact-title "Fixed: token refresh raced the logout"
+report() { node "$SKILL/scripts/report" "$@"; }
+report new --report logout --kind change --title "Logout cancels refresh" --what-problem "A pending refresh signs users back in after logout."
+report screenshots --report logout --title "After logout" --image before.png --image after.png
+report mark --report logout --section s1 --label "Session after logout" \
+  --target-screenshot 1 --target-x 320 --target-y 88 --target-note "Still signed in" \
+  --target-screenshot 2 --target-x 320 --target-y 88 --target-note "Signed out"
+report steps --report logout --under s1 --step "Sign in" --step "Click Log out during refresh" --outcomes "Account visible,Sign-in page"
+report code --report logout --file auth.js
+report note --report logout --section s3 --file auth.js --label "Cancel pending refresh" --new-line-containing "refresh.abort()" --new-note "Prevents session restore"
+report attach --report logout
 ```
 
-### Report rules
-
-- **Each side has one color**, set once with `--color` on `report option`.
-- **Name the sides once**, with `report option`, the same command for every report: a change has sides A and B (default Before and After). They head every screenshot and every code diff of the report. A side may link somewhere (`--url`: its pull request or commit) and carry text the user copies with a click: put it in backticks, ``--name 'master `a1b2c3d`'``.
-- **Text in backticks is copied with a click**, wherever the report draws text: side names, steps (``--step 'Start it: `npm start`'``), outcomes, summaries, titles. Use it for what the user will paste: a branch, a commit, a command. In a shell, quote such text in single quotes: inside double quotes the shell runs what is between backticks. Marks and notes are drawn on the picture, where nothing can be copied, so they refuse backticks.
-- **Never illustrate an idea; present the real change with real evidence.** Build it first, then show what it does: its diff, screenshots of it running, its real output, its measured numbers. No sketch, no mock, no "it would look like this". An option you have not built is not ready to be shown. A diff is git's, of the real files; a before/after is the real app, page or output. A made-up sample only when the change is to a template or a tool itself, and the report says so.
-- **Never screenshot AI-written text.** A model's output (a judge's finding, an AI answer, prose you wrote) is never drawn as a picture: not with `report console`, not as a page screenshot made to show it. A picture of text gets past every limit on words and hides the wall of text in an image. Show what such text did as numbers (`report measure`: how often a check fired, out of how many runs), or as a diff of the files it changes (`report code`).
-- **Never screenshot code.** A change in code is shown as its diff, with `report code` and `report note`, in the same report as the real screenshots of what that code draws or prints. A screenshot is only of the running result: a page, a terminal's output. Never of a diff, an editor or code, and never a mock made to look like a result.
-- **One screenshot per side.** A change or a review has two sides, so its screenshots are pairs (`report screenshots`, `report console`, two of each) and nothing else. A decision has one side per option (two to four), and each screenshots section has one screenshot per option, in order.
-- **Capture the "before" first**, ahead of your change, or from the base commit. Then the "after": same page or command, same viewport, same scroll, on every side.
-- **Viewport:** mobile (390 px wide) when the change shows there; it takes less space. A desktop-only change may use desktop shots. An element below the fold: a taller viewport instead of scrolling; `--crop-top` and `--crop-height` show only the part that matters. **Never a narrow strip:** every screenshot shows at least 700 px from top to bottom (`report` refuses less), so the page around the difference stays in it; take it with a viewport that tall, and never cut the file down yourself. **Never crop a screenshot sideways**: every screenshot keeps the full width of its viewport, so the page around the difference stays in it. A row wider than the report scrolls sideways there.
-- **Not a web page** (a command, a test run): `report console` runs nothing itself; run the same command on each side, save each output, and give it the files.
-- **Mark what the picture or the diff does not say by itself.** Marks are not required. A pair, a triage (three options) or a quartet (four) has no captions and no verdicts. Add a `report mark` (on code, a `report note`) where it saves the user effort: a difference that is small or easy to miss, or something the screenshot or diff cannot show, such as why a line matters or what it costs. A diff that already shows its one difference needs no note. A mark's label names the difference, and each note says what THAT side shows there, never what changed or what another side shows. Put an arrow's point on the element's edge that faces the label, so it does not cross the element, at x and y measured from the page you screenshot (`getBoundingClientRect()`), never guessed: an arrow that points at empty space shows nothing; `--ring-radius` only for a large element (a block, a popup, a section). The label says the difference in a few words ("Focus jumps to top"), not just the element's name; a note is two to four words about its own side ("stays", "jumps up").
-- **Reproduction steps go under the sections they lead to**: `report steps --report <name> --under <id>`, a section of its own drawn inside that one. `--outcomes` says what each side shows after the last step, comma-separated, one per side in order; a wrong count is refused. Each is drawn in its side's color. Steps any developer can follow from a fresh start. A step is what the user does in the app (open a page, click, wait, close the lid) and what they see; never "run this script", and never a command they would not type themselves. A script you wrote may make a screenshot or a console output as evidence, but the steps lead the user to the bug in the app. A bug you cannot lead the user to that way is not shown yet: reproduce it in the app first, or report it as unconfirmed and do not ask the user to approve its fix as a bug fix.
-- It exits 2 when it cannot check (no Chrome): that is not a clean report; say so to the user.
-- **`measure` draws numbers; it measures nothing.** The page speed of a web app comes from shaka-perf compare, never from page loads you timed yourself: put its numbers in `measure`, with the shaka-perf command in `--how`. Numbers shaka-perf does not produce (`gh` calls, bundle size, command times) you may measure yourself; `--how` says how.
-- **A CI fix: its annotated diff, and steps when the user can follow them.** The code before on the left, the fix on the right, each change noted with what it does, and the failing and passing CI jobs named. Nothing more: no local reproduction, no measurement.
-- **Measure rather than draw.** A number in a report comes from something you ran, and the report says how. A picture comes from a tool (a screenshot, a profile, `dot` for a call graph). Draw by hand only when nothing can be measured and the drawing shows what words cannot. Actual console output is way more valuable than AI-generated output. If you want to draw a diagram to demonstrate something, consider creating a throw-away instrumentation script. Running a fine-tuned instrumentation one time per variant and screenshotting the output is way more valuable and insightful than drawing something fake! You are a scientist, not a bullshitter.
-- **A report with code explains every change it shows.** Each changed line belongs to a hunk one of your notes points into; the rest of a file can be hidden (`report hide`) when it is another report's. After `attach`, a report with code prints how many changed lines no report explains yet: `report coverage` lists them, and none may be left when you say the work is done.
-
-### Screencasts: side-by-side video comparison of page's behavior. Perfect for bug repros
-
-Write the reproduction steps before you record, with `report steps`: they are the report's steps and the video's. Every side gets the same steps in the same words, even when a step performed differently on each side: the report lines the sides up by these words.
-
-1. `$R record-side --report <name> --side 1`, then in your browser: `browser_start_video` (no file name) and `browser_video_show_actions`.
-2. Before each step: `$R step --report <name> --side 1 --step "Click Save"`, then do it. A step out of order or in other words is refused.
-3. `browser_stop_video`, then `$R record-side --report <name> --side 1 --video <the file it saved>`.
-
-Then side 2, the same way.
+- Capture the base and running change with matching data, scroll and viewport (full width, 390 px when applicable, ≥700 px tall). Mark differences at measured element edges and check the rendered arrows.
+- Use `console` for saved command output, `code` for files and prose, `measure` for observed numbers including AI success rates. Give the method in `--how` (shaka-perf compare for page speed). For CI, pair the annotated diff with failing and passing job names.
+- Note each changed hunk and check `report coverage`. Use single quotes around copyable text like ``--step 'Run `npm test`'`` in shell commands.
+- New sections print IDs. `report show --report logout` checks the outline and rendering (exit 2 means unverified). `report help` covers options and synchronized screencasts.
 
 **The file is served from where it lies:**
 
@@ -195,31 +166,21 @@ The address you give the user is the one your app answers on here: its own host 
 
 # Decisions
 
-Anything you need from the user is a decision report, asked with `report ask`; the pick reaches you through `scripts/updates wait`. AskUserQuestion and every other built-in prompt tool are prohibited.
+Ask one question on the dashboard with 2–4 options. Wait for its answer or discard it with `report withdraw --report <name>` before asking another. Keep questions out of prose. Show what each pick does, including material costs or risks. For a process choice, steps and outcomes can be enough.
 
 ```sh
-R="node <skill dir>/scripts/report"
-$R new --report pick-layout --kind decision --title "Which layout for the settings page?" --what-problem "Settings are spread over three pages; people miss the Save button."
-$R option --report pick-layout --letter A --name "One long page" --summary "Every setting on one scrolling page" --recommended --color green
-$R option --report pick-layout --letter B --name "Tabs" --summary "Settings grouped in four tabs"
-$R option --report pick-layout --letter C --name "Wizard" --summary "One setting per step" --color red
-# screens: one screenshot per option
-$R screenshots --report pick-layout --title "First screen" --image a.png --image b.png --image c.png
-$R mark --report pick-layout --section s1 --label "Save button" --position above \
-   --target-screenshot 1 --target-x 340 --target-y 610 --target-note "always visible" \
-   --target-screenshot 2 --target-x 340 --target-y 200 --target-note "hidden in a tab"
-$R steps --report pick-layout --under s1 --step "Open Settings" --outcomes "One page to scroll, Four tabs, Step 1 of 9"
-# files (a prompt, a skill, code): one version per option
-$R code --report pick-rule --file rules/stop/needs.md --option-version worktree --option-version file:/tmp/b/needs.md
-$R note --report pick-rule --section s1 --file rules/stop/needs.md --label "New rule" \
-   --target-option 2 --target-line-containing "## Pace" --target-note "added"
-# words on no screen and in no file: save each option to a file, and diff them
-$R code --report pick-reply --file reply.txt --title "Reply to the reviewer" --option-version file:/tmp/a/reply.txt --option-version file:/tmp/b/reply.txt
-# what each option asks of the user: steps to follow, what it risks, how long it takes
-$R steps --report pick-reply --step "Open the PR" --step "Read the reply under the review" --outcomes "Says it is fixed, Says why it stays"
-# ask; asking the same report again replaces the open question
-$R ask --report pick-layout --unique-chat-id new --artifact-title "Decide: settings layout"   # asked again: the chat id it printed
+report() { node "$SKILL/scripts/report" "$@"; }
+report new --report review --kind decision --title "When should I run the full suite?" --what-problem "The full suite takes 20 minutes and delays review."
+report option --report review --letter A --name "Run now" --summary "I wait for all tests before requesting review."
+report option --report review --letter B --name "Run during review" --summary "Review starts now. Failures may require another pass." --recommended
+report steps --report review --step "Open the review request" --outcomes "All results available,Full suite pending"
+report ask --report review
+sh "$SKILL/scripts/updates" wait
 ```
+
+Quality feedback runs once per report per agent session. Follow-ups check for a topic change against earlier reports and discussion. Address any feedback and ask again. Every ask checks structure and rendering. `ask` attaches and replaces the pending version. Reuse the slug for follow-ups, or run `report ask --report review --new-decision` for a fresh chat. If a topic warning is mistaken, repeat the unchanged ask to continue.
+
+For UI choices, include a running screenshot per option in order. For files or draft replies, compare actual versions with `report code --report reply --file reply.txt --option-version file:a.txt --option-version file:b.txt`.
 
 # Code review
 

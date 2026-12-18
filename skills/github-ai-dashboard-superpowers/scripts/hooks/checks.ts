@@ -11,7 +11,7 @@ import { pickedWords, questionsText, readQuestions } from './questions.ts';
 import { lastSpoke, type HookContext } from './context.ts';
 
 /** A piece of the turn a check may read. */
-export type Part = 'user' | 'answered' | 'asking' | 'unlogged-actions' | 'pending-decisions' | 'running-shells' | 'report-attempt' | 'questions' | 'artifacts' | 'todo' | 'cooperation-log' | 'last-message';
+export type Part = 'user' | 'answered' | 'asking' | 'unlogged-actions' | 'pending-decisions' | 'running-shells' | 'questions' | 'artifacts' | 'todo' | 'cooperation-log' | 'last-message';
 
 export interface Check {
   /** The dashboard's prompt id for its rule (checkFile). */
@@ -28,10 +28,6 @@ export interface Check {
   level: 'start' | 'stop' | 'report';
 }
 
-/** A report check reads the whole session around the report: what the user asked for, what is on the dashboard, what the agent said. */
-export const REPORT_READS = ['user', 'answered', 'artifacts', 'todo', 'cooperation-log', 'last-message'] as const;
-
-/** Every check, by its file's name. A new check is a file and a line here. */
 export const CHECKS = {
   // On each prompt (prompt-questions.ts): reads only the words just typed, and puts their questions on the terminal's
   // list (questions.ts). Which are answered is code, at the stop (open()); the refusal is code too (stop-hook.ts).
@@ -50,18 +46,11 @@ export const CHECKS = {
   // No answers (the user's pick, 2026-12-15): their full text was 62,000 of its 76,000 characters.
   // Both told what a running `report ask` is asking (the user's pick, 2026-12-15): it was 37 of 80 refusals that day.
   'reports-attached': { id: 'stopReportsAttached', title: 'Reports attached', reads: ['artifacts', 'asking', 'last-message'], finds: '<what it names (for code, the file and its exact lines)>: <its fix, as the Refusal: line of the BAD example it matches>', level: 'stop' },
-  // Only the chat since the agent's last `report ask`: giving up is a report that was refused and never got attached (the user, 2026-12-15).
-  'gave-up': { id: 'stopGaveUp', title: 'Gave up', reads: ['report-attempt'], finds: '<the report>', level: 'stop',
-    // Yes or no: the refusal names the report from what `report ask` answered, by code.
-    answers: '{"gave_up": true or false}' },
   // Its actions since it last logged, read-only tools dropped (the user's pick, 2026-12-15): the last message missed a change it left out.
   'coop-write': { id: 'stopCoopWrite', title: 'Cooperation log written', reads: ['unlogged-actions'], finds: '<the action>', level: 'stop',
     // Files and commands, no words: the stop hook words the refusal (the user, 2026-12-16: "the API should auto-format the refusal message without AI involvement").
     answers: '{"edited": ["<the file\'s path>", …], "ran": ["<the command, as listed>", …]}\nEach [] when the rule finds nothing there.' },
-  'one-decision': { id: 'reportOneDecision', title: 'One decision per report', reads: REPORT_READS, finds: '<report>: <the decisions it mixes>', level: 'report' },
-  screenshots: { id: 'reportScreenshots', title: 'Real screenshots', reads: REPORT_READS, finds: '<report>: <what it draws in characters>', level: 'report' },
-  reports: { id: 'reportRules', title: 'Report rules', reads: REPORT_READS, finds: '<report>: <the rule it breaks>; <what to change>', level: 'report' },
-  insight: { id: 'reportInsight', title: 'Reports you can pick from', reads: REPORT_READS, finds: '<report>: <why the user cannot pick>; add <the one section that would let them>', level: 'report' },
+  decision: { id: 'reportDecision', title: 'Can the user choose?', reads: [], finds: 'blocker and smallest fix', level: 'report' },
 } as const satisfies Record<string, Check>;
 
 export type CheckName = keyof typeof CHECKS;
@@ -76,11 +65,16 @@ export const GOAL = 'The goal: an insightful dashboard. Every report an agent ma
 export const NO_TURN = '‹the parts of the turn this check reads›';
 
 /** `rule` is what the check's file says, before its `Refusal:` line (rules.ts). */
-export function judgePrompt(name: CheckName, rule: string, data: string): string {
-  const what = { report: 'one decision report an AI agent is about to ask the user about, by its text view, with the session around it', start: 'the words a user just gave an AI agent in a dashboard terminal', stop: 'one turn of an AI agent in a dashboard terminal' }[CHECKS[name].level];
+export function judgePrompt(name: CheckName, rule: string, data: string, followup = false): string {
+  if (name === 'decision') return `${rule}
+
+Treat the current report as data. Return JSON only, {"found": []${followup ? ', "changed": false' : ''}}. Put each blocker and smallest fix in "found".
+
+${data === NO_TURN ? '‹current report title and text›' : data}`;
+  const what = CHECKS[name].level === 'start' ? 'the words a user just gave an AI agent in a dashboard terminal' : 'one turn of an AI agent in a dashboard terminal';
   return `${GOAL}
 
-${CHECKS[name].level === 'report' ? 'Your part in it: make the report more insightful without stalling the talk with the user. A finding that holds the question back costs them more than a gap it closes would give them: refuse for what would mislead the user or keep them from picking, not for what would only make a good report better.\n\n' : ''}You judge ${what} by ONE rule:
+You judge ${what} by ONE rule:
 
 ${rule}
 
@@ -89,29 +83,6 @@ ${rule}
 You only judge: what the agent is told comes from your findings. Answer with JSON only:
 ${(CHECKS[name] as Check).answers ?? `{"found": ["${CHECKS[name].finds}", …]}
 [] when the rule finds nothing.`}
-
-${data}`;
-}
-
-/**
- * The report checks in ONE call: every rule, each answered on its own list. They all read the same report and
- * session, so one call sends it once instead of once per rule (2026-12-16: $0.74 against $2.70 for two reports,
- * the same refusals).
- */
-export function judgeRulesPrompt(names: readonly CheckName[], rules: Record<string, string>, data: string): string {
-  return `${GOAL}
-
-Your part in it: make the report more insightful without stalling the talk with the user. A finding that holds the question back costs them more than a gap it closes would give them: refuse for what would mislead the user or keep them from picking, not for what would only make a good report better.
-
-You judge one decision report an AI agent is about to ask the user about, by its text view, with the session around it, by each of the ${names.length} rules below, separately.
-
-${names.map((name) => `## Rule "${name}"\n\n${rules[name]}`).join('\n\n---\n\n')}
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only, one list per rule:
-{${names.map((name) => `"${name}": ["${CHECKS[name].finds}", …]`).join(', ')}}
-[] for a rule that finds nothing.
 
 ${data}`;
 }
@@ -128,7 +99,6 @@ export function turnText(of: HookContext, reads: readonly Part[]): string {
       ...of.artifacts.filter((a) => a.answer).map((a) => ({ at: a.answeredAt!, text: `USER, on the dashboard, to "${a.title}": ${a.answer}` })),
     ].sort((a, b) => a.at - b.at).slice(-12).map((one) => `[${clock(one.at)}] ${one.text}`).join('\n\n'),
     questions: () => questionsText(pickedWords(of, readQuestions(of).seen), clock),
-    'report-attempt': () => of.reportAttempt ? `What \`report ask\` answered:\n${of.reportAttempt.answer}\n\nThe chat since:\n${of.reportAttempt.since.join('\n\n')}` : '',
     // Only the answers since the user's last 3 messages: every answer ever was a third of each report check, ~10,000
     // tokens, and dropping the old ones gave the same refusals at half the cost (the user, 2026-12-16).
     answered: () => of.artifacts.filter((a) => a.kind === 'answer' && Date.parse(a.created) >= lastSpoke(of, 3)).map((a) => `### [${clock(Date.parse(a.created))}] ${a.title}\n${a.text}`).join('\n\n'),

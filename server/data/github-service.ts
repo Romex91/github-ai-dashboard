@@ -1801,7 +1801,8 @@ export class GithubService {
     const first = Math.max(Math.min(...versions.map((each) => Date.parse(each.created))), artifact.chatSince ? Math.floor(Date.parse(artifact.chatSince) / 1000) * 1000 : 0);
     const standing = (at: string) => Math.max(1, ...versions.filter((each) => Date.parse(each.created) <= Date.parse(at)).map((each) => each.version));
     // Every version's answer, this one's included.
-    const answers = versions.filter((each) => each.version <= artifact.version && each.answer && Date.parse(each.created) >= first)
+    const answers = versions.filter((each) => each.version <= artifact.version && each.answer && Date.parse(each.created) >= first
+      && (!artifact.ask?.thread || each.ask?.thread === artifact.ask.thread))
       .map((each) => ({ who: 'user' as const, version: each.version, text: each.answer, at: Date.parse(each.created) }));
     // Only the answers to words typed on THIS report: the terminal's answers to anything else since its first version
     // bled into its chat (2026-12-16: a note on one report showed on the next). The question is those words, or a part
@@ -3231,6 +3232,6 @@ export const githubService = new GithubService();
 /** What each kind of answer is called, to the model that writes a rule against it. */
 const BAD_LABELS: Record<PromptId, string> = {
   prStatus: 'status', prCorrespondence: 'status', issueStatus: 'status', issueCorrespondence: 'status', deepJudge: 'status',
-  nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopUnanswered: 'refusal', stopNeeds: 'refusal', stopStalling: 'refusal', stopGaveUp: 'refusal', stopReportsAttached: 'refusal', stopCoopWrite: 'refusal', reportOneDecision: 'refusal', reportScreenshots: 'refusal', reportRules: 'refusal', reportInsight: 'refusal',
+  nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopUnanswered: 'refusal', stopNeeds: 'refusal', stopStalling: 'refusal', stopReportsAttached: 'refusal', stopCoopWrite: 'refusal', reportDecision: 'refusal',
   needsMe: 'notification triage', reviewReason: 'review request reason',
 };

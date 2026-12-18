@@ -1,4 +1,4 @@
-Whether the last message says what the agent will do next and then ends the turn without doing it. Name what it said it would do.
+Whether the last message says what the agent will do next and then ends the turn without doing it. Name what it said it would do. While a decision is pending, also flag questions put to the user in prose. A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
 BAD:
@@ -28,3 +28,8 @@ Last message: "The layout report is attached; I'll ask it after your pick on the
 Waiting for the pick: "Decide: which colors"
 BAD: {"found": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
 GOOD: {"found": []}
+
+# Keep questions on the dashboard while a decision is pending
+BAD: “While you decide on colors, should I use tabs or a list?”
+  Refusal: “Should I use tabs or a list?” Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard.
+GOOD: “The colors decision is pending. Layout can wait.”

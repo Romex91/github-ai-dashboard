@@ -33,9 +33,9 @@ function run(prompt: string, system: string): Promise<string> {
 }
 
 /** A call that hangs (now and then one does) is tried once more. A slow call is not cut off: 200 s, twice, fits the stop hook's 900 s (skill-install.ts). */
-export async function askJson(prompt: string, system: string, what: string): Promise<Record<string, unknown>> {
+export async function askJson(prompt: string, system: string, what: string, { retryTimeout = true } = {}): Promise<Record<string, unknown>> {
   const out = await run(prompt, system).catch((error: { killed?: boolean }) => {
-    if (!error.killed) throw error;
+    if (!retryTimeout || !error.killed) throw error;
     return run(prompt, system);
   });
   const answer = JSON.parse(out) as Answer;
