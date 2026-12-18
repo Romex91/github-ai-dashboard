@@ -108,13 +108,13 @@ export async function judgeEvent(key: string, id: EventPrompt, of: EventData, wh
   if (id === 'reviewReason') {
     const { reason } = await askWithin(prompt,
       (asked) => askJson<{ reason: string }>({ model, prompt: asked, schema: REASON_SHAPE, reason: `review reason: ${what}` }),
-      (answer) => overLimit([['reason', answer.reason]], limit), what);
+      (answer) => overLimit([['reason', answer.reason]], limit), what, { shorten: true });
     rememberSent(sentSubject.event(key), prompt, `Review requested because ${reason.trim()}`);
     return { prompt: id, important: true, text: reason.trim(), thread: [] };
   }
   const answer = await askWithin(prompt,
     (asked) => askJson<{ important: boolean; reason: string; thread: { author: string; text: string; url?: string }[] }>({ model, prompt: asked, schema: TRIAGE_SHAPE, reason: `does it need me: ${what}` }),
-    (reply) => overLimit([['reason', reply.reason], ...reply.thread.map((entry, n): [string, string] => [`thread[${n}].text`, entry.text])], limit), what);
+    (reply) => overLimit([['reason', reply.reason], ...reply.thread.map((entry, n): [string, string] => [`thread[${n}].text`, entry.text])], limit), what, { shorten: true });
   rememberSent(sentSubject.event(key), prompt, [`${answer.important ? 'IMPORTANT' : 'NOT IMPORTANT'}: ${answer.reason.trim()}`, 'Thread:', ...answer.thread.map((entry) => `@${entry.author}: ${entry.text}`)].join('\n'));
   return { prompt: id, important: answer.important, text: answer.reason.trim(), thread: answer.thread.map((entry) => ({ author: entry.author.replace(/^@/, ''), text: entry.text, ...(entry.url && { url: entry.url }) })) };
 }

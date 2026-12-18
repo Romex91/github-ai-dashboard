@@ -399,7 +399,7 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     }, (answer) => overLimit([
       ['statusText', answer.statusText],
       ...((answer.correspondence || []) as { text?: string }[]).map((entry, n): [string, string | undefined] => [`correspondence[${n}].text`, entry.text]),
-    ], limit), `${item.repo}#${item.number}`);
+    ], limit), `${item.repo}#${item.number}`, { shorten: true });
     entry = {
       statusText: parsed.statusText || 'Unknown',
       statusClass: statusClassOf(parsed.statusClass, `${item.repo}#${item.number}`),

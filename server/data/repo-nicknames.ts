@@ -31,6 +31,14 @@ const SHAPE = {
   required: ['nicknames'],
 };
 
+/**
+ * The question last asked that failed (no answer, or two nicknames alike): not
+ * asked again until a repo joins, the question changes or the server restarts.
+ * It is every repo at once, a long answer, and the refresh that asks it comes
+ * every 15 minutes; meanwhile a tab shows the repo's name, as before the answer.
+ */
+let failed = '';
+
 export const loadRepoNicknames = (): RepoNicknames => readJson<Saved>(PATH, { repos: [], nicknames: {} }).nicknames;
 
 /** The nicknames of these repos and every one named before; asked again only when the set grew. */
@@ -40,10 +48,13 @@ export async function updateRepoNicknames(repoNames: string[]): Promise<RepoNick
   // Asked again when a repo joins, or when the question itself changed.
   if (repos.join('\n') === saved.repos.join('\n') && saved.prompt === PROMPT) return saved.nicknames;
   const prompt = `${PROMPT}\n\n${repos.join('\n')}`;
+  if (prompt === failed) return saved.nicknames;
+  failed = prompt;
   const answer = await askJson<{ nicknames: { repo: string; nickname: string }[] }>({ model: models.of('terminalName'), prompt, schema: SHAPE, reason: 'nicknames for the repositories', timeout: NAMING_MS });
   const nicknames: RepoNicknames = Object.fromEntries(repos.map((repo) => [repo, answer.nicknames.find((each) => each.repo === repo)?.nickname.trim() || repo]));
   const twice = Object.values(nicknames).filter((nickname, at, all) => all.indexOf(nickname) !== at);
   if (twice.length) throw new Error(`The repositories' nicknames are not all different (${twice.join(', ')}): ${JSON.stringify(nicknames)}`);
   writeJson(PATH, { repos, nicknames, prompt: PROMPT }, 2);
+  failed = '';
   return nicknames;
 }

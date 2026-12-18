@@ -567,7 +567,7 @@ ${data.pr}
     const found = reply.structured_output as Omit<StallVerdict, 'at'> | undefined;
     if (!found || typeof found.stalled !== 'boolean') throw new Error(`stall check gave no usable answer in ${clone.path}: ${String(reply.result).slice(0, 500)}`);
     return found;
-  }, (found) => overLimit([['status', found.status], ['nextStep', found.nextStep]], limit), `stall check in ${clone.path}`);
+  }, (found) => overLimit([['status', found.status], ['nextStep', found.nextStep]], limit), `stall check in ${clone.path}`, { shorten: true });
   rememberSent(sentSubject.deep(subject), prompt, `[${answer.stalled ? 'stalled' : 'moving'}] ${answer.status}\n${answer.nextStep}`);
   const verdict: StallVerdict = { stalled: answer.stalled, status: answer.status, nextStep: answer.nextStep, at: Date.now() };
   writeCacheEntry(key, { statusText: verdict.status, statusClass: verdict.stalled ? 'bad' : 'good', stall: { stalled: verdict.stalled, nextStep: verdict.nextStep }, timestamp: new Date(verdict.at).toISOString() });

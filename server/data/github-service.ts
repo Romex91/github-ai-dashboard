@@ -43,7 +43,7 @@ import type { MainPort } from './peer.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines, named as namedAgents, userEntered, type Agent } from './cooperation.ts';
 import { clearArtifacts, clearWork } from './checkout-dir.ts';
-import { cleanAiCache } from './ai-cache.ts';
+import { cleanAiCache, readCacheEntry, touchCacheEntry } from './ai-cache.ts';
 import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { AgentSetup } from './agent-setup.ts';
@@ -125,6 +125,10 @@ const OLD_TTL_MS = 24 * 60 * 60 * 1000;
 const verdictTtl = (row: DashItem): number => (Date.now() - Date.parse(row.updated_at) < RECENT_MS ? RECENT_TTL_MS : OLD_TTL_MS);
 /** The host proxy caps claude at 16 across both A/B sides regardless, so this cannot run away. */
 const SWEEP_WORKERS = 8;
+/** A checkout with no PR and no edit for this long is not judged in depth (deepen). */
+const IDLE_CHECKOUT_MS = 7 * 24 * 60 * 60 * 1000;
+/** How long a row whose judgement failed shows that failure to a page before a view asks again (judgeLive). */
+const FAILED_WAIT_MS = 5 * 60 * 1000;
 /**
  * The in-depth judge runs `claude` inside the checkout. Under twin-servers
  * claude is not in the container at all — it is proxied to the HOST, where the
@@ -159,6 +163,8 @@ function deepSubject(row: DashItem): string {
 interface Deep {
   /** deepKey() of the question in flight or answered. A row whose key differs is asking something else. */
   key: string;
+  /** The checklist's stamp that question was asked with: a new one is something I did there (deepen). */
+  stamp: string;
   clone: string;
   repo: string;
   number: number;
@@ -455,6 +461,8 @@ export class GithubService {
   private progress = new TodoProgress(new URL('../../data/todo-progress.json', import.meta.url).pathname);
   /** In-depth judgements, by PR url — see deepen(). */
   private deeps = new Map<string, Deep>();
+  /** The rows whose last judgement failed, by rowKey: when, and why (judgeLive). */
+  private failedAt = new Map<string, { at: number; err: Error }>();
   private deepLanes: Promise<void>[] = Array.from({ length: DEEP_LANES }, () => Promise.resolve());
   private deepTurn = 0;
   /** Which machines have the artifacts skill — see skill-install.ts. */
@@ -2283,14 +2291,18 @@ export class GithubService {
     const key = rowKey(item);
     return coalesce(this.judging, key, () => judgeItem(item, { login: this.username, teams: this.teams }).then(
       (ai) => {
-        item.ai = { ...ai, pushed: this.pushedOf(item, ai) }; delete item.aiFailed; delete item.aiError;
+        item.ai = { ...ai, pushed: this.pushedOf(item, ai) }; delete item.aiFailed; delete item.aiError; this.failedAt.delete(key);
         this.judgedAt.set(key, Date.now());
         this.saveVerdicts();
         if (item.html_url && ai.branch && item.section !== 'checkout') item._lastEditAt = editAt(this.cloneOn(item.repo, ai.branch));
         this.fillClones();
         this.deepen(item, item.ai); this.restate(item); return item.ai;
       },
-      (err: unknown) => { item.aiFailed = true; item.aiError = err instanceof Error ? err.message : String(err); throw err; },
+      (err: unknown) => {
+        item.aiFailed = true; item.aiError = err instanceof Error ? err.message : String(err);
+        this.failedAt.set(key, { at: Date.now(), err: err instanceof Error ? err : new Error(String(err)) });
+        throw err;
+      },
     ));
   }
 
@@ -2367,11 +2379,23 @@ export class GithubService {
     const known = this.deeps.get(url);
     if (known?.key === key) {
       known.updatedAt = changedAt;
+      // Still the answer shown: its cache entry is in use, and outlives cleanAiCache() for a restart to find.
+      touchCacheEntry(key);
       if (known.state === 'ready') applyDeep(ai, known.verdict!, this.stepsLeft(url));
       return;
     }
+    // A checkout with no PR that nobody worked in for IDLE_CHECKOUT_MS is not asked about until someone does: a
+    // commit or a saved file moves lastEditAt, and the next look judges it. An answer it already has, here or in
+    // the cache, still shows, and what I do on its checklist (a tick, an item, asking again) still asks. On a machine
+    // with 547 checkouts, the first sweep with no saved verdicts asked for 498 opus runs; 168 of them were in clean
+    // checkouts with no PR and no edit in 7 days (2026-12-17).
+    const idle = !item.html_url && !clone.dirty && (clone.lastEditAt ?? 0) < Date.now() - IDLE_CHECKOUT_MS;
+    if (idle && (!known || known.stamp === progress.stamp) && !readCacheEntry(key)?.checklist) {
+      if (known?.state === 'ready') applyDeep(ai, known.verdict!, this.stepsLeft(url));
+      return;
+    }
     const deep: Deep = {
-      key, clone: clone.path, repo: item.repo, number: item.number, title: item.title || ai.branch || '(detached)', url: item.html_url, updatedAt: changedAt,
+      key, stamp: progress.stamp, clone: clone.path, repo: item.repo, number: item.number, title: item.title || ai.branch || '(detached)', url: item.html_url, updatedAt: changedAt,
       state: 'running', verdict: known?.verdict ?? null, landedAt: known?.landedAt ?? 0, detailFor: known?.detailFor ?? '',
     };
     this.deeps.set(url, deep);
@@ -2741,7 +2765,7 @@ export class GithubService {
     const saved = row && deepSubject(row);
     if (!row?._checkoutPath || !saved) return undefined;
     return this.deepTodo('mine', saved, {
-      key: '', clone: row._checkoutPath, repo: row.repo, number: row.number, title: row.title, url: row.html_url ?? '',
+      key: '', stamp: '', clone: row._checkoutPath, repo: row.repo, number: row.number, title: row.title, url: row.html_url ?? '',
       updatedAt: '', state: 'loading', verdict: null, landedAt: 0, detailFor: '',
     }, row);
   }
@@ -2891,8 +2915,16 @@ export class GithubService {
     void this.sweep().catch(reportFailure);
   }
 
-  /** judge() for a row someone is looking at: the sweep stands down until it lands. */
+  /**
+   * judge() for a row someone is looking at: the sweep stands down until it lands.
+   * A row whose judgement failed less than FAILED_WAIT_MS ago shows that failure
+   * again without asking; a view after that, or the sweep's next pass, asks again. Asked on every
+   * view, a row the model kept failing on (an answer over its limit three times
+   * is three paid calls) was paid for again at each reload and each open tab.
+   */
   judgeLive(item: DashItem): Promise<AiVerdict> {
+    const failed = this.failedAt.get(rowKey(item));
+    if (failed && Date.now() - failed.at < FAILED_WAIT_MS) return Promise.reject(failed.err);
     this.live++;
     return this.judge(item).finally(() => { this.live--; });
   }
