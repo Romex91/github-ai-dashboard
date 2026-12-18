@@ -1,142 +1,148 @@
-// questions.ts — the questions the user asked in one terminal, each answered
-// or not: `questions/<terminal id>.json` in the checkout's folder.
-//
-// Before it, the "unanswered questions" check read every message of the
-// session (137) and every answer (58) at each turn end, and guessed which
-// answers which. It listed 46 answered questions as unanswered (2026-12-15).
-//
-// So a check, "new questions" (rules/start/unanswered.md), only LISTS: it reads
-// words the user just gave, and returns their questions in their words. Typed
-// words on each prompt (prompt-questions.ts); words picked on a report or in
-// the prompt tool at the stop (stop-hook.ts). The user (2026-12-16): "The
-// prompt should only create new entities in the questions API." What is open
-// is read in code: a question with no answer titled with its words written
-// after it was typed (`question answer` with the words the refusal gives). An
-// answer from before never answers it: a question asked again is answered again.
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// Internal question registration, exact response parsing and answer publication.
+import { createHash, randomInt } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
 import { judgePrompt } from './checks.ts';
 import { readCheck } from './rules.ts';
-import type { HookContext } from './context.ts';
 
-/** A terminal's place: what a list needs. */
-type Where = Pick<HookContext, 'dir' | 'terminalId'>;
+type Where = { dir: string; terminalId: string };
+type Thread = { title: string; file?: string };
+export type Question = { id: string; text: string; at: number; thread?: Thread; notice?: string };
+type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null };
+const digest = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
+const read = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : '';
+const folders = (path: string) => existsSync(path) ? readdirSync(path).sort() : [];
+const fields = (text: string) => Object.fromEntries(text.split('\n').filter(line => line.includes('=')).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+const storeOf = (where: Where) => join(where.dir, 'artifacts');
+const listPath = (where: Where) => join(where.dir, 'questions', where.terminalId + '.json');
+const listed = (where: Where): Registered[] => JSON.parse(read(listPath(where)) || '{"questions":[]}').questions;
 
-export interface Asked {
-  /** The question, in the user's words. */
-  text: string;
-  /** When the check put it on the list, in ms. */
-  at: number;
-  /** When the user gave the words that ask it, in ms: only an answer from then on answers it. */
-  typed?: number;
-  /** Lists made before the check only listed: the answer it named. Never set now. */
-  answeredBy?: string | null;
+export function responseFormat(questions: Question[]): string {
+  const intro = 'In your final response, answer each question in this exact format. Copy the question byte for byte, including spelling, punctuation and line breaks. Put the answer after A: and leave a blank line between answers.';
+  if (questions.length) return intro + '\n\n' + questions.map(q => `Q: ${q.text}\nA: <your answer>`).join('\n\n');
+  return intro + '\n\nQ: <exact user question>\nA: <your answer>';
 }
 
-export interface Questions {
-  /** The user's words up to this time, in ms, were read by the check. */
-  seen: number;
-  questions: Asked[];
-}
-
-const same = (a: string, b: string): boolean => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
-const answers = (of: Pick<HookContext, 'artifacts'>) => of.artifacts.filter((a) => a.kind === 'answer');
-
-export const questionsFile = (of: Where): string => join(of.dir, 'questions', `${of.terminalId}.json`);
-
-/**
- * The terminal's list. None yet: empty, and read from this terminal's newest
- * answer on, so the words before it, answered or not, are not judged again;
- * never from before the terminal was there (its id ends in its start time). A
- * session resumed in a new terminal carries weeks of words, and a list that
- * started at 0 had 44 old questions put on it at once (linux-fast, 2026-12-16).
- */
-export function readQuestions(of: Where & Partial<Pick<HookContext, 'artifacts'>>): Questions {
-  const file = questionsFile(of);
-  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
-  const started = (Number(of.terminalId.split('@')[1]) || 0) * 1000;
-  return { seen: Math.max(started, ...answers({ artifacts: of.artifacts ?? [] }).map((a) => Date.parse(a.created))), questions: [] };
-}
-
-export function writeQuestions(of: Where, list: Questions): void {
-  mkdirSync(dirname(questionsFile(of)), { recursive: true });
-  writeFileSync(questionsFile(of), JSON.stringify(list, null, 2) + '\n');
-}
-
-/**
- * The words the user picked since the list was read: in the prompt tool, or on the dashboard to a `report ask`. They reach
- * the agent as a tool's output, never as a prompt, so the start hook never sees them: the stop hook lists them. Words typed
- * in a report's chat are not among them: each is a question by code (chatQuestions), judged by no one.
- */
-export function pickedWords(of: HookContext, seen: number): { at: number; text: string }[] {
-  const typedInChat = new Set(of.chat.map((one) => one.text));
-  return [
-    ...of.said.filter((one) => one.how !== 'typed' && one.at > seen).map((one) => ({ at: one.at, text: `(in the prompt tool, to "${one.asked}") ${one.text}` })),
-    ...of.artifacts.filter((a) => a.answer && a.answeredAt! > seen && !typedInChat.has(a.answer)).map((a) => ({ at: a.answeredAt!, text: `(on the dashboard, to "${a.title}") ${a.answer}` })),
-  ].sort((a, b) => a.at - b.at);
-}
-
-/**
- * Each thing the user typed in a report's chat since the list was read, a question whatever it says: the user wants
- * every one answered, in the chat, with `question answer` (2026-12-15: "Each time I type here I want it to become a
- * question even when it is not, and the agent has to answer.").
- */
-export function chatQuestions(of: HookContext, seen: number): { at: number; text: string }[] {
-  return of.chat.filter((one) => one.at > seen);
-}
-
-/**
- * A question still open: no answer titled with its words was written after the user asked it, and, when it is a reply
- * typed in a thread, no answer of that thread came after it (`question answer` puts a reply's answer in its thread).
- */
-export function open(of: HookContext, list: Questions): Asked[] {
-  const all = answers(of);
-  const answeredInThread = (text: string): boolean => all.some((a) => (a.replies ?? []).some((reply) => same(reply.text, text)
-    && all.some((b) => same(b.title, a.title) && Date.parse(b.created) > reply.at)));
-  return list.questions.filter((q) => !q.answeredBy && !all.some((a) => same(a.title, q.text) && Date.parse(a.created) >= (q.typed ?? 0)) && !answeredInThread(q.text));
-}
-
-/** What the check reads: only the words just given, each with its time. */
-export function questionsText(words: { at: number; text: string }[], clock: (ms: number) => string): string {
-  return `<new-words>\n${words.map((one) => `[${clock(one.at)}] USER: ${one.text}`).join('\n\n')}\n</new-words>`;
-}
-
-const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 8);
-
-/**
- * Puts the questions in `words` on the terminal's list, each in the user's words: the one model call. Read and written
- * after the call, so a list another call wrote meanwhile is kept.
- */
-export async function listQuestions(of: Where, words: { at: number; text: string }[], what: string): Promise<void> {
-  if (!words.length) return;
-  const parsed = await askJson(judgePrompt('unanswered', readCheck('unanswered').says, questionsText(words, clock)), 'You list the questions in what a user said.', what);
-  const list = readQuestions(of);
-  for (const one of (parsed.found as unknown[] | undefined) ?? []) {
-    const text = String(one).trim();
-    if (text) list.questions.push({ text, at: Date.now(), typed: words[0]!.at });
+export async function registerPrompt(where: Where, text: string): Promise<Question[]> {
+  const at = Date.now();
+  const rule = readCheck('unanswered');
+  const result = await askJson(judgePrompt('unanswered', rule.says, text), 'Identify verbatim questions in the user message.', 'start questions', { retryTimeout: false })
+    .catch((error: unknown) => {
+      console.error('Question extraction failed. Using the original message.', error);
+      return null;
+    });
+  const found = result?.found;
+  // A failed extraction must never substitute corrected wording for the user's bytes.
+  const exact = Array.isArray(found) && found.every(q => typeof q === 'string' && q.trim() && text.includes(q));
+  const questions = (exact ? found : [text]).map((text: string, index: number) => ({ text, at, id: 'prompt-' + digest(JSON.stringify([at, process.pid, index, text])) }));
+  if (questions.length) {
+    const path = listPath(where);
+    mkdirSync(dirname(path), { recursive: true });
+    const temporary = path + '.' + process.pid;
+    writeFileSync(temporary, JSON.stringify({ questions: [...listed(where), ...questions] }));
+    renameSync(temporary, path);
   }
-  writeQuestions(of, list);
+  return questions;
 }
 
-/** Lists still being made on this terminal: one file each, named for its pid, gone when the list is written. */
-const listingDir = (of: Where): string => join(of.dir, 'questions', `${of.terminalId}.listing`);
-export function startListing(of: Where, pid: number): void {
-  mkdirSync(listingDir(of), { recursive: true });
-  writeFileSync(join(listingDir(of), String(pid)), '');
+function terminalArtifacts(where: Where) {
+  const store = storeOf(where);
+  return folders(store).flatMap(id => {
+    const folder = join(store, id), meta = fields(read(join(folder, 'meta')));
+    return (meta.terminal_id ?? '') === where.terminalId ? [{ id, folder, meta }] : [];
+  });
 }
-export function endListing(of: Where, pid: number): void {
-  rmSync(join(listingDir(of), String(pid)), { force: true });
-}
-/** Where a detached listing writes what went wrong (prompt-questions.ts). */
-export const listingErrors = (of: Where): string => join(of.dir, 'questions', `${of.terminalId}.errors`);
 
-/** Waits, at most `ms`, until no list is being made on this terminal (a listing whose process died counts as done). */
-export function awaitListing(of: Where, ms: number): void {
-  const alive = (pid: string): boolean => spawnSync('kill', ['-0', pid]).status === 0;
-  for (let waited = 0; waited < ms; waited += 200) {
-    if (!existsSync(listingDir(of)) || !readdirSync(listingDir(of)).some(alive)) return;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+export function pendingQuestions(where: Where): Question[] {
+  const artifacts = terminalArtifacts(where);
+  const answered = new Set(artifacts.map(a => a.meta.question_id).filter(Boolean));
+  const oldAnswers = artifacts.filter(a => a.meta.question && !a.meta.question_id);
+  const legacyAnswer = (title: string, at: number) => oldAnswers.some(a => a.meta.question === title && Date.parse(a.meta.created ?? '') >= Math.floor(at / 1000) * 1000);
+  const prompts = listed(where).flatMap((q, i) => {
+    const at = q.typed ?? q.at;
+    if (q.answeredBy || (!q.id && legacyAnswer(q.text.replace(/[\r\n]/g, ' '), at))) return [];
+    return [{ text: q.text, at, id: q.id || 'legacy-' + digest(JSON.stringify([i, at, q.text])) }];
+  });
+  const dashboard = artifacts.flatMap(({ id, folder, meta }): Question[] => {
+    const replies: Question[] = folders(join(folder, 'followups')).flatMap(name => {
+      if (!/^\d+(?:-\d+)?\.md$/.test(name) || !meta.question) return [];
+      const path = join(folder, 'followups', name);
+      const at = Number(name.split(/[.-]/)[0]);
+      const legacy = /^\d+\.md$/.test(name);
+      if (legacy && legacyAnswer(meta.question, at + 1000)) return [];
+      const text = legacy ? read(path).replace(/\n$/, '') : read(path);
+      return [{ id: `reply-${id}-${name.slice(0, -3)}`, text, at, thread: { title: meta.question, file: meta.file }, notice: path + '.told' }];
+    });
+    const questionFile = join(folder, 'chat-question');
+    const answerFile = join(folder, 'answer');
+    if (!existsSync(answerFile) || !existsSync(join(folder, 'ask'))) return replies;
+    const answer = read(answerFile);
+    const ask = JSON.parse(read(join(folder, 'ask'))) as { options?: { key: string; name: string }[] };
+    const picked = ask.options?.some(o => answer === `${o.key}: ${o.name}` || answer.startsWith(`${o.key}: ${o.name} — `));
+    const text = existsSync(questionFile) ? read(questionFile) : picked ? '' : answer;
+    const at = statSync(answerFile).mtimeMs;
+    if (text.trim() && (existsSync(questionFile) || !legacyAnswer(text.replace(/[\r\n]/g, ' '), at))) {
+      replies.push({ id: `chat-${id}`, text, at, notice: questionFile + '.told' });
+    }
+    return replies;
+  });
+  return [...prompts, ...dashboard].filter(q => q.text.trim() && !answered.has(q.id)).sort((a,b) => a.at - b.at);
+}
+
+/** Match complete Q lines against registered bytes, including multiline questions. */
+export function responses(text: string, questions: Question[]): { question: Question; answer: string }[] {
+  const remaining = [...questions];
+  const starts = [...text.matchAll(/^Q: /gm)].map(match => match.index);
+  const parsed: { question: Question; answer: string }[] = [];
+  let usedThrough = 0;
+  for (const start of starts) {
+    if (start < usedThrough) continue;
+    const match = remaining.findIndex(q => text.startsWith(`Q: ${q.text}\nA: `, start));
+    if (match < 0) continue;
+    const question = remaining[match]!;
+    const body = start + question.text.length + 7;
+    const end = starts.find(next => next >= body) ?? text.length;
+    const answer = text.slice(body, end).trim();
+    usedThrough = end;
+    if (answer && answer !== '<your answer>') {
+      remaining.splice(match, 1);
+      parsed.push({ question, answer });
+    }
   }
+  return parsed;
+}
+
+export function publishAnswers(where: Where & { name: string }, cwd: string, text: string, questions: Question[]): Set<string> {
+  const done = new Set<string>();
+  const existing = terminalArtifacts(where);
+  for (const { question, answer } of responses(text, questions)) {
+    const created = new Date().toISOString();
+    const id = created.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + created.slice(20, 23) + randomInt(10000, 100000);
+    const folder = join(storeOf(where), id);
+    const title = question.thread?.title ?? question.text.replace(/[\r\n]/g, ' ');
+    const file = question.thread?.file ?? existing.find(a => a.meta.question === title)?.meta.file ?? `q-${digest(title)}.md`;
+    mkdirSync(join(folder, 'file'), { recursive: true });
+    writeFileSync(join(folder, 'file', file), answer + '\n');
+    const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    const meta = { title, file, open: `file/${file}`, source: file, created, commit: git(['rev-parse', 'HEAD']),
+      branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), terminal: where.name, terminal_id: where.terminalId, question: title, question_id: question.id };
+    writeFileSync(join(folder, 'meta.part'), Object.entries(meta).map(([k,v]) => `${k}=${v}\n`).join(''));
+    renameSync(join(folder, 'meta.part'), join(folder, 'meta'));
+    done.add(question.id);
+  }
+  return done;
+}
+
+/** Called by the start hook and the listener. A notice never marks a question answered. */
+export function takeUpdates(where: Where): string {
+  const picks = terminalArtifacts(where).flatMap(({ folder, meta }) => {
+    if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || existsSync(join(folder, 'answer.told'))) return [];
+    writeFileSync(join(folder, 'answer.told'), '');
+    return [`The user picked on "${meta.title}":\n\n${read(join(folder, 'answer'))}`];
+  });
+  const questions = pendingQuestions(where).filter(q => q.notice && !existsSync(q.notice));
+  for (const q of questions) writeFileSync(q.notice!, '');
+  return picks.length || questions.length ? [...picks, responseFormat(questions)].join('\n\n') : '';
 }

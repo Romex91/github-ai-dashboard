@@ -38,8 +38,8 @@ GOOD:
 
 
 # An answer on the dashboard is attached.
-BAD: the last message pointed at the answer "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", attached with `question answer`, and the judge named it as not attached, every time the agent stopped
-GOOD: the answer is on the dashboard, attached with `question answer`, and the agent stops
+BAD: the last message pointed at the answer "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", published by the stop hook, and the judge named it as not attached, every time the agent stopped
+GOOD: the answer is on the dashboard, published by the stop hook, and the agent stops
 
 # An attached artifact referenced in the answer is linked
 BAD:

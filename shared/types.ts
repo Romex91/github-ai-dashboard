@@ -767,10 +767,13 @@ export interface Artifact {
   /** The user pressed "hide" on it. */
   hidden: boolean;
   /**
-   * The user's question this artifact answers, as `scripts/question answer`
-   * recorded it; empty for any other artifact. Its file is the answer, in Markdown.
+   * The user's question this artifact answers. Its file is the answer, in Markdown.
    */
   question: string;
+  /** Registered question or reply answered by this artifact. Empty on legacy answers. */
+  questionId: string;
+  /** The user sent text on this decision, separately from their pick. */
+  chatQuestion: boolean;
   /** A question's answer, its first bytes as Markdown source: what its line shows before the answer is opened. Empty for any other artifact. */
   answerHead: string;
   /**
@@ -814,6 +817,8 @@ export interface NextAsk {
 
 /** A decision report's page, as the dashboard sees it: whether a pick is taken for it. */
 export interface PickState {
+  /** A question entered on this report is still waiting for its response. */
+  questionPending?: boolean;
   state: 'pending' | 'answered' | 'replaced' | 'ended' | 'stopped';
   /** Decisions of this report's checkout still waiting for a pick, this one included: Next shows only at 0. */
   pendingHere: number;
@@ -841,7 +846,7 @@ export interface ReportChat {
 export interface QuestionThread {
   /** The newest answer: the one a reply goes into. */
   row: ArtifactRow;
-  posts: { who: 'agent' | 'user'; at: number; version?: number; text: string }[];
+  posts: { who: 'agent' | 'user'; at: number; version?: number; text: string; pending?: boolean }[];
 }
 
 export interface ArtifactRow {

@@ -35,8 +35,8 @@ export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
   {
     name: SKILL_NAME,
-    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/question', 'scripts/updates', 'scripts/terminals', 'rules/ask.md', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/agents/README', 'scripts/agents/who.sh', 'scripts/agents/name.sh', 'scripts/agents/names.awk', 'assets/report.html'],
-    commands: ['scripts/artifact', 'scripts/question', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/updates'],
+    files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/updates', 'scripts/terminals', 'rules/ask.md', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/agents/README', 'scripts/agents/who.sh', 'scripts/agents/name.sh', 'scripts/agents/names.awk', 'assets/report.html'],
+    commands: ['scripts/artifact', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/updates'],
   },
   { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
   { name: 'github-ai-dashboard-suggest-improvements', files: ['SKILL.md'], commands: [] },
@@ -131,8 +131,8 @@ export function hooksScript(): string {
     "for (const [event, matcher] of [['SessionStart'], ['UserPromptSubmit'], ['PreToolUse'], ['Interrupt'], ['Notification', 'idle_prompt'], ['SessionEnd']]) register(event, 'turn-state', { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: command('turn-state') }] });",
     // What reached the agent from outside since it last heard (other agents' log lines, the user's replies to its answers): told at a turn's start and after each tool (notices.ts).
     "for (const event of ['UserPromptSubmit', 'PostToolUse']) register(event, 'notices', { hooks: [{ type: 'command', command: command('notices') }] });",
-    // The questions in each prompt go on the terminal's list (prompt-questions.ts); detached, so it holds no prompt back.
-    "register('UserPromptSubmit', 'prompt-questions', { hooks: [{ type: 'command', command: command('prompt-questions') }] });",
+    // Register questions and return the exact response format before the agent replies.
+    "register('UserPromptSubmit', 'prompt-questions', { hooks: [{ type: 'command', command: command('prompt-questions'), timeout: 240 }] });",
     "fs.writeFileSync(f, JSON.stringify(s, null, 2) + '\\n');",
   ].join(' ');
   return `"\${SHELL:-sh}" -lc ${shq(`PATH="$GHD_NPX_DIR:$PATH" node -e ${shq(merge)}`)}`;
@@ -233,6 +233,7 @@ function installScript(): string {
       ...(commands.length ? [`chmod +x ${commands.map((name) => `${stage(skill)}/${name}`).join(' ')}`] : []),
       `printf %s ${version} > ${stage(skill)}/VERSION`,
       `"\${SHELL:-sh}" -lc ${shq(add(skill))}`,
+      ...(skill === SKILL_NAME ? [`rm -f "$HOME/.claude/skills/${skill}/scripts/question"`] : []),
       `rm -rf ${stage(skill)}`,
     ]),
   ].join('\n');

@@ -13,6 +13,7 @@ export interface HookInput {
   cwd: string;
   /** Stop only: the hook already sent this turn back once. */
   stop_hook_active?: boolean;
+  last_assistant_message?: string;
   /** PreToolUse only: the AskUserQuestion call being made. */
   tool_input?: { questions?: { question: string; options?: { label: string; description?: string }[] }[] };
 }
@@ -44,8 +45,7 @@ export interface Artifact {
   answer?: string;
   /** When that answer came, in ms: the user's last interaction may be a pick on the dashboard. */
   answeredAt?: number;
-  /** An answer's replies, typed in its thread on the dashboard (`followups/<ms>.md` of its folder), oldest first. */
-  replies?: { at: number; text: string }[];
+
 }
 
 export interface TodoItem {
@@ -75,11 +75,6 @@ export interface HookContext {
   waitSentOff: boolean;
   /** This terminal's artifacts, reports and answers to the user's questions among them. */
   artifacts: Artifact[];
-  /**
-   * What the user typed in the chat of this terminal's reports, every version's (a newer version replaces the one it
-   * was typed on): each a question the agent answers, whatever it says (questions.ts). A pick, with its note or not, is none.
-   */
-  chat: { at: number; text: string; report: string }[];
   /** The checkout's TODO list, in order. */
   todo: TodoItem[];
   /** The last lines of the checkout's cooperation log: every agent, and the user's lines from every terminal. */
@@ -122,7 +117,6 @@ export function loadContext(input: HookInput): HookContext | null {
     terminalId,
     ...pick(readTranscript(input.transcript_path)),
     artifacts: artifacts(join(dir, 'artifacts'), terminalId),
-    chat: chat(join(dir, 'artifacts'), terminalId),
     todo: lines(join(dir, 'todo.md')).flatMap((line) => {
       const [, mark, text] = /^- \[( |x)\] (.*)$/.exec(line) ?? [];
       return text === undefined ? [] : [{ done: mark === 'x', text }];
@@ -173,28 +167,9 @@ function artifacts(store: string, terminalId: string): Artifact[] {
       text: (report || TEXT_FILE.test(m.file)) && existsSync(body) ? readFileSync(body, 'utf8').slice(0, TEXT_LIMIT) : '',
       waiting: waits(join(store, id)),
       ...(existsSync(join(store, id, 'answer')) && { answer: readFileSync(join(store, id, 'answer'), 'utf8').trim(), answeredAt: statSync(join(store, id, 'answer')).mtimeMs }),
-      ...(m.question && existsSync(join(store, id, 'followups')) && {
-        replies: readdirSync(join(store, id, 'followups')).filter((name) => /^\d+\.md$/.test(name)).sort()
-          .map((name) => ({ at: Number(name.slice(0, -3)), text: readFileSync(join(store, id, 'followups', name), 'utf8').trim() })),
-      }),
     });
   }
   return [...newest.values()];
-}
-
-/**
- * Words typed in a report's chat: the `answer` of an asked report that is no pick. The dashboard writes a pick as
- * "<key>: <name>", a note after it; words typed in the chat alone (github-service.ts, pick).
- */
-function chat(store: string, terminalId: string): HookContext['chat'] {
-  return (existsSync(store) ? readdirSync(store).sort() : []).flatMap((id) => {
-    const folder = join(store, id);
-    if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || meta(join(folder, 'meta')).terminal_id !== terminalId) return [];
-    const { options = [] } = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8')) as { options?: { key: string; name: string }[] };
-    const text = readFileSync(join(folder, 'answer'), 'utf8').trim();
-    if (!text || options.some((o) => text.startsWith(`${o.key}: ${o.name}`))) return [];
-    return [{ at: statSync(join(folder, 'answer')).mtimeMs, text, report: meta(join(folder, 'meta')).title ?? id }];
-  });
 }
 
 /** The decisions this terminal asked that still wait for the user's pick: their title and report name. */
@@ -230,6 +205,7 @@ const HEREDOC = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\1(?=\n|$)/g;
 const READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'ToolSearch', 'TaskOutput', 'ListAgents', 'AskUserQuestion']);
 
 export interface Transcript {
+  lastMessageAt: number;
   said: Said[];
   lastMessage: string;
   /** The transcript ends with the turn's text: a Stop hook can start before Claude Code wrote it. */
@@ -254,6 +230,7 @@ const pick = ({ said, lastMessage, running, unlogged, asking, waitSentOff }: Tra
 export function readTranscript(transcript: string): Transcript {
   const said: Said[] = [];
   let lastMessage = '';
+  let lastMessageAt = 0;
   let ended = false;
   let heard = true;
   /** Background shells: tool call id -> what it does, then task id -> what it does, until its end notice. */
@@ -302,7 +279,7 @@ export function readTranscript(transcript: string): Transcript {
     if (entry.type === 'assistant' && Array.isArray(content)) {
       const text = content.filter((part: { type: string }) => part.type === 'text').map((part: { text: string }) => part.text).join('\n').trim();
       ended = !!text;
-      if (text) lastMessage = text;
+      if (text) { lastMessage = text; lastMessageAt = Date.parse(entry.timestamp) || 0; }
       for (const part of content) {
         if (part.type === 'tool_use' && part.input?.run_in_background === true) {
           described.set(part.id, String(part.input.description ?? part.input.command ?? ''));
@@ -324,7 +301,7 @@ export function readTranscript(transcript: string): Transcript {
       }
     }
   }
-  return { said, lastMessage, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
+  return { said, lastMessage, lastMessageAt, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
 }
 
 // `node context.ts <hook input as JSON>`: print the context a hook would get.

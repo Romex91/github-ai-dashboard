@@ -8,7 +8,7 @@ description: Always load this skill!! github-ai-dashboard project has important 
 You are running inside an IDE called `GitHub AI Dashboard`.
 The scripts are in this skill's directory and run from anywhere inside the checkout.
 
-**From your first reply on:** a question from the user is answered with `scripts/question answer` ("Questions"), and anything you need from them is a decision report asked with `report ask` ("Decisions").
+**From your first reply on:** follow the response instructions supplied with the user’s question. Ask for a decision with `report ask`.
 
 # Cooperation log
 
@@ -128,18 +128,6 @@ The file name is the artifact's identity: `add` under the same name makes its ne
 These are the user's own rules for artifacts. Follow them.
 
 <!-- ARTIFACTS-PROMPT -->
-
-# Questions
-
-Answer every question from the user with `scripts/question answer`, in their own words, then go on:
-
-```sh
-sh <skill dir>/scripts/question answer "Why were the reports deleted?" - <<'EOF'
-<what, why, and how you know, in Markdown>
-EOF
-```
-
-A request worded as a question ("can you fix the test?") is an order: do it. A request to find something out ("look into why …") is a question.
 
 # Terminals
 

@@ -9,10 +9,10 @@
 //
 //   <the checkout's folder>/artifacts/<id>/
 //     meta              title, file, open, source, created, commit, branch, seen, terminal, terminal_id — key=value lines;
-//                       and question, for an answer to the user's question (`scripts/question answer`): its file is the answer, in Markdown
+//                       and question, for an answer to the user's question (published by the stop hook): its file is the answer, in Markdown
 //     hidden            the user pressed its cross (hide() below): an artifact is listed no more, an answer goes under "older questions"
 //     cleared           "clear all" on its ended terminal (hide() below): listed no more, an answer too
-//     followups/<ms>.md the user's replies to an answer (reply() below), and `replied`, empty, so the listing knows one waits without a look inside
+//     followups/<ms>-<pid>.md replies to an answer, with a `replied` marker so the listing finds their IDs
 //     file/<name>       a copy of the artifact, as it was when attached
 //     dir               a link to the folder it was attached from (not for piped input)
 //     status            `git status --short` when it was attached
@@ -51,7 +51,13 @@ BEGIN {
     changed = 0; while ((getline l < (a "/status")) > 0) changed++; close(a "/status")
     printf "\036id=%s\npath=%s/%s\nbytes=%s\nchanged=%d\n", a, d, p, size[p], changed
     if (there(a "/hidden")) print "hidden=1"
-    if (there(a "/replied")) print "replied=1"
+    if (there(a "/replied")) {
+      e = a; gsub(q, q "\\" q q, e)
+      cmd = "ls -1 " q e "/followups" q " 2>/dev/null"
+      while ((cmd | getline l) > 0) print "reply_file=" l
+      close(cmd)
+    }
+    if (there(a "/chat-question")) print "chat_question=1"
     # An answer first bytes: what its line in the Questions column shows.
     if (index("\001" meta[i], "\001question=")) print "answer_head=" substr(slurp(p), 1, head)
     # A decision asked with report ask, the pick taken for it (pickFor), and whether it still waits: no answer, and not withdrawn (stopped).
@@ -139,11 +145,14 @@ function parse(out: string): Artifact[] {
       terminalId: text('terminal_id'),
       hidden: field.has('hidden'),
       question: text('question'),
+      questionId: text('question_id'),
+      chatQuestion: field.has('chat_question'),
+      replyFiles: record.split('\n').filter(line => line.startsWith('reply_file=')).map(line => line.slice(11)),
       answerHead: lines(text('answer_head')),
       ask: field.has('ask') ? JSON.parse(lines(text('ask'))) as ReportAsk : null,
       answer: lines(text('answer')),
       waiting: field.has('waiting'),
-      replied: field.has('replied'),
+      replied: false,
       chatSince: text('chat_since'),
       version: 0,
       versions: 0,
@@ -168,7 +177,24 @@ function parse(out: string): Artifact[] {
     // that; a superseded one is its own kept copy, or every version would read the same.
     if (artifact.version < artifact.versions || !/^dir\/[^/]+$/.test(artifact.open)) artifact.open = `file/${artifact.file}`;
   }
-  return found.reverse();
+  const resolved = new Set(found.map(artifact => artifact.questionId));
+  const threadKey = (artifact: Artifact) => `${artifact.terminalId}\n${artifact.question}`;
+  const legacyAnswers = new Map<string, number>();
+  for (const artifact of found) if (artifact.question && !artifact.questionId) {
+    const thread = threadKey(artifact);
+    legacyAnswers.set(thread, Math.max(legacyAnswers.get(thread) ?? 0, Date.parse(artifact.created)));
+  }
+  const pendingThreads = new Set<string>();
+  for (const artifact of found) for (const file of artifact.replyFiles) {
+    if (!/^\d+(?:-\d+)?\.md$/.test(file)) continue;
+    const stem = file.slice(0, -3);
+    const legacyAnswered = !stem.includes('-') && (legacyAnswers.get(threadKey(artifact)) ?? 0) > Number(stem);
+    if (!legacyAnswered && !resolved.has(`reply-${artifact.id}-${stem}`)) pendingThreads.add(threadKey(artifact));
+  }
+  return found.reverse().map(({ replyFiles: _, ...artifact }) => ({
+    ...artifact,
+    replied: !!artifact.question && pendingThreads.has(threadKey(artifact)),
+  }));
 }
 
 /** The artifacts of the checkout at `addr` (a clone address), newest first. */
@@ -233,33 +259,34 @@ if [ -f "$d/ask" ] && [ ! -f "$d/answer" ] && [ ! -f "$d/stopped" ]; then printf
  * The user's pick for a decision asked with `report ask`: written to the
  * artifact's `answer` file, which the waiting agent reads.
  */
-export async function answer(addr: string, id: string, text: string): Promise<void> {
+export async function answer(addr: string, id: string, text: string, question = ''): Promise<void> {
   assertId(id);
   await sh(addr, `${STORE}; d="$s/$1"
 [ -f "$d/ask" ] || { echo "artifact $1 asks nothing" >&2; exit 1; }
 [ -e "$d/answer" ] && { echo "artifact $1 is answered already" >&2; exit 1; }
-printf %s "$2" > "$d/answer.part" && mv "$d/answer.part" "$d/answer"`, [id, text], `answer the decision ${id}`);
+if [ -n "$3" ]; then printf %s "$3" > "$d/chat-question.part" && mv "$d/chat-question.part" "$d/chat-question" || exit 1; fi
+printf %s "$2" > "$d/answer.part" && mv "$d/answer.part" "$d/answer"`, [id, text, question], `answer the decision ${id}`);
 }
 
 /**
- * A reply the user typed in an answer's thread: `followups/<ms>.md` of the
- * answer's folder, which the skill's hooks read (`question notice`, the stop
- * hook) until a newer answer to the question comes.
+ * A reply the user typed in an answer's thread: its followup file is the durable question registration.
  */
 export async function reply(addr: string, id: string, text: string, at: number): Promise<void> {
   assertId(id);
   await sh(addr, `${STORE}; d="$s/$1"
 [ -f "$d/meta" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
-mkdir -p "$d/followups" && printf '%s\n' "$2" > "$d/followups/.part" && mv "$d/followups/.part" "$d/followups/$3.md" && : > "$d/replied"`, [id, text, String(at)], `reply to the answer ${id}`);
+mkdir -p "$d/followups" && printf '%s' "$2" > "$d/followups/.$3-$$" && mv "$d/followups/.$3-$$" "$d/followups/$3-$$.md" && : > "$d/replied"`, [id, text, String(at)], `reply to the answer ${id}`);
 }
 
 /** The replies in the folders of `ids`, each with its time in ms and its words, oldest first. */
-export async function replies(addr: string, ids: string[]): Promise<{ at: number; text: string }[]> {
+export async function replies(addr: string, ids: string[]): Promise<{ id: string; at: number; text: string; legacy: boolean }[]> {
   ids.forEach(assertId);
-  const out = await sh(addr, `${STORE}; for id in "$@"; do for f in "$s/$id"/followups/*.md; do [ -f "$f" ] || continue; n=\${f##*/}; printf '%s\t%s\n' "\${n%.md}" "$(base64 < "$f" | tr -d '\n')"; done; done`, ids, 'read the replies to an answer');
+  const out = await sh(addr, `${STORE}; for id in "$@"; do for f in "$s/$id"/followups/*.md; do [ -f "$f" ] || continue; n=\${f##*/}; printf '%s\t%s\t%s\n' "$id" "\${n%.md}" "$(base64 < "$f" | tr -d '\n')"; done; done`, ids, 'read the replies to an answer');
   return out.split('\n').filter(Boolean).map((line) => {
-    const [at = '', text = ''] = line.split('\t');
-    return { at: Number(at), text: Buffer.from(text, 'base64').toString('utf8').trim() };
+    const [artifact = '', stem = '', body = ''] = line.split('\t');
+    const legacy = !stem.includes('-');
+    const text = Buffer.from(body, 'base64').toString('utf8');
+    return { id: `reply-${artifact}-${stem}`, at: Number(stem.split('-')[0]), text: legacy ? text.replace(/\n$/, '') : text, legacy };
   }).sort((a, b) => a.at - b.at);
 }
 

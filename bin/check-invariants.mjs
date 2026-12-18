@@ -1523,41 +1523,11 @@ check('the A/B containers can only "ssh" to the fake host',
   check('a screen drawn again at another size is not work, and a change at the same size is',
     redrawQuiet && workCounted && /'#\{pane_width\}x#\{pane_height\}'/.test(read('server/data/tmux.ts')),
     'a row reading Working... for a minute because a page opened the terminal');
-  // The questions are a list, one per terminal (questions.ts). The "new questions" check only LISTS them: on each prompt from the
-  // words just typed (prompt-questions.ts, detached), at the stop from the words picked on a report or in the prompt tool.
-  // What is open, and the refusal, are code: no answer under the question's words since it was asked (the user, 2026-12-16:
-  // "The prompt should only create new entities in the questions API"). Before, one check read 137 messages and 58 answers
-  // at every turn end, and told the agent to answer 46 answered questions (2026-12-15).
-  {
-    const q = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts');
-    const answer = (title, created) => ({ kind: 'answer', title, created, text: '', file: 'q.md', waiting: false });
-    // A report answered with words typed in its chat (no "B: …" pick): a question by code, not judged (chatQuestions).
-    const chatted = { kind: 'report', title: 'Decide: x', created: '1970-01-01T00:00:03Z', text: '', file: 'x.html', waiting: false, answer: 'Bad example.', answeredAt: 3500 };
-    const picked = { kind: 'report', title: 'Decide: y', created: '1970-01-01T00:00:03Z', text: '', file: 'y.html', waiting: false, answer: 'B, but why?', answeredAt: 3600 };
-    const of = { said: [{ how: 'typed', text: 'new?', at: 3000 }], artifacts: [answer('again?', '1970-01-01T00:00:02Z'), answer('a?', '1970-01-01T00:00:05Z'), chatted, picked],
-      chat: [{ at: 1500, text: 'Seen already.', report: 'Decide: x' }, { at: 3500, text: 'Bad example.', report: 'Decide: x' }] };
-    // 'again?' was answered at 2 s, then asked again at 4 s: open. 'a?' asked at 4 s, answered at 5 s: closed.
-    const list = { seen: 2000, questions: [{ text: 'a?', at: 0, typed: 4000 }, { text: 'again?', at: 0, typed: 4000 }, { text: 'b?', at: 0, answeredBy: 'b answer' }] };
-    const stopHook = read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts');
-    const startHook = read('skills/github-ai-dashboard-superpowers/scripts/hooks/prompt-questions.ts');
-    check('the "new questions" check only lists questions, typed ones on the prompt; what is open, and the refusal, are code',
-      q.pickedWords(of, list.seen).map((w) => w.text).join() === '(on the dashboard, to "Decide: y") B, but why?'
-        && q.chatQuestions(of, list.seen).map((w) => w.text).join() === 'Bad example.'
-        // A reply typed in a thread is answered by the thread's next answer (question answer files it there, under the thread's question).
-        && q.open({ ...of, artifacts: [{ ...answer('Root?', '1970-01-01T00:00:01Z'), replies: [{ at: 1500, text: 'And this?' }] }, answer('Root?', '1970-01-01T00:00:02Z')] },
-          { seen: 0, questions: [{ text: 'And this?', at: 0 }] }).length === 0
-        && q.open(of, list).map((x) => x.text).join() === 'again?'
-        && q.readQuestions({ ...of, dir: '/nonexistent', terminalId: 't' }).seen === 5000
-        // A new terminal's list never starts before the terminal did, with or without its artifacts (a resumed session's old words stay out).
-        && q.readQuestions({ dir: '/nonexistent', terminalId: '$4@9' }).seen === 9000 && q.readQuestions({ ...of, dir: '/nonexistent', terminalId: '$4@9' }).seen === 9000
-        && !/answeredBy|answers-since|questions-listed/.test(read('skills/github-ai-dashboard-superpowers/rules/start/unanswered.md'))
-        && !/^Refusal: /m.test(read('skills/github-ai-dashboard-superpowers/rules/start/unanswered.md'))
-        && /detached: true/.test(startHook) && /startListing\(job\.of, child\.pid!\)/.test(startHook)
-        && /register\('UserPromptSubmit', 'prompt-questions'/.test(read('server/data/skill-install.ts'))
-        && /awaitListing\(turn, 120_000\);/.test(stopHook)
-        && /These questions of the user are not answered yet:/.test(stopHook) && !/name === 'unanswered'/.test(stopHook),
-      'the agent told to answer 46 questions that all had answers; or a question asked again let through on an old answer');
-  }
+  check('the start hook registers exact questions and the stop hook records replies before running other checks',
+    /registerPrompt\(where, text\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/prompt-questions.ts'))
+      && /responseFormat\(questions\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/prompt-questions.ts'))
+      && /publishAnswers[\s\S]*?if \(unanswered.length\)[\s\S]*?process.exit\(0\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
+    'an answered question is repeated, or skipped while other stop checks run');
   // The 'stalling' check reads no artifacts but the decisions waiting for the user, plus the background shells still
   // running (the user, 2026-12-15): ~100 old artifact titles were 11,000 of its 13,000 characters, and it could not see a shell.
   {
@@ -1603,12 +1573,6 @@ check('the A/B containers can only "ssh" to the fake host',
         && /reads: \['artifacts', 'asking', 'last-message'\]/.test(checks),
       'both checks took a report still being checked for unasked and unattached: 37 of 80 refusals in one day');
   }
-  // The stop hook hands a question to `question answer` as one shell word with its line breaks kept: quoted with
-  // JSON.stringify, a line break stayed `\n` inside the shell's quotes, the answer never matched, and it asked forever.
-  check('the stop hook quotes a question for the shell, never as JSON',
-    !/question answer \$\{JSON\.stringify/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
-      && /question answer \$\{shellQuote\(question\)\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
-    'a question with a line break could never be answered: the stop hook asked for it at every stop');
   // The 'coop log written' check judges the agent's actions since its last `coop log` call, read-only tools dropped, and
   // makes no call when there are none (the user, 2026-12-15): judging the last message missed a change it left out.
   {
@@ -1631,7 +1595,7 @@ check('the A/B containers can only "ssh" to the fake host',
   // through updates wait, which question notice feeds; no process of the ask waits, so nothing tracks how it was started.
   check('report ask returns once asked; the pick reaches the agent through updates wait',
     !/setTimeout\(done, 1000\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
-      && /printf 'The user picked on "%s":/.test(read('skills/github-ai-dashboard-superpowers/scripts/question'))
+      &&  /The user picked on/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
       && /-o -name answer \\\) -newer "\$pid_file"/.test(read('skills/github-ai-dashboard-superpowers/scripts/updates'))
       && !/untracked/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
     'an agent keeps a second waiting shell per decision, or a pick reaches nobody');
@@ -2100,7 +2064,7 @@ check('the artifacts skill is installed by the skills CLI, with telemetry off, a
 // A question's dialog and a decision report's "Chat about it" are one view (2026-12-15): drawn by the dashboard, keyed as Claude Code's prompt.
 check('a question\'s dialog and a report\'s "Chat about it" draw the same conversation view',
   (read('server/render/artifact-view.ts').match(/export function threadView\(/g) || []).length === 1
-  && /\+ threadView\(artifact\.question, posts, \{/.test(read('server/render/artifact-view.ts'))
+  && /\+ threadView\(artifact\.question, posts, thread\.row\.terminated \? null : \{/.test(read('server/render/artifact-view.ts'))
   && /threadView\(null, posts, pending \?/.test(read('server/render/report-chat-view.ts'))
   && /thread\.src = `\$\{dash\}\/report-chat\?\$\{new URLSearchParams\(who\)\}`;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
   && !/const say = /.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
@@ -2246,15 +2210,12 @@ check('the settings gist is secret, and an A/B container never syncs',
     !/stop_hook_active\) process\.exit/.test(stop)
       && /entry\.attachment\?\.type === 'queued_command'/.test(context),
     'the user answers a prompt-tool question with a question, or types one mid-turn, the agent answers it in prose, and the hook lets the turn end (2026-12-10)');
-  // The user's questions are answered through the Questions API, and the hooks read the answers back from the checkout's folder, not from the chat.
-  const question = read('skills/github-ai-dashboard-superpowers/scripts/question');
-  check('every machine gets scripts/question, an answer is an artifact that names its question, and the hooks read the answers from the artifacts',
-    /commands: \['scripts\/artifact', 'scripts\/question', 'scripts\/terminals',/.test(inst)
-      && /ARTIFACT_QUESTION=\$question sh "\$here\/artifact" add/.test(question)
-      && /\[ -n "\$\{ARTIFACT_QUESTION:-\}" \] && printf 'question=%s\\n'/.test(read('skills/github-ai-dashboard-superpowers/scripts/artifact'))
-      && /kind: m\.question \? 'answer'/.test(context)
-      && /question: text\('question'\)/.test(read('server/data/artifacts.ts')),
-    'an answer the agent gave never reaches the Questions column, or the stop-hook trusts the chat and an unanswered question slips through');
+  check('questions have no agent-facing answer command and the stop hook publishes identified answers',
+    !existsSync('skills/github-ai-dashboard-superpowers/scripts/question')
+      && !/\bscripts\/question\b/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
+      && /question_id: question.id/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
+      && /questionId: text\('question_id'\)/.test(read('server/data/artifacts.ts')),
+    'answers still depend on a manual agent command or resolve the wrong reply');
   // The hooks' rules are prompts like the others: edited from a gear, their built-in text the readable rules files, a save installs again.
   check('the hooks\' rules are prompts, edited from the gear under the terminals; the stop judge\'s frame is written once',
     /if \(id === 'artifacts' \|\| id === 'askHook' \|\| isCheckPrompt\(id\)\) \{\s*this\.skillsEdited\(\);/.test(read('server/data/github-service.ts'))
@@ -2273,8 +2234,8 @@ check('the settings gist is secret, and an A/B container never syncs',
       && checkIds.every(([, name]) => ['start', 'stop', 'report'].some((level) => existsSync(new URL(`../skills/github-ai-dashboard-superpowers/rules/${level}/${name}.md`, import.meta.url))))
       && JSON.stringify(checkIds.map(([, , id]) => id)) === JSON.stringify([...stopIds.matchAll(/'(\w+)'/g)].map(([, id]) => id))
       && !existsSync(new URL('../skills/github-ai-dashboard-superpowers/rules/stop.md', import.meta.url))
-      && /const \[still, found\] = await Promise\.all\(\[unanswered\(\), Promise\.all\(names\.map\(async \(name\) => \(\{ name, found: await judge\(name\) \}\)\)\)\]\);/.test(stop)
-      && /await askJson\(prompt, system,/.test(read(`${hooks}report-check.ts`))
+      && /const found = await Promise\.all\(names\.map\(async \(name\) => \(\{ name, found: await judge\(name\) \}\)\)\);/.test(stop)
+      && /await askJson\(judgePrompt\('decision',/.test(read(`${hooks}report-check.ts`))
       // The report checks run in `report ask`, before the user is asked: judged at the stop, they came after the question.
       && (read(`${hooks}checks.ts`).match(/level: 'report' }/g) ?? []).length === 1
       && !/loadContext|refusals\.md|turnText/.test(read(`${hooks}report-check.ts`))

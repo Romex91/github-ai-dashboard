@@ -64,10 +64,11 @@ test('one review uses the active thread and a reset excludes earlier discussions
   report('steps', ['--step', 'Open PR', '--outcomes', 'Now,Later']);
   report('ask');
   writeFileSync(join(latest(), 'answer'), 'How long?');
-  writeFileSync(join(dir, 'reply.md'), 'Twenty minutes');
-  env.ARTIFACT_QUESTION = 'How long?';
-  run('sh', ['scripts/artifact', 'add', 'reply.md', 'Reply']);
-  delete env.ARTIFACT_QUESTION;
+  run(process.execPath, ['--input-type=module', '-e', `
+    import { pendingQuestions, publishAnswers } from './scripts/hooks/questions.ts';
+    const where = { dir: process.env.REPORT_TEST_STATE, terminalId: '', name: 'test' };
+    publishAnswers(where, process.cwd(), 'Q: How long?\\nA: Twenty minutes', pendingQuestions(where));
+  `]);
   report('set', ['--title', 'Wait for tests?']);
   report('ask');
   assert.equal(calls().length, 1);

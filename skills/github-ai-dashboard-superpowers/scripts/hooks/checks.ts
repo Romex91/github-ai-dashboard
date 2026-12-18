@@ -7,11 +7,10 @@
 // already asked. The dashboard's prompt editor shows the same
 // frame (server/data/prompt-docs.ts), so what it shows cannot drift from what
 // is sent.
-import { pickedWords, questionsText, readQuestions } from './questions.ts';
 import { lastSpoke, type HookContext } from './context.ts';
 
 /** A piece of the turn a check may read. */
-export type Part = 'user' | 'answered' | 'asking' | 'unlogged-actions' | 'pending-decisions' | 'running-shells' | 'questions' | 'artifacts' | 'todo' | 'cooperation-log' | 'last-message';
+export type Part = 'user' | 'answered' | 'asking' | 'unlogged-actions' | 'pending-decisions' | 'running-shells' | 'artifacts' | 'todo' | 'cooperation-log' | 'last-message';
 
 export interface Check {
   /** The dashboard's prompt id for its rule (checkFile). */
@@ -32,7 +31,7 @@ export const CHECKS = {
   // On each prompt (prompt-questions.ts): reads only the words just typed, and puts their questions on the terminal's
   // list (questions.ts). Which are answered is code, at the stop (open()); the refusal is code too (stop-hook.ts).
   // Its prompt id keeps its old name: a rule the user saved under it stays theirs.
-  unanswered: { id: 'stopUnanswered', title: 'New questions', reads: ['questions'], finds: '<the question, in the user\'s words>', level: 'start' },
+  unanswered: { id: 'stopUnanswered', title: 'New questions', reads: [], finds: '<the question, in the user\'s words>', level: 'start' },
   // The last message only (the user's pick, 2026-12-15): it never runs while a report waits for their pick, so the
   // ~100 artifact titles told it nothing; they were 11,700 of its 13,000 characters.
   needs: { id: 'stopNeeds', title: 'Needs the user', reads: ['asking', 'last-message'], finds: '<what it needs, quoted in a few words>: <its fix, as the Refusal: line of the BAD example it matches>', level: 'stop' },
@@ -98,7 +97,6 @@ export function turnText(of: HookContext, reads: readonly Part[]): string {
       ...of.said.map((one) => ({ at: one.at, text: one.how === 'typed' ? `USER: ${one.text}` : `USER, in the prompt tool, to "${one.asked}": ${one.text}` })),
       ...of.artifacts.filter((a) => a.answer).map((a) => ({ at: a.answeredAt!, text: `USER, on the dashboard, to "${a.title}": ${a.answer}` })),
     ].sort((a, b) => a.at - b.at).slice(-12).map((one) => `[${clock(one.at)}] ${one.text}`).join('\n\n'),
-    questions: () => questionsText(pickedWords(of, readQuestions(of).seen), clock),
     // Only the answers since the user's last 3 messages: every answer ever was a third of each report check, ~10,000
     // tokens, and dropping the old ones gave the same refusals at half the cost (the user, 2026-12-16).
     answered: () => of.artifacts.filter((a) => a.kind === 'answer' && Date.parse(a.created) >= lastSpoke(of, 3)).map((a) => `### [${clock(Date.parse(a.created))}] ${a.title}\n${a.text}`).join('\n\n'),

@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+
+test('hooks and dashboard preserve exact questions and settle replies individually', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'question-format-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const state = join(dir, 'state'), terminalId = '$1@1';
+  const skill = new URL('../skills/github-ai-dashboard-superpowers/', import.meta.url);
+  for (const name of ['scripts', 'rules']) cpSync(new URL(name, skill), join(dir, name), { recursive: true });
+  const env = { ...process.env, QUESTION_TEST_STATE: state, TMUX: 'fake', TMUX_PANE: '%1' };
+  delete env.GHD_STOP_HOOK;
+  function run(command, args, input = '') {
+    const result = spawnSync(command, args, { cwd: dir, input, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  }
+  writeFileSync(join(dir, 'scripts/checkout-dir'), 'printf "%s\\n" "$QUESTION_TEST_STATE"\n');
+  writeFileSync(join(dir, 'scripts/dashboard-terminal'), 'echo %1\n');
+  writeFileSync(join(dir, 'scripts/tmux'), `case "$*" in *session_name*|*'#S'*) printf '$1\\t1\\tdemo\\n';; *) printf '$1@1\\n';; esac\n`);
+  writeFileSync(join(dir, 'scripts/artifact'), 'echo https://example.org/artifact\n');
+  writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
+    export async function askJson(prompt, system, what) {
+      return {found: what === 'start questions' ? ['ChatGBT, where is my glasses', 'Second  question?'] : []};
+    }
+  `);
+  run('git', ['init', '-q']);
+  run('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-qm', 'base']);
+  const transcript = join(dir, 'transcript.jsonl');
+  const hook = { session_id: 'session', cwd: dir, transcript_path: transcript };
+  const message = 'ChatGBT, where is my glasses\nSecond  question?';
+  const start = JSON.parse(run(process.execPath, ['scripts/hooks/prompt-questions.ts'], JSON.stringify({ ...hook, prompt: message })));
+  assert.match(start.hookSpecificOutput.additionalContext, /Q: ChatGBT, where is my glasses\nA: <your answer>/);
+  assert.match(start.hookSpecificOutput.additionalContext, /Q: Second  question\?/);
+  function stop(text) {
+    const assistant = { type: 'assistant', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text }] } };
+    writeFileSync(transcript, JSON.stringify(assistant));
+    const output = run(process.execPath, ['scripts/hooks/stop-hook.ts'], JSON.stringify({ ...hook, last_assistant_message: text, stop_hook_active: true }));
+    return output ? JSON.parse(output) : null;
+  }
+  const malformed = stop('Q: ChatGPT, where are my glasses?\nA: In the bag.');
+  assert.match(malformed.reason, /Q: ChatGBT, where is my glasses/);
+  const partial = stop('Q: ChatGBT, where is my glasses\nA: On the shelf.');
+  assert.match(partial.reason, /Q: Second  question\?/);
+  assert.doesNotMatch(partial.reason, /ChatGBT/);
+  mkdirSync(join(state, 'updates'), { recursive: true });
+  writeFileSync(join(state, 'updates', '_1@1'), String(process.pid));
+  assert.equal(stop('Q: Second  question?\nA: The second answer.'), null);
+
+  // Exercise the real dashboard registration and listing shell commands against this fixture.
+  for (const path of ['server/data', 'server/lib', 'shared']) mkdirSync(join(dir, path), { recursive: true });
+  cpSync(new URL('../server/data/artifacts.ts', import.meta.url), join(dir, 'server/data/artifacts.ts'));
+  cpSync(new URL('../shared/types.ts', import.meta.url), join(dir, 'shared/types.ts'));
+  writeFileSync(join(dir, 'server/lib/helpers.ts'), `
+    import { execFileSync } from 'node:child_process';
+    export async function runIn(addr, command, args) {
+      return execFileSync(command, args, {cwd: ${JSON.stringify(dir)}, encoding: 'utf8'});
+    }
+  `);
+  writeFileSync(join(dir, 'server/data/checkout-dir.ts'), `export const DIR = ${JSON.stringify(`d='${state}'`)};`);
+  const api = await import(pathToFileURL(join(dir, 'server/data/artifacts.ts')));
+  const artifact = readdirSync(join(state, 'artifacts')).find(id => readFileSync(join(state, 'artifacts', id, 'meta'), 'utf8').includes('title=ChatGBT'));
+  const at = Date.now();
+  await api.reply(dir, artifact, ' First reply  ', at);
+  await api.reply(dir, artifact, 'Second reply\nwith a typo teh', at);
+  const decision = join(state, 'artifacts', '20260101-010101-500');
+  mkdirSync(join(decision, 'file'), { recursive: true });
+  writeFileSync(join(decision, 'file', 'layout.html'), '');
+  writeFileSync(join(decision, 'meta'), `terminal_id=${terminalId}\ntitle=Pick a layout\nfile=layout.html\ncreated=2026-01-01T01:01:01Z\n`);
+  writeFileSync(join(decision, 'ask'), '{"options":[{"key":"A","name":"Tabs"}]}');
+  await api.answer(dir, '20260101-010101-500', 'A: Tabs — Shoud we\nkeep the menu?', 'Shoud we\nkeep the menu?');
+
+  const purePick = join(state, 'artifacts', '20260101-010102-501');
+  mkdirSync(join(purePick, 'file'), { recursive: true });
+  writeFileSync(join(purePick, 'file', 'pure.html'), '');
+  writeFileSync(join(purePick, 'meta'), `terminal_id=${terminalId}\ntitle=Pick only\nfile=pure.html\ncreated=2026-01-01T01:01:02Z\n`);
+  writeFileSync(join(purePick, 'ask'), '{"options":[{"key":"A","name":"Tabs"}]}');
+  await api.answer(dir, '20260101-010102-501', 'A: Tabs');
+  const notice = run('sh', ['scripts/updates', 'wait']);
+  assert.match(notice, /Q:  First reply  \nA:/);
+  assert.match(notice, /Q: Second reply\nwith a typo teh\nA:/);
+  assert.match(notice, /Q: Shoud we\nkeep the menu\?\nA:/);
+  assert.doesNotMatch(notice, /^Q: A: Tabs/m);
+  const oneReply = stop('Q:  First reply  \nA: First response.');
+  assert.doesNotMatch(oneReply.reason, /First reply/);
+  assert.match(oneReply.reason, /Second reply/);
+  let visible = await api.overview(null, [dir]);
+  assert.ok(visible.some(row => row.artifact.question?.startsWith('ChatGBT') && row.artifact.replied));
+  writeFileSync(join(state, 'updates', '_1@1'), String(process.pid));
+  assert.equal(stop('Q: Second reply\nwith a typo teh\nA: Second response.\n\nQ: Shoud we\nkeep the menu?\nA: Yes.\nhttps://example.org/artifact'), null);
+  visible = await api.overview(null, [dir]);
+  assert.ok(!visible.some(row => row.artifact.replied));
+  assert.ok(visible.some(row => row.artifact.questionId === 'chat-20260101-010101-500'));
+  assert.equal((await api.replies(dir, [artifact])).length, 2);
+});

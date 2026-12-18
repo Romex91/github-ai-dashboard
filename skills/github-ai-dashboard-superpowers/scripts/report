@@ -188,13 +188,13 @@ function terminalArtifacts(terminal) {
 function decisionThread(slug, rows) {
   const versions = [], replies = [];
   const flat = (text) => text.replace(/\s+/g, ' ').trim().toLowerCase();
-  for (const { folder, meta } of rows) {
+  for (const { id, folder, meta } of rows) {
     const file = join(folder, 'file', meta.file);
     if (meta.question) replies.push({ meta, file });
     if (meta.file !== slug + '.html' || !existsSync(join(folder, 'ask'))) continue;
     const ask = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8'));
     const answer = join(folder, 'answer');
-    versions.push({ meta, file, ask, user: existsSync(answer) ? readFileSync(answer, 'utf8').trim() : '' });
+    versions.push({ id, meta, file, ask, user: existsSync(answer) ? readFileSync(answer, 'utf8').trim() : '' });
   }
   const latest = versions.at(-1);
   if (!latest) return null;
@@ -210,7 +210,10 @@ function decisionThread(slug, rows) {
     return { at: meta.created, report, user };
   });
   for (const { meta, file } of replies) {
-    if (current.some(v => v.meta.created <= meta.created && flat(v.user).includes(flat(meta.question))) && existsSync(file)) {
+    const belongs = meta.question_id
+      ? current.some(v => meta.question_id === `chat-${v.id}`)
+      : current.some(v => v.meta.created <= meta.created && flat(v.user).includes(flat(meta.question)));
+    if (belongs && existsSync(file)) {
       posts.push({ at: meta.created, question: meta.question, agent: readFileSync(file, 'utf8') });
     }
   }

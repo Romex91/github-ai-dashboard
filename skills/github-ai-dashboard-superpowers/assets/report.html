@@ -1595,13 +1595,17 @@
     const bar = el('div', '', '<button disabled title="Enter">Pick ⏎</button>');
     bar.id = 'pickbar';
     requestAnimationFrame(() => requestAnimationFrame(place));
-    let built = false, sending = false;
+    let built = false, sending = false, previousState, questionPending;
     listen('/api/pick-state', (st) => {
       pendingHere = st.pendingHere;
       tabIcon(st.status);
       for (const b of document.querySelectorAll('button.next')) b.hidden = pendingHere > 0;
       // Still asking here, and it stopped taking a pick: drawn again from the top, read-only.
-      if (!built) { built = true; build(st); } else if (st.state !== 'pending' && !sending) location.reload();
+      if (!built) { built = true; build(st); }
+      else if (previousState === 'pending' && st.state !== 'pending' && !sending) location.reload();
+      else if (questionPending !== st.questionPending) thread.src = thread.src;
+      previousState = st.state;
+      questionPending = st.questionPending;
     });
     const build = (st) => {
       // Read-only: answered, replaced, its terminal ended, or its agent stopped waiting.
@@ -1687,7 +1691,7 @@
         const shade = el('div', '', `<div class="spin"></div><p>Sending <b>${esc(what)}</b>…</p><p class="retry"></p>`);
         shade.id = 'sending';
         document.body.append(shade);
-        const attempt = (retry) => send(pick, words).then(() => { shade.remove(); after(); done(what); }, (err) => {
+        const attempt = (retry) => send(pick, words).then(() => { shade.remove(); after(); if (words.trim()) location.reload(); else done(what); }, (err) => {
           if (err.offline && retry < RETRIES) {
             shade.querySelector('.retry').textContent = `The dashboard does not answer. Retry ${retry + 1}/${RETRIES}`;
             setTimeout(() => attempt(retry + 1), RETRY_MS);
@@ -1706,7 +1710,7 @@
       addEventListener('message', (e) => {
         if (e.source !== thread.contentWindow) return;
         if (e.data?.ghd === 'chat-sending') sending = true;
-        if (e.data?.ghd === 'chat-sent') done('your words');
+        if (e.data?.ghd === 'chat-sent') location.reload();
       });
     };
   }
