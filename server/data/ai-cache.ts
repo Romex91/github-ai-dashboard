@@ -29,6 +29,21 @@ export function writeCacheEntry(key: string, entry: CacheEntry): void {
   writeJson(`${AI_CACHE_DIR}${key}.json`, entry, 2);
 }
 
+// Keep one successful deep verdict per subject and checkout across restarts.
+const DEEP_VERDICTS_DIR = new URL('../../data/deep-verdicts/', import.meta.url).pathname;
+
+export function readDeepVerdict(subject: string, checkout: string, key: string): CacheEntry | null {
+  const path = DEEP_VERDICTS_DIR + hashPrompt(JSON.stringify([subject, checkout])) + '.json';
+  const saved = readJson<{ key: string; entry: CacheEntry } | null>(path, null);
+  return saved?.key === key ? saved.entry : null;
+}
+
+export function writeDeepVerdict(subject: string, checkout: string, key: string, entry: CacheEntry): void {
+  mkdirSync(DEEP_VERDICTS_DIR, { recursive: true });
+  const path = DEEP_VERDICTS_DIR + hashPrompt(JSON.stringify([subject, checkout])) + '.json';
+  writeJson(path, { key, entry }, 2);
+}
+
 export function hashPrompt(prompt: string): string {
   return createHash('md5').update(prompt).digest('hex');
 }

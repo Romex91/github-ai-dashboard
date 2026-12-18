@@ -1264,11 +1264,11 @@ const deepSrc = read('server/data/deep-judge.ts');
 check('a ticked TODO step is remembered, crossed out, and makes the judge name the next one; refresh asks about every TODO',
   /finishStep\(subject: string\): void \{[\s\S]*?this\.progress\.markDone\(subject, step\.title, false\);\s*this\.redeepen\(subject\);/.test(svc)
   && /refreshTodos\(\): void \{\s*for \(const subject of this\.deeps\.keys\(\)\) \{\s*this\.progress\.ask\(subject\);\s*this\.redeepen\(subject\);/.test(svc)
-  // What the judge or an agent changes is marked auto, and only my own changes move the stamp: no loop. An agent's change is news instead.
+  // Judge and agent changes do not move the stamp. Manual checklist changes and refreshes can do so.
   && /for \(const change of verdict\.todo\) this\.applyTodo\(url, change, 'judge', true\);/.test(svc) && /this\.progress\.add\(subject, item, auto, /.test(svc)
   && /for \(const change of changes\) this\.applyTodo\(subject, change, change\.by, !change\.user\);/.test(svc)
   && /this\.done\(subject\)\.filter\(\(step\) => !step\.auto\)/.test(todoProgress) && /\.filter\(\(item\) => !item\.auto\)\.map\(\(item\) => item\.title\)/.test(todoProgress)
-  && /'deep\/8', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'todo', 'detail'\]/.test(deepSrc)
+  && /'deep\/\d+', stamp, item\.html_url,/.test(deepSrc) && /required: \['statusText', 'statusClass', 'todo', 'detail'\]/.test(deepSrc)
   && /pathname === '\/api\/todo-done' && req\.method === 'POST'/.test(srv) && /pathname === '\/api\/todo-refresh' && req\.method === 'POST'/.test(srv)
   && /id="todo-check-\$\{attr\(stepId\(todo\.subject, step\.title\)\)\}"/.test(read('server/render/tray-html.ts')) && /<s>\$\{escapeHtml\(step\.title\)\}<\/s>/.test(read('server/render/tray-html.ts')),
   'a finished step that comes back after a restart, a judge that re-asks itself in a loop, or a next step that appears already ticked');
@@ -1693,12 +1693,14 @@ check('the A/B containers can only "ssh" to the fake host',
 // printed anything new.
 {
   const cs = read('server/data/checkout-status.ts');
-  check('terminal news and an agent\'s list change re-run the in-depth judge once the news is quiet, and only when there is news',
+  check('checkout activity rechecks the in-depth judge after a quiet interval and reuses unchanged verdicts',
     /if \(!DEEP_JUDGE\) return;/.test(svc)
     && /void newLines\(addr, NEW_LINES_SHOWN\)\.then\(\(lines\) => \{\s*if \(!lines\) return;/.test(svc)
     && /if \(due\) clearTimeout\(due\.timer\);/.test(svc) && /Math\.min\(NEWS_QUIET_MS, since \+ NEWS_MAX_WAIT_MS - Date\.now\(\)\)/.test(svc)
     && !/this\.hasNews\(addr\);\s*(await )?this\.deepen\(/.test(svc) && !/followLive|liveRun/.test(svc)
-    && /news \? `\$\{progress\.stamp\}\/news \$\{news\}` : progress\.stamp/.test(svc)
+    && /deepKey\(item, ai, clone, progress\.stamp, review\)/.test(svc)
+    && /if \(!item\.html_url && !clone\.dirty && inSync && \['main', 'master'\]/.test(svc)
+    && /readDeepVerdict\(subject, clone\.path, key\)/.test(deepSrc)
     && !/askClaude|updateStatus|writeStatus/.test(cs + svc.match(/import .* from '\.\/checkout-status\.ts';/)[0]),
     'a checkout status written by a second prompt that ignores the user\'s rules, opus run on a terminal that printed nothing, or once per line of a burst of news');
   // Nothing an AI writes is cut to fit: an answer over its limit goes back to be written again.
@@ -1767,14 +1769,13 @@ const termView = read('server/render/terminal-view.ts');
   const { newest } = await import('../server/data/tmux.ts');
   const lines = Array.from({ length: 80 }, (_, n) => `line ${n} ${'x'.repeat(50)}`);
   const kept = newest(lines, 2000);
-  check('a status update sees every terminal\'s newest lines, and a report during an update is not lost',
+  check('a status update sees the newest terminal lines and rechecks review inputs after activity settles',
     kept.length <= 2000 && kept.endsWith(lines[79]) && !kept.includes('line 0 ')
       && /const share = Math\.floor\(budget \/ Math\.max\(1, news\.length\)\);/.test(tmuxSrc)
       && /void newLines\(addr, NEW_LINES_SHOWN\)/.test(svc)
-      // News during a run is stamped into the next question's key once quiet, so its run comes after this one;
-      // a time, not a count, which would start again at a restart and meet an answer cached before it.
-      && /this\.newsDue\.delete\(addr\);\s*this\.news\.set\(addr, Date\.now\(\)\);/.test(svc),
-    'a status that keeps saying what an agent was doing, because its terminal\'s news was cut or its report dropped');
+      && /this\.newsDue\.delete\(addr\);\s*const row = /.test(svc)
+      && /if \(!row \|\| !this\.deepen\(row, row\.ai!\)\)/.test(svc),
+    'terminal context is cut before the newest lines, or a quiet checkout is never checked for changed review inputs');
 }
 const termEl = read('public/terminal.ts');
 // A terminal route is a shell. The server listens on every interface, so each

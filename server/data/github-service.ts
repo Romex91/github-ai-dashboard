@@ -125,6 +125,7 @@ const OLD_TTL_MS = 24 * 60 * 60 * 1000;
 const verdictTtl = (row: DashItem): number => (Date.now() - Date.parse(row.updated_at) < RECENT_MS ? RECENT_TTL_MS : OLD_TTL_MS);
 /** The host proxy caps claude at 16 across both A/B sides regardless, so this cannot run away. */
 const SWEEP_WORKERS = 8;
+const DEEP_FAILURE_RETRY_MS = 5 * 60 * 1000;
 /**
  * The in-depth judge runs `claude` inside the checkout. Under twin-servers
  * claude is not in the container at all — it is proxied to the HOST, where the
@@ -409,12 +410,6 @@ export class GithubService {
   private turnStalls = new Map<string, StallVerdict & { for: number }>(Object.entries(readJson<Record<string, StallVerdict & { for: number }>>(SAVED_TURN_STALLS, {})));
   /** By clone address: when this process first saw the checkout's newest status. A page that is open asks for the rows restated since its last look. */
   private restatedAt = new Map<string, number>();
-  /**
-   * By clone address: when its last news was let through, once quiet. Part of the in-depth question, so news makes it
-   * run again. A time, not a count: a count starts again at a restart, and "news 1" would be an answer cached before it.
-   * Set only when the wait ends, so a judge asked meanwhile (a TODO drawn) still asks the old question.
-   */
-  private news = new Map<string, number>();
   /** By clone address: the news waiting for its judge — see hasNews. */
   private newsDue = new Map<string, { timer: NodeJS.Timeout; since: number }>();
   /** When the newest pass landed. The footer reports this, not the render time. */
@@ -2358,15 +2353,15 @@ export class GithubService {
     const clone = this.cloneFor(item, ai);
     // A checkout with terminals gets its agents' stall checks, and nothing more (checkEndedTurns).
     if (!clone || this.withTerminals.has(clone.path)) return;
+    const inSync = clone.localHead && clone.localHead === clone.trackingHead;
+    if (!item.html_url && !clone.dirty && inSync && ['main', 'master'].includes(clone.currentBranch ?? '')) return;
     const progress = this.progressOf(url);
     const review = this.isReview(url);
-    // Left out while there was no news since the start: the answers given before a restart stay valid.
-    const news = this.news.get(clone.path);
-    const key = deepKey(item, ai, clone, news ? `${progress.stamp}/news ${news}` : progress.stamp, review);
+    const key = deepKey(item, ai, clone, progress.stamp, review);
     // A branch without a PR has no such moment — its row's date is the scan's — and comes after every PR.
     const changedAt = item.html_url ? item.updated_at : '';
     const known = this.deeps.get(url);
-    if (known?.key === key) {
+    if (known?.key === key && (known.state !== 'failed' || Date.now() - known.landedAt < DEEP_FAILURE_RETRY_MS)) {
       known.updatedAt = changedAt;
       if (known.state === 'ready') applyDeep(ai, known.verdict!, this.stepsLeft(url));
       return;
@@ -2400,6 +2395,7 @@ export class GithubService {
         },
         (err: Error) => {
           deep.state = 'failed';
+          deep.landedAt = Date.now();
           if (this.deeps.get(url) === deep) this.setJudging(clone.path, false);
           console.error(`in-depth judgement failed for ${item.repo}#${item.number}:`, err.message);
         },
@@ -2463,11 +2459,8 @@ export class GithubService {
   }
 
   /**
-   * Something happened in a checkout the judge has not seen — its terminals
-   * printed, an agent wrote a status, attached an artifact or changed its list:
-   * the judge is asked again once the news has been quiet for NEWS_QUIET_MS, so
-   * a burst of it is one question. News that never stops is asked about after
-   * NEWS_MAX_WAIT_MS all the same.
+   * Recheck eligibility after checkout activity settles. An unchanged review key
+   * reuses the verdict. NEWS_MAX_WAIT_MS bounds the debounce.
    */
   private hasNews(addr: string): void {
     // A checkout with terminals has no judge to wait for: its stall check runs on its own clocks.
@@ -2478,7 +2471,6 @@ export class GithubService {
     const since = due?.since ?? Date.now();
     const timer = setTimeout(() => {
       this.newsDue.delete(addr);
-      this.news.set(addr, Date.now());
       const row = [...this.rows.values()].find((candidate) => candidate.ai && this.cloneFor(candidate, candidate.ai)?.path === addr);
       // No run came of it (nothing to judge there): no newer status is on its way.
       if (!row || !this.deepen(row, row.ai!)) this.setJudging(addr, false);
@@ -2501,7 +2493,7 @@ export class GithubService {
       const subject = deepSubject(row);
       for (const change of changes) this.applyTodo(subject, change, change.by, !change.user);
       void writeTodoList(addr, this.listOf(subject)).catch((err: Error) => console.error(`TODO list of ${addr}:`, err.message));
-      // An agent's changes leave the checklist's stamp alone, as the judge's do: they are news, and the judge looks again.
+      // Agent and judge edits leave the checklist stamp alone. A manual edit or refresh can request another review.
       this.hasNews(addr);
     }
   }

@@ -18,7 +18,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { askClaude, askWithin, forgetSession, overLimit } from './claude.ts';
 import { lineDiff } from '../lib/line-diff.ts';
 import { DEFAULT_LIMIT, limits } from './limits.ts';
-import { hashPrompt, readCacheEntry, writeCacheEntry } from './ai-cache.ts';
+import { hashPrompt, readCacheEntry, readDeepVerdict, writeCacheEntry, writeDeepVerdict } from './ai-cache.ts';
 import { guarded, prompts } from './prompts.ts';
 import { models } from './models.ts';
 import { rememberSent, sentSubject } from './sent-prompts.ts';
@@ -147,8 +147,9 @@ export interface Progress {
 export function deepKey(item: DashItem, ai: AiVerdict, clone: Clone, stamp: string, review: boolean): string {
   return createHash('md5').update(JSON.stringify([
     // The number is the fixed wording's: raise it when assemble() changes what is asked, or old answers stay.
-    'deep/8', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
-    clone.path, clone.localHead, clone.dirty,
+    'deep/9', stamp, item.html_url, ai.headRefOid, ai.lastCommentAt, ai.ci,
+    clone.path, clone.currentBranch, clone.localHead, clone.dirty,
+    ...(clone.dirty ? [clone.lastEditAt, [...clone.changedFiles].sort()] : []),
     prompts.text('deepJudge'), prompts.text('nextSteps'),
     // A PR my review was asked for gets the review steps instead; any other keeps the key it had.
     ...(review ? ['review', prompts.text('reviewSteps')] : []),
@@ -430,7 +431,7 @@ const PLACEHOLDERS: DeepData = {
 
 /** Ask opus, from inside `clone`, about `subject` (deepSubject). Answers from the cache when this exact question was asked before. */
 export async function deepJudge(subject: string, key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean, activity: string, since: number): Promise<DeepVerdict> {
-  const cached = readCacheEntry(key);
+  const cached = readDeepVerdict(subject, clone.path, key) ?? readCacheEntry(key);
   if (cached?.checklist) return { statusText: cached.statusText, statusClass: cached.statusClass, ...cached.checklist, at: Date.parse(cached.timestamp ?? '') || 0 };
   const parts: Parts = {
     judge: prompts.fill('deepJudge', { username }), steps: prompts.fill(review ? 'reviewSteps' : 'nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history, review, activity, since),
@@ -473,7 +474,7 @@ export async function deepJudge(subject: string, key: string, ai: AiVerdict, clo
   // The whole picture, even when only patches to it went: a `bad` reads it without the session.
   rememberSent(sentSubject.deep(subject), assemble(parts), [`[${answer.statusClass}] ${answer.statusText}`, ...answer.todo.map((change) => `${change.verb} ${change.item}${change.to ? ` → ${change.to}` : ''}`), answer.detail].join('\n'));
   const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, todo: answer.todo, detail: answer.detail, at: Date.now() };
-  writeCacheEntry(key, { statusText: verdict.statusText, statusClass: verdict.statusClass, checklist: { todo: verdict.todo, detail: verdict.detail }, timestamp: new Date(verdict.at).toISOString() });
+  writeDeepVerdict(subject, clone.path, key, { statusText: verdict.statusText, statusClass: verdict.statusClass, checklist: { todo: verdict.todo, detail: verdict.detail }, timestamp: new Date(verdict.at).toISOString() });
   return verdict;
 }
 
