@@ -51,7 +51,7 @@ import { Focus } from './focus.ts';
 import { answer as answerArtifact, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import type { SystemEvent } from '../../shared/plugin.ts';
-import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
+import { bringForward, chosenEditor, desktopEnv, editorEnv, editorLabel, findEditors, openCommand, saveChoice, savedChoice, type Editor, type EditorChoice } from '../lib/editors.ts';
 import { declineTabTitle, setTabTitle, tabTitleOffer } from './vscode-settings.ts';
 import { loadRepoColors, updateRepoColors, type RepoColorMap } from '../lib/repo-colors.ts';
 import { loadRepoNicknames, updateRepoNicknames, type RepoNicknames } from './repo-nicknames.ts';
@@ -107,8 +107,8 @@ const VERDICT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const ARTIFACTS_MS = 60 * 1000;
 /** A finished step stays on the TODO panel, crossed out, for this long — and at most this many per TODO. */
 const DONE_SHOWN_MS = 12 * 60 * 60 * 1000;
-/** How long `code` is given to hand a folder to VS Code and exit, before the button stops waiting for it. */
-const VS_CODE_WAIT_MS = 15 * 1000;
+/** How long an editor's command is given to hand it a folder and exit, before the button stops waiting for it. */
+const EDITOR_WAIT_MS = 15 * 1000;
 /** Terminals at work that I have not looked at for this long: the TODO asks whether that work is stuck. Until then it is going on, and nothing of mine to do. */
 const UNSEEN_MS = 60 * 60 * 1000;
 const DONE_SHOWN = 3;
@@ -472,8 +472,16 @@ export class GithubService {
   private notifications = new Notifications(new URL('../../data/notifications.json', import.meta.url).pathname);
   /** Live row requests in flight. The sweep stands down while a page is waiting on rows. */
   live = 0;
-  /** VS Code is installed here: the rows get an open-in-VS Code button. */
-  vscode = false;
+  /** The editors installed here (editors.ts), found at start and again each time the chooser opens. */
+  editors: Editor[] = [];
+  /** VS Code is installed here: the terminals page may offer its tab-title setting (vscode-settings.ts). */
+  get vscode(): boolean {
+    return this.editors.some((editor) => editor.id === 'vscode');
+  }
+  /** What the rows' open button says: this machine's editor, or null when it has none yet (the button then offers to pick one). */
+  get editor(): string | null {
+    return editorLabel(chosenEditor(this.editors));
+  }
   /** The dashboard on a watched host answered differently (host-watch.ts `peer`): the controller hands it to peer.ts. */
   onPeer: (host: string, json: string | null) => void = () => undefined;
   /** This machine's name, as every dashboard names it (machine-name.ts). Known once init() is done. */
@@ -494,8 +502,8 @@ export class GithubService {
     this.listenToReach();
     // This machine's load, for the dialogs that show a host; not in an A/B run, where it would differ between the two sides.
     if (WATCH_HOSTS) watchLocalLoad((load) => this.loads.set(null, load));
-    this.vscode = await hasVsCode();
-    console.log(`VS Code ${this.vscode ? 'found' : 'not found'}`);
+    this.editors = await findEditors();
+    console.log(`Editors: ${this.editors.map((editor) => editor.name).join(', ') || 'none found'}; rows open in ${this.editor ?? 'nothing yet'}`);
   }
 
   /**
@@ -3055,31 +3063,48 @@ export class GithubService {
     else declineTabTitle();
   }
 
-  async openVsCode(clonePath: string): Promise<void> {
+  async openEditor(clonePath: string): Promise<void> {
     if (!clonePath) throw new Error('No clone path provided.');
     this.requireConnected(clonePath);
-    await this.openVsCodeAt(clonePath);
+    await this.openEditorAt(clonePath);
   }
 
-  /** VS Code on this machine, at `addr` as this machine reaches it: what a display does with its main's button (server.ts). */
-  async openVsCodeAt(clonePath: string): Promise<void> {
-    if (!this.vscode) throw new Error(`VS Code is not installed on ${machineName()}.`);
-    const env = { ...vscodeEnv(process.env), ...await desktopEnv(process.env) };
-    // `code` hands the folder to VS Code and exits: its failure, and what it said, is the button's. One that has
-    // not exited after VS_CODE_WAIT_MS is left to run on: the window is on its way.
-    const child = spawn('code', vscodeArgs(clonePath), { stdio: ['ignore', 'ignore', 'pipe'], detached: true, env });
+  /** The editor chooser: what is installed here (looked for again, so one installed since start shows), and what is picked. */
+  async editorChoices(): Promise<{ found: Editor[]; saved: EditorChoice | null; chosen: string | null }> {
+    this.editors = await findEditors();
+    return { found: this.editors, saved: savedChoice(), chosen: this.editor };
+  }
+
+  /** The user's pick for this machine: one of the found editors, or a command of their own. */
+  chooseEditor(choice: EditorChoice): void {
+    if ('command' in choice ? !choice.command.trim() : !this.editors.some((editor) => editor.id === choice.id)) {
+      throw new Error('command' in choice ? 'Type a command to open a checkout with, for example: myeditor {path}' : `${choice.id} is not installed on ${machineName()}.`);
+    }
+    saveChoice('command' in choice ? { id: 'custom', command: choice.command.trim() } : { id: choice.id });
+  }
+
+  /** This machine's editor, at `addr` as this machine reaches it: what a display does with its main's button (server.ts). */
+  async openEditorAt(clonePath: string): Promise<void> {
+    const chosen = chosenEditor(this.editors);
+    if (!chosen) throw new Error(`No editor found on ${machineName()}: pick one, or type the command that opens yours.`);
+    const { bin, args } = openCommand(chosen, clonePath);
+    const name = editorLabel(chosen);
+    const env = { ...editorEnv(process.env), ...await desktopEnv(process.env) };
+    // The command hands the folder to the editor and exits: its failure, and what it said, is the button's. One that has
+    // not exited after EDITOR_WAIT_MS is left to run on: the window is on its way.
+    const child = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], detached: true, env });
     let said = '';
     child.stderr.on('data', (chunk: Buffer) => { said += chunk.toString(); });
     const exit = await new Promise<number | null | 'running'>((resolve) => {
-      const timer = setTimeout(() => resolve('running'), VS_CODE_WAIT_MS);
+      const timer = setTimeout(() => resolve('running'), EDITOR_WAIT_MS);
       child.on('error', (err) => { clearTimeout(timer); said += err.message; resolve(-1); });
       child.on('exit', (code) => { clearTimeout(timer); resolve(code); });
     });
     child.unref();
     child.stderr.destroy();
-    if (exit !== 'running' && exit !== 0) throw new Error(`VS Code did not open ${clonePath} (code exited ${exit}): ${said.trim() || '(it said nothing)'}`);
-    // Exited at once: it handed the folder to a VS Code already running, whose window macOS keeps behind.
-    if (exit === 0) await bringVsCodeForward();
+    if (exit !== 'running' && exit !== 0) throw new Error(`${name} did not open ${clonePath} (${bin} exited ${exit}): ${said.trim() || '(it said nothing)'}`);
+    // Exited at once: it handed the folder to an editor already running, whose window macOS keeps behind.
+    if (exit === 0) await bringForward(chosen);
   }
 
   /**

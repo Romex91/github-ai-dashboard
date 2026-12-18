@@ -16,6 +16,7 @@ import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { STATUS_ICONS, TERMINAL_CSS, terminalRowLoading } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
+import { editorDialogHost } from './editor-view.ts';
 import { answerDialogHost, ARTIFACT_CSS } from './artifact-view.ts';
 import { columnsMenuHost, columnsMenuReopen, COLUMNS_MENU_CSS } from './column-menu-view.ts';
 import { hostLoadValue, hostStyle, type PageHosts } from './host-view.ts';
@@ -60,7 +61,7 @@ export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnW
       // The signals the checkout row's buttons and dialogs use, as on the dashboard. `_termOpen` stays true while
       // the page shows terminals; the branch-change question sets it false when it is answered or dismissed, and
       // the page then draws itself again.
-      + `<body data-signals="{_termOpen: true, _qOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}, _tabTitle: ${jsString(tabTitle)}, _tabStatus: ${jsString(tabStatus)}}">`
+      + `<body data-signals="{_termOpen: true, _qOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _edOpen: false, _edBusy: false, edCommand: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}, _tabTitle: ${jsString(tabTitle)}, _tabStatus: ${jsString(tabStatus)}}">`
         + `<div hidden data-effect="document.title = $_tabTitle"></div>`
         + `<div hidden data-effect="${attr(`document.getElementById('tab-icon').href = ${JSON.stringify(STATUS_ICONS)}[$_tabStatus]`)}"></div>`
         + ESC_CLOSES
@@ -82,6 +83,7 @@ export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnW
         /* What the checkout row's buttons open, as on the dashboard. */
         + dialogHost()
         + checkoutDialogHost()
+        + editorDialogHost()
         /* The row's artifacts open in the frame here too: opening and using them is time on the checkout's work. */
         + answerDialogHost()
         + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`

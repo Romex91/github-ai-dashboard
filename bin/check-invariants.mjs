@@ -47,7 +47,7 @@ const sharedTs = read('ab-tests/shared.ts');
 const proxy = read('twin-servers/host-cmd-proxy.mjs');
 const sshView = read('server/render/ssh-view.ts');
 const skillsView = read('server/render/skills-view.ts');
-const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts') + read('server/render/artifact-view.ts') + skillsView + read('server/render/prompt-view.ts') + read('server/render/checkout-actions-view.ts') + read('server/render/host-view.ts') + read('server/render/new-project-view.ts');
+const allMarkup = dashboard + rowRender + picker + popup + sshView + read('server/render/terminal-view.ts') + read('server/render/artifact-view.ts') + skillsView + read('server/render/prompt-view.ts') + read('server/render/checkout-actions-view.ts') + read('server/render/editor-view.ts') + read('server/render/host-view.ts') + read('server/render/new-project-view.ts');
 
 // --- a dead request must be LOUD on failure, SILENT on navigation ----------
 // A non-2xx on an SSE endpoint is fatal and Datastar's retry:'auto' does NOT
@@ -353,7 +353,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [], stacks: [{ repo: 'me/x', number: 7, base: 'main', prs: ['https://x/1'], conflicts: ['stack is missing locally'] }] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: null, offer: true, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
+  period: '30d', updateInfo: null, repoColors: {}, editor: 'VS Code', attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: null, offer: true, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
 });
 
 // A plugin's tab: there only while a plugin holds one, drawn from its data, with a gear and `bad` on what an AI wrote.
@@ -367,7 +367,7 @@ const rendered = buildDashboardHtml({
   const withTab = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
+    period: '30d', updateInfo: null, repoColors: {}, editor: 'VS Code', attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
     pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }], tab: 'plugin-someplugin',
   });
   check('no plugin, no plugin tab: the page carries no trace of one',
@@ -475,7 +475,7 @@ check('warm-cache lifts BOTH visreg gates, not just the ratio',
 // bundle's default `exclude: /(^|\.)_/` is the ONLY thing that keeps a signal in
 // the browser. A bare name is a checked exception: bare ONLY if the server
 // reads it back, and both directions are asserted.
-const BARE_OK = ['clonePath', 'sshHost', 'coBranch', 'projectName', 'projectHost'];
+const BARE_OK = ['clonePath', 'sshHost', 'coBranch', 'projectName', 'projectHost', 'edCommand'];
 const sigDecl = (dashboard.match(/<body data-signals="\{([\s\S]*?)\}"`/) || [])[1] || '';
 const rootKeys = [...sigDecl.matchAll(/(?:^|,)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map((m) => m[1]);
 const leaked = rootKeys.filter((k) => !k.startsWith('_') && !BARE_OK.includes(k));
@@ -1403,7 +1403,7 @@ check('the tray stream patches the lists and the counts, never a tab or a pane',
 // tab does not, and a verdict patched by id lands in both.
 check('the tray\'s TODO, the Checkouts tab and the terminals dialog draw a checkout with the same function',
   (rowRender.match(/export function checkoutRow\(/g) || []).length === 1 && !/function checkoutRow/.test(dashboard)
-  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = trayCtx\(todo\.row, view\);/.test(trayHtml) && /\{ \.\.\.ctxFor\(row, view\.query, view\.vscode, view\.columnLayouts, view\.rowView\), \.\.\.\(stack && \{ stack \}\) \}/.test(trayHtml) && /return checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
+  && /checkouts\.map\(\(item\) => checkoutWithArtifacts\(item, /.test(dashboard) && /const ctx = trayCtx\(todo\.row, view\);/.test(trayHtml) && /\{ \.\.\.ctxFor\(row, view\.query, view\.editor, view\.columnLayouts, view\.rowView\), \.\.\.\(stack && \{ stack \}\) \}/.test(trayHtml) && /return checkoutWithArtifacts\(todo\.row, ctx, /.test(trayHtml)
   && /return checkoutRow\(item, ctx, repoColor, artifactsCell\(/.test(read('server/render/artifact-view.ts'))
   && /\$\{ROW_CSS\}/.test(dashboard) && /\$\{ROW_CSS\}/.test(trayHtml),
   'two renderers of one row, drifting apart');
@@ -1414,7 +1414,7 @@ check('rows outside the dashboard\'s tables resize per view and per kind of row'
   /\.\.\.\(ctx\.view && viewResize\(`\$\{ctx\.view\}\$\{kind\}`, ctx\.query\)\)/.test(rowRender)
   && ['Checkout', 'Pr', 'Issue', 'Correspondence'].every((kind) => rowRender.includes(`rowAttrs(ctx, '${kind}')`))
   && /tr\[data-cw=\$\{table\}\] > td\.\$\{column\}/.test(rowRender) && /\+ columnWidthStyle\(view\.columnWidths\)/.test(trayHtml)
-  && /<table id="todos" class="cw-view"/.test(trayHtml) && /ctxFor\(checkout, query, vscode, columnLayouts, 'terminals'\)/.test(read('server/render/terminal-view.ts'))
+  && /<table id="todos" class="cw-view"/.test(trayHtml) && /ctxFor\(checkout, query, editor, columnLayouts, 'terminals'\)/.test(read('server/render/terminal-view.ts'))
   && /class="term-row cw-view"/.test(read('server/render/terminal-view.ts')),
   'a row in a dialog with no way to resize it, or one whose drag resizes the dashboard\'s own table');
 
@@ -1750,7 +1750,7 @@ check('a row\'s tmux button is a link to the terminals page, which only its Open
   && /if \(isDashboard\(url\) && new URL\(url\)\.pathname !== '\/terminals'\) return;/.test(read('tray/main.mjs'))
   && !/const browser = view === 'tray'/.test(rowRender)
   // A clone the checkout dialog cannot switch (dirty, diverged) gets the same buttons, to go and fix it.
-  && (read('server/render/repo-picker-view.ts').match(/\$\{inlineActions\(\{ query, vscode \}, clone\.path\)\}/g) || []).length === 2
+  && (read('server/render/repo-picker-view.ts').match(/\$\{inlineActions\(\{ query, editor \}, clone\.path\)\}/g) || []).length === 2
   && /: dashboardButton\(query\)\n/.test(read('server/render/terminal-view.ts'))
   && /pathname === '\/terminals' && req\.method === 'GET'\) \{\n[^\n]*\n    requireLocal\(req\);/.test(srv)
   && !/Escape/.test(read('server/render/terminals-page-html.ts')) && !/dlg-overlay/.test(read('server/render/terminals-page-html.ts')),
@@ -1805,7 +1805,7 @@ const termRoutes = srv.split("} else if (pathname").filter((branch) => /^[^\n]*'
 // A page may be looked at on another machine (a display): "this machine" there names the wrong one.
 {
   const said = (path) => read(path).split('\n').filter((line) => !/^\s*(\/\/|\/?\*)/.test(line) && /this machine/i.test(line.replace(/\/\*.*?\*\/|\/\/ .*$/g, '')));
-  const files = ['server/server.ts', ...readdirSync('server/render').map((f) => `server/render/${f}`), ...readdirSync('server/data').filter((f) => f.endsWith('.ts')).map((f) => `server/data/${f}`), 'server/lib/vscode.ts'];
+  const files = ['server/server.ts', ...readdirSync('server/render').map((f) => `server/render/${f}`), ...readdirSync('server/data').filter((f) => f.endsWith('.ts')).map((f) => `server/data/${f}`), 'server/lib/editors.ts'];
   const found = files.flatMap((path) => said(path).map((line) => `${path}: ${line.trim().slice(0, 80)}`));
   check('no text the user reads says "this machine": it names the machine', found.length === 0, `"this machine" on a display's screen means the wrong one: ${found.join(' | ')}`);
 }
@@ -1858,7 +1858,7 @@ check('the terminals dialog draws its checkout as the Checkouts tab does minus t
   /<tbody>\$\{checkoutRow\(checkout, ctx, color\)\}<\/tbody>/.test(termView) && /\+ artifacts\n\s*\+ `<\/div>`/.test(termView)
   && /terminalArtifacts: githubService\.terminalArtifacts\(addr\)/.test(srv) && /if \(sentArts\.get\(id\) !== block\) patch\.patchElements\(block\);/.test(srv)
   && /const terminal = live\.find\(\(each\) => each\.key === row\.artifact\.terminalId\);/.test(svc)
-  && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\)/.test(read('server/render/dashboard-html.ts')) && /checkoutWithArtifacts\(todo\.row, ctx/.test(read('server/render/tray-html.ts'))
+  && /checkoutWithArtifacts\(item, rowCtx\(item, query, editor, columnLayouts\)/.test(read('server/render/dashboard-html.ts')) && /checkoutWithArtifacts\(todo\.row, ctx/.test(read('server/render/tray-html.ts'))
   && !/checkoutRow\(/.test([read('server/render/dashboard-html.ts'), read('server/render/tray-html.ts')].join('\n'))
   && /\(live \? `<div hidden id="term-row-live" data-init="@get\('\$\{href\('\/api\/terminals\/row', \{ clonePath: addr \}, query\)\}', \{requestCancellation: 'cleanup', retryMaxCount: Infinity, openWhenHidden: true\}/.test(termView)
   && /\.\.\.checkoutFor\(req, dialog\.addr\), live: !TWIN_SERVERS/.test(srv) && !/patchElements\(terminalDialog\(/.test(srv),
@@ -2005,7 +2005,7 @@ check('the dashboard reads artifacts where the skill writes them',
 // again — derived by the reader, so removing one renumbers nothing by hand —
 // and "fresh" is measured from the newest artifact, never from the clock.
 check('artifacts are a column of links in the Checkouts table, read with one command per machine, with older work behind one button',
-  /'artifacts-col': \{ label: `Artifacts /.test(dashboard) && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\), color\(item\.repo\), artifacts, artifactsOrigin, true\)/.test(dashboard)
+  /'artifacts-col': \{ label: `Artifacts /.test(dashboard) && /checkoutWithArtifacts\(item, rowCtx\(item, query, editor, columnLayouts\), color\(item\.repo\), artifacts, artifactsOrigin, true\)/.test(dashboard)
   && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [\s\S]{0,200}?`http:\/\/\$\{[^`]*\}:\$\{req\.headers\['x-ghd-artifacts-port'\] \?\? ARTIFACTS_PORT\}`/.test(srv)
   && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
   && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, checkout, artifact\.id, viewPath\(artifact\)\)\}" title=/.test(artView)
@@ -2442,7 +2442,7 @@ check('an unreachable host is walked again by itself, and an open page sees its 
 {
   const picker = read('skills/github-ai-dashboard-superpowers/scripts/tmux-picker.sh');
   const install = read('server/data/skill-install.ts');
-  const agentVars = (read('server/lib/vscode.ts').match(/const AGENT_VARS = \[([^\]]+)\]/)?.[1].match(/[A-Z_]+/g)) || [];
+  const agentVars = (read('server/lib/editors.ts').match(/const AGENT_VARS = \[([^\]]+)\]/)?.[1].match(/[A-Z_]+/g)) || [];
   check('the VS Code picker tracks terminals by PID under a lock in the checkout\'s folder, tags its sessions as the dashboard does, and stays out of agent shells',
     /until mkdir "\$_ghd_dir\/lock"/.test(picker) && /kill -0 "\$_ghd_pid"/.test(picker) && /> "\$_ghd_dir\/\$\$"/.test(picker)
     && /_ghd_dir="\$\(sh "\$HOME\/\.claude\/skills\/github-ai-dashboard-superpowers\/scripts\/checkout-dir"\)\/vscode-terminals"/.test(picker)
@@ -2585,7 +2585,7 @@ check('a display starts no work, sends every route but its own few to the main, 
   /if \(mainLink\) mainLink\.start\(\);\nelse if \(TWIN_SERVERS\) startWork\(\);/.test(srv)
   && /if \(mainLink && !DISPLAY_LOCAL\.has\(pathname\) && !pathname\.startsWith\('\/public\/'\)\) \{\n\s*toMain\(req, res, mainLink\.dashboardPort\);/.test(srv)
   && /if \(mainLink\) \{ toMain\(req, res, mainLink\.artifactsPort\); return; \}/.test(srv)
-  && /const DISPLAY_LOCAL = new Set\(\['\/api\/peer', '\/api\/display-live', '\/api\/display\/become-main', '\/api\/display\/install-update', '\/api\/open-vscode', '\/api\/tray-window'\]\);/.test(srv)
+  && /const DISPLAY_LOCAL = new Set\(\['\/api\/peer', '\/api\/display-live', '\/api\/display\/become-main', '\/api\/display\/install-update', '\/api\/open-editor', '\/api\/editor-dialog', '\/api\/editor-choice', '\/api\/tray-window'\]\);/.test(srv)
   // The display's ports listen on loopback only: the network still reaches nothing but /tv.
   && (read('server/data/peer-link.ts').match(/'-[LR]', `127\.0\.0\.1:\$\{/g) || []).length === 4
   && /setTimeout\(\(\) => process\.exit\(0\), 300\)/.test(srv.slice(srv.indexOf('function restartAs'))),
@@ -2669,7 +2669,7 @@ check('a display starts no work, sends every route but its own few to the main, 
   const withUpdate = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
+    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, editor: 'VS Code', attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
   });
   const restartSh = readFileSync(new URL('../restart.sh', import.meta.url), 'utf8');
   const devSync = readFileSync(new URL('./dev-sync.mjs', import.meta.url), 'utf8');
@@ -2683,7 +2683,7 @@ check('a display starts no work, sends every route but its own few to the main, 
     'uncommitted work on the receiving machine replaced by the sender\'s files');
   const terminalSrc = readFileSync(new URL('../public/terminal.ts', import.meta.url), 'utf8');
   const { terminalDialog } = await import('../server/render/terminal-view.ts');
-  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, ports: [], hookPrompts: [] });
+  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', editor: null, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, ports: [], hookPrompts: [] });
   check('the back/forward keys setting reaches every terminal, and only xterm\'s handling of those keys changes',
     / history-keys/.test(termWith(true)) && !/history-keys/.test(termWith(false))
       // Without the setting, the handler lets every key through but Ctrl+Shift+V, which the clipboard read takes (a copied image).
@@ -2768,7 +2768,7 @@ let failed = 0;
 {
   const srvText = read('server/server.ts');
   const named = read('server/data/machine-name.ts');
-  check('a display opens VS Code on any machine one of its own ssh hosts reaches, found by the name that host answers with',
+  check('a display opens its editor on any machine one of its own ssh hosts reaches, found by the name that host answers with',
     /const \{ alias, failures \} = await sshAliasNamed\(name, new SshHosts\(DATA_DIR\)\.connected\(\)\);\s*if \(alias\) return cloneAddr\(alias, path\);/.test(srvText)
     && /await shOn\(host, MACHINE_NAME_SH, /.test(named) && /if \(answer === name\) \{/.test(named),
     'a display that cannot open its main\'s checkouts in VS Code because the main, not it, opened the link');
@@ -2788,12 +2788,12 @@ check('a failure shows the popup only: no page has the "errors in dev console" b
 // silently: it gets the desktop from the user's session, and its failure is the button's.
 {
   const svcText = read('server/data/github-service.ts');
-  check('the VS Code button opens on the desktop of a server started without one, and its failure reaches the popup',
-    /const env = \{ \.\.\.vscodeEnv\(process\.env\), \.\.\.await desktopEnv\(process\.env\) \};/.test(svcText)
+  check('the open-in-editor button opens on the desktop of a server started without one, and its failure reaches the popup',
+    /const env = \{ \.\.\.editorEnv\(process\.env\), \.\.\.await desktopEnv\(process\.env\) \};/.test(svcText)
     && /if \(exit !== 'running' && exit !== 0\) throw new Error/.test(svcText)
-    && /'systemctl', \['--user', 'show-environment'\]/.test(read('server/lib/vscode.ts'))
-    && /if \(DISPLAY\) await githubService\.openVsCodeAt\(/.test(read('server/server.ts')),
-    'a VS Code button that does nothing and says nothing on a machine whose dashboard pm2 started');
+    && /'systemctl', \['--user', 'show-environment'\]/.test(read('server/lib/editors.ts'))
+    && /if \(DISPLAY\) await githubService\.openEditorAt\(/.test(read('server/server.ts')),
+    'an open-in-editor button that does nothing and says nothing on a machine whose dashboard pm2 started');
 }
 for (const r of results) {
   if (!r.pass) failed++;

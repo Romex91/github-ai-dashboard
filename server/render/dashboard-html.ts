@@ -4,6 +4,7 @@ import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
 import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-view.ts';
+import { editorDialogHost } from './editor-view.ts';
 import { attentionView, navFocus, terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { answerDialogHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 import { sshBar, sshDialog, sshHostList, SSH_CSS } from './ssh-view.ts';
@@ -39,7 +40,7 @@ export interface PageView {
   period: string;
   updateInfo: UpdateInfo | null;
   repoColors: RepoColorMap;
-  vscode: boolean;
+  editor: string | null;
   /** The checkouts whose status is red, the latest first: the "require action" button in the heading, as on the terminals page. */
   attention: Attention;
   /** The offer to set up the coding agents, until it is answered. */
@@ -131,19 +132,19 @@ function dashTable(sort: SortKey, rows: string[], query: string, layouts: Column
 }
 
 /** What the Checkouts tab is drawn from — on the page, and again on a live page when the checkouts change. */
-export type CheckoutsView = Pick<PageView, 'checkouts' | 'artifacts' | 'artifactsOrigin' | 'sshHosts' | 'repoColors' | 'vscode' | 'query' | 'columnLayouts'>;
+export type CheckoutsView = Pick<PageView, 'checkouts' | 'artifacts' | 'artifactsOrigin' | 'sshHosts' | 'repoColors' | 'editor' | 'query' | 'columnLayouts'>;
 
 /**
  * The Checkouts tab's content as one patchable element, with the count on its
  * tab next to it: a checkout that appears or goes changes both.
  */
-export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query, columnLayouts }: CheckoutsView): string {
+export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, editor, query, columnLayouts }: CheckoutsView): string {
   const color = (repo: string) => repoColors[repo.split('/').pop() ?? repo] || '#8b949e';
   return (
     `<div id="checkouts-panel">`
       + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)} ${newProjectButton()}</h1>`
       + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
-      + dashTable('repos', checkouts.map((item) => checkoutWithArtifacts(item, rowCtx(item, query, vscode, columnLayouts), color(item.repo), artifacts, artifactsOrigin, true)), query, columnLayouts)
+      + dashTable('repos', checkouts.map((item) => checkoutWithArtifacts(item, rowCtx(item, query, editor, columnLayouts), color(item.repo), artifacts, artifactsOrigin, true)), query, columnLayouts)
     + `</div>`
   );
 }
@@ -161,7 +162,7 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, agentSetup, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, editor, attention, agentSetup, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // The machines the page names: their colours, and the load line of the hosts dialog and the checkout dialogs.
   const pageHosts = { hosts: sshHosts, loads: hostLoads };
@@ -171,7 +172,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   const reviewPRs = inSection(model.prs, 'review');
   const assignedIssues = inSection(model.issues, 'assigned-issue');
   const createdIssues = inSection(model.issues, 'created-issue');
-  const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, vscode, query, columnLayouts, open: tab === 'correspondence' });
+  const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, editor, query, columnLayouts, open: tab === 'correspondence' });
   // .split("/").pop() is `string | undefined` to the compiler, though split
   // always yields at least one element. Naming it once beats asserting 4x.
   const shortName = (repo: string): string => repo.split("/").pop() ?? repo;
@@ -240,7 +241,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   // The SAME slot the routes compute for a row (a hash of its key), so a patch
   // lands on the cell the page painted. A position here and a hash there put
   // every patch on an id that did not exist, and nothing anywhere said so.
-  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, vscode, columnLayouts);
+  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, editor, columnLayouts);
 
   // `display` is set by a style rather than a class because that is what the
   // stylesheet's `.update-popup { display: none }` needs overriding — the
@@ -302,7 +303,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _edOpen: false, _edBusy: false, edCommand: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
         + ` data-effect="document.cookie = 'tab=' + $_tab + '; path=/; max-age=31536000; samesite=lax'; localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
@@ -353,6 +354,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + popupHost()
         + dialogHost()
         + checkoutDialogHost()
+        + editorDialogHost()
         + terminalHost()
         + answerDialogHost()
         + promptHost()
@@ -426,7 +428,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.archiveInfo
           + correspondence.unimportantInfo
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
-        + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query, columnLayouts }))
+        + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, editor, query, columnLayouts }))
         + pluginTabs.map((held) => pluginPanel(held, now, query, openTab === pluginTabName(held.plugin))).join('')
         + `<p class="footer">Generated ${date}</p>`
         /* Deferred, so it runs once the document is parsed and every data-*
