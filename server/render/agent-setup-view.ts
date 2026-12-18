@@ -17,13 +17,21 @@ const set = (on: boolean, query: string): string => `@post('${href('/api/agent-s
 export function agentSetupOffer(view: AgentSetupView, query: string): string {
   if (!view.offer) return '<div id="agent-setup-offer"></div>';
   return (
-    `<div id="agent-setup-offer" class="agent-offer" data-testid="agent-setup-offer">`
-      + `<b>Set up your coding agents for this dashboard?</b> `
-      + `It installs ${WHAT}: on ${escapeHtml(view.machines[0]?.machine ?? 'the dashboard\'s machine')} and on every ssh host you connect, kept up to date. `
-      + `Nothing is written until you say yes. You can turn it off in the tray's Settings, which takes all of it out again.`
-      + `<div class="agent-offer-buttons">`
-        + `<button class="dlg-btn dlg-btn-primary" data-testid="agent-setup-yes" data-on:click="${attr(set(true, query))}">Install</button>`
-        + `<button class="dlg-btn" data-testid="agent-setup-no" data-on:click="${attr(set(false, query))}">No thanks</button>`
+    // One line; Details opens the whole of what it writes, and where.
+    `<div id="agent-setup-offer" class="agent-offer" data-testid="agent-setup-offer" data-signals__ifmissing="{_setupDetails: false}">`
+      + `<div class="agent-offer-line">`
+        + `<b>Set up your coding agents?</b> `
+        + `<span class="agent-offer-short">Installs 3 skills, hooks and a shell line so agents report back here. Nothing is written until you confirm.</span>`
+        + `<span class="agent-offer-buttons">`
+          + `<button class="dlg-btn agent-offer-quiet" data-testid="agent-setup-details" data-on:click="$_setupDetails = !$_setupDetails"`
+            + ` data-text="$_setupDetails ? 'Less' : 'Details'">Details</button>`
+          + `<button class="dlg-btn agent-offer-quiet" data-testid="agent-setup-no" data-on:click="${attr(set(false, query))}">No thanks</button>`
+          + `<button class="dlg-btn dlg-btn-primary" data-testid="agent-setup-yes" data-on:click="${attr(set(true, query))}">Install</button>`
+        + `</span>`
+      + `</div>`
+      + `<div class="agent-offer-details" data-testid="agent-setup-more" data-show="$_setupDetails" style="display:none">`
+        + `It installs ${WHAT}: on ${escapeHtml(view.machines[0]?.machine ?? 'the dashboard\'s machine')} and on every ssh host you connect, kept up to date. `
+        + `Nothing is written until you say yes. You can turn it off in the tray's Settings, which takes all of it out again.`
       + `</div>`
     + `</div>`
   );
@@ -57,9 +65,17 @@ export function agentSetupSetting(view: AgentSetupView, query: string): string {
 }
 
 export const AGENT_SETUP_CSS = `
-        .agent-offer { margin: 8px 0; padding: 10px 14px; border: 1px solid #1f6feb; border-radius: 6px; background: #0d1d33; color: #c9d1d9; font-size: 13px; font-weight: normal; line-height: 1.5; }
+        .agent-offer { margin: 14px 0 6px; padding: 8px 10px 8px 14px; border: 1px solid #1f3a5f; border-radius: 10px; background: #0f1c2e; color: #c9d1d9; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+        .agent-offer b { color: #e6edf3; }
+        .agent-offer-line { display: flex; align-items: center; gap: 12px; }
+        .agent-offer-short { flex: 1; min-width: 0; }
+        .agent-offer-details { margin-top: 6px; color: #8b949e; }
+        @media (max-width: 800px) { .agent-offer-line { flex-wrap: wrap; } .agent-offer-short { flex-basis: 100%; order: 1; } }
         .agent-offer code, #agent-setup code { font-size: 12px; }
-        .agent-offer-buttons { display: flex; gap: 8px; margin-top: 8px; }
+        .agent-offer-buttons { display: flex; gap: 6px; flex-shrink: 0; }
+        .agent-offer .dlg-btn { font: 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; padding: 7px 12px; border-radius: 7px; }
+        .agent-offer .agent-offer-quiet { background: none; border-color: transparent; color: #8b949e; }
+        .agent-offer .agent-offer-quiet:hover { color: #e6edf3; }
         .agent-machines { margin: 4px 0 8px 22px; padding: 0; font-size: 12px; }
         .agent-working { color: #d29922; }
         .agent-installed, .agent-removed { color: #3fb950; }

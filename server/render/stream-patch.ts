@@ -7,7 +7,7 @@ import type { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node
 import type { CmdLogEntry } from '../lib/helpers.ts';
 import type { DashItem } from '../../shared/types.ts';
 import {
-  statusCell, branchCell, ciCell, daysCell, branchName, cloneChips, cloneDecorations, scanTrigger, checkoutTitleCell, hasDetailCells, fitCell, rowKindOf,
+  statusCell, stateCell, branchCell, ciCell, daysCell, branchName, cloneChips, cloneDecorations, scanTrigger, checkoutTitleCell, hasDetailCells, fitCell, rowKindOf,
   type RowCtx,
 } from './row-render.ts';
 
@@ -93,7 +93,8 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
     // A PR row keeps the chips of its clones: the verdict redraws the cell they sit in.
     const slot = item.section === 'checkout' ? undefined : cloneDecorations(ctx, item.clones ?? []).chips;
     patch.patchElements(cell(item, ctx, 'branch-col', branchCell(ctx.i, branch ? branchName(ctx.i, branch) + chips : chips, false, slot)));
-    patch.patchElements(cell(item, ctx, 'ci-col', ciCell(ctx.i, ai?.failing ?? [])));
+    // A pull request's checks lead with their mark; a checkout's row never had one.
+    patch.patchElements(cell(item, ctx, 'ci-col', ciCell(ctx.i, ai?.failing ?? [], false, item.section === 'checkout' ? undefined : ai?.ci)));
   }
   if (item.section === 'checkout') {
     // A checkout row IS its clone: it was painted with its path, chips and
@@ -110,10 +111,16 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   patch.patchElements(scanTrigger(ctx), { mode: 'after', selector: `#status-${ctx.i}` });
 }
 
+/** A pull request's state chip, drawn from the row as it is now: it moves with every status. Other rows have none. */
+function patchState(patch: Patcher, item: DashItem, ctx: RowCtx, failed = false): void {
+  if (rowKindOf(item) === 'Pr') patch.patchElements(cell(item, ctx, 'state-col', stateCell(item, ctx, failed)));
+}
+
 /** Everything a judged row changes on the page. */
 export function patchVerdict(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   patchDetails(patch, item, ctx);
   patch.patchElements(cell(item, ctx, 'status-col', statusCell(item, ctx)));
+  patchState(patch, item, ctx);
 }
 
 /**
@@ -123,6 +130,7 @@ export function patchVerdict(patch: Patcher, item: DashItem, ctx: RowCtx): void 
  */
 export function patchStatus(patch: Patcher, item: DashItem, ctx: RowCtx): void {
   patch.patchElements(cell(item, ctx, 'status-col', statusCell(item, ctx)));
+  patchState(patch, item, ctx);
 }
 
 /**
@@ -134,5 +142,6 @@ export function patchStatus(patch: Patcher, item: DashItem, ctx: RowCtx): void {
 export function patchFailure(patch: Patcher, item: DashItem, ctx: RowCtx, err: Error, versions: string): void {
   patchDetails(patch, item, ctx);
   patch.patchElements(cell(item, ctx, 'status-col', statusCell(item, ctx, true)));
+  patchState(patch, item, ctx, true);
   patchError(patch, `${err.stack || err.message}\n\n${versions}`);
 }
