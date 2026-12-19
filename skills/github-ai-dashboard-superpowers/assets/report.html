@@ -127,7 +127,7 @@
   .file { position: relative; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .file > .path { display: flex; gap: 12px; padding: 7px 12px; background: #f6f8fa; border-bottom: 1px solid var(--line); font: 600 13px ui-monospace, Menlo, monospace; }
   .file > .path a { margin-left: auto; font-weight: 400; }
-  .file > .sides { display: grid; grid-template-columns: 1fr 28px 1fr; padding: 3px 12px; background: #f6f8fa; border-bottom: 1px solid var(--line); color: var(--muted); font: 600 12px/1.4 system-ui, sans-serif; }
+  .file > .sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); padding: 3px 0; background: #f6f8fa; border-bottom: 1px solid var(--line); color: var(--muted); font: 600 12px/1.4 system-ui, sans-serif; }
   table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; }
   table.diff td { padding: 0 8px; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
   table.diff td.n { padding: 0 6px; text-align: right; color: #8c959f; user-select: none; }
@@ -151,13 +151,10 @@
   table.diff.md .li { display: inline-block; min-width: 1.4em; color: #57606a; }
   table.diff.md .quote { display: inline-block; padding-left: 10px; border-left: 3px solid #d0d7de; color: #57606a; }
   table.diff.md .cmt { color: #8c959f; }
-  /* A decision's code: one column per option; a band above a change leaves room for its labels. */
-  table.diff.multi td.code { border-right: 1px solid var(--line); }
+  .file > .sides > span { padding: 0 8px; }
+  .file > .sides em { font-weight: 400; }
   table.diff tr.band td { height: 70px; background: #fff; }
-  .file > .opts { display: grid; background: #f6f8fa; border-bottom: 1px solid var(--line); font: 600 12px/1.4 system-ui, sans-serif; }
-  .file > .opts span { padding: 3px 12px; border-right: 1px solid var(--line); }
-  .file > .opts em { font-weight: 400; color: var(--muted); }
-  table.diff.multi td.ghost { text-decoration: line-through; text-decoration-color: #cf222e88; color: #57606a; }
+  table.diff td.ghost { text-decoration: line-through; text-decoration-color: #cf222e88; color: #57606a; }
   /* Every label can be dragged up and down; its arrows follow. */
   svg.overlay g.ann text, svg.overlay g.ann rect.box { pointer-events: all; cursor: grab; }
   svg.overlay g.ann:hover rect.box { stroke: #0969da; stroke-width: 1.5; }
@@ -171,9 +168,9 @@
   .section > :not(.hscroll):not(h2) { max-width: calc(100vw - 60px); }
   /* A diff keeps room for its two sides: below that it scrolls. */
   .hscroll > .file { min-width: 1100px; }
-  .hscroll > .file:has(> table.multi) { min-width: 0; width: max-content; }
+  .hscroll > .file.decision-code { min-width: 0; width: max-content; }
   /* A two-sided diff is as wide as the window: at width 100% inside the max-content sections, Chrome draws it 1,000,000 px wide. */
-  .hscroll > .file:not(:has(> table.multi)) { width: calc(100vw - 60px); }
+  .hscroll > .file:not(.decision-code) { width: calc(100vw - 60px); }
   .shotstage { position: relative; width: fit-content; }
   /* The resize handle at the right end of a row of screenshots or videos: dragged sideways, the row is drawn bigger or smaller (sizer()). */
   .shotstage .shotrow, .cast-row { position: relative; padding-right: 22px; }
@@ -428,7 +425,7 @@
   function linkNumbers(root) {
     if (!R.pr) return;
     for (const n of root.querySelectorAll('[data-path][data-line]')) {
-      lineUrl(n.dataset.path, n.dataset.side, n.dataset.line).then((url) => { if (url) n.innerHTML = `<a href="${esc(url)}" target="_blank">${n.textContent}</a>`; });
+      lineUrl(n.dataset.path, n.dataset.diffSide, n.dataset.line).then((url) => { if (url) n.innerHTML = `<a href="${esc(url)}" target="_blank">${n.textContent}</a>`; });
     }
   }
 
@@ -499,8 +496,9 @@
    */
   const NOTE_MOVED = new WeakMap();
   const meets = (p, q) => p.x < q.x + q.width + 4 && q.x < p.x + p.width + 4 && p.y < q.y + q.height + 2 && q.y < p.y + p.height + 2;
-  function placeNote(g, key, t, from, ex, ey, ks, taken, redraw) {
-    const text = add(g, 'text', { class: `note ${t}` }, key.note);
+  function placeNote(g, target, t, from, ex, ey, ks, taken, redraw) {
+    const key = target.src || target;
+    const text = add(g, 'text', { class: `note ${t}` }, target.note);
     const put = (x, y) => { text.setAttribute('x', x); text.setAttribute('y', y); return text.getBBox(); };
     const spots = [...ks.map((k) => [from.x + ex * k, from.y + ey * k + 5]),
       ...[-20, 20, -40, 40].map((dy) => [from.x + ex * ks[0], from.y + ey * ks[0] + 5 + dy])];
@@ -619,17 +617,11 @@
     }
     return rows;
   }
-  /** The width of the gap between the two sides: they stand together, and each label sits in a band over the lines it points at. */
-  const GAP = 28;
-  function fileBox(f) {
-    f.md ??= isMd(f.path);
-    const box = el('div', 'file');
-    if (!f.diff && !f.renamedFrom) throw new Error(`${f.path}: an empty "diff": only a moved file ("renamedFrom") may have the same content`);
+  // Git patches and saved file versions have different alignment data. Both
+  // produce the same rows, folds and annotation targets for the renderer.
+  function patchRows(f) {
+    if (!f.diff && !f.renamedFrom) throw new Error(`${f.path}: an empty diff requires a renamed file`);
     const hunks = f.diff ? parse(f.diff) : [];
-    // A moved file with the same content: no hunk, the whole file folded, opened like any hidden lines.
-    const headEl = el('div', 'path', (f.renamedFrom ? `${esc(f.renamedFrom)} → ${esc(f.path)}` : esc(f.path)) + (hunks.length ? '' : ' <span class="same">moved, same content</span>'));
-    box.append(headEl);
-    box.append(el('div', 'sides', `<span>${sideHead(SIDES[0])}</span><span></span><span>${sideHead(SIDES[1])}</span>`));
     const shown = { left: new Set(hunks.flatMap((h) => h.lines.filter((l) => l.o != null).map((l) => l.o))), right: new Set(hunks.flatMap((h) => h.lines.filter((l) => l.n != null).map((l) => l.n))) };
     const anns = (f.annotations || []).map((a, i) => {
       const what = `annotation ${i + 1} on ${f.path}`;
@@ -642,25 +634,37 @@
       }
       return a;
     });
-    if (R.pr) lineUrl(f.path, '+', hunks[0]?.lines.find((l) => l.n)?.n ?? 1).then((url) => { if (!url) return; const a = el('a', '', 'on GitHub'); a.href = url; a.target = '_blank'; headEl.append(a); });
-    const table = el('table', 'diff split');
     const gaps = hidden(f, hunks);
-    const fill = () => { table.classList.toggle('md', !!f.md); table.innerHTML = split(f, hunks, gaps, anns); linkNumbers(table); };
-    viewSwitch(f, headEl, () => { fill(); box.draw(); });
-    fill();
-    table.addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-gap]');
-      if (!b) return;
-      const g = gaps[b.dataset.gap];
-      if (b.dataset.all) { g.top = g.rows.length; } else { if (g.after) g.top += g.before ? 10 : 20; if (g.before) g.bottom += g.after ? 10 : 20; }
-      if (g.foreign) anns.push(...foreignNotes(g.rows));
-      fill();
-      box.draw();
-    });
-    box.append(table);
-    box.draw = () => drawCode(box, table, anns);
-    return box;
+    const rows = hunks.flatMap(h => [
+      { gap: h.gapBefore }, ...pairs(h.lines).map(pairRow),
+    ]);
+    rows.push({ gap: hunks.end });
+    for (const gap of gaps) if (gap.rows) {
+      if (gap.foreign) gap.annotations = foreignNotes(gap.rows).map(patchNote);
+      gap.rows = gap.rows.map(pairRow);
+    }
+    return { rows, gaps, annotations: anns.map(patchNote), files: [f.old, f.new], patch: true };
   }
+
+  function patchNote(a) {
+    const targets = ['left', 'right'].flatMap((key, side) => a[key]
+      ? [{ ...a[key], side, line: Number(a[key].line), src: a[key] }] : []);
+    return { label: a.note ? `${a.label}\n${a.note}` : a.label, src: a, targets };
+  }
+
+  function pairRow([a, b]) {
+    const same = a && a === b;
+    const left = a && { s: a.s, line: a.o, side: 0, kind: same ? ' ' : '-' };
+    const right = b && { s: b.s, line: b.n, side: 1, kind: same ? ' ' : '+' };
+    if (left && right && !same) linkReplacement(left, right);
+    return { cells: [left, right] };
+  }
+
+  function linkReplacement(left, right) {
+    left.replacement = right;
+    right.replacement = left;
+  }
+
   function hidden(f, hunks) {
     // A big file comes without its whole text: each gap says which lines it holds, and cannot open.
     if (f.old === undefined && f.new === undefined) return gapsOnly(f, hunks);
@@ -746,88 +750,8 @@
     a.slice(a.length - q).forEach(same);
     return out;
   }
-  const num = (f, side, n) => (n == null ? '<td class="n"></td>' : `<td class="n" data-path="${esc(f.path)}" data-side="${side}" data-line="${n}">${n}</td>`);
-  function split(f, hunks, gaps, anns) {
-    const gap = '<td class="gap"></td>';
-    // A band above the first row each label points into, for the label to sit in (as a decision's code has).
-    const banded = new Set();
-    const bandsOver = (a, b) => anns.map((ann, i) => {
-      if (banded.has(ann) || !((ann.left && a && a.o === Number(ann.left.line)) || (ann.right && b && b.n === Number(ann.right.line)))) return '';
-      banded.add(ann);
-      return `<tr class="band" data-band="${i}"><td colspan="7"></td></tr>`;
-    }).join('');
-    const code = f.md && [fences(typeof f.old === 'string' ? f.old.split('\n') : []), fences(typeof f.new === 'string' ? f.new.split('\n') : [])];
-    const row = ([a, b]) => {
-      const same = a && b && a === b;
-      let ma, mb;
-      if (f.md) {
-        ma = a && mdLine(a.s, code[0].has(a.o));
-        mb = b && mdLine(b.s, code[1].has(b.n));
-        if (a && b && !same) [ma, mb] = markedMarkdown(ma, mb);
-      } else {
-        [ma, mb] = a && b && !same ? marked(a.s, b.s) : [a && esc(a.s), b && esc(b.s)];
-      }
-      const left = a ? `${num(f, '-', a.o)}<td class="sign">${same ? '' : '-'}</td><td class="${same ? '' : 'del'}" data-left="${a.o}">${ma}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
-      const right = b ? `${num(f, '+', b.n)}<td class="sign">${same ? '' : '+'}</td><td class="${same ? '' : 'add'}" data-right="${b.n}">${mb}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
-      return `${bandsOver(a, b)}<tr>${left}${gap}${right}</tr>`;
-    };
-    const stretch = (i) => {
-      if (i == null) return '';
-      const g = gaps[i];
-      if (!g.rows) {
-        const range = (a, b) => (b < a ? 'none' : a === b ? `${a}` : `${a}–${b}`);
-        return `<tr class="more"><td colspan="7">Hidden, not this decision: old lines ${range(g.o0, g.o1)}, new lines ${range(g.n0, g.n1)}${g.title ? ` <span>${esc(g.title)}</span>` : ''}</td></tr>`;
-      }
-      const size = g.rows.length;
-      if (g.top + g.bottom >= size) return g.rows.map(row).join('');
-      if (g.foreign) {
-        const range = (a, b) => (b < a ? 'none' : a === b ? `${a}` : `${a}–${b}`);
-        return `<tr class="more"><td colspan="7"><button data-gap="${i}" data-all="1">Hidden, not this decision: old lines ${range(g.o0, g.o1)}, new lines ${range(g.n0, g.n1)}</button>${g.title ? `<span>${esc(g.title)}</span>` : ''}</td></tr>`;
-      }
-      const left = size - g.top - g.bottom;
-      const more = left > 20 ? `<button data-gap="${i}">Show 20 more</button>` : '';
-      return g.rows.slice(0, g.top).map(row).join('')
-        + `<tr class="more"><td colspan="7">${more}<button data-gap="${i}" data-all="1">Show all ${left} hidden lines</button>${g.title ? `<span>${esc(g.title)}</span>` : ''}</td></tr>`
-        + g.rows.slice(size - g.bottom).map(row).join('');
-    };
-    return `<colgroup><col style="width:48px"><col style="width:16px"><col><col style="width:${GAP}px"><col style="width:48px"><col style="width:16px"><col></colgroup>`
-      + hunks.map((h) => stretch(h.gapBefore) + pairs(h.lines).map(row).join('')).join('') + stretch(hunks.end);
-  }
-  /** A change's code notes: each label in the band over the first line it points at, an arrow to each side's line or range. */
-  function drawCode(box, table, anns) {
-    for (const cell of box.querySelectorAll('.aimed')) cell.classList.remove('aimed');
-    box.querySelector(':scope > svg.overlay')?.remove();
-    if (!anns.length) return;
-    const bx = box.getBoundingClientRect();
-    const svg = overlay(box, bx.width, bx.height);
-    // Each label sits in its band, centered over the table, an arrow to each of its sides; dragged, it moves.
-    const entries = anns.map((a, i) => {
-      const band = table.querySelector(`tr.band[data-band="${i}"]`).getBoundingClientRect();
-      return { at: 'above', label: a.note ? `${a.label}\n${a.note}` : a.label, src: a, y: band.top - bx.top + band.height / 2 - 6,
-        targets: ['left', 'right'].filter((side) => a[side]).map((side) => ({ ...a[side], side })) };
-    });
-    bands(svg, table.getBoundingClientRect(), bx, entries, (t) => {
-      const from = Number(t.line), to = t.to == null ? from : Number(t.to);
-      const cell = table.querySelector(`td[data-${t.side}="${from}"]`);
-      const first = cell.getBoundingClientRect(), last = table.querySelector(`td[data-${t.side}="${to}"]`).getBoundingClientRect();
-      // One line is outlined in its cell; a range gets one box around all its lines.
-      if (to === from) {
-        cell.classList.add('aimed');
-        cell.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[t.arrow_color]);
-      } else add(svg, 'rect', { class: `range ${TONE[t.arrow_color]}`, x: first.left - bx.left + 1, y: first.top - bx.top + 1, width: first.width - 2, height: last.bottom - first.top - 2, rx: 2 });
-      return { x: first.left - bx.left + Math.min(60, first.width / 2), y: first.top - bx.top };
-    }, 0.5, box.draw);
-  }
-
-  // ---- a decision's code: one column per option, each diffed against the first
-  /**
-   * Rows of the options side by side. Every option is diffed against the
-   * first (lineDiff); a stretch any option changes is a region, drawn with each
-   * option's own lines; the lines all of them share are folded between regions
-   * like a pair's, "show more" opening them.
-   */
-  function optionsBox(f) {
-    f.md ??= isMd(f.path);
+  // Align each variant to the base file, then merge changed stretches.
+  function variantRows(f) {
     const n = SIDES.length;
     if ((f.texts || []).length !== n) throw new Error(`${f.path}: ${(f.texts || []).length} versions, and the report has ${n} options: one per option`);
     const T = f.texts.map((t) => (t === '' ? [] : t.replace(/\n$/, '').split('\n')));
@@ -882,7 +806,7 @@
     const anchors = (f.annotations || []).flatMap((a) => a.targets).map((t) => {
       for (let x = 1; x <= N; x++) if (maps[t.side][x] === t.line) return [x, x];
       const r = regions.find((g) => (maps[t.side][g.s0 - 1] ?? 0) < t.line && t.line < (maps[t.side][g.e + 1] ?? Infinity));
-      return r ? [r.s0, r.e] : null;
+      return r ? [r.s0, Math.max(r.s0, r.e)] : null;
     }).filter(Boolean);
     const ranges = (f.hides || []).filter((h) => h.from !== undefined).map((h) => {
       const lo = A.findIndex((l) => l.includes(h.from)) + 1, hi = lo + A.slice(lo - 1).findIndex((l) => l.includes(h.to));
@@ -890,32 +814,18 @@
       return [lo, hi];
     });
     const near = (f.hides || []).filter((h) => h.context != null).map((h) => h.context);
-    const folded = ({ s0, e }) => ranges.some(([lo, hi]) => s0 >= lo && e <= hi)
-      || near.some((c) => !anchors.some(([lo, hi]) => s0 - c <= hi && lo <= e + c));
+    const folded = ({ s0, e }) => !anchors.some(([lo, hi]) => s0 <= hi && lo <= Math.max(s0, e))
+      && (ranges.some(([lo, hi]) => s0 >= lo && e <= hi)
+        || near.some((c) => !anchors.some(([lo, hi]) => s0 - c <= hi && lo <= Math.max(s0, e) + c)));
     let prev = 0, shown = false;
     for (const region of regions) {
       const { s0, e } = region;
       // A folded change keeps no context of its own: the lines around it fold with it.
       stretch(prev + 1, s0 - 1, prev > 0 && shown, !folded(region));
-      // A is today's file, drawn plain. Every other option shows its own change to it: its new
-      // lines green, and A's lines it drops as struck-out ghosts, so red is always where the removing happens.
-      const cols = T.map((X, i) => {
-        const from = s0 - 1 === 0 ? 1 : maps[i][s0 - 1] + 1;
-        const to = (maps[i][e + 1] ?? X.length + 1) - 1;
-        if (i === 0) { const out = []; for (let x = s0; x <= e; x++) out.push({ line: x, s: A[x - 1], kind: ' ' }); return out; }
-        const out = lineDiff(A.slice(s0 - 1, e), X.slice(from - 1, to), 1, e - s0 + 1, 1, to - from + 1)
-          .map((l) => (l.t === '-' ? { line: '', s: A[s0 + l.o - 2], kind: '-' } : { line: from + l.n - 1, s: X[from + l.n - 2], kind: l.t }));
-        // A run of ghosts right before a run of new lines is a line rewritten: its changed words are marked on both.
-        for (let r = 0; r < out.length;) {
-          let m = r; while (m < out.length && out[m].kind === '-') m++;
-          let q = m; while (q < out.length && out[q].kind === '+') q++;
-          for (let k = 0; k < Math.min(m - r, q - m); k++) [out[r + k].html, out[m + k].html] = marked(out[r + k].s, out[m + k].s);
-          r = Math.max(q, r + 1);
-        }
-        return out;
-      });
-      const height = Math.max(...cols.map((c) => c.length));
-      const changed = Array.from({ length: height }, (_, r) => ({ cells: cols.map((c) => c[r] || null) }));
+      // For three or four options, each variant shows the lines it drops from A as ghosts.
+      const changed = n === 2
+        ? pairs(lineDiff(A, T[1], s0, e, (maps[1][s0 - 1] ?? 0) + 1, maps[1][e + 1] - 1)).map(pairRow)
+        : variantRegion(T, maps, s0, e);
       shown = !folded(region);
       if (shown) rows.push(...changed);
       else { gaps.push({ rows: changed, after: false, before: false, top: 0, bottom: 0 }); rows.push({ gap: gaps.length - 1 }); }
@@ -929,84 +839,169 @@
       a.rows.push(...b.rows); a.before = b.before; a.bottom = b.bottom;
       rows.splice(r, 1);
     }
-    (f.annotations || []).forEach((a, i) => {
-      limit(`annotation ${i + 1} on ${f.path}`, a.label.replace(/\n/g, ' '), 23);
-      for (const t of a.targets) {
-        if (!(t.side >= 0 && t.side < n)) throw new Error(`annotation ${i + 1} on ${f.path} names option ${t.side + 1}; there are ${n}`);
-        limit(`annotation ${i + 1}'s note`, t.note, 6);
-        t.arrow_color = SIDES[t.side].color;
-      }
-    });
-
-    const box = el('div', 'file');
-    const pathEl = el('div', 'path', esc(f.path));
-    box.append(pathEl);
-    const code = T.map(fences);
-    // The decision's columns, as wide and as far apart as in every other section: an option reads top to bottom.
-    const head = el('div', 'opts', SIDES.map((x, i) => `<span data-side="${i}">${sideHead(x)}${i ? ' <em>· its change to A</em>' : ' <em>· the file today</em>'}</span>`).join(''));
-    head.style.gridTemplateColumns = `repeat(${n}, var(--col))`;
-    head.style.columnGap = 'var(--gap)';
-    box.append(head);
-    const table = el('table', 'diff multi');
-    const cell = (c, i) => {
-      if (!c) return `<td class="n empty" data-side="${i}"></td><td class="code empty" data-side="${i}"></td>`;
-      const text = f.md ? mdLine(c.s, c.kind !== '-' && code[i].has(c.line)) : c.html ?? esc(c.s);
-      if (c.kind === '-') return `<td class="n" data-side="${i}">−</td><td class="code del ghost" data-side="${i}">${text}</td>`;
-      return `<td class="n" data-side="${i}">${c.line}</td><td class="code ${c.kind === '+' ? 'add' : ''}" data-side="${i}" data-col="${i}" data-line="${c.line}">${text}</td>`;
-    };
-    // An empty cell between two options: the gap every section keeps between its columns.
-    const line = (r) => `<tr>${r.cells.map(cell).join('<td class="sp"></td>')}</tr>`;
-    const fill = () => {
-      // A band above the first row each label points into, for the label to sit in.
-      const html = [];
-      const banded = new Set();
-      const bandFor = (r) => (f.annotations || []).filter((a) => !banded.has(a) && a.targets.some((t) => r.cells?.[t.side]?.line === t.line));
-      const push = (r) => {
-        for (const a of bandFor(r)) { banded.add(a); html.push(`<tr class="band" data-band="${f.annotations.indexOf(a)}"><td colspan="${n * 3 - 1}"></td></tr>`); }
-        html.push(line(r));
-      };
-      for (const r of rows) {
-        if (r.gap == null) { push(r); continue; }
-        const g = gaps[r.gap], size = g.rows.length;
-        if (g.top + g.bottom >= size) { g.rows.forEach(push); continue; }
-        g.rows.slice(0, g.top).forEach(push);
-        const left = size - g.top - g.bottom;
-        html.push(`<tr class="more"><td colspan="${n * 3 - 1}">${left > 20 ? `<button data-gap="${r.gap}">Show 20 more</button>` : ''}<button data-gap="${r.gap}" data-all="1">Show all ${left} hidden lines</button></td></tr>`);
-        g.rows.slice(size - g.bottom).forEach(push);
-      }
-      table.innerHTML = `<colgroup>${SIDES.map(() => '<col style="width:44px"><col style="width:calc(var(--col) - 44px)">').join('<col style="width:var(--gap)">')}</colgroup>${html.join('')}`;
-      table.style.width = `calc(${n} * var(--col) + ${n - 1} * var(--gap))`;
-      table.style.tableLayout = 'fixed';
-      table.classList.toggle('md', !!f.md);
-    };
-    fill();
-    viewSwitch(f, pathEl, () => { fill(); box.draw(); });
-    table.addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-gap]');
-      if (!b) return;
-      const g = gaps[b.dataset.gap];
-      if (b.dataset.all) g.top = g.rows.length; else { if (g.after) g.top += g.before ? 10 : 20; if (g.before) g.bottom += g.after ? 10 : 20; }
-      fill(); box.draw();
-    });
-    box.append(table);
-    // Each label sits in its band, centered over the table, an arrow to each of its lines; dragged, it moves up or down.
-    box.draw = () => {
-      for (const c of box.querySelectorAll('.aimed')) c.classList.remove('aimed');
-      const bx = box.getBoundingClientRect();
-      const svg = overlay(box, bx.width, bx.height);
-      const tb = table.getBoundingClientRect();
-      const anns = (f.annotations || []).map((a, i) => {
-        const band = table.querySelector(`tr.band[data-band="${i}"]`).getBoundingClientRect();
-        return { at: 'above', label: a.label, src: a, y: band.top - bx.top + band.height / 2 - 6, targets: a.targets };
+    const annotations = (f.annotations || []).map((a, i) => {
+      const what = `annotation ${i + 1} on ${f.path}`;
+      limit(what, a.label, 23);
+      const targets = a.targets.map(t => {
+        if (!Number.isInteger(t.side) || !T[t.side] || !Number.isInteger(t.line) || t.line < 1 || t.line > T[t.side].length) {
+          throw new Error(`${what} points at an unavailable line in option ${t.side + 1}`);
+        }
+        limit(`${what}'s note`, t.note, 6);
+        return { ...t, src: t, arrow_color: SIDES[t.side].color };
       });
-      bands(svg, tb, bx, anns, (t) => {
-        const c = table.querySelector(`td[data-col="${t.side}"][data-line="${t.line}"]`);
-        c.classList.add('aimed');
-        c.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[t.arrow_color]);
-        const r = c.getBoundingClientRect();
-        return { x: r.left - bx.left + Math.min(60, r.width / 2), y: r.top - bx.top };
+      return { label: a.label, src: a, targets };
+    });
+    return { rows, gaps, annotations, files: f.texts, patch: false };
+  }
+
+  function variantRegion(files, maps, start, end) {
+    const base = files[0];
+    const columns = files.map((lines, side) => {
+      if (side === 0) return base.slice(start - 1, end).map((s, i) => ({ line: start + i, s, kind: ' ' }));
+      const from = (maps[side][start - 1] ?? 0) + 1;
+      const to = maps[side][end + 1] - 1;
+      const changes = lineDiff(base, lines, start, end, from, to);
+      const cells = new Map(changes.map(l => [l, l.t === '-'
+        ? { line: l.o, side: 0, s: l.s, kind: '-', ghost: true }
+        : { line: l.n, side, s: l.s, kind: l.t }]));
+      for (const [old, next] of pairs(changes)) {
+        if (old && next && old !== next) linkReplacement(cells.get(old), cells.get(next));
+      }
+      return [...cells.values()];
+    });
+    return Array.from({ length: Math.max(...columns.map(c => c.length)) }, (_, row) => ({
+      cells: columns.map(c => c[row] || null),
+    }));
+  }
+
+  function codeBox(f) {
+    f.md ??= isMd(f.path);
+    const { rows, gaps, annotations, files, patch } = f.texts ? variantRows(f) : patchRows(f);
+    const cols = SIDES.length, decision = R.kind === 'decision', colspan = cols * 4 - 1;
+    const path = f.renamedFrom ? `${f.renamedFrom} → ${f.path}` : f.path;
+    const box = el('div', decision ? 'file decision-code' : 'file');
+    const head = el('div', 'path', esc(path) + (patch && !f.diff ? ' <span class="same">moved, same content</span>' : ''));
+    const sideAttr = (side) => decision ? ` data-side="${side}"` : '';
+    const titles = el('div', 'sides', SIDES.map((side, i) => {
+      const caption = cols > 2 ? (i ? ' <em>· its change to A</em>' : ' <em>· the file today</em>') : '';
+      return `<span${sideAttr(i)}>${sideHead(side)}${caption}</span>`;
+    }).join(''));
+    if (decision) titles.style.gridTemplateColumns = `repeat(${cols}, var(--col))`;
+    box.append(head, titles);
+    const table = el('table', 'diff');
+    if (decision) table.style.width = `calc(${cols} * var(--col) + ${cols - 1} * var(--gap))`;
+    const fenced = files.map(file => fences(file?.split('\n') ?? []));
+    const text = (c, i, formatted) => formatted ? mdLine(c.s, fenced[c.side ?? i].has(c.line)) : esc(c.s);
+    const content = (c, i) => {
+      if (!c.replacement) return text(c, i, f.md);
+      const [left, right] = c.kind === '-' ? [c, c.replacement] : [c.replacement, c];
+      const result = f.md
+        ? markedMarkdown(text(left, i, true), text(right, i, true))
+        : marked(left.s, right.s);
+      return result[c.kind === '-' ? 0 : 1];
+    };
+    const cell = (c, i) => {
+      const side = sideAttr(i);
+      if (!c) return `<td class="n empty"${side}></td><td class="sign empty"${side}></td><td class="code empty"${side}></td>`;
+      const tone = c.kind === '-' ? 'del' : c.kind === '+' ? 'add' : '';
+      const coords = c.ghost ? '' : ` data-col="${i}" data-line="${c.line}"`;
+      const link = patch && !c.ghost ? ` data-path="${esc(f.path)}" data-diff-side="${i ? '+' : '-'}" data-line="${c.line}"` : '';
+      return `<td class="n"${side}${link}>${c.ghost ? '' : c.line}</td><td class="sign"${side}>${c.kind.trim()}</td><td class="code ${tone}${c.ghost ? ' ghost' : ''}"${side}${coords}>${content(c, i)}</td>`;
+    };
+    const gapColumn = '<col style="width:var(--gap)">';
+    const column = '<col style="width:48px"><col style="width:16px">' + (decision ? '<col style="width:calc(var(--col) - 64px)">' : '<col>');
+    const colgroup = `<colgroup>${SIDES.map(() => column).join(gapColumn)}</colgroup>`;
+    const fill = () => {
+      const banded = new Set();
+      const byCell = new Map();
+      for (const [i, annotation] of annotations.entries()) for (const target of annotation.targets) {
+        const key = `${target.side}:${target.line}`;
+        const list = byCell.get(key) ?? [];
+        list.push(i);
+        byCell.set(key, list);
+      }
+      const row = ({ cells }) => {
+        const labels = cells.flatMap((c, i) => c && !c.ghost ? byCell.get(`${i}:${c.line}`) ?? [] : []);
+        const bands = labels.sort((a, b) => a - b).map(i => {
+          if (banded.has(i)) return '';
+          banded.add(i);
+          return `<tr class="band" data-band="${i}"><td colspan="${colspan}"></td></tr>`;
+        }).join('');
+        return bands + `<tr>${cells.map(cell).join('<td class="gap"></td>')}</tr>`;
+      };
+      table.classList.toggle('md', !!f.md);
+      table.innerHTML = colgroup + rows.map(data => {
+        if (data.cells) return row(data);
+        if (data.gap == null) return '';
+        const g = gaps[data.gap];
+        const more = (html) => `<tr class="more"><td colspan="${colspan}">${html}</td></tr>`;
+        const title = g.title ? ` <span>${esc(g.title)}</span>` : '';
+        const range = (a, b) => b < a ? 'none' : a === b ? a : `${a}–${b}`;
+        const hidden = `Hidden, not this decision: old lines ${range(g.o0, g.o1)}, new lines ${range(g.n0, g.n1)}`;
+        if (!g.rows) return more(hidden + title);
+        if (g.top + g.bottom >= g.rows.length) return g.rows.map(row).join('');
+        if (g.foreign) return more(`<button data-gap="${data.gap}" data-all="1">${hidden}</button>${title}`);
+        const left = g.rows.length - g.top - g.bottom;
+        return g.rows.slice(0, g.top).map(row).join('')
+          + more((left > 20 ? `<button data-gap="${data.gap}">Show 20 more</button>` : '')
+            + `<button data-gap="${data.gap}" data-all="1">Show all ${left} hidden lines</button>${title}`)
+          + g.rows.slice(g.rows.length - g.bottom).map(row).join('');
+      }).join('');
+      linkNumbers(table);
+    };
+    const redraw = () => { fill(); box.draw(); };
+    viewSwitch(f, head, redraw);
+    table.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-gap]');
+      if (!button) return;
+      const gap = gaps[button.dataset.gap];
+      if (button.dataset.all) gap.top = gap.rows.length;
+      else {
+        if (gap.after) gap.top += gap.before ? 10 : 20;
+        if (gap.before) gap.bottom += gap.after ? 10 : 20;
+      }
+      if (gap.annotations) {
+        annotations.push(...gap.annotations);
+        gap.annotations = null;
+      }
+      redraw();
+    });
+    box.draw = () => {
+      for (const c of table.querySelectorAll('.aimed')) c.classList.remove('aimed');
+      const bounds = box.getBoundingClientRect();
+      const svg = overlay(box, bounds.width, bounds.height);
+      const entries = annotations.map((a, i) => {
+        const band = table.querySelector(`tr.band[data-band="${i}"]`);
+        if (!band) throw new Error(`Annotation "${a.label}" is hidden in ${f.path}`);
+        return { ...a, at: 'above', y: band.getBoundingClientRect().top - bounds.top + band.offsetHeight / 2 - 6 };
+      });
+      bands(svg, table.getBoundingClientRect(), bounds, entries, (target) => {
+        const find = (line) => table.querySelector(`td[data-col="${target.side}"][data-line="${line}"]`);
+        const first = find(target.line), last = find(target.to ?? target.line);
+        if (!first || !last) throw new Error(`Annotation target is hidden in ${f.path}`);
+        const rect = first.getBoundingClientRect();
+        if (first === last) {
+          first.classList.add('aimed');
+          first.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[target.arrow_color]);
+        } else {
+          add(svg, 'rect', { class: `range ${TONE[target.arrow_color]}`, x: rect.left - bounds.left + 1,
+            y: rect.top - bounds.top + 1, width: rect.width - 2, height: last.getBoundingClientRect().bottom - rect.top - 2, rx: 2 });
+        }
+        return { x: rect.left - bounds.left + Math.min(60, rect.width / 2), y: rect.top - bounds.top };
       }, 0.5, box.draw);
     };
+    fill();
+    box.append(table);
+    if (patch && R.pr) {
+      const line = rows.find(r => r.cells?.[1])?.cells[1].line ?? 1;
+      lineUrl(f.path, '+', line).then(url => {
+        if (!url) return;
+        const link = el('a', '', 'on GitHub');
+        link.href = url;
+        link.target = '_blank';
+        head.append(link);
+      });
+    }
     return box;
   }
 
@@ -1443,7 +1438,7 @@
     card.append(head);
     try {
       // A diff or a row of screenshots wider than the page scrolls sideways instead of shrinking past reading.
-      if (s.type === 'code') for (const f of s.files || []) { const box = f.texts ? optionsBox(f) : fileBox(f); drawn.push(box); card.append(scroller(box)); }
+      if (s.type === 'code') for (const f of s.files || []) { const box = codeBox(f); drawn.push(box); card.append(scroller(box)); }
       else if (s.type === 'shots') {
         copies(s).forEach((one, k) => {
           if (k) card.append(el('div', 'same', 'Same image, more marks'));

@@ -930,17 +930,19 @@ check('the installer appends one line to each present agent\'s global instructio
     gone.every((name) => !sources.includes(name))
     // A pair is a triage of two (2026-12-17): one way to place labels (bands), for screenshots and for code; no label in a gap between two sides.
     && !/drawPairs/.test(page) && (page.match(/function bands\(/g) || []).length === 1 && (page.match(/function arrow\(/g) || []).length === 1
-    && /const SHOT = \{ 2: \{ gap: 28,/.test(page) && /const GAP = 28;/.test(page) && !/const pair = /.test(cli)
+    && /const SHOT = \{ 2: \{ gap: 28,/.test(page) && /function colGap\(\) \{ return 28; \}/.test(page) && !/const pair = /.test(cli)
+    && /function codeBox\(f\)/.test(page) && /f\.texts \? variantRows\(f\) : patchRows\(f\)/.test(page)
+    && (page.match(/el\('table', 'diff'\)/g) || []).length === 1
     && /else if \(s\.type === 'steps'\) card\.append\(repro\(s\)\);/.test(page) && /under\(s\.id\)\.forEach\(\(child, k\) => card\.append\(draw\(child, k, s\)\)\);/.test(page)
     && /const parent = a\.has\('under'\) \? section\(r, a\.one\('under'\)\) : null;/.test(cli) && /type: 'steps', title: a\.one\('title'\) \|\| 'Reproduction steps'/.test(cli)
     && /artifact'\), 'add'/.test(cli) && /if \(found\.length\) \{/.test(cli)
     // attach checks before it adds: the rules, then the page's red boxes in headless Chrome.
     && /const found = rules\(r\);\n    if \(!found\.length\) found\.push\(\.\.\.redBoxes\(out\)\);/.test(cli)
     // Hidden rows never ride in the page, and every change is counted: coverage after an attach, and on demand.
-    && /const whole = Buffer\.byteLength\(oldText\) \+ Buffer\.byteLength\(newText\) <= WHOLE_FILE_MAX \* 2;/.test(cli) && /if \(g\.foreign\) anns\.push\(\.\.\.foreignNotes\(g\.rows\)\);/.test(page) && /if \(command === 'coverage'\)/.test(cli) && /printCoverage\(\.\.\.\[\.\.\.pairs\]\[0\]\.split\('\\t'\), true\)/.test(cli)
+    && /const whole = Buffer\.byteLength\(oldText\) \+ Buffer\.byteLength\(newText\) <= WHOLE_FILE_MAX \* 2;/.test(cli) && /foreignNotes\(gap\.rows\)\.map\(patchNote\)/.test(page) && /if \(command === 'coverage'\)/.test(cli) && /printCoverage\(\.\.\.\[\.\.\.pairs\]\[0\]\.split\('\\t'\), true\)/.test(cli)
     // The sides are named once per report, with report option for every kind (a change's A and B too): no --left-/--right- flag
     // anywhere, no per-pair heading flag, and the page heads pairs and diffs with them.
-    && /function changeSide\(a, r, key\)/.test(cli) && !/'(left|right)-(side|image|x|output-file)'/.test(cli) && !/\bpair\(a, r, slug\)/.test(cli) && !/'left-heading'/.test(cli) && /el\('div', 'sides', `<span>\$\{sideHead\(SIDES\[0\]\)\}/.test(page)
+    && /function changeSide\(a, r, key\)/.test(cli) && !/'(left|right)-(side|image|x|output-file)'/.test(cli) && !/\bpair\(a, r, slug\)/.test(cli) && !/'left-heading'/.test(cli) && /el\('div', 'sides', SIDES\.map\(\(side, i\) =>/.test(page)
     // One screenshot per side, and one outcome per side: the CLI refuses another count, the page draws a red box for one.
     && /if \(images\.length !== n\) refuse/.test(cli) && /if \(outcomes\.length !== names\.length\) refuse/.test(cli)
     && /if \(n !== SIDES\.length\) throw/.test(page) && /\(st\.outcomes \|\| \[\]\)\.length !== SIDES\.length/.test(page) && !/'expect'|'outcome-option'|'left-option'/.test(cli)
