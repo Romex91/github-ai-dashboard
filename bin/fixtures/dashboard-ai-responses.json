@@ -1,0 +1,721 @@
+{
+  "Open a terminal and ask a question": {
+    "Extract questions": {
+      "result": "{\"found\":[\"ChatGBT, do saved report links still open?\"]}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 943,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 25,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 943
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 25,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 943,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 943,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0026115,
+      "is_error": false
+    }
+  },
+  "Correct an answer rejected by Stop": {
+    "Check artifact references": {
+      "result": "{\"found\": [\"\\\"the attached report\\\": no report is attached to the dashboard. Build the report, attach it, and link it where the answer names it, or stop calling it attached.\"]}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 441,
+        "cache_read_input_tokens": 1566,
+        "output_tokens": 273,
+        "output_tokens_details": {
+          "thinking_tokens": 215
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 441
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 273,
+            "cache_read_input_tokens": 1566,
+            "cache_creation_input_tokens": 441,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 441,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0039931,
+      "is_error": false
+    },
+    "Check stalling": {
+      "result": "{\"found\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 441,
+        "cache_read_input_tokens": 1123,
+        "output_tokens": 8,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 441
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 8,
+            "cache_read_input_tokens": 1123,
+            "cache_creation_input_tokens": 441,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 441,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0012988,
+      "is_error": false
+    },
+    "Check unsolicited questions": {
+      "result": "{\"found\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 441,
+        "cache_read_input_tokens": 781,
+        "output_tokens": 8,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 441
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 8,
+            "cache_read_input_tokens": 781,
+            "cache_creation_input_tokens": 441,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 441,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0012645999999999998,
+      "is_error": false
+    }
+  },
+  "Ask a decision through the dashboard": {
+    "Validate decision": {
+      "result": "{\"found\":[]}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 441,
+        "cache_read_input_tokens": 3016,
+        "output_tokens": 268,
+        "output_tokens_details": {
+          "thinking_tokens": 259
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 441
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 268,
+            "cache_read_input_tokens": 3016,
+            "cache_creation_input_tokens": 441,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 441,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0040881,
+      "is_error": false
+    }
+  },
+  "Send another prompt while a decision is pending": {
+    "Check artifact references": {
+      "result": "{\"found\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 2391,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 254,
+        "output_tokens_details": {
+          "thinking_tokens": 246
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 2391
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 254,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 2391,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 2391,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0085215,
+      "is_error": false
+    },
+    "Check cooperation log": {
+      "result": "{\"edited\": [], \"ran\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 441,
+        "cache_read_input_tokens": 1280,
+        "output_tokens": 15,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 441
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 15,
+            "cache_read_input_tokens": 1280,
+            "cache_creation_input_tokens": 441,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 441,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0013844999999999999,
+      "is_error": false
+    },
+    "Check stalling": {
+      "result": "{\"found\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1746,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 8,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 1746
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 8,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 1746,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 1746,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.004449,
+      "is_error": false
+    },
+    "Extract questions": {
+      "result": "{\"found\":[\"How long does the smoke check take?\"]}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 938,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 20,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 938
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 20,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 938,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 938,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.002549,
+      "is_error": false
+    }
+  },
+  "Pick an option and reply to the first answer": {
+    "Check artifact references": {
+      "result": "{\"found\": [\"\\\"the same link\\\" (the same report link): it refers to the attached report [Decide: When should smoke tests run?](smoke.html), so link it where you name it\"]}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 2067,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 241,
+        "output_tokens_details": {
+          "thinking_tokens": 181
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 2067
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 241,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 2067,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 2067,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0075815,
+      "is_error": false
+    },
+    "Check cooperation log": {
+      "result": "{\"edited\": [], \"ran\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 1721,
+        "output_tokens": 15,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 15,
+            "cache_read_input_tokens": 1721,
+            "cache_creation_input_tokens": 0,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0003261,
+      "is_error": false
+    },
+    "Check stalling": {
+      "result": "{\"found\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 441,
+        "cache_read_input_tokens": 1118,
+        "output_tokens": 8,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 441
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 8,
+            "cache_read_input_tokens": 1118,
+            "cache_creation_input_tokens": 441,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 441,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0012983,
+      "is_error": false
+    },
+    "Check unsolicited questions": {
+      "result": "{\"found\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 441,
+        "cache_read_input_tokens": 776,
+        "output_tokens": 142,
+        "output_tokens_details": {
+          "thinking_tokens": 134
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 441
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 142,
+            "cache_read_input_tokens": 776,
+            "cache_creation_input_tokens": 441,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 441,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0026041,
+      "is_error": false
+    }
+  },
+  "Ask a question in decision chat": {
+    "Check artifact references": {
+      "result": "{\"found\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 2067,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 65,
+        "output_tokens_details": {
+          "thinking_tokens": 57
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 2067
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 65,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 2067,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 2067,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.005821499999999999,
+      "is_error": false
+    },
+    "Check cooperation log": {
+      "result": "{\"edited\": [], \"ran\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1734,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 15,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 1734
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 15,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 1734,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 1734,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.004489,
+      "is_error": false
+    },
+    "Check stalling": {
+      "result": "{\"found\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1560,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 123,
+        "output_tokens_details": {
+          "thinking_tokens": 115
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 1560
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 123,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 1560,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 1560,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.005134,
+      "is_error": false
+    },
+    "Check unsolicited questions": {
+      "result": "{\"found\": []}",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1218,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 90,
+        "output_tokens_details": {
+          "thinking_tokens": 82
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 1218
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 90,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 1218,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 1218,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.003949,
+      "is_error": false
+    }
+  },
+  "Generate a rule from dashboard feedback": {
+    "Write a feedback rule": {
+      "result": "{\"rule\":\"# Always name the exact missing or blocking item (which result, check, or file) instead of a vague \\\"Waiting\\\" or \\\"Blocked\\\".\\nBAD status: Waiting.\\nGOOD status: Waiting on the smoke test result for this checkout; it has not been reported yet.\"}",
+      "structured_output": {
+        "rule": "# Always name the exact missing or blocking item (which result, check, or file) instead of a vague \"Waiting\" or \"Blocked\".\nBAD status: Waiting.\nGOOD status: Waiting on the smoke test result for this checkout; it has not been reported yet."
+      },
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1820,
+        "cache_read_input_tokens": 1824,
+        "output_tokens": 137,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 1820
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 137,
+            "cache_read_input_tokens": 1824,
+            "cache_creation_input_tokens": 1820,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 1820,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "total_cost_usd": 0.0061064000000000005,
+      "is_error": false
+    }
+  }
+}
