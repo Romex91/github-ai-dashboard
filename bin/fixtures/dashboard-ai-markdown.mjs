@@ -2,10 +2,18 @@
 export function renderTrace(events, calls, display, { title, intro, file }) {
   const children = Map.groupBy(events, event => event.parent);
   const byOperation = Map.groupBy(calls, call => call.operation);
-  const totals = calls.reduce((sum, call) => {
-    const { uncached, write, read, out, cost } = accounting(JSON.parse(call.stdout));
+  // The CLI gives a resumed session's cost so far: a call's own is what it added.
+  const sessions = new Map();
+  const costs = calls.map(call => {
+    const { session_id: id, total_cost_usd: total = 0 } = JSON.parse(call.stdout);
+    const own = total - (call.args.includes('--resume') ? sessions.get(id) ?? 0 : 0);
+    sessions.set(id, total);
+    return own;
+  });
+  const totals = calls.reduce((sum, call, index) => {
+    const { uncached, write, read, out } = accounting(JSON.parse(call.stdout));
     return { uncached: sum.uncached + uncached, write: sum.write + write,
-      read: sum.read + read, out: sum.out + out, cost: sum.cost + cost };
+      read: sum.read + read, out: sum.out + out, cost: sum.cost + costs[index] };
   }, { uncached: 0, write: 0, read: 0, out: 0, cost: 0 });
 
   let trace = `# ${title}\n\n${intro}\n\n`
@@ -81,12 +89,13 @@ export function renderTrace(events, calls, display, { title, intro, file }) {
     let text = `\n${'#'.repeat(depth)} ${title}\n`;
     const effortAt = call.args.indexOf('--effort');
     if (effortAt >= 0) text += `\nEffort \`${call.args[effortAt + 1]}\`\n`;
+    if (call.args.includes('--resume')) text += '\nSent into the session of the earlier call about this checkout.\n';
     for (const [flag, label] of promptFlags) {
       const at = call.args.indexOf(flag);
       if (at >= 0 && call.args[at + 1]) text += field(label, call.args[at + 1]);
     }
     text += field('Prompt', call.input);
-    if (reply.result !== undefined) text += field('Model reply', reply.result);
+    if (reply.result !== undefined) text += field(call.stretched ? 'Model reply, its statusText repeated four times by the test to break the length limit' : 'Model reply', reply.result);
     if (reply.structured_output !== undefined) text += field('Structured reply', reply.structured_output);
     return text;
   }
@@ -114,6 +123,5 @@ function accounting(reply) {
     write: reply.usage?.cache_creation_input_tokens ?? 0,
     read: reply.usage?.cache_read_input_tokens ?? 0,
     out: reply.usage?.output_tokens ?? 0,
-    cost: reply.total_cost_usd ?? 0,
   };
 }

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { keepReplies } from './dashboard-ai-cache.mjs';
@@ -51,11 +51,14 @@ export async function scenario({ url, name, title, intro, smoke, live, env = {},
     }
     const report = renderTrace(events, calls, snapshotValues(root, artifacts, secrets), heading);
     // The built-in rules quote real paths in their examples: those lines are the project's own text.
-    const rules = new Set(readdirSync(skillSource, { recursive: true }).filter(file => file.endsWith('.md'))
-      .flatMap(file => readFileSync(join(skillSource, file), 'utf8').split('\n')));
+    // Read from this run's copy: the checkout's files may have been edited since it started.
+    const installed = join(root, 'home/.claude/skills', skillName);
+    const rules = new Set(readdirSync(installed, { recursive: true }).filter(file => file.endsWith('.md'))
+      .flatMap(file => readFileSync(join(installed, file), 'utf8').split('\n')));
     const written = report.split('\n').filter(line => !rules.has(line)).join('\n');
     for (const real of [homedir(), hostname(), userInfo().username]) {
-      assert.ok(!new RegExp(`(?<![\\w-])${RegExp.escape(real)}(?![\\w-])`).test(written), `The snapshot names this machine or its user: ${real}`);
+      const named = written.split('\n').find(line => new RegExp(`(?<![\\w-])${RegExp.escape(real)}(?![\\w-])`).test(line));
+      assert.equal(named, undefined, `The snapshot names this machine or its user (${real})`);
     }
     keepReplies(root);
     t.diagnostic(`${calls.filter(call => call.cached).length} of ${calls.length} replies came from an earlier recording`);
@@ -65,7 +68,13 @@ export async function scenario({ url, name, title, intro, smoke, live, env = {},
 
 function runConversation(t, here, smoke, extra) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ghd-e2e.')));
-  t.after(() => rmSync(root, { force: true, recursive: true }));
+  t.after(() => {
+    rmSync(root, { force: true, recursive: true });
+    // The real CLI keeps the sessions of these calls in the real home, in folders named after this run's own.
+    const kept = join(homedir(), '.claude/projects');
+    if (!existsSync(kept)) return;
+    for (const name of readdirSync(kept)) if (name.includes(`-${basename(root).replace('.', '-')}-`)) rmSync(join(kept, name), { force: true, recursive: true });
+  });
   const claude = process.env.DASHBOARD_AI_CLAUDE;
   if (!smoke) assert.ok(claude?.startsWith('/') && existsSync(claude), 'Set DASHBOARD_AI_CLAUDE to the real Claude CLI executable');
   const tmux = spawnSync('sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).stdout.trim();
@@ -446,7 +455,13 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     const unclaimed = () => (existsSync(process.env.DASHBOARD_AI_CAPTURE)
       ? readFileSync(process.env.DASHBOARD_AI_CAPTURE, 'utf8').split('\n').filter(Boolean).map((line, index) => ({ ...JSON.parse(line), index })) : [])
       .filter(call => !(call.index in claims));
-    const recorded = () => unclaimed().filter(matches);
+    // A retry inside a session is sent only what went wrong: it belongs to the call that opened the session.
+    const session = ({ args }) => args[args.findIndex(arg => arg === '--session-id' || arg === '--resume') + 1];
+    const recorded = () => {
+      const calls = unclaimed();
+      const found = calls.filter(matches);
+      return calls.filter(call => found.includes(call) || (call.input.startsWith('# Your previous answer broke') && found.some(first => session(first) === session(call))));
+    };
     return until(() => {
       if (existsSync(process.env.DASHBOARD_AI_FAILURE)) throw new Error(readFileSync(process.env.DASHBOARD_AI_FAILURE, 'utf8'));
       return settled() && recorded().length && recorded();
