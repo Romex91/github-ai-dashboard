@@ -1,6 +1,7 @@
 // The dashboard's own questions to its models, on the harness of dashboard-ai.test.mjs: that snapshot follows an
 // agent and its hooks, this one what the dashboard asks by itself about GitHub, the checkouts and the terminals.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { scenario } from './fixtures/dashboard-ai-harness.mjs';
@@ -169,17 +170,24 @@ async function session({ smoke, root, home, server, query, bashPane, begin, note
 
   begin('The dashboard reads GitHub');
   const about = (item, type) => input => input.startsWith('You are a JSON API.') && input.includes(`\nTitle: ${item.title}\n`) && input.includes(`\nType: ${type}\n`);
+  // A pull request with a checkout has two rows and one question: the harness fails on a second one, as on any call not named here.
+  const row = async (name, item, type) => assert.equal((await helper(name, about(item, type), swept)).length, 1, `${name} was asked about more than once`);
   const swept = () => {
     assert.doesNotMatch(log(), /AI sweep failed|in-depth judgement failed|stall check failed/);
     return log().includes('AI sweep: ');
   };
-  await helper('my-pull-request', about(mine, 'My PR'), swept);
-  await helper('pull-request-to-review', about(review, 'Review requested from me'), swept);
-  await helper('checkout-of-my-pull-request', about(mine, 'Unknown'), swept);
-  await helper('checkout-of-the-pull-request-to-review', about(review, 'Unknown'), swept);
-  await helper('pull-request-mentioning-me', about(mentioned, 'Mentioned in this PR'), swept);
-  await helper('issue-assigned-to-me', about(assigned, 'Assigned to me'), swept);
-  await helper('issue-mentioning-me', about(asked, 'Mentioned in this issue'), swept);
+  await row('my-pull-request', mine, 'My PR');
+  await row('pull-request-to-review', review, 'Review requested from me');
+  await row('pull-request-mentioning-me', mentioned, 'Mentioned in this PR');
+  await row('issue-assigned-to-me', assigned, 'Assigned to me');
+  await row('issue-mentioning-me', asked, 'Mentioned in this issue');
+
+  // What each pull request's two rows were told, as kept for the `bad` button: the same question, the same answer.
+  const sent = subject => JSON.parse(readFileSync(join(root, 'dashboard/data/sent-prompts', `${createHash('md5').update(`status ${subject}`).digest('hex')}.json`), 'utf8'));
+  for (const [section, item, name] of [['mine', mine, 'release-dashboard'], ['review', review, 'release-dashboard-review']]) {
+    const [listed, checkedOut] = [sent(`${section}\0${page('pull', item)}`), sent(`checkout\0${checkout(name)}`)];
+    assert.deepEqual([checkedOut.prompt, checkedOut.answer], [listed.prompt, listed.answer], `Pull request ${item.number} reads differently on its checkout`);
+  }
 
   begin('A checkout without a terminal is judged in depth');
   const inDepth = name => [input => input.startsWith('You are inside') && input.includes(checkout(name)), () => existsSync(join(stateOf(checkout(name)), 'todo.md'))];

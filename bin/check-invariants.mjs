@@ -1329,7 +1329,7 @@ check('stacked cells are as wide as the row, the artifacts cell included',
   'artifact names broken into a 14%-wide column, or a status that runs off the right edge of a narrow window');
 
 check('the judges know which teams I am in, so a review asked of my team is mine and never "ask the team"',
-  /gh\(\['api', 'user\/teams', '--paginate'/.test(svc) && /judgeItem\(item, \{ login: this\.username, teams: this\.teams \}\)/.test(svc)
+  /gh\(\['api', 'user\/teams', '--paginate'/.test(svc) && /judgeItem\(item, \{ login: this\.username, teams: this\.teams \}, \(url\) => this\.listedPr\(url\)\)/.test(svc)
   && /myTeams\(pr, d, me\),/.test(aiStatus) && /so a review asked of one of them is one I can give/.test(aiStatus)
   // ...except on my own PR, where GitHub never counts my approval: "self-review via my team" is wrong advice.
   && /must come from ANOTHER member: [^`]*Never suggest that I review or approve my own PR\.\$\{VERBATIM\}`/.test(aiStatus)

@@ -16,7 +16,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
-import { gh, daysSince, retryUnreachable, runCmd, runIn, shOn } from '../lib/helpers.ts';
+import { coalesce, gh, daysSince, retryUnreachable, runCmd, runIn, shOn } from '../lib/helpers.ts';
 import { forgetReach, onReach, reachOf } from '../lib/ssh-reach.ts';
 import { machineName, setMachineName, thisMachineName } from './machine-name.ts';
 import { clonePaths, ignoreCheckouts, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, isLocalOnly, type HostWalk } from './repo-scan.ts';
@@ -273,15 +273,6 @@ function toSections(deduped: ReturnType<typeof dedupe>) {
 }
 
 const idle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-/** The run in flight under `key`, or the one `start` begins now: callers that ask for the same thing share one computation. */
-function coalesce<T>(inFlight: Map<string, Promise<T>>, key: string, start: () => Promise<T>): Promise<T> {
-  const running = inFlight.get(key);
-  if (running) return running;
-  const run = start().finally(() => { inFlight.delete(key); });
-  inFlight.set(key, run);
-  return run;
-}
 
 /** The verdict answers the row as it was judged; a row that moved on is a different question. */
 function dropStaleVerdict(row: DashItem): void {
@@ -2294,7 +2285,7 @@ export class GithubService {
   judge(item: DashItem): Promise<AiVerdict> {
     // judgeItem() rewrites a checkout row's html_url when it finds the PR, so the key is taken before it runs.
     const key = rowKey(item);
-    return coalesce(this.judging, key, () => judgeItem(item, { login: this.username, teams: this.teams }).then(
+    return coalesce(this.judging, key, () => judgeItem(item, { login: this.username, teams: this.teams }, (url) => this.listedPr(url)).then(
       (ai) => {
         item.ai = { ...ai, pushed: this.pushedOf(item, ai) }; delete item.aiFailed; delete item.aiError;
         this.judgedAt.set(key, Date.now());
@@ -2305,6 +2296,11 @@ export class GithubService {
       },
       (err: unknown) => { item.aiFailed = true; item.aiError = err instanceof Error ? err.message : String(err); throw err; },
     ));
+  }
+
+  /** The row a PR has among my own PRs or the ones my review was asked for. */
+  private listedPr(url: string): DashItem | undefined {
+    return [...this.rows.values()].find((row) => row.html_url === url && (row.section === 'mine' || row.section === 'review'));
   }
 
   /** Write the verdicts down a few seconds after the last one landed: a sweep lands dozens in a row. */

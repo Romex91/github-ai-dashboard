@@ -5,7 +5,7 @@ import { readJson, writeJson } from '../lib/json-file.ts';
 import type { CorrespondenceEntry, StatusClass, TodoChange } from '../../shared/types.ts';
 
 /** One cached claude verdict for one item — the haiku judge's, or the in-depth judge's. */
-interface CacheEntry {
+export interface CacheEntry {
   statusText: string;
   statusClass: StatusClass;
   correspondence?: CorrespondenceEntry[] | null;
