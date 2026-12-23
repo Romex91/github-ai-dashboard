@@ -14,7 +14,7 @@ await scenario({
   session,
   check({ events, calls }) {
     const reportAsks = new Set(events.filter(event => event.source === 'report-ask').map(event => event.id));
-    assert.equal(calls.filter(call => reportAsks.has(call.operation)).length, 1, 'Revising a report in the same session must reuse the verdict');
+    assert.equal(calls.filter(call => reportAsks.has(call.operation)).length, 2, 'One verdict for each of the two reports: revising one in the same session must reuse it');
   },
 });
 
@@ -129,7 +129,9 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   }, () => assert.fail('A denied tool must not run'));
   assert.equal(denied?.hookSpecificOutput.permissionDecision, 'deny');
   prepare('second', 'Which smoke check should we open first?');
-  assert.match(report('ask', 'second', [], 1), /one pending decision/);
+  assert.match(report('ask', 'second'), /^queued /);
+  assert.equal((await terminalBar(() => true)).decisions.length, 1, 'Only the first decision of a chain is shown');
+  report('withdraw', 'second');
   stop(`Q: ${pendingQuestion}\nA: About eight seconds.\n\n${decisions.get(askedId)}`);
   assert.ok((await terminalBar(({ questions }) => questions.length === 2)).questions.includes(questionId));
 

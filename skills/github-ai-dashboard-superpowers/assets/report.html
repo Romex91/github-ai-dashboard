@@ -89,6 +89,9 @@
   #sending .spin { width: 72px; height: 72px; margin-bottom: 18px; border: 7px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
   #sending p { margin: 4px 0; }
   #sending .retry { color: #9a6700; font-size: 16px; min-height: 1.4em; }
+  /* Picked, with more decisions queued: the agent says whether the next one stands. Over the answered report, which stays readable. */
+  #agentwait { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 24px; box-sizing: border-box; width: min(900px, calc(100vw - 32px)); padding: 28px 36px; background: #fff8c5; border: 2px solid #d4a72c; border-radius: 14px; box-shadow: 0 10px 40px #0004; font: 700 26px/1.3 system-ui; color: #24292f; }
+  #agentwait .spin { flex: none; width: 48px; height: 48px; border: 6px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
   #waitnext .spin { width: 36px; height: 36px; margin-bottom: 14px; border: 4px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   #waitnext { min-height: 30vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: 16px system-ui; color: #24292f; }
@@ -1855,7 +1858,7 @@
     const trouble = (text) => { if (text && (!reached || alone)) return; if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
     const answered = (res) => (res.ok ? res : res.text().then((why) => { throw new Error(why || `${res.status}`); }));
     const send = (pick, note) => fetch(`${dash}/api/pick`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...who, pick, note }) })
-      .then(answered, () => { throw Object.assign(new Error('the dashboard is offline'), { offline: true }); });
+      .then(answered, () => { throw Object.assign(new Error('the dashboard is offline'), { offline: true }); }).then((res) => res.json());
     /**
      * A box for words, keyed as Claude Code's prompt: Enter sends (`send`); Shift+Enter or Alt+Enter is a new line, and so is
      * Enter after a \ at the end, which it takes the place of. It grows with what is typed.
@@ -1975,11 +1978,22 @@
     const bar = el('div', '', '<button disabled title="Enter">Pick ⏎</button>');
     bar.id = 'pickbar';
     requestAnimationFrame(() => requestAnimationFrame(place));
+    // The agent has not said yet whether its next decision stands: the answered report stays, under a banner. `afterHeld` runs once it said
+    // that nothing more is queued; a decision that is shown opens here by itself (awaitNext).
+    let held = false, afterHeld = null;
+    const agentWait = el('div', '', '<div class="spin"></div><div>Waiting for agent response... This may take a few seconds.</div>');
+    agentWait.id = 'agentwait';
+    const holdFor = (st) => {
+      held = st.held;
+      if (held) document.body.append(agentWait);
+      else if (!st.pendingHere) { agentWait.remove(); afterHeld?.(); afterHeld = null; }
+    };
     let built = false, sending = false, previousState, questionPending;
     listen('/api/pick-state', (st, stream) => {
       // Withdrawn (its agent stopped waiting): nobody asks any more. The report alone, as a copy of it is.
       if (st.state === 'stopped') { stream.close(); leaveAlone(); return; }
       pendingHere = st.pendingHere;
+      holdFor(st);
       tabIcon(st.status);
       for (const b of document.querySelectorAll('button.next')) b.hidden = pendingHere > 0;
       // Still asking here, and it stopped taking a pick: drawn again from the top, read-only.
@@ -2039,6 +2053,7 @@
       // Once the dashboard took the pick or the words, the report goes away: a spinner, what was sent and that this checkout's next question opens here by itself, over its terminals.
       const done = (what) => {
         document.body.classList.remove('asking');
+        if (held) { bar.hidden = true; band.hidden = true; afterHeld = () => { nextStream.close(); done(what); }; awaitNext(); return; }
         // The report goes, and its checkout's row with it: the terminals page under the spinner has the row. Taken off the
         // page, not hidden: a frame left loaded would hold one of the two views of the checkout the browser keeps working.
         for (const x of reportParts()) x.hidden = true;
@@ -2073,7 +2088,7 @@
         const shade = el('div', '', `<div class="spin"></div><p>Sending <b>${esc(what)}</b>…</p><p class="retry"></p>`);
         shade.id = 'sending';
         document.body.append(shade);
-        const attempt = (retry) => send(pick, words).then(() => { shade.remove(); after(); if (words.trim()) location.reload(); else done(what); }, (err) => {
+        const attempt = (retry) => send(pick, words).then((st) => { shade.remove(); after(); holdFor(st); if (words.trim()) location.reload(); else done(what); }, (err) => {
           if (err.offline && retry < RETRIES) {
             shade.querySelector('.retry').textContent = `The dashboard does not answer. Retry ${retry + 1}/${RETRIES}`;
             setTimeout(() => attempt(retry + 1), RETRY_MS);

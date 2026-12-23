@@ -12,8 +12,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
 import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
+import { chainOf, held, rebuildQuestion } from './chain.ts';
 import { CHECKS, judgePrompt, TURN_CHECKS, TURN_SCHEMA, turnPrompt, turnText, type CheckName } from './checks.ts';
-import { publishTranscriptAnswers, responseFormat } from './questions.ts';
+import { publishTranscriptAnswers, responseFormat, takeUpdates } from './questions.ts';
 import { readCheck, refusal } from './rules.ts';
 import { writeTurnState } from './turn-state.ts';
 
@@ -22,6 +23,15 @@ if (process.env.GHD_STOP_HOOK) process.exit(0);
 const input: HookInput = JSON.parse(readFileSync(0, 'utf8'));
 let context = loadContext(input);
 if (!context) process.exit(0);
+// Before anything slow: the user picked and waits, at most 10 seconds, for this agent to say whether its next decision stands.
+const [next] = held(chainOf(context.dir, context.terminalId));
+if (next) {
+  const news = takeUpdates(context);
+  const question = rebuildQuestion(next);
+  writeTurnState(input, 'working');
+  process.stdout.write(JSON.stringify({ decision: 'block', reason: news.includes(question) ? news : [question, news].filter(Boolean).join('\n\n') }));
+  process.exit(0);
+}
 
 // The hook can start before Claude Code wrote the turn's last text: read again until it is there, at most 2 s.
 for (let waited = 0; input.last_assistant_message === undefined && !readTranscript(input.transcript_path).ended && waited < 2000; waited += 100) {
@@ -83,7 +93,7 @@ const reasons = found.filter(({ found: what }) => what.length)
 // Checked in code, no judge: the message ends with a link to everything attached since the user last spoke and to every
 // decision still waiting, each the dashboard's own (scripts/artifact url), so a VS Code terminal opens it with a click too.
 // Not an answer to the user's question: the Questions column shows it, and its link is the agent's to give or not.
-const links = context.artifacts.filter((a) => a.kind !== 'answer' && (Date.parse(a.created) >= lastSpoke(turn) || a.waiting))
+const links = context.artifacts.filter((a) => a.kind !== 'answer' && !a.queued && (Date.parse(a.created) >= lastSpoke(turn) || a.waiting))
   .map((a) => ({ title: a.title, url: linkOf(a.id, input.cwd) }));
 if (links.some((link) => !context.lastMessage.includes(link.url))) {
   reasons.push(`Add links to the end of the message when attaching artifacts:\n\nLinks:\n${links.map((link) => `- ${link.title}: ${link.url}`).join('\n')}`);

@@ -9,6 +9,7 @@ import { inflateSync } from 'node:zlib';
 import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chainOf, discarded, held, placeOf, rebuildQuestion, show, stop, takeTimeout } from './hooks/chain.ts';
 
 const HELP = `report — build a report for the user one call at a time, then attach it.
 A report is a change (two sides: before and after) or a decision (options to
@@ -131,9 +132,11 @@ FINISH
   report ask --report pick-layout [--new-decision] [--artifact-title "Headline"]
          One AI review per report per session. Structure and rendering checked every time.
          Checks and attaches a decision, replacing its pending version. Read the pick with scripts/updates wait.
-         One pending decision per terminal. Wait for its answer or withdraw it before starting another.
+         Another one pending? This one is queued behind it, and the user sees one at a time. Ask them in the order to answer.
          Continues this decision. Use --new-decision to start with an empty chat.
-  report withdraw --report pick-layout    stop accepting picks
+  report rebuild yes|no           after a pick, with decisions queued: must the next one be rebuilt?
+         no shows it, yes discards the queue. After 10 seconds without an answer it is discarded.
+  report withdraw --report pick-layout    stop accepting picks; the next queued decision is shown
   report remove --report r --part s3     a section (s3) with everything under it, a mark (s3.m1),
          a file (s3.f1), a note (s3.f1.n1) or a hide (s3.f1.h1)
   report remove --report r --whole-report
@@ -164,12 +167,13 @@ const TOP = gitOk.stdout.trim();
 // In the dashboard's folder for this checkout, outside the project (scripts/checkout-dir).
 const STORE = join(execFileSync('sh', [join(HERE, 'checkout-dir')], { encoding: 'utf8' }).trim(), 'reports');
 
-/** Withdraw only the version that is live in this terminal. */
-function withdrawAsk(slug, why, rows = terminalArtifacts(terminalId())) {
-  const folder = pendingAsk(rows, slug)?.folder;
-  if (!folder) return false;
-  writeFileSync(join(folder, 'stopped'), why);
-  return true;
+/** Take back this report's decision, shown or queued. With the shown one gone unanswered, the next is shown: no pick can have changed it. */
+function withdrawAsk(slug, why) {
+  const { shown, queue } = chainOf(dirname(STORE), terminalId());
+  const mine = [shown, ...queue].filter((one) => one?.report === slug);
+  for (const one of mine) stop(one, why);
+  if (shown?.report === slug && queue[0]) show(queue[0]);
+  return mine.length > 0;
 }
 
 // Read immutable artifact copies. The live report.md already contains the next draft.
@@ -192,7 +196,8 @@ function decisionThread(slug, rows) {
   for (const { id, folder, meta } of rows) {
     const file = join(folder, 'file', meta.file);
     if (meta.question) replies.push({ meta, file });
-    if (meta.file !== slug + '.html' || !existsSync(join(folder, 'ask'))) continue;
+    // One the user never saw (chain.ts) is no part of the discussion.
+    if (meta.file !== slug + '.html' || !existsSync(join(folder, 'ask')) || existsSync(join(folder, 'queued'))) continue;
     const ask = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8'));
     const answer = join(folder, 'answer');
     versions.push({ id, meta, file, ask, user: existsSync(answer) ? readFileSync(answer, 'utf8').trim() : '' });
@@ -226,22 +231,6 @@ function terminalId() {
     ? execFileSync('tmux', ['display-message', '-p', '-t', process.env.TMUX_PANE ?? '', '#{session_id}@#{session_created}'], { encoding: 'utf8' }).trim()
     : '';
 }
-
-// Match dashboard versioning: a previous answer settles only its own version.
-function pendingAsk(rows, only) {
-  const newest = new Map(rows.map(row => [row.meta.file, row]));
-  for (const [file, { folder, meta }] of newest) {
-    const report = basename(file, '.html');
-    if (only && only !== report) continue;
-    if (!existsSync(join(folder, 'ask')) || existsSync(join(folder, 'answer')) || existsSync(join(folder, 'stopped'))) continue;
-    const { pid } = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8'));
-    if (pid && spawnSync('kill', ['-0', String(pid)]).status !== 0) continue;
-    return { folder, report, title: meta.title || report };
-  }
-  return null;
-}
-
-const proseReminder = 'Do not restate the question in prose. The user will not read it there and the stop hook will reject it.';
 
 // ---- arguments: every one a named flag. Each command lists the flags it takes:
 // `one` once, `many` repeatable, `bool` alone. Anything else is refused, never ignored.
@@ -1340,6 +1329,16 @@ async function main() {
     say(HELP);
     process.exit(command ? 0 : 2);
   }
+  if (command === 'rebuild') {
+    const [answer] = rest;
+    if (rest.length !== 1 || !['yes', 'no'].includes(answer)) refuse('report rebuild yes (discard the queued decisions) or report rebuild no (show the next one)');
+    const waiting = held(chainOf(dirname(STORE), terminalId()));
+    if (!waiting.length) { say(takeTimeout(dirname(STORE), terminalId()) || 'No queued decision waits for your answer.'); return; }
+    if (answer === 'no') { show(waiting[0]); say(`"${waiting[0].title}" is shown to the user.`); return; }
+    for (const one of waiting) stop(one, 'rebuild');
+    say(discarded(waiting));
+    return;
+  }
   if (!FLAGS[command]) refuse(`no command "${command}"; run report help`);
   const a = parse(command, rest);
   if (command === 'list') {
@@ -1369,11 +1368,11 @@ async function main() {
   if (command === 'ask') {
     if (r.kind !== 'decision') refuse('report ask asks a decision: this report is a change (attach it instead)');
     const rows = terminalArtifacts(terminalId());
-    // A revision can replace its own question. A new decision must wait even under the same name.
-    const pending = pendingAsk(rows);
-    if (pending && (pending.report !== slug || a.has('new-decision'))) {
-      refuse(`“${pending.title}” is pending. This terminal allows one pending decision. Ask again after the user answers, or discard the pending decision with report withdraw --report ${pending.report}. ${proseReminder}`);
-    }
+    const chain = chainOf(dirname(STORE), terminalId());
+    const [next] = held(chain);
+    if (next) refuse(`the user picked and waits for you. ${rebuildQuestion(next)}`);
+    // Both would open the same page: this report's folder.
+    if (a.has('new-decision') && chain.shown?.report === slug) refuse(`"${chain.shown.title}" is pending under this name. Build the new decision under another report name`);
     // One key for the report, the same for all its versions: its page sends it with the pick, and the dashboard takes no pick without it.
     // It stays in this file, next to the page: the dashboard's artifacts server hands it to the page there, and a copy of report.html holds none.
     const keyFile = join(dirOf(slug), 'key');
@@ -1397,19 +1396,25 @@ async function main() {
       if (judged.stdout.trim()) say(`Retry: report ask --report ${slug}${a.has('new-decision') ? ' --new-decision' : ''}`);
       process.exit(1);
     }
-    // The older version of this decision, if still waiting, is withdrawn: only the newest takes a pick.
-    withdrawAsk(slug, 'replaced', rows);
+    // The checks take a while, and the user may have picked meanwhile.
+    const { shown, queue } = chainOf(dirname(STORE), terminalId());
+    const [waitsFor] = held({ shown, queue });
+    if (waitsFor) refuse(`the user picked and waits for you. ${rebuildQuestion(waitsFor)}`);
+    // The older version of this decision, if not answered, is replaced where it stands: only the newest takes a pick.
+    const older = [shown, ...queue].find((one) => one?.report === slug);
+    const queued = !shown || shown === older ? '' : String(older ? placeOf(older) : Date.now());
     const ask = { key, thread: history ? history.thread : randomBytes(12).toString('hex'), question: r.title, options: (r.options || []).map((o) => ({ key: o.key, name: o.name })) };
     const chatSince = history?.since || new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-    const added = spawnSync('sh', [join(HERE, 'artifact'), 'add', out, title, `${slug}.html`], { encoding: 'utf8', env: { ...process.env, ARTIFACT_ASK: JSON.stringify(ask), ARTIFACT_CHAT_SINCE: chatSince } });
+    const added = spawnSync('sh', [join(HERE, 'artifact'), 'add', out, title, `${slug}.html`], { encoding: 'utf8', env: { ...process.env, ARTIFACT_ASK: JSON.stringify(ask), ARTIFACT_QUEUED: queued, ARTIFACT_CHAT_SINCE: chatSince } });
     process.stderr.write(added.stderr || '');
     if (added.status !== 0) process.exit(added.status ?? 1);
+    if (older) stop(older, 'replaced');
     const id = /^attached (\S+):/m.exec(added.stdout)?.[1];
     const dir = /^asked in (.+)$/m.exec(added.stdout)?.[1];
     if (!id || !dir) cannot(`artifact add said nothing of where it asked: ${added.stdout}`);
     // The asked version: report withdraw and the next ask find it here.
     writeFileSync(join(dirOf(slug), 'asking'), id);
-    say(`asked ${id}: ${title}`);
+    say(queued ? `queued ${id}: ${title} (the user sees it after "${shown.title}")` : `asked ${id}: ${title}`);
     say('scripts/updates wait');
     return;
   }

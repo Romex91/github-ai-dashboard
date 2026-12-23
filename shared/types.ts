@@ -789,6 +789,8 @@ export interface Artifact {
   answer: string;
   /** Its `report ask` process is alive and has no answer yet: an agent is blocked on my pick. */
   waiting: boolean;
+  /** Its place in the chain of its terminal's decisions, behind the one the user sees (hooks/chain.ts of the skill): no page lists it. 0: not queued. */
+  queued: number;
   /** An answer the user replied to (its `replied` mark): the agent's next answer, a new artifact, has not come yet. */
   replied: boolean;
   /** A decision report's chat starts here (ISO time): `report ask` found its earlier lines about another decision. Empty: from its first version. */
@@ -820,6 +822,8 @@ export interface PickState {
   /** A question entered on this report is still waiting for its response. */
   questionPending?: boolean;
   state: 'pending' | 'answered' | 'replaced' | 'ended' | 'stopped';
+  /** The user picked here, and the agent has not said yet whether its next queued decision still stands. */
+  held: boolean;
   /** Decisions of this report's checkout still waiting for a pick, this one included: Next shows only at 0. */
   pendingHere: number;
   /** This checkout's status: the page's tab icon, a red or green dot ('' before it has one). */

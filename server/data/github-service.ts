@@ -48,7 +48,7 @@ import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { AgentSetup } from './agent-setup.ts';
 import { Focus } from './focus.ts';
-import { answer as answerArtifact, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, clearAll as clearArtifactFiles, overview as artifactOverview } from './artifacts.ts';
+import { answer as answerArtifact, discardQueue, showQueued, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, clearAll as clearArtifactFiles, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import type { SystemEvent } from '../../shared/plugin.ts';
 import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
@@ -325,6 +325,11 @@ function folderOf(addr: string): string {
 /** Words compared as the user meant them: case and spacing aside. */
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
+/** How long the user waits for an agent to say whether its next queued decision still stands (the user, 2026-12-23). */
+const HOLD_MS = 10_000;
+/** One terminal's decisions in one checkout: a chain. */
+const chainKey = (addr: string, { terminalId }: Artifact): string => `${addr}\n${terminalId}`;
+
 export class GithubService {
   /** One search pass per period. The selector changes it, and a test run can sit on a period of its own. */
   lists = new Map<PeriodValue, Lists>();
@@ -340,6 +345,12 @@ export class GithubService {
   private remotes = new Map<string, Remote>();
   /** What the last pass found attached to the checkouts — see scanArtifacts. Their terminal's group is read when asked (grouped). */
   private artifacts: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[] = [];
+  /** The decisions queued behind another of their terminal, in their order, by chainKey: no page lists them (hooks/chain.ts of the skill). */
+  private queues = new Map<string, { addr: string; artifacts: Artifact[] }>();
+  /** By chainKey: a chain whose user picked, until its agent says whether the next decision stands or HOLD_MS pass. */
+  private holds = new Map<string, NodeJS.Timeout>();
+  /** By chainKey: the decision the user picked on last, whose page waits for the agent. */
+  private pickedLast = new Map<string, string>();
   /** By clone address: when what is attached to it last read differently — see artifactsChangedSince. */
   private artifactsAt = new Map<string, number>();
   /**
@@ -1168,7 +1179,12 @@ export class GithubService {
         return [];
       });
     }));
-    const now = found.flat().map((row) => ({ ...row, checkout: this.checkoutId(row.addr) })).sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
+    this.queues = new Map();
+    for (const { addr, artifact } of found.flat().filter((row) => row.artifact.queued).sort((a, b) => a.artifact.queued - b.artifact.queued)) {
+      const key = chainKey(addr, artifact);
+      this.queues.set(key, { addr, artifacts: [...this.queues.get(key)?.artifacts ?? [], artifact] });
+    }
+    const now = found.flat().filter((row) => !row.artifact.queued).map((row) => ({ ...row, checkout: this.checkoutId(row.addr) })).sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
     // What each checkout's cell is drawn from: which artifacts, and which of them are fresh.
     const drawn = (rows: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[]): Map<string, string> => {
       const by = new Map<string, string>();
@@ -1187,6 +1203,7 @@ export class GithubService {
     for (const { addr, artifact } of attached) if (artifact.question) this.questionAnswers.set(`${addr}\n${artifact.terminalId}\n${artifact.question}`, { at: Date.now(), addr, id: artifact.id });
     this.artifactsReadOn = covered;
     this.artifacts = now;
+    this.holdChains();
     // Ready only once every machine was walked: a read before that misses their decisions, and a report page asking
     // then was told its decision was unknown (its pick refused for the first ~40 s after every restart).
     if (this.clonesWalked && this.allHosts.every((host) => this.walked.has(host) || this.remotes.get(host)!.error)) this.artifactsReadDone();
@@ -1195,6 +1212,23 @@ export class GithubService {
     for (const addr of new Set([...was.keys(), ...is.keys()])) if (was.get(addr) !== is.get(addr) && this.withTerminals.has(addr)) this.restateRowsAt(addr);
     this.tellAskWaiters();
     this.tellStateWatchers();
+  }
+
+  /** After a read: a chain with nothing shown waits for its agent's yes or no, HOLD_MS at most; then its queue is discarded, as on a yes. */
+  private holdChains(): void {
+    const held = new Set([...this.queues.keys()].filter((key) => !this.chainShown(key)));
+    for (const [key, timer] of this.holds) if (!held.has(key)) { clearTimeout(timer); this.holds.delete(key); }
+    for (const key of held) if (!this.holds.has(key)) this.holds.set(key, setTimeout(() => {
+      const queue = this.queues.get(key)!;
+      void discardQueue(queue.addr, queue.artifacts.map(({ id }) => id)).then(() => this.scanArtifacts()).catch(reportFailure);
+    }, HOLD_MS));
+    // No home watch (Linux) tells of the agent's answer, and the user is waiting for it.
+    if (!this.watchingHome && held.size) setTimeout(() => this.rescanArtifacts(), 1000);
+  }
+
+  /** The decision a chain shows the user, if any. */
+  private chainShown(key: string): Artifact | undefined {
+    return this.artifacts.find(({ addr, artifact }) => artifact.waiting && artifact.version === artifact.versions && chainKey(addr, artifact) === key)?.artifact;
   }
 
   /** Read the artifacts again. One read at a time; a call during one is read after it, and its promise ends with that read. */
@@ -1763,6 +1797,7 @@ export class GithubService {
       state,
       questionPending: artifact.chatQuestion ? !terminated && !this.artifacts.some(row =>
         row.addr === addr && row.artifact.terminalId === artifact.terminalId && row.artifact.questionId === `chat-${id}`) : undefined,
+      held: this.holds.has(chainKey(addr, artifact)) && this.pickedLast.get(chainKey(addr, artifact)) === id,
       pendingHere: this.askedDecisions(addr).length,
       // The page's tab icon. A decision waiting for its pick is red, blocked by the user, whatever the checkout's
       // row says (it reads Working... while another agent works); once read-only, the checkout's own colour.
@@ -1907,6 +1942,7 @@ export class GithubService {
     if (!option && !words) throw new Error('Pick an option or write something.');
     const text = option ? `${option.key}: ${option.name}${words ? ` — ${words}` : ''}` : words;
     await answerArtifact(addr, id, text, words);
+    this.pickedLast.set(chainKey(addr, artifact), id);
     this.noteAnswer(addr, Date.now());
     // A pick is a touch of the checkout, like opening its artifact (the Decisions order, part 6).
     this.noteActive(addr, 'artifact', id);
@@ -2117,8 +2153,12 @@ export class GithubService {
   /** The user pressed the cross on an artifact: it leaves every page now, and stays out of every later read — an answer moves under "older questions" instead. */
   async hideArtifact(addr: string, id: string): Promise<void> {
     this.requireConnected(addr);
-    this.artifactOf(addr, id);
+    const { artifact } = this.artifactOf(addr, id);
+    const key = chainKey(addr, artifact);
+    const next = this.chainShown(key)?.id === id ? this.queues.get(key)?.artifacts[0] : undefined;
     await hideArtifactFile(addr, id);
+    // Closed unanswered: no pick can have changed the decision queued behind it, so that one is shown.
+    if (next) await showQueued(addr, next.id);
     // A hidden answer stays, under "older questions" (as the next read lists it); anything else leaves.
     this.artifacts = this.artifacts.flatMap((each) => (each.addr !== addr || each.artifact.id !== id ? [each]
       : each.artifact.question ? [{ ...each, fresh: false, artifact: { ...each.artifact, hidden: true } }] : []));

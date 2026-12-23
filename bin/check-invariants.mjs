@@ -986,10 +986,10 @@ check('a decision report takes a pick until it is picked, asked again or withdra
     && /pending \? ` <span class="art-pending" data-testid="art-pending" title="This agent is blocked by your decision">/.test(read('server/render/artifact-view.ts'))
     && /if \(!artifact\.waiting\) return 'stopped';/.test(read('server/data/github-service.ts'))
     && /if \(asked && !answered && !there\(a "\/stopped"\) && \(!old \|\| system\("kill -0 "/.test(read('server/data/artifacts.ts'))
-    && /artifacts\/\*\/stopped; for q in/.test(read('server/data/host-watch.ts'))
+    && /artifacts\/\*\/stopped \$\{ALL_DIRS\}\/\*\/artifacts\/\*\/queued; for q in/.test(read('server/data/host-watch.ts'))
     && /this\.tellAskWaiters\(\);\s*this\.tellStateWatchers\(\);/.test(read('server/data/github-service.ts'))
     && /listen\('\/api\/pick-state'/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-    && /writeFileSync\(join\(folder, 'stopped'\), why\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+    && /writeFileSync\(join\(folder, 'stopped'\), why\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
     // Closed with its cross while it waited: discarded, as a withdrawn one is (2026-12-17: a closed decision still "waited" for the hooks).
     && /if \[ -f "\$d\/ask" \] && \[ ! -f "\$d\/answer" \] && \[ ! -f "\$d\/stopped" \]; then printf 'closed by the user on the dashboard' > "\$d\/stopped"; fi/.test(read('server/data/artifacts.ts'))
     && !/typePick/.test(read('server/data/tmux.ts') + read('server/data/github-service.ts'))
@@ -2306,11 +2306,18 @@ check('the coop-write check answers edited, ran and started, and code words the 
   'the AI writes the coop-write refusal in its own words again');
 
 // Earlier answers do not settle a newer question. Exercise the CLI in report-feedback.test.mjs.
-check('only the newest live version can block another decision',
-  /pending.report !== slug \|\| a.has\('new-decision'\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
-    && /if \(pid && spawnSync\('kill', \['-0', String\(pid\)\]\)\.status !== 0\) continue;/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+check('only the newest live version is the decision others queue behind',
+  /shown: \[\.\.\.newest\.values\(\)\]\.find\(\(\{ folder \}\) => waits\(folder\)\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
     && /newest.set\(m.file,/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
   'an older answer hides a newer pending question or a second decision replaces it');
+// The user, 2026-12-23: decisions chain. The skill and the dashboard share the marks and the words of a timeout.
+check('a queued decision reaches no page, and one left unanswered for 10 seconds after a pick is discarded, which its agent hears',
+  /const TIMED_OUT = 'no answer in 10 seconds';/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
+    && /printf 'no answer in 10 seconds' > "\$s\/\$id\/stopped"/.test(read('server/data/artifacts.ts'))
+    && /const HOLD_MS = 10_000;/.test(read('server/data/github-service.ts'))
+    && /const now = found\.flat\(\)\.filter\(\(row\) => !row\.artifact\.queued\)/.test(read('server/data/github-service.ts'))
+    && /Waiting for agent response\.\.\. This may take a few seconds\./.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'the user sees a decision whose turn has not come, or waits forever for a busy agent');
 
 // A display holds no tunnel onto a port that comes from its own machine: it is already there, and the tunnel would
 // find it busy and refuse the agent that asked (linux-fast, 2026-12-16: twin servers on 7200/7202).

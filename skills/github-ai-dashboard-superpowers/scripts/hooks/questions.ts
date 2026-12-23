@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
+import { chainOf, held, rebuildQuestion, takeTimeout } from './chain.ts';
 import { judgePrompt } from './checks.ts';
 import { readCheck } from './rules.ts';
 
@@ -55,6 +56,12 @@ function terminalArtifacts(where: Where) {
   });
 }
 
+/** Whether an answer names one of its decision's options; words of the user's own do not. */
+function isPick(folder: string, answer: string): boolean {
+  const { options = [] } = JSON.parse(read(join(folder, 'ask'))) as { options?: { key: string; name: string }[] };
+  return options.some(o => answer === `${o.key}: ${o.name}` || answer.startsWith(`${o.key}: ${o.name} — `));
+}
+
 function registeredQuestions(where: Where, artifacts: ReturnType<typeof terminalArtifacts>): Question[] {
   const oldAnswers = artifacts.filter(a => a.meta.question && !a.meta.question_id);
   const legacyAnswer = (title: string, at: number) => oldAnswers.some(a => a.meta.question === title && Date.parse(a.meta.created ?? '') >= Math.floor(at / 1000) * 1000);
@@ -77,8 +84,7 @@ function registeredQuestions(where: Where, artifacts: ReturnType<typeof terminal
     const answerFile = join(folder, 'answer');
     if (!existsSync(answerFile) || !existsSync(join(folder, 'ask'))) return replies;
     const answer = read(answerFile);
-    const ask = JSON.parse(read(join(folder, 'ask'))) as { options?: { key: string; name: string }[] };
-    const picked = ask.options?.some(o => answer === `${o.key}: ${o.name}` || answer.startsWith(`${o.key}: ${o.name} — `));
+    const picked = isPick(folder, answer);
     const text = existsSync(questionFile) ? read(questionFile) : picked ? '' : answer;
     const at = statSync(answerFile).mtimeMs;
     if (text.trim() && (existsSync(questionFile) || !legacyAnswer(text.replace(/[\r\n]/g, ' '), at))) {
@@ -183,12 +189,15 @@ export function publishAnswers(where: Terminal, cwd: string, text: string, quest
 
 /** Called by the start hook and the listener. A notice never marks a question answered. */
 export function takeUpdates(where: Where): string {
+  const [next] = held(chainOf(where.dir, where.terminalId));
   const picks = terminalArtifacts(where).flatMap(({ folder, meta }) => {
     if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || existsSync(join(folder, 'answer.told'))) return [];
     writeFileSync(join(folder, 'answer.told'), '');
-    return [`The user picked on "${meta.title}":\n\n${read(join(folder, 'answer'))}`];
+    const answer = read(join(folder, 'answer'));
+    if (next) return [`User ${isPick(folder, answer) ? 'picked' : 'replied'} "${answer}" for "${meta.title}". ${rebuildQuestion(next)}`];
+    return [`The user picked on "${meta.title}":\n\n${answer}`];
   });
   const questions = pendingQuestions(where).filter(q => q.notice && !existsSync(q.notice));
   for (const q of questions) writeFileSync(q.notice!, '');
-  return [...picks, responseFormat(questions)].filter(Boolean).join('\n\n');
+  return [...picks, takeTimeout(where.dir, where.terminalId), responseFormat(questions)].filter(Boolean).join('\n\n');
 }

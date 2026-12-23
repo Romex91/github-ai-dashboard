@@ -5,9 +5,9 @@ description: Use when the user asks something general about the project or a PR 
 
 # Suggest improvements
 
-The user hears your ideas ONE report and ONE question at a time, and nothing changes unless they pick it. Every question's first option is **Keep current behavior**.
+The user hears your ideas ONE report and ONE question at a time, and nothing changes unless they pick it. Never queue the next idea behind a pending one, unless the user asks for a chain: then ask them all in order, as deep-review does. Every question's first option is **Keep current behavior**.
 
-This skill builds on **github-ai-dashboard-superpowers** (its cooperation log, `status`, `artifact` and `report` scripts) and on **github-ai-dashboard-deep-review**, whose "Rules that hold everywhere" hold here word for word (decisions not numbers, no walls of text, show then ask, one at a time), as do superpowers' Report rules (real not staged, measure rather than draw). Read both if you have not this session.
+This skill builds on **github-ai-dashboard-superpowers** (its cooperation log, `status`, `artifact` and `report` scripts) and on **github-ai-dashboard-deep-review**, whose "Rules that hold everywhere" hold here word for word, all but its chain (decisions not numbers, no walls of text, show then ask), as do superpowers' Report rules (real not staged, measure rather than draw). Read both if you have not this session.
 
 ## When to use it
 

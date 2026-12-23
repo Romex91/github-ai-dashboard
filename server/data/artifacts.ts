@@ -67,6 +67,8 @@ BEGIN {
     # An ask from before 2026-12-16 carries the pid of the report ask that waited on it: it waits only while that process lives.
     old = asked && match(ask, /"pid":[0-9]+/)
     if (asked && !answered && !there(a "/stopped") && (!old || system("kill -0 " substr(ask, RSTART + 6, RLENGTH - 6) " 2>/dev/null") == 0)) print "waiting=1"
+    # Behind another decision of its terminal: its place (hooks/chain.ts).
+    if (there(a "/queued")) print "queued=" slurp(a "/queued")
     o = line(meta[i], "open")
     gsub(/\001/, "\n", meta[i]); print meta[i]
     # Its page in the folder it was attached from is gone (the report was removed or is being rebuilt): it opens its kept copy.
@@ -118,9 +120,9 @@ function assertId(id: string): void {
 /** A file LIST put on one line, its lines joined by \x01 (LIST_AWK). */
 const lines = (value: string): string => value.replaceAll('\x01', '\n');
 
-/** What LIST printed for one checkout, as artifacts with their versions, newest first. */
-function parse(out: string): Artifact[] {
-  const found = out.split(RECORD).filter(Boolean).map((record) => {
+/** What LIST printed for one checkout: its artifacts with their versions, newest first, and the decisions queued behind another, in no order. */
+function parse(out: string): { listed: Artifact[]; queued: Artifact[] } {
+  const all = out.split(RECORD).filter(Boolean).map((record) => {
     const field = new Map(record.split('\n').filter(Boolean).map((line) => {
       const at = line.indexOf('=');
       return [line.slice(0, at), line.slice(at + 1)] as const;
@@ -152,6 +154,7 @@ function parse(out: string): Artifact[] {
       ask: field.has('ask') ? JSON.parse(lines(text('ask'))) as ReportAsk : null,
       answer: lines(text('answer')),
       waiting: field.has('waiting'),
+      queued: Number(field.get('queued') ?? 0),
       replied: false,
       chatSince: text('chat_since'),
       version: 0,
@@ -164,6 +167,8 @@ function parse(out: string): Artifact[] {
     // can name its own id. One that is not an id is not listed at all.
     .filter((artifact) => isId(artifact.id))
     .sort((a, b) => (a.id < b.id ? -1 : 1));
+  // Queued, or discarded there: the user never saw it, so it is no version of anything.
+  const found = all.filter((artifact) => !artifact.queued);
   // Same file name, attached again from the same terminal: the next version of the same artifact.
   const versions = new Map<string, number>();
   const key = (artifact: Artifact): string => `${artifact.terminalId}\n${artifact.file}`;
@@ -191,22 +196,25 @@ function parse(out: string): Artifact[] {
     const legacyAnswered = !stem.includes('-') && (legacyAnswers.get(threadKey(artifact)) ?? 0) > Number(stem);
     if (!legacyAnswered && !resolved.has(`reply-${artifact.id}-${stem}`)) pendingThreads.add(threadKey(artifact));
   }
-  return found.reverse().map(({ replyFiles: _, ...artifact }) => ({
-    ...artifact,
-    replied: !!artifact.question && pendingThreads.has(threadKey(artifact)),
-  }));
+  return {
+    listed: found.reverse().map(({ replyFiles: _, ...artifact }) => ({
+      ...artifact,
+      replied: !!artifact.question && pendingThreads.has(threadKey(artifact)),
+    })),
+    queued: all.filter((artifact) => artifact.queued && artifact.waiting).map(({ replyFiles: _, ...artifact }) => artifact),
+  };
 }
 
 /** The artifacts of the checkout at `addr` (a clone address), newest first. */
 async function list(addr: string): Promise<Artifact[]> {
-  return parse(await sh(addr, LIST, [], `artifacts in ${addr}`));
+  return parse(await sh(addr, LIST, [], `artifacts in ${addr}`)).listed;
 }
 
 /**
  * Every artifact of many checkouts on ONE machine (`host`, or null for this
  * one), in one command: the Checkouts table is built on every pass, and a
  * command per checkout would be thirty of them, each a round trip over ssh.
- * A path that is gone since the walk is skipped.
+ * A path that is gone since the walk is skipped. A queued decision is a row too, told by its `queued`.
  */
 export async function overview(host: string | null, paths: string[]): Promise<Omit<ArtifactRow, 'checkout' | 'group' | 'terminated' | 'pending'>[]> {
   if (!paths.length) return [];
@@ -217,10 +225,11 @@ export async function overview(host: string | null, paths: string[]): Promise<Om
 done`, paths, `artifacts of ${paths.length} checkouts${host ? ` on ${host}` : ''}`);
   return out.split(CHECKOUT).filter(Boolean).flatMap((block) => {
     const end = block.indexOf('\n');
-    const all = parse(end < 0 ? '' : block.slice(end + 1));
+    const { listed: all, queued } = parse(end < 0 ? '' : block.slice(end + 1));
     const addr = cloneAddr(host, end < 0 ? block : block.slice(0, end));
     // A hidden artifact is listed no more; a hidden answer stays, under "older questions": the user's question is not thrown away.
-    return all.filter((artifact) => !artifact.hidden || artifact.question).map((artifact) => ({ addr, artifact, fresh: !artifact.hidden && isFresh(artifact, all) }));
+    return [...all.filter((artifact) => !artifact.hidden || artifact.question).map((artifact) => ({ addr, artifact, fresh: !artifact.hidden && isFresh(artifact, all) })),
+      ...queued.map((artifact) => ({ addr, artifact, fresh: false }))];
   });
 }
 
@@ -283,6 +292,22 @@ export async function answer(addr: string, id: string, text: string, question = 
 [ -e "$d/answer" ] && { echo "artifact $1 is answered already" >&2; exit 1; }
 if [ -n "$3" ]; then printf %s "$3" > "$d/chat-question.part" && mv "$d/chat-question.part" "$d/chat-question" || exit 1; fi
 printf %s "$2" > "$d/answer.part" && mv "$d/answer.part" "$d/answer"`, [id, text, question], `answer the decision ${id}`);
+}
+
+/** The queued decision `id` is shown to the user: listed from the next read on. Shown or gone already: nothing to do. */
+export async function showQueued(addr: string, id: string): Promise<void> {
+  assertId(id);
+  await sh(addr, `${STORE}; rm -f "$s/$1/queued"`, [id], `show the queued decision ${id}`);
+}
+
+/**
+ * The agent said nothing about its queued decisions `ids`, in their order: they are discarded, and its next look tells
+ * it so (takeTimeout in hooks/chain.ts, which knows these words). An answer that came first stands: `no` took the first one's `queued` away.
+ */
+export async function discardQueue(addr: string, ids: string[]): Promise<void> {
+  ids.forEach(assertId);
+  await sh(addr, `${STORE}; [ -f "$s/$1/queued" ] && [ ! -f "$s/$1/stopped" ] || exit 0
+for id; do printf 'no answer in 10 seconds' > "$s/$id/stopped"; done`, ids, `discard ${ids.length} queued decisions`);
 }
 
 /**

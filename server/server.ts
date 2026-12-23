@@ -1441,8 +1441,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePick(req, res, async () => {
       const data = JSON.parse((await bodyOf(req)).toString('utf8')) as Record<string, unknown>;
       await githubService.artifactsReady();
-      await githubService.pick(fromPath(String(data.checkout ?? '')), String(data.id ?? ''), String(data.key ?? ''), String(data.pick ?? ''), String(data.note ?? ''));
-      res.writeHead(204, PICK_CORS).end();
+      const report = [fromPath(String(data.checkout ?? '')), String(data.id ?? ''), String(data.key ?? '')] as const;
+      await githubService.pick(...report, String(data.pick ?? ''), String(data.note ?? ''));
+      // Its state after the pick: the page must know at once whether to wait for the agent, and its state stream may be later.
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...PICK_CORS }).end(JSON.stringify(githubService.pickState(...report)));
     });
   } else if (pathname === '/api/terminals' && req.method === 'GET') {
     // The terminals page filling itself (`start`: a checkout with no terminal

@@ -150,7 +150,7 @@ export function turnText(of: HookContext, reads: readonly Part[]): string {
       return Date.parse(a.created) >= lastSpoke(of) || a.waiting ? `${head}\n${a.text}` : `${head} — older, attached before the user last spoke`;
     }).join('\n\n'),
     // The reports still waiting for the user's pick, by title: an agent waiting on one is not stalling.
-    'pending-decisions': () => of.artifacts.filter((a) => a.waiting).map((a) => `- ${a.title} (asked, waiting for the user's pick)`).join('\n'),
+    'pending-decisions': () => of.artifacts.filter((a) => a.waiting || a.queued === 'behind').map((a) => `- ${a.title} (asked, ${a.waiting ? 'waiting for the user\'s pick' : 'queued: shown to the user after the one before it'})`).join('\n'),
     // The background shells still running, by what they do: an agent waiting on one is not stalling.
     'running-shells': () => of.running.map((one) => `- ${one}`).join('\n'),
     todo: () => of.todo.map((item) => `- [${item.done ? 'x' : ' '}] ${item.text}`).join('\n'),

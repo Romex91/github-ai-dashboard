@@ -20,7 +20,7 @@ mkdir -p "$dir/updates"
 pid_file="$dir/updates/$(printf %s "$key" | tr -c 'A-Za-z0-9@_-' '_')"
 echo $$ > "$pid_file"
 trap 'rm -f "$pid_file"' EXIT
-check=1
+check=1 round=0
 while :; do
   # The notice asks tmux and git: only when a reply is newer than the last look.
   if [ "$check" = 1 ]; then
@@ -28,8 +28,11 @@ while :; do
     got=$(node "$here/hooks/updates-notice.ts" "$dir" "$key")
     [ -z "$got" ] || { printf '%s\n' "$got"; exit 0; }
   fi
-  sleep 2
-  check=0
-  if [ -d "$dir/artifacts" ] && [ -n "$(find "$dir/artifacts" \( -path '*/followups/*.md' -o -name answer \) -newer "$pid_file" 2>/dev/null | head -n 1)" ]; then check=1
+  # A pick changes its artifact's folder: looked for twice a second, the user may be waiting for this agent (chain.ts).
+  sleep 0.5
+  check=0 round=$(((round + 1) % 4))
+  if [ -d "$dir/artifacts" ] && [ -n "$(find "$dir/artifacts" -maxdepth 1 -newer "$pid_file" 2>/dev/null | head -n 1)" ]; then check=1; fi
+  # Every file, for a reply in a thread: a slower look.
+  if [ "$check" = 0 ] && [ "$round" = 0 ] && [ -d "$dir/artifacts" ] && [ -n "$(find "$dir/artifacts" \( -path '*/followups/*.md' -o -name answer \) -newer "$pid_file" 2>/dev/null | head -n 1)" ]; then check=1
   fi
 done

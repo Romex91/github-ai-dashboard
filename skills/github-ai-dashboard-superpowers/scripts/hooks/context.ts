@@ -41,6 +41,8 @@ export interface Artifact {
   text: string;
   /** A `report ask` of this version still waits for the user's pick: its process is alive and no answer came. */
   waiting: boolean;
+  /** Behind another decision, or discarded there: the user never saw it (chain.ts). */
+  queued: '' | 'behind' | 'discarded';
   /** What the user answered to its `report ask` (a pick, or their words): a report settled, not one still to judge. */
   answer?: string;
   /** When that answer came, in ms: the user's last interaction may be a pick on the dashboard. */
@@ -168,6 +170,7 @@ function artifacts(store: string, terminalId: string): Artifact[] {
       kind: m.question ? 'answer' : report ? 'report' : 'file',
       text: (report || TEXT_FILE.test(m.file)) && existsSync(body) ? readFileSync(body, 'utf8').slice(0, TEXT_LIMIT) : '',
       waiting: waits(join(store, id)),
+      queued: !existsSync(join(store, id, 'queued')) ? '' : live(join(store, id)) ? 'behind' : 'discarded',
       ...(existsSync(join(store, id, 'answer')) && { answer: readFileSync(join(store, id, 'answer'), 'utf8').trim(), answeredAt: statSync(join(store, id, 'answer')).mtimeMs }),
     });
   }
@@ -194,11 +197,13 @@ export function waitingDecisions(input: Pick<HookInput, 'session_id' | 'cwd'>): 
  * scripts/report ask writes `ask` into the artifact's folder, the dashboard `answer` on a pick, and report withdraw `stopped`.
  * An ask from before picks came through `updates wait` carries the pid of the process that waited for it: gone, it waits no more.
  */
-function waits(folder: string): boolean {
+export function live(folder: string): boolean {
   if (!existsSync(join(folder, 'ask')) || existsSync(join(folder, 'answer')) || existsSync(join(folder, 'stopped'))) return false;
   const { pid } = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8')) as { pid?: number };
   return !pid || spawnSync('kill', ['-0', String(pid)]).status === 0;
 }
+/** The user sees it: not behind another decision of its chain (chain.ts). */
+export const waits = (folder: string): boolean => live(folder) && !existsSync(join(folder, 'queued'));
 
 /** The session's transcript, as far as Claude Code has written it. */
 /** A heredoc's body: text a command writes, not a command. */

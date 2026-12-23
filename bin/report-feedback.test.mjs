@@ -88,19 +88,12 @@ test('one review uses the active thread and a reset excludes earlier discussions
   }
   report('ask');
   assert.equal(calls().length, 2);
-  // The first version has an answer, but the newest is still pending.
-  function blocked(args) {
-    const failure = spawnSync(process.execPath, ['scripts/report', 'ask', ...args], { cwd: dir, encoding: 'utf8', env });
-    assert.equal(failure.status, 1);
-    assert.match(failure.stderr, /Theme.*after the user answers.*report withdraw --report review/);
-    assert.match(failure.stderr, /Do not restate the question in prose.*stop hook/);
-  }
   const other = (cmd, ...args) => run(process.execPath, ['scripts/report', cmd, '--report', 'layout', ...args]);
   other('new', '--kind', 'decision', '--title', 'Layout', '--what-problem', 'Spacing');
   for (const key of ['A', 'B']) other('option', '--letter', key, '--name', key, '--summary', key);
   other('steps', '--step', 'Open PR', '--outcomes', 'Wide,Narrow');
-  blocked(['--report', 'layout']);
-  blocked(['--report', 'review', '--new-decision']);
+  // The first version has an answer, but the newest is still pending: its page would be overwritten.
+  report('ask', ['--new-decision'], 1);
   assert.equal(calls().length, 2);
   report('withdraw');
   report('ask', ['--new-decision']);
