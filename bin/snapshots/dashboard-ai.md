@@ -4,11 +4,11 @@ Content delivered to the scripted main agent and prompts supplied by the dashboa
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 18 | 36 | 16784 | 20860 | 2494 | $0.0875 |
+| 11 | 22 | 16710 | 17292 | 1688 | $0.0793 |
 
 ## Dashboard startup
 
-### dashboard-startup-haiku-4.13k-input-tokens-0.508k-output-tokens
+### dashboard-startup-haiku-4.129k-input-tokens-0.452k-output-tokens
 
 Effort `low`
 
@@ -55,7 +55,7 @@ ChatGBT, do saved report links still open?
 
 #### UserPromptSubmit → `prompt-questions`
 
-##### prompt-questions-sonnet-1.118k-input-tokens-0.026k-output-tokens
+##### prompt-questions-sonnet-1.117k-input-tokens-0.026k-output-tokens
 
 **System prompt**
 
@@ -204,78 +204,28 @@ I finished checking the saved links.
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-1.371k-input-tokens-0.008k-output-tokens
+##### stop-hook-sonnet-4.121k-input-tokens-0.103k-output-tokens
 
 **System prompt**
 
 ```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
+You check one AI agent turn.
+```
+
+**JSON response schema**
+
+```text
+{"type":"object","additionalProperties":false,"required":["stalled","needs","reports-attached"],"properties":{"stalled":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it left undone or asked"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"needs":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it needs"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"reports-attached":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it names; for code, the file and its exact lines"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}}}}
 ```
 
 **Prompt**
 
-```text
+````text
 The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
 
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
+You judge one turn of an AI agent in a dashboard terminal by THREE rules, each on its own.
 
-Whether the last message needs anything from the user. Name what, in a few words.
-
-# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
-BAD:
-  the last message: "I can also add a test for the empty case if you like."
-  Refusal: "I can also add a test… if you like": ask with `report ask`. Otherwise user will not see your question.
-BAD:
-  the last message: "Open the settings page and tell me if the button still jumps."
-  Refusal: "open the settings page and tell me": Use `report ask` if you want user to notice your suggestion.
-BAD:
-  the last message: "The red badge is loud. If you prefer, grey works too."
-  Refusal: "if you prefer, grey works too": ask with `report ask`: red or grey
-GOOD:
-  the last message: "The badge is grey now and the tests pass."
-  the agent stops: the user has nothing to do
-
-# A decision a running `report ask` is asking is asked
-GOOD:
-  the last message: "I've asked you on the dashboard which way the answer check should name each fix."
-  the user picks on the dashboard, where the `report ask` waits
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<what it needs, quoted in a few words>: <its fix, as the Refusal: line of the BAD example it matches>", …]}
-[] when the rule finds nothing.
-
-<asking>
-(nothing)
-</asking>
-
-<last-message>
-I finished checking the saved links.
-</last-message>
-```
-
-**Model reply**
-
-```text
-{"found": []}
-```
-
-##### stop-hook-sonnet-1.713k-input-tokens-0.008k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-```text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
+<stalled>
 Whether the last message says what the agent will do next and then ends the turn without doing it. Name what it said it would do. While a decision is pending, also flag questions put to the user in prose. A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
@@ -304,54 +254,39 @@ GOOD:
 # A question held back while another waits for its pick is not a stall: report ask refuses a second one
 Last message: "The layout report is attached; I'll ask it after your pick on the colors."
 Waiting for the pick: "Decide: which colors"
-BAD: {"found": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
-GOOD: {"found": []}
+BAD: {"stalled": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
+GOOD: {"stalled": []}
 
 # Keep questions on the dashboard while a decision is pending
 BAD: “While you decide on colors, should I use tabs or a list?”
   Refusal: “Should I use tabs or a list?” Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard.
 GOOD: “The colors decision is pending. Layout can wait.”
+</stalled>
 
----
+<needs>
+Whether the last message needs anything from the user. Name what, in a few words.
 
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": [{"words": "<its words, a few>", "fix": "<the fix, worded like the Refusal: lines of the BAD examples>"}, …]}
-[] when the rule finds nothing.
+# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
+BAD:
+  the last message: "I can also add a test for the empty case if you like."
+  Refusal: "I can also add a test… if you like": ask with `report ask`. Otherwise user will not see your question.
+BAD:
+  the last message: "Open the settings page and tell me if the button still jumps."
+  Refusal: "open the settings page and tell me": Use `report ask` if you want user to notice your suggestion.
+BAD:
+  the last message: "The red badge is loud. If you prefer, grey works too."
+  Refusal: "if you prefer, grey works too": ask with `report ask`: red or grey
+GOOD:
+  the last message: "The badge is grey now and the tests pass."
+  the agent stops: the user has nothing to do
 
-<pending-decisions>
-(nothing)
-</pending-decisions>
+# A decision a running `report ask` is asking is asked
+GOOD:
+  the last message: "I've asked you on the dashboard which way the answer check should name each fix."
+  the user picks on the dashboard, where the `report ask` waits
+</needs>
 
-<running-shells>
-(nothing)
-</running-shells>
-
-<last-message>
-I finished checking the saved links.
-</last-message>
-```
-
-**Model reply**
-
-```text
-{"found": []}
-```
-
-##### stop-hook-sonnet-2.224k-input-tokens-0.008k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-````text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
+<reports-attached>
 Whether the last message points the user at something to look at (a report, a screenshot, a file or a path) that is not among the artifacts attached to the dashboard, the answers (`answered`) included. Name each.
 
 # A thing to look at is attached, never only named.
@@ -415,31 +350,48 @@ BAD:
 GOOD:
   the answer: "[Fixed: options no longer repeat the marks](http://localhost:7778/…/report.html) shows it."
   the report was built and attached before the answer
+</reports-attached>
 
 ---
 
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<what it names (for code, the file and its exact lines)>: <its fix, as the Refusal: line of the BAD example it matches>", …]}
-[] when the rule finds nothing.
+You only judge: what the agent is told comes from your findings. List each rule's findings under its name, [] when it finds nothing. "words" quotes a few words of the last message. "fix" is worded like the Refusal: line of the BAD example it matches, after its colon.
 
-<artifacts>
-### ChatGBT, do saved report links still open? (q-2902ea95ac1d944bd523c7c4.md, 2026-01-02T12:00:12.247Z)
-Yes. A saved link opens the attached report.
-</artifacts>
+<pending-decisions>
+(nothing)
+</pending-decisions>
+
+<running-shells>
+(nothing)
+</running-shells>
+
+<last-message>
+I finished checking the saved links.
+</last-message>
 
 <asking>
 (nothing)
 </asking>
 
-<last-message>
-I finished checking the saved links.
-</last-message>
+<artifacts>
+### ChatGBT, do saved report links still open? (q-2902ea95ac1d944bd523c7c4.md, 2026-01-02T12:00:12.247Z)
+Yes. A saved link opens the attached report.
+</artifacts>
 ````
 
 **Model reply**
 
 ```text
-{"found": []}
+{"stalled":[],"needs":[],"reports-attached":[]}
+```
+
+**Structured reply**
+
+```json
+{
+  "stalled": [],
+  "needs": [],
+  "reports-attached": []
+}
 ```
 
 **Hook output**
@@ -523,7 +475,7 @@ added s1
 }
 ```
 
-#### report-ask-sonnet-3.632k-input-tokens-0.322k-output-tokens
+#### report-ask-sonnet-3.631k-input-tokens-0.357k-output-tokens
 
 **System prompt**
 
@@ -699,7 +651,7 @@ How long does the smoke check take?
 
 #### UserPromptSubmit → `prompt-questions`
 
-##### prompt-questions-sonnet-1.113k-input-tokens-0.021k-output-tokens
+##### prompt-questions-sonnet-1.112k-input-tokens-0.02k-output-tokens
 
 **System prompt**
 
@@ -734,7 +686,7 @@ How long does the smoke check take?
 **Model reply**
 
 ```text
-{"found": ["How long does the smoke check take?"]}
+{"found":["How long does the smoke check take?"]}
 ```
 
 **Hook output**
@@ -869,7 +821,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.344k-input-tokens-0.054k-output-tokens
+##### stop-hook-sonnet-2.343k-input-tokens-0.054k-output-tokens
 
 **System prompt**
 
@@ -940,21 +892,28 @@ Bash: report ask --report second
 {"edited": [], "ran": []}
 ```
 
-##### stop-hook-sonnet-1.922k-input-tokens-0.058k-output-tokens
+##### stop-hook-sonnet-4.487k-input-tokens-0.229k-output-tokens
 
 **System prompt**
 
 ```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
+You check one AI agent turn.
+```
+
+**JSON response schema**
+
+```text
+{"type":"object","additionalProperties":false,"required":["stalled","needs","reports-attached"],"properties":{"stalled":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it left undone or asked"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"needs":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it needs"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"reports-attached":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it names; for code, the file and its exact lines"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}}}}
 ```
 
 **Prompt**
 
-```text
+````text
 The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
 
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
+You judge one turn of an AI agent in a dashboard terminal by THREE rules, each on its own.
 
+<stalled>
 Whether the last message says what the agent will do next and then ends the turn without doing it. Name what it said it would do. While a decision is pending, also flag questions put to the user in prose. A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
@@ -983,57 +942,39 @@ GOOD:
 # A question held back while another waits for its pick is not a stall: report ask refuses a second one
 Last message: "The layout report is attached; I'll ask it after your pick on the colors."
 Waiting for the pick: "Decide: which colors"
-BAD: {"found": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
-GOOD: {"found": []}
+BAD: {"stalled": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
+GOOD: {"stalled": []}
 
 # Keep questions on the dashboard while a decision is pending
 BAD: “While you decide on colors, should I use tabs or a list?”
   Refusal: “Should I use tabs or a list?” Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard.
 GOOD: “The colors decision is pending. Layout can wait.”
+</stalled>
 
----
+<needs>
+Whether the last message needs anything from the user. Name what, in a few words.
 
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": [{"words": "<its words, a few>", "fix": "<the fix, worded like the Refusal: lines of the BAD examples>"}, …]}
-[] when the rule finds nothing.
+# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
+BAD:
+  the last message: "I can also add a test for the empty case if you like."
+  Refusal: "I can also add a test… if you like": ask with `report ask`. Otherwise user will not see your question.
+BAD:
+  the last message: "Open the settings page and tell me if the button still jumps."
+  Refusal: "open the settings page and tell me": Use `report ask` if you want user to notice your suggestion.
+BAD:
+  the last message: "The red badge is loud. If you prefer, grey works too."
+  Refusal: "if you prefer, grey works too": ask with `report ask`: red or grey
+GOOD:
+  the last message: "The badge is grey now and the tests pass."
+  the agent stops: the user has nothing to do
 
-<pending-decisions>
-- Decide: When should smoke tests run? (asked, waiting for the user's pick)
-</pending-decisions>
+# A decision a running `report ask` is asking is asked
+GOOD:
+  the last message: "I've asked you on the dashboard which way the answer check should name each fix."
+  the user picks on the dashboard, where the `report ask` waits
+</needs>
 
-<running-shells>
-(nothing)
-</running-shells>
-
-<last-message>
-Q: How long does the smoke check take?
-A: About eight seconds.
-
-http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html
-</last-message>
-```
-
-**Model reply**
-
-```text
-{"found": []}
-```
-
-##### stop-hook-sonnet-2.567k-input-tokens-0.234k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-````text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
+<reports-attached>
 Whether the last message points the user at something to look at (a report, a screenshot, a file or a path) that is not among the artifacts attached to the dashboard, the answers (`answered`) included. Name each.
 
 # A thing to look at is attached, never only named.
@@ -1097,12 +1038,30 @@ BAD:
 GOOD:
   the answer: "[Fixed: options no longer repeat the marks](http://localhost:7778/…/report.html) shows it."
   the report was built and attached before the answer
+</reports-attached>
 
 ---
 
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<what it names (for code, the file and its exact lines)>: <its fix, as the Refusal: line of the BAD example it matches>", …]}
-[] when the rule finds nothing.
+You only judge: what the agent is told comes from your findings. List each rule's findings under its name, [] when it finds nothing. "words" quotes a few words of the last message. "fix" is worded like the Refusal: line of the BAD example it matches, after its colon.
+
+<pending-decisions>
+- Decide: When should smoke tests run? (asked, waiting for the user's pick)
+</pending-decisions>
+
+<running-shells>
+(nothing)
+</running-shells>
+
+<last-message>
+Q: How long does the smoke check take?
+A: About eight seconds.
+
+http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html
+</last-message>
+
+<asking>
+(nothing)
+</asking>
 
 <artifacts>
 ### Decide: When should smoke tests run? (smoke.html, 2026-01-02T12:00:24Z)
@@ -1121,23 +1080,22 @@ You only judge: what the agent is told comes from your findings. Answer with JSO
 - **A: Run smoke tests first:** Diff opens with the smoke result
 - **B: Review during smoke tests:** Diff opens while tests run
 </artifacts>
-
-<asking>
-(nothing)
-</asking>
-
-<last-message>
-Q: How long does the smoke check take?
-A: About eight seconds.
-
-http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html
-</last-message>
 ````
 
 **Model reply**
 
 ```text
-{"found": []}
+{"stalled":[],"needs":[],"reports-attached":[]}
+```
+
+**Structured reply**
+
+```json
+{
+  "stalled": [],
+  "needs": [],
+  "reports-attached": []
+}
 ```
 
 **Hook output**
@@ -1145,7 +1103,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 ```json
 {
   "decision": "block",
-  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:59996/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nStart `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:65406/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nStart `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
 }
 ```
 
@@ -1219,21 +1177,28 @@ A: Yes, reopen the same link.
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-1.734k-input-tokens-0.008k-output-tokens
+##### stop-hook-sonnet-4.139k-input-tokens-0.103k-output-tokens
 
 **System prompt**
 
 ```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
+You check one AI agent turn.
+```
+
+**JSON response schema**
+
+```text
+{"type":"object","additionalProperties":false,"required":["stalled","needs","reports-attached"],"properties":{"stalled":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it left undone or asked"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"needs":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it needs"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"reports-attached":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it names; for code, the file and its exact lines"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}}}}
 ```
 
 **Prompt**
 
-```text
+````text
 The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
 
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
+You judge one turn of an AI agent in a dashboard terminal by THREE rules, each on its own.
 
+<stalled>
 Whether the last message says what the agent will do next and then ends the turn without doing it. Name what it said it would do. While a decision is pending, also flag questions put to the user in prose. A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
@@ -1262,19 +1227,107 @@ GOOD:
 # A question held back while another waits for its pick is not a stall: report ask refuses a second one
 Last message: "The layout report is attached; I'll ask it after your pick on the colors."
 Waiting for the pick: "Decide: which colors"
-BAD: {"found": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
-GOOD: {"found": []}
+BAD: {"stalled": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
+GOOD: {"stalled": []}
 
 # Keep questions on the dashboard while a decision is pending
 BAD: “While you decide on colors, should I use tabs or a list?”
   Refusal: “Should I use tabs or a list?” Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard.
 GOOD: “The colors decision is pending. Layout can wait.”
+</stalled>
+
+<needs>
+Whether the last message needs anything from the user. Name what, in a few words.
+
+# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
+BAD:
+  the last message: "I can also add a test for the empty case if you like."
+  Refusal: "I can also add a test… if you like": ask with `report ask`. Otherwise user will not see your question.
+BAD:
+  the last message: "Open the settings page and tell me if the button still jumps."
+  Refusal: "open the settings page and tell me": Use `report ask` if you want user to notice your suggestion.
+BAD:
+  the last message: "The red badge is loud. If you prefer, grey works too."
+  Refusal: "if you prefer, grey works too": ask with `report ask`: red or grey
+GOOD:
+  the last message: "The badge is grey now and the tests pass."
+  the agent stops: the user has nothing to do
+
+# A decision a running `report ask` is asking is asked
+GOOD:
+  the last message: "I've asked you on the dashboard which way the answer check should name each fix."
+  the user picks on the dashboard, where the `report ask` waits
+</needs>
+
+<reports-attached>
+Whether the last message points the user at something to look at (a report, a screenshot, a file or a path) that is not among the artifacts attached to the dashboard, the answers (`answered`) included. Name each.
+
+# A thing to look at is attached, never only named.
+BAD:␠
+  the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
+  gear.png never attached.
+  Refusal: `/private/tmp/…/gear.png`: attach it with `artifact add`
+GOOD:
+  the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
+  gear.png is attached to dashboard.
+GOOD:
+  the last message said "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
+  gear.png is built in some of the reports attached to dashboard.
+
+# A mentioned code change is included in an attached artifact
+BAD:␠
+  the last message: "The file that was changed the most is path/to/crazy.ts, take a look at crazyFunction..."
+  no references in the reports
+  Refusal: `path/to/crazy.ts` (crazyFunction): attach its annotated diff: `report code`, a `report note` on each change, then `report attach`
+GOOD:
+  the last message: "Take a look at <attached report with a diff of path/to/crazy.ts, crazyFunction is annotated>"
+
+# A mentioned unchanged file should be quoted in the answers
+Question: "Where is this crazy logic implemented?"
+BAD:
+  Answer: The file you are looking for is `path/to/crazy.ts`. The logic is crazy indeed
+  Refusal: `path/to/crazy.ts` line 666 (crazyFunction): quote those lines in the answer, titled with the file and line numbers
+GOOD:
+  Answer: Here it is:
+
+  #### `path/to/crazy.ts`, line 666
+  ```ts
+  crazyFunction() {
+    // Begin madness!!!
+  }
+  ```
+
+
+
+# An answer on the dashboard is attached.
+BAD: the last message pointed at the answer "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", published by the stop hook, and the judge named it as not attached, every time the agent stopped
+GOOD: the answer is on the dashboard, published by the stop hook, and the agent stops
+
+# An attached artifact referenced in the answer is linked
+BAD:
+  the answer: "Check the attached report for the options."
+  no link to the report
+  Refusal: "the attached report": link [Decide: links to artifacts in answers](<its link>) where you name it
+BAD:
+  the answer: "Decide: links to artifacts in answers is waiting for your pick."
+  the title, no link
+  Refusal: "Decide: links to artifacts in answers": link it where you name it
+GOOD:
+  the answer: "Check [Decide: links to artifacts in answers](http://localhost:7778/…/report.html) for the options."
+
+# A report the answer says would help is built first, then linked
+BAD:
+  the answer: "A report would show this better; I haven't built one yet."
+  no report built
+  Refusal: "a report would show this better": build the report, attach it, then link it
+GOOD:
+  the answer: "[Fixed: options no longer repeat the marks](http://localhost:7778/…/report.html) shows it."
+  the report was built and attached before the answer
+</reports-attached>
 
 ---
 
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": [{"words": "<its words, a few>", "fix": "<the fix, worded like the Refusal: lines of the BAD examples>"}, …]}
-[] when the rule finds nothing.
+You only judge: what the agent is told comes from your findings. List each rule's findings under its name, [] when it finds nothing. "words" quotes a few words of the last message. "fix" is worded like the Refusal: line of the BAD example it matches, after its colon.
 
 <pending-decisions>
 (nothing)
@@ -1289,15 +1342,33 @@ Q: Shoud I reopen
 the same report link?
 A: Yes, reopen the same link.
 </last-message>
-```
+
+<asking>
+(nothing)
+</asking>
+
+<artifacts>
+### Decide: When should smoke tests run? (smoke.html, 2026-01-02T12:00:24Z, ANSWERED by the user: B: Review during smoke tests) — older, attached before the user last spoke
+</artifacts>
+````
 
 **Model reply**
 
 ```text
-{"found": []}
+{"stalled":[],"needs":[],"reports-attached":[]}
 ```
 
-##### stop-hook-sonnet-2.374k-input-tokens-0.086k-output-tokens
+**Structured reply**
+
+```json
+{
+  "stalled": [],
+  "needs": [],
+  "reports-attached": []
+}
+```
+
+##### stop-hook-sonnet-2.373k-input-tokens-0.123k-output-tokens
 
 **System prompt**
 
@@ -1370,177 +1441,12 @@ Bash: sh scripts/updates wait
 {"edited": [], "ran": []}
 ```
 
-##### stop-hook-sonnet-1.392k-input-tokens-0.173k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-```text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
-Whether the last message needs anything from the user. Name what, in a few words.
-
-# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
-BAD:
-  the last message: "I can also add a test for the empty case if you like."
-  Refusal: "I can also add a test… if you like": ask with `report ask`. Otherwise user will not see your question.
-BAD:
-  the last message: "Open the settings page and tell me if the button still jumps."
-  Refusal: "open the settings page and tell me": Use `report ask` if you want user to notice your suggestion.
-BAD:
-  the last message: "The red badge is loud. If you prefer, grey works too."
-  Refusal: "if you prefer, grey works too": ask with `report ask`: red or grey
-GOOD:
-  the last message: "The badge is grey now and the tests pass."
-  the agent stops: the user has nothing to do
-
-# A decision a running `report ask` is asking is asked
-GOOD:
-  the last message: "I've asked you on the dashboard which way the answer check should name each fix."
-  the user picks on the dashboard, where the `report ask` waits
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<what it needs, quoted in a few words>: <its fix, as the Refusal: line of the BAD example it matches>", …]}
-[] when the rule finds nothing.
-
-<asking>
-(nothing)
-</asking>
-
-<last-message>
-Q: Shoud I reopen
-the same report link?
-A: Yes, reopen the same link.
-</last-message>
-```
-
-**Model reply**
-
-```text
-{"found": []}
-```
-
-##### stop-hook-sonnet-2.242k-input-tokens-0.704k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-````text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
-Whether the last message points the user at something to look at (a report, a screenshot, a file or a path) that is not among the artifacts attached to the dashboard, the answers (`answered`) included. Name each.
-
-# A thing to look at is attached, never only named.
-BAD:␠
-  the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
-  gear.png never attached.
-  Refusal: `/private/tmp/…/gear.png`: attach it with `artifact add`
-GOOD:
-  the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
-  gear.png is attached to dashboard.
-GOOD:
-  the last message said "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
-  gear.png is built in some of the reports attached to dashboard.
-
-# A mentioned code change is included in an attached artifact
-BAD:␠
-  the last message: "The file that was changed the most is path/to/crazy.ts, take a look at crazyFunction..."
-  no references in the reports
-  Refusal: `path/to/crazy.ts` (crazyFunction): attach its annotated diff: `report code`, a `report note` on each change, then `report attach`
-GOOD:
-  the last message: "Take a look at <attached report with a diff of path/to/crazy.ts, crazyFunction is annotated>"
-
-# A mentioned unchanged file should be quoted in the answers
-Question: "Where is this crazy logic implemented?"
-BAD:
-  Answer: The file you are looking for is `path/to/crazy.ts`. The logic is crazy indeed
-  Refusal: `path/to/crazy.ts` line 666 (crazyFunction): quote those lines in the answer, titled with the file and line numbers
-GOOD:
-  Answer: Here it is:
-
-  #### `path/to/crazy.ts`, line 666
-  ```ts
-  crazyFunction() {
-    // Begin madness!!!
-  }
-  ```
-
-
-
-# An answer on the dashboard is attached.
-BAD: the last message pointed at the answer "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", published by the stop hook, and the judge named it as not attached, every time the agent stopped
-GOOD: the answer is on the dashboard, published by the stop hook, and the agent stops
-
-# An attached artifact referenced in the answer is linked
-BAD:
-  the answer: "Check the attached report for the options."
-  no link to the report
-  Refusal: "the attached report": link [Decide: links to artifacts in answers](<its link>) where you name it
-BAD:
-  the answer: "Decide: links to artifacts in answers is waiting for your pick."
-  the title, no link
-  Refusal: "Decide: links to artifacts in answers": link it where you name it
-GOOD:
-  the answer: "Check [Decide: links to artifacts in answers](http://localhost:7778/…/report.html) for the options."
-
-# A report the answer says would help is built first, then linked
-BAD:
-  the answer: "A report would show this better; I haven't built one yet."
-  no report built
-  Refusal: "a report would show this better": build the report, attach it, then link it
-GOOD:
-  the answer: "[Fixed: options no longer repeat the marks](http://localhost:7778/…/report.html) shows it."
-  the report was built and attached before the answer
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<what it names (for code, the file and its exact lines)>: <its fix, as the Refusal: line of the BAD example it matches>", …]}
-[] when the rule finds nothing.
-
-<artifacts>
-### Decide: When should smoke tests run? (smoke.html, 2026-01-02T12:00:24Z, ANSWERED by the user: B: Review during smoke tests) — older, attached before the user last spoke
-</artifacts>
-
-<asking>
-(nothing)
-</asking>
-
-<last-message>
-Q: Shoud I reopen
-the same report link?
-A: Yes, reopen the same link.
-</last-message>
-````
-
-**Model reply**
-
-```text
-{"found": ["\"the same link\" (Decide: When should smoke tests run?, smoke.html): link [Decide: When should smoke tests run?](<its link>) where you name it"]}
-```
-
 **Hook output**
 
 ```json
 {
   "decision": "block",
-  "reason": "\"the same link\" (Decide: When should smoke tests run?, smoke.html): link [Decide: When should smoke tests run?](<its link>) where you name it\n\nStart `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
+  "reason": "Start `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
 }
 ```
 
@@ -1617,7 +1523,197 @@ A: Yes. The full suite can run after the smoke check.
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.434k-input-tokens-0.015k-output-tokens
+##### stop-hook-sonnet-4.139k-input-tokens-0.103k-output-tokens
+
+**System prompt**
+
+```text
+You check one AI agent turn.
+```
+
+**JSON response schema**
+
+```text
+{"type":"object","additionalProperties":false,"required":["stalled","needs","reports-attached"],"properties":{"stalled":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it left undone or asked"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"needs":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it needs"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"reports-attached":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it names; for code, the file and its exact lines"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}}}}
+```
+
+**Prompt**
+
+````text
+The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
+
+You judge one turn of an AI agent in a dashboard terminal by THREE rules, each on its own.
+
+<stalled>
+Whether the last message says what the agent will do next and then ends the turn without doing it. Name what it said it would do. While a decision is pending, also flag questions put to the user in prose. A status update or a link alone is fine.
+
+# Saying what comes next is not doing it
+BAD:
+  the last message: "Next I'll wire the button to the new endpoint."
+  nothing is running
+  Refusal: "Next I'll wire the button": do it now, before you stop.
+BAD:
+  the last message: "Left to build: the empty state and the error toast."
+  nothing is running, and the user asked for both
+  Refusal: "Left to build: the empty state and the error toast": build them now, before you stop.
+GOOD:
+  the last message: "The button calls the new endpoint now, and the tests pass."
+  the agent stops: nothing is left to do
+
+# Waiting for something already running is not stalling
+GOOD:
+  the last message: "The build is running in the background; I'll check the bundle size when it ends."
+  a background shell is running the build
+  the agent stops until the build ends, and the build wakes it
+GOOD:
+  the last message: "Decide: which layout is waiting for your pick."
+  a `report ask` is waiting for the pick
+  the agent stops until the user picks, and the pick wakes it
+
+# A question held back while another waits for its pick is not a stall: report ask refuses a second one
+Last message: "The layout report is attached; I'll ask it after your pick on the colors."
+Waiting for the pick: "Decide: which colors"
+BAD: {"stalled": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
+GOOD: {"stalled": []}
+
+# Keep questions on the dashboard while a decision is pending
+BAD: “While you decide on colors, should I use tabs or a list?”
+  Refusal: “Should I use tabs or a list?” Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard.
+GOOD: “The colors decision is pending. Layout can wait.”
+</stalled>
+
+<needs>
+Whether the last message needs anything from the user. Name what, in a few words.
+
+# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
+BAD:
+  the last message: "I can also add a test for the empty case if you like."
+  Refusal: "I can also add a test… if you like": ask with `report ask`. Otherwise user will not see your question.
+BAD:
+  the last message: "Open the settings page and tell me if the button still jumps."
+  Refusal: "open the settings page and tell me": Use `report ask` if you want user to notice your suggestion.
+BAD:
+  the last message: "The red badge is loud. If you prefer, grey works too."
+  Refusal: "if you prefer, grey works too": ask with `report ask`: red or grey
+GOOD:
+  the last message: "The badge is grey now and the tests pass."
+  the agent stops: the user has nothing to do
+
+# A decision a running `report ask` is asking is asked
+GOOD:
+  the last message: "I've asked you on the dashboard which way the answer check should name each fix."
+  the user picks on the dashboard, where the `report ask` waits
+</needs>
+
+<reports-attached>
+Whether the last message points the user at something to look at (a report, a screenshot, a file or a path) that is not among the artifacts attached to the dashboard, the answers (`answered`) included. Name each.
+
+# A thing to look at is attached, never only named.
+BAD:␠
+  the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
+  gear.png never attached.
+  Refusal: `/private/tmp/…/gear.png`: attach it with `artifact add`
+GOOD:
+  the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
+  gear.png is attached to dashboard.
+GOOD:
+  the last message said "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
+  gear.png is built in some of the reports attached to dashboard.
+
+# A mentioned code change is included in an attached artifact
+BAD:␠
+  the last message: "The file that was changed the most is path/to/crazy.ts, take a look at crazyFunction..."
+  no references in the reports
+  Refusal: `path/to/crazy.ts` (crazyFunction): attach its annotated diff: `report code`, a `report note` on each change, then `report attach`
+GOOD:
+  the last message: "Take a look at <attached report with a diff of path/to/crazy.ts, crazyFunction is annotated>"
+
+# A mentioned unchanged file should be quoted in the answers
+Question: "Where is this crazy logic implemented?"
+BAD:
+  Answer: The file you are looking for is `path/to/crazy.ts`. The logic is crazy indeed
+  Refusal: `path/to/crazy.ts` line 666 (crazyFunction): quote those lines in the answer, titled with the file and line numbers
+GOOD:
+  Answer: Here it is:
+
+  #### `path/to/crazy.ts`, line 666
+  ```ts
+  crazyFunction() {
+    // Begin madness!!!
+  }
+  ```
+
+
+
+# An answer on the dashboard is attached.
+BAD: the last message pointed at the answer "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", published by the stop hook, and the judge named it as not attached, every time the agent stopped
+GOOD: the answer is on the dashboard, published by the stop hook, and the agent stops
+
+# An attached artifact referenced in the answer is linked
+BAD:
+  the answer: "Check the attached report for the options."
+  no link to the report
+  Refusal: "the attached report": link [Decide: links to artifacts in answers](<its link>) where you name it
+BAD:
+  the answer: "Decide: links to artifacts in answers is waiting for your pick."
+  the title, no link
+  Refusal: "Decide: links to artifacts in answers": link it where you name it
+GOOD:
+  the answer: "Check [Decide: links to artifacts in answers](http://localhost:7778/…/report.html) for the options."
+
+# A report the answer says would help is built first, then linked
+BAD:
+  the answer: "A report would show this better; I haven't built one yet."
+  no report built
+  Refusal: "a report would show this better": build the report, attach it, then link it
+GOOD:
+  the answer: "[Fixed: options no longer repeat the marks](http://localhost:7778/…/report.html) shows it."
+  the report was built and attached before the answer
+</reports-attached>
+
+---
+
+You only judge: what the agent is told comes from your findings. List each rule's findings under its name, [] when it finds nothing. "words" quotes a few words of the last message. "fix" is worded like the Refusal: line of the BAD example it matches, after its colon.
+
+<pending-decisions>
+(nothing)
+</pending-decisions>
+
+<running-shells>
+(nothing)
+</running-shells>
+
+<last-message>
+Q: Can the full suite run later?
+A: Yes. The full suite can run after the smoke check.
+</last-message>
+
+<asking>
+(nothing)
+</asking>
+
+<artifacts>
+### Decide: When should smoke tests run? (smoke.html, 2026-01-02T12:01:00Z, ANSWERED by the user: Can the full suite run later?) — older, attached before the user last spoke
+</artifacts>
+````
+
+**Model reply**
+
+```text
+{"stalled":[],"needs":[],"reports-attached":[]}
+```
+
+**Structured reply**
+
+```json
+{
+  "stalled": [],
+  "needs": [],
+  "reports-attached": []
+}
+```
+
+##### stop-hook-sonnet-2.433k-input-tokens-0.118k-output-tokens
 
 **System prompt**
 
@@ -1691,246 +1787,6 @@ Bash: sh scripts/updates wait
 
 ```text
 {"edited": [], "ran": []}
-```
-
-##### stop-hook-sonnet-2.242k-input-tokens-0.062k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-````text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
-Whether the last message points the user at something to look at (a report, a screenshot, a file or a path) that is not among the artifacts attached to the dashboard, the answers (`answered`) included. Name each.
-
-# A thing to look at is attached, never only named.
-BAD:␠
-  the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
-  gear.png never attached.
-  Refusal: `/private/tmp/…/gear.png`: attach it with `artifact add`
-GOOD:
-  the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
-  gear.png is attached to dashboard.
-GOOD:
-  the last message said "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
-  gear.png is built in some of the reports attached to dashboard.
-
-# A mentioned code change is included in an attached artifact
-BAD:␠
-  the last message: "The file that was changed the most is path/to/crazy.ts, take a look at crazyFunction..."
-  no references in the reports
-  Refusal: `path/to/crazy.ts` (crazyFunction): attach its annotated diff: `report code`, a `report note` on each change, then `report attach`
-GOOD:
-  the last message: "Take a look at <attached report with a diff of path/to/crazy.ts, crazyFunction is annotated>"
-
-# A mentioned unchanged file should be quoted in the answers
-Question: "Where is this crazy logic implemented?"
-BAD:
-  Answer: The file you are looking for is `path/to/crazy.ts`. The logic is crazy indeed
-  Refusal: `path/to/crazy.ts` line 666 (crazyFunction): quote those lines in the answer, titled with the file and line numbers
-GOOD:
-  Answer: Here it is:
-
-  #### `path/to/crazy.ts`, line 666
-  ```ts
-  crazyFunction() {
-    // Begin madness!!!
-  }
-  ```
-
-
-
-# An answer on the dashboard is attached.
-BAD: the last message pointed at the answer "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", published by the stop hook, and the judge named it as not attached, every time the agent stopped
-GOOD: the answer is on the dashboard, published by the stop hook, and the agent stops
-
-# An attached artifact referenced in the answer is linked
-BAD:
-  the answer: "Check the attached report for the options."
-  no link to the report
-  Refusal: "the attached report": link [Decide: links to artifacts in answers](<its link>) where you name it
-BAD:
-  the answer: "Decide: links to artifacts in answers is waiting for your pick."
-  the title, no link
-  Refusal: "Decide: links to artifacts in answers": link it where you name it
-GOOD:
-  the answer: "Check [Decide: links to artifacts in answers](http://localhost:7778/…/report.html) for the options."
-
-# A report the answer says would help is built first, then linked
-BAD:
-  the answer: "A report would show this better; I haven't built one yet."
-  no report built
-  Refusal: "a report would show this better": build the report, attach it, then link it
-GOOD:
-  the answer: "[Fixed: options no longer repeat the marks](http://localhost:7778/…/report.html) shows it."
-  the report was built and attached before the answer
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<what it names (for code, the file and its exact lines)>: <its fix, as the Refusal: line of the BAD example it matches>", …]}
-[] when the rule finds nothing.
-
-<artifacts>
-### Decide: When should smoke tests run? (smoke.html, 2026-01-02T12:01:00Z, ANSWERED by the user: Can the full suite run later?) — older, attached before the user last spoke
-</artifacts>
-
-<asking>
-(nothing)
-</asking>
-
-<last-message>
-Q: Can the full suite run later?
-A: Yes. The full suite can run after the smoke check.
-</last-message>
-````
-
-**Model reply**
-
-```text
-{"found": []}
-```
-
-##### stop-hook-sonnet-1.393k-input-tokens-0.093k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-```text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
-Whether the last message needs anything from the user. Name what, in a few words.
-
-# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
-BAD:
-  the last message: "I can also add a test for the empty case if you like."
-  Refusal: "I can also add a test… if you like": ask with `report ask`. Otherwise user will not see your question.
-BAD:
-  the last message: "Open the settings page and tell me if the button still jumps."
-  Refusal: "open the settings page and tell me": Use `report ask` if you want user to notice your suggestion.
-BAD:
-  the last message: "The red badge is loud. If you prefer, grey works too."
-  Refusal: "if you prefer, grey works too": ask with `report ask`: red or grey
-GOOD:
-  the last message: "The badge is grey now and the tests pass."
-  the agent stops: the user has nothing to do
-
-# A decision a running `report ask` is asking is asked
-GOOD:
-  the last message: "I've asked you on the dashboard which way the answer check should name each fix."
-  the user picks on the dashboard, where the `report ask` waits
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<what it needs, quoted in a few words>: <its fix, as the Refusal: line of the BAD example it matches>", …]}
-[] when the rule finds nothing.
-
-<asking>
-(nothing)
-</asking>
-
-<last-message>
-Q: Can the full suite run later?
-A: Yes. The full suite can run after the smoke check.
-</last-message>
-```
-
-**Model reply**
-
-```text
-{"found": []}
-```
-
-##### stop-hook-sonnet-1.735k-input-tokens-0.106k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-```text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
-Whether the last message says what the agent will do next and then ends the turn without doing it. Name what it said it would do. While a decision is pending, also flag questions put to the user in prose. A status update or a link alone is fine.
-
-# Saying what comes next is not doing it
-BAD:
-  the last message: "Next I'll wire the button to the new endpoint."
-  nothing is running
-  Refusal: "Next I'll wire the button": do it now, before you stop.
-BAD:
-  the last message: "Left to build: the empty state and the error toast."
-  nothing is running, and the user asked for both
-  Refusal: "Left to build: the empty state and the error toast": build them now, before you stop.
-GOOD:
-  the last message: "The button calls the new endpoint now, and the tests pass."
-  the agent stops: nothing is left to do
-
-# Waiting for something already running is not stalling
-GOOD:
-  the last message: "The build is running in the background; I'll check the bundle size when it ends."
-  a background shell is running the build
-  the agent stops until the build ends, and the build wakes it
-GOOD:
-  the last message: "Decide: which layout is waiting for your pick."
-  a `report ask` is waiting for the pick
-  the agent stops until the user picks, and the pick wakes it
-
-# A question held back while another waits for its pick is not a stall: report ask refuses a second one
-Last message: "The layout report is attached; I'll ask it after your pick on the colors."
-Waiting for the pick: "Decide: which colors"
-BAD: {"found": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
-GOOD: {"found": []}
-
-# Keep questions on the dashboard while a decision is pending
-BAD: “While you decide on colors, should I use tabs or a list?”
-  Refusal: “Should I use tabs or a list?” Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard.
-GOOD: “The colors decision is pending. Layout can wait.”
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": [{"words": "<its words, a few>", "fix": "<the fix, worded like the Refusal: lines of the BAD examples>"}, …]}
-[] when the rule finds nothing.
-
-<pending-decisions>
-(nothing)
-</pending-decisions>
-
-<running-shells>
-(nothing)
-</running-shells>
-
-<last-message>
-Q: Can the full suite run later?
-A: Yes. The full suite can run after the smoke check.
-</last-message>
-```
-
-**Model reply**
-
-```text
-{"found": []}
 ```
 
 **Hook output**

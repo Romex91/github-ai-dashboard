@@ -272,7 +272,10 @@ Consequences worth knowing before you change something:
 The two Decisions hooks (`skills/github-ai-dashboard-superpowers/scripts/hooks/`)
 hold every agent to the rules in `rules/ask.md` and `rules/stop/` of the same
 skill. Each file of `rules/stop/` and `rules/report/` is one AI check (`CHECKS` in
-`checks.ts`), its own model call with only the data it reads, all run at once.
+`checks.ts`), judged with only the data it reads. The stop hook asks `stalling`,
+`needs` and `reports-attached` in ONE call (`TURN_CHECKS`, `turnPrompt`), which
+answers under the keys `stalled`, `needs` and `reports-attached`; the other
+checks are a call each.
 `rules/stop/` judges a turn in the stop hook. `rules/report/` judges a decision
 report in `report ask` (`report-check.ts`), BEFORE the user is asked: at the
 stop it came after the question had already reached them. The first review per report per session includes any earlier versions and discussion. A pass or refusal marks the report reviewed. Later asks still check structure and rendering. Use `--new-decision` for a fresh chat. Each file is the built-in text of a prompt (`askHook`, `stopUnanswered`

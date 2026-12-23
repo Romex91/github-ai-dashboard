@@ -1544,15 +1544,17 @@ check('the A/B containers can only "ssh" to the fake host',
       JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content: '<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>' }),
       JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't4', content: 'Successfully stopped task: c3 (x)' }] } })].join('\n') + '\n');
     const running = readTranscript(file).running;
+    const { NO_TURN, TURN_SCHEMA, turnPrompt } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts');
+    const oneCall = turnPrompt((name) => name, NO_TURN);
     rmSync(file, { force: true });
     check('the stalling check reads the decisions waiting for the user and the shells still running, no other artifact',
       running.join('|') === 'Ask' && /stalling: \{\s*id: 'stopStalling', title: 'Stalling', reads: \['pending-decisions', 'running-shells', 'last-message'\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts')),
       'every artifact title, 13,000 characters, and no word of a shell still running');
-    // Its words and its fix as two fields: one string, "<its words>": <fix>, came back from Sonnet as an object or as broken
+    // Words and fix as two fields: one string, "<its words>": <fix>, came back from Sonnet as an object or as broken
     // JSON in 8 of 60 calls, and the agent was told [object Object] (2026-12-16).
-    check('the stalling check answers its words and its fix as two fields, and the hook joins them into one line',
-      /answers: '\{"found": \[\{"words": "<its words, a few>", "fix": /.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts'))
-        && /typeof one === 'object' && one \? `"\$\{\(one as \{ words: string \}\)\.words\}": \$\{\(one as \{ fix: string \}\)\.fix\}`/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
+    check('the checks of the one call answer words and fix as two fields, each under its key, and the hook joins them into one line',
+      ['stalled', 'needs', 'reports-attached'].every((key) => oneCall.includes(`<${key}>`)) && TURN_SCHEMA.required.join('|') === 'stalled|needs|reports-attached'
+        && /\{ schema: TURN_SCHEMA \}\)[\s\S]*?parsed\[CHECKS\[name\]\.key\]!\.map\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
       'the agent told [object Object] instead of what it left undone');
   }
   // 'Needs the user' and 'reports attached' are told the titles a running background `report ask` is sending the user
@@ -1590,7 +1592,7 @@ check('the A/B containers can only "ssh" to the fake host',
     check('the coop-log check judges the actions since the last coop log, read-only tools dropped, and makes no call when none',
       unlogged.length === 3 && unlogged[2] === 'Write: c.ts' && !unlogged.some((one) => one.startsWith('Read'))
         && /'coop-write': \{ id: 'stopCoopWrite', title: 'Cooperation log written', reads: \['unlogged-actions'\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts'))
-        && /\(name !== 'coop-write' \|\| context\.unlogged\.length > 0\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
+        && /context\.unlogged\.length > 0 \? \[judgeLog\(\)\] : \[\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
       'the last message judged against 40 log lines: a change it left out went unlogged');
   }
   // One waiting command per agent (the user, 2026-12-16): report ask returns once asked, and the pick reaches the agent
@@ -2247,27 +2249,28 @@ check('the settings gist is secret, and an A/B container never syncs',
     /if \(id === 'artifacts' \|\| id === 'askHook' \|\| isCheckPrompt\(id\)\) \{\s*this\.skillsEdited\(\);/.test(read('server/data/github-service.ts'))
       && /const actions = confirm \? confirmButton\(addr, confirm, query\) : promptsGear\(hookPrompts, query\);/.test(read('server/render/terminal-view.ts'))
       && /return \(\['askHook', \.\.\.CHECK_PROMPT_IDS\] as PromptId\[\]\)/.test(read('server/data/prompts.ts'))
-      && /if \(isCheckPrompt\(id\)\) return judgePrompt\(checkNamed\(id\), SLOT, NO_TURN\);/.test(read('server/data/prompt-docs.ts'))
-      && /askJson\(judgePrompt\(name, readCheck\(name\)\.says, turnText\(turn, CHECKS\[name\]\.reads\)\)/.test(stop),
+      && /return judgePrompt\(check, SLOT, NO_TURN\);\n  return turnPrompt\(/.test(read('server/data/prompt-docs.ts'))
+      && /askJson\(turnPrompt\(\(name\) => readCheck\(name\)\.says, turnText\(turn, reads\)\)/.test(stop)
+      && /askJson\(judgePrompt\('coop-write', readCheck\('coop-write'\)\.says, /.test(stop),
     'a saved rule that never reaches the hooks, or an editor that shows a prompt the hook does not send');
-  // One check per file. A stop check is its own model call with only what it reads, all at once (user: "multiple simple
-  // prompts running in parallel"); the report checks read the same report and session, so they are one call (user, 2026-12-16).
+  // One check per file. The stop checks on the last message are one call with one answer (the user, 2026-12-23: "merge the
+  // three prompts to one"), the cooperation log another at the same time; the report checks are one call (user, 2026-12-16).
   const stopPrompt = read(`${hooks}checks.ts`);
   const checkIds = [...stopPrompt.matchAll(/^  '?([\w-]+)'?: \{\s*id: '(\w+)'/gm)];
   const stopIds = (read('shared/types.ts').match(/export const CHECK_PROMPT_IDS = \[([^\]]*)\]/) || [])[1] ?? '';
-  check('the AI checks are one per rules/start, rules/stop or rules/report file; the stop checks each their own model call, run at once, one quality review per report and session, before the user is asked; their prompt ids are the shared ones',
+  check('the AI checks are one per rules/start, rules/stop or rules/report file; the turn checks one model call and the cooperation log another, run at once, one quality review per report and session, before the user is asked; their prompt ids are the shared ones',
     checkIds.length > 0
       && checkIds.every(([, name]) => ['start', 'stop', 'report'].some((level) => existsSync(new URL(`../skills/github-ai-dashboard-superpowers/rules/${level}/${name}.md`, import.meta.url))))
       && JSON.stringify(checkIds.map(([, , id]) => id)) === JSON.stringify([...stopIds.matchAll(/'(\w+)'/g)].map(([, id]) => id))
       && !existsSync(new URL('../skills/github-ai-dashboard-superpowers/rules/stop.md', import.meta.url))
-      && /const found = await Promise\.all\(names\.map\(async \(name\) => \(\{ name, found: await judge\(name\) \}\)\)\);/.test(stop)
+      && /const found = \(await Promise\.all\(\[judgeTurn\(\), \.\.\.\(context\.unlogged\.length > 0 \? \[judgeLog\(\)\] : \[\]\)\]\)\)\.flat\(\);/.test(stop)
       && /await askJson\(judgePrompt\('decision',/.test(read(`${hooks}report-check.ts`))
       // The report checks run in `report ask`, before the user is asked: judged at the stop, they came after the question.
       && (read(`${hooks}checks.ts`).match(/level: 'report' }/g) ?? []).length === 1
       && !/loadContext|refusals\.md|turnText/.test(read(`${hooks}report-check.ts`))
       && /hooks', 'report-check\.ts'/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
       && /export async function askJson/.test(read(`${hooks}claude.ts`)),
-    'one prompt judging every stop rule at once: the rules blur into each other, and one slow call holds every check');
+    'a turn that costs a model call per rule, or a check whose rule never reaches the judge');
 }
 
 // A decision report's chat holds only what was said about THAT report: the terminal's answers to words typed on another
@@ -2290,7 +2293,7 @@ check('a new decision skips prior discussion and isolates dashboard answers',
 // "the API should auto-format the refusal message without AI involvement").
 check('the coop-write check answers edited and ran, and code words the refusal',
   /answers: '\{"edited": \[/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts'))
-    && /if \(name === 'coop-write'\) \{/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
+    && /async function judgeLog\(\)[\s\S]*?parsed\.edited/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
     && /You edited \$\{String\(file\)\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
   'the AI writes the coop-write refusal in its own words again');
 

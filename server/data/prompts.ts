@@ -333,12 +333,12 @@ Use Markdown for plans and investigations without changes.
     // Read each time: an edit to the file is the text the next install puts on every machine.
     get builtIn() { return builtInFile('askHook'); },
   },
-  // One per AI check (CHECKS in the hooks' checks.ts), each its own model call: on a turn as it ends, or on a report as it is asked.
+  // One per AI check (CHECKS in the hooks' checks.ts), on a turn as it ends (the TURN_CHECKS share one call), or on a report as it is asked.
   ...Object.fromEntries(Object.values(CHECKS).map((check): [CheckPromptId, Definition] => [check.id, {
     title: `${(check as Check).level === 'report' ? 'Report check' : 'Stop check'}: ${check.title}`,
     usedBy: (check as Check).level === 'report'
       ? 'one review per report per session, including subject continuity when earlier versions and discussion are available'
-      : 'every turn an agent ends in a dashboard terminal: Opus judges it by this one rule, at the same time as the other checks, and the agent is sent back when it finds something. The "Refusal:" is what the agent is told',
+      : 'every turn an agent ends in a dashboard terminal: Sonnet judges it by this rule, and the agent is sent back when it finds something. The "Refusal:" is what the agent is told',
     placeholders: [],
     onSave: 'Saving installs the skill again, on the dashboard machine and on every connected ssh host. The next turn is judged with the new text.',
     get builtIn() { return builtInFile(check.id); },

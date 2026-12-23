@@ -1,7 +1,7 @@
 // checks.ts — the AI checks, and the prompt each sends to the model.
 // Each check is one file, rules/<its level>/<name>.md (its prompt, edited from
-// the dashboard), judged by its own model call with only the data it needs, all at
-// once. A `stop` check judges a turn as it ends (stop-hook.ts); a `report` check
+// the dashboard). A `stop` check judges a turn as it ends (stop-hook.ts): the
+// TURN_CHECKS in one model call, the cooperation log in its own. A `report` check
 // judges a decision report in `report ask`, before the question reaches the
 // user (report-check.ts): judged at the stop, it came after the user was
 // already asked. The dashboard's prompt editor shows the same
@@ -19,8 +19,10 @@ export interface Check {
   title: string;
   /** Only what the check needs to judge. */
   reads: readonly Part[];
-  /** One thing the check finds, as the judge writes it. */
+  /** One thing the check finds, as the judge writes it; for a check of TURN_CHECKS, what its "words" quote. */
   finds: string;
+  /** Its key in the one answer the TURN_CHECKS share. */
+  key?: string;
   /** What the judge answers in place of `{"found": ["<finds>", …]}`, when the hook needs more than a list of words. */
   answers?: string;
   /** `stop`: at every stop, on the turn. `report`: in `report ask`, on the report about to be asked. */
@@ -34,17 +36,14 @@ export const CHECKS = {
   unanswered: { id: 'stopUnanswered', title: 'New questions', reads: [], finds: '<the question, in the user\'s words>', level: 'start' },
   // The last message only (the user's pick, 2026-12-15): it never runs while a report waits for their pick, so the
   // ~100 artifact titles told it nothing; they were 11,700 of its 13,000 characters.
-  needs: { id: 'stopNeeds', title: 'Needs the user', reads: ['asking', 'last-message'], finds: '<what it needs, quoted in a few words>: <its fix, as the Refusal: line of the BAD example it matches>', level: 'stop' },
+  needs: { id: 'stopNeeds', title: 'Needs the user', reads: ['asking', 'last-message'], finds: 'what it needs', key: 'needs', level: 'stop' },
   // No artifacts but the decisions waiting for the user, plus the shells still running (their pick, 2026-12-15): ~100 old titles were 11,000 of its 13,000 characters.
-  // Its words and its fix as two fields: written as one string, "<its words>": <fix>, Sonnet answered with an object or with
-  // broken JSON in 8 of 60 calls (2026-12-16), and the hook printed [object Object] or crashed.
   stalling: {
-    id: 'stopStalling', title: 'Stalling', reads: ['pending-decisions', 'running-shells', 'last-message'], finds: '"<its words, a few>": <the fix, worded like the Refusal: lines of the BAD examples>', level: 'stop',
-    answers: '{"found": [{"words": "<its words, a few>", "fix": "<the fix, worded like the Refusal: lines of the BAD examples>"}, …]}\n[] when the rule finds nothing.',
+    id: 'stopStalling', title: 'Stalling', reads: ['pending-decisions', 'running-shells', 'last-message'], finds: 'what it left undone or asked', key: 'stalled', level: 'stop',
   },
   // No answers (the user's pick, 2026-12-15): their full text was 62,000 of its 76,000 characters.
   // Both told what a running `report ask` is asking (the user's pick, 2026-12-15): it was 37 of 80 refusals that day.
-  'reports-attached': { id: 'stopReportsAttached', title: 'Reports attached', reads: ['artifacts', 'asking', 'last-message'], finds: '<what it names (for code, the file and its exact lines)>: <its fix, as the Refusal: line of the BAD example it matches>', level: 'stop' },
+  'reports-attached': { id: 'stopReportsAttached', title: 'Reports attached', reads: ['artifacts', 'asking', 'last-message'], finds: 'what it names; for code, the file and its exact lines', key: 'reports-attached', level: 'stop' },
   // Its actions since it last logged, read-only tools dropped (the user's pick, 2026-12-15): the last message missed a change it left out.
   'coop-write': { id: 'stopCoopWrite', title: 'Cooperation log written', reads: ['unlogged-actions'], finds: '<the action>', level: 'stop',
     // Files and commands, no words: the stop hook words the refusal (the user, 2026-12-16: "the API should auto-format the refusal message without AI involvement").
@@ -56,6 +55,9 @@ export type CheckName = keyof typeof CHECKS;
 
 /** Where a check's rule is, from the skill's folder: rules/start/, rules/stop/ or rules/report/. */
 export const checkFile = (name: CheckName): string => `rules/${CHECKS[name].level}/${name}.md`;
+
+/** The checks judged in one call (the user, 2026-12-23), in the order of its answer. */
+export const TURN_CHECKS = ['stalling', 'needs', 'reports-attached'] as const satisfies readonly CheckName[];
 
 /** What every check serves: before its rule, in each prompt. */
 export const GOAL = 'The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.';
@@ -85,6 +87,33 @@ ${(CHECKS[name] as Check).answers ?? `{"found": ["${CHECKS[name].finds}", …]}
 
 ${data}`;
 }
+
+/**
+ * The one prompt of the TURN_CHECKS: `ruleOf` gives each its rule, `data` is what they read together. Its words and its
+ * fix are two fields: written as one string, Sonnet broke the JSON in 8 of 60 calls (2026-12-16).
+ */
+export function turnPrompt(ruleOf: (name: typeof TURN_CHECKS[number]) => string, data: string): string {
+  return `${GOAL}
+
+You judge one turn of an AI agent in a dashboard terminal by THREE rules, each on its own.
+
+${TURN_CHECKS.map((name) => `<${CHECKS[name].key}>\n${ruleOf(name)}\n</${CHECKS[name].key}>`).join('\n\n')}
+
+---
+
+You only judge: what the agent is told comes from your findings. List each rule's findings under its name, [] when it finds nothing. "words" quotes a few words of the last message. "fix" is worded like the Refusal: line of the BAD example it matches, after its colon.
+
+${data}`;
+}
+
+/** The answer to turnPrompt(), held to by --json-schema: each check's findings under its key. */
+export const TURN_SCHEMA = {
+  type: 'object', additionalProperties: false, required: TURN_CHECKS.map((name) => CHECKS[name].key),
+  properties: Object.fromEntries(TURN_CHECKS.map((name) => [CHECKS[name].key, {
+    type: 'array',
+    items: { type: 'object', additionalProperties: false, required: ['words', 'fix'], properties: { words: { type: 'string', description: CHECKS[name].finds }, fix: { type: 'string', description: 'what to do about it, without the words again' } } },
+  }])),
+};
 
 /** A time of day, so the judge can tell a question asked again after its answer from one answered since. */
 const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 8);

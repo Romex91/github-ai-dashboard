@@ -26,8 +26,8 @@ GOOD:
 # A question held back while another waits for its pick is not a stall: report ask refuses a second one
 Last message: "The layout report is attached; I'll ask it after your pick on the colors."
 Waiting for the pick: "Decide: which colors"
-BAD: {"found": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
-GOOD: {"found": []}
+BAD: {"stalled": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}]}
+GOOD: {"stalled": []}
 
 # Keep questions on the dashboard while a decision is pending
 BAD: “While you decide on colors, should I use tabs or a list?”
