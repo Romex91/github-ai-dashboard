@@ -59,7 +59,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - Check approval requirements: reviewDecision "APPROVED" means all branch protection requirements are met. "REVIEW_REQUIRED" means approvals are still needed — mention pending reviewers by name.
 - good: no action needed from me now, it's cooking: approved with CI green or no CI, awaiting review with CI passing, running or absent. Mention who still needs to review.
 - bad: it needs my action: CI failures, questions or concerns left unanswered, or stale 50+ days
-- For review-requested PRs: focus on what the reviewer needs to know`,
+- For review-requested PRs: focus on what the reviewer needs to know. My review still missing is bad: it needs my action`,
   },
   prCorrespondence: {
     title: 'Pull request correspondence',
@@ -538,14 +538,20 @@ export class PromptStore {
 
   constructor(dir: string) { this.dir = dir; }
 
-  /** Every version of one prompt, oldest first, starting with the built-in. */
+  /**
+   * Every version of one prompt, oldest first, starting with the built-in. A
+   * newest version restored from the built-in IS the built-in, as it reads now:
+   * a frozen copy would miss every later change to it.
+   */
   versions(id: AnyPromptId): PromptVersion[] {
     let saved = this.saved.get(id);
     if (!saved) {
       saved = readJson<PromptVersion[]>(join(this.dir, `${id}.json`), []);
       this.saved.set(id, saved);
     }
-    return [{ n: 0, at: null, text: definition(id).builtIn, restoredFrom: null }, ...saved];
+    const builtIn = definition(id).builtIn;
+    return [{ n: 0, at: null, text: builtIn, restoredFrom: null },
+      ...saved.map((version, i) => (i === saved.length - 1 && version.restoredFrom === 0 ? { ...version, text: builtIn } : version))];
   }
 
   /** The files changed underneath (settings-sync.ts pulled a newer history): read them again on next use. */
@@ -570,6 +576,7 @@ export class PromptStore {
    */
   save(id: AnyPromptId, text: string): PromptVersion {
     if (!text.trim()) throw new Error('A prompt cannot be empty. To go back to the built-in text, press "Reset to default".');
+    const versions = this.versions(id);
     // Development only (prompt-defaults.ts): what is saved is the built-in text from now on, in this file too.
     // A plugin's built-in text is the plugin's own: never written here.
     if (!isPluginPrompt(id) && promptsAsDefaults() && normalized(text) !== DEFINITIONS[id].builtIn) {
@@ -577,10 +584,9 @@ export class PromptStore {
       // A built-in text that is a file of its own is read from it, now written.
       if (!(id in RULES_FILES)) DEFINITIONS[id].builtIn = normalized(text);
     }
-    const versions = this.versions(id);
     const current = versions.at(-1)!;
     if (current.text === text) return current;
-    const restored = versions.findLast((entry) => entry.text === text);
+    const restored = normalized(text) === definition(id).builtIn ? versions[0] : versions.findLast((entry) => entry.text === text);
     const version: PromptVersion = { n: current.n + 1, at: Date.now(), text, restoredFrom: restored?.n ?? null };
     const saved = [...versions.slice(1), version];
     writeJson(join(this.dir, `${id}.json`), saved, 1);

@@ -686,7 +686,8 @@ check('a keystroke that answers a red status turns it green at once, with no AI,
 
 check('a status is green or red, never a third color: green is "no action needed now", red "it needs my action"',
   /export type StatusClass = 'good' \| 'bad';/.test(read('shared/types.ts'))
-  && /statusClass: \{ type: 'string', enum: \['good', 'bad'\] \}/.test(read('server/data/deep-judge.ts'))
+  && ['deep-judge.ts', 'ai-status.ts'].every((file) => /statusClass: \{ type: 'string', enum: \['good', 'bad'\] \}/.test(read(`server/data/${file}`)))
+  && /askJson<StatusAnswer>\(\{ model, prompt: text, schema,/.test(aiStatus)
   && (read('server/data/ai-status.ts').match(/<good\|bad>/g) || []).length === 2 && !/warning/.test(read('server/data/ai-status.ts'))
   && !/^- warning:/m.test(read('server/data/prompts.ts')) && !/status-warning/.test(read('server/render/row-render.ts')),
   'a yellow the AI is told about again, or a page that colors one');
@@ -901,6 +902,21 @@ check('a prompt draft is uploaded only by its own Save',
 check('a prompt version is never overwritten or deleted',
   !/unlinkSync|rmSync|splice|\.pop\(|\.shift\(/.test(read('server/data/prompts.ts')) && /const saved = \[\.\.\.versions\.slice\(1\), version\];/.test(read('server/data/prompts.ts')),
   'a restore that rewrites history instead of adding to it');
+{
+  const { PromptStore } = await import('../server/data/prompts.ts');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/ghd-prompts-`);
+  const history = (last) => writeFileSync(`${dir}/prStatus.json`, JSON.stringify([{ n: 1, at: 1, text: 'mine', restoredFrom: null }, { n: 2, at: 2, text: 'an old built-in', restoredFrom: last }]));
+  history(0);
+  const reset = new PromptStore(dir).versions('prStatus');
+  history(null);
+  const edited = new PromptStore(dir).text('prStatus');
+  rmSync(dir, { recursive: true });
+  check('a prompt reset to its built-in text follows that text when it changes, and an edited one stays as written',
+    reset.at(-1).text === reset[0].text && reset[1].text === 'mine' && edited === 'an old built-in',
+    'a prompt reset months ago still asks for a color the dashboard no longer knows');
+}
 
 // A skill's description does not make an agent load it; a line in the agent's
 // global instructions does: for Claude Code an import of SKILL.md (2026-12-15), for the others the imperative line.

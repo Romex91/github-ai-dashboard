@@ -1,5 +1,5 @@
 import { runIn, gh, daysSince, coalesce } from '../lib/helpers.ts';
-import { askClaude, askWithin, overLimit } from './claude.ts';
+import { askJson, askWithin, overLimit } from './claude.ts';
 import { limits, type StatusPrompt } from './limits.ts';
 import { readCacheEntry, writeCacheEntry, hashPrompt, type CacheEntry } from './ai-cache.ts';
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData } from './github-api.ts';
@@ -232,10 +232,30 @@ export function promptIdFor(item: DashItem): 'prStatus' | 'prCorrespondence' | '
   return correspondence ? 'prCorrespondence' : 'prStatus';
 }
 
-/** Green or red, nothing else: green is "no action needed from me now", red "it needs my action". */
-function statusClassOf(value: unknown, what: string): 'good' | 'bad' {
-  if (value === 'good' || value === 'bad') return value;
-  throw new Error(`${what}: the AI answered statusClass ${JSON.stringify(value)}, not "good" or "bad".`);
+type StatusAnswer = Pick<CacheEntry, 'statusText' | 'statusClass' | 'correspondence' | 'autoArchive'>;
+
+/**
+ * The answer's shape, which the claude CLI holds the model to. The user's rules
+ * can say anything, a third color too: the status is still green ("no action
+ * needed from me now") or red ("it needs my action").
+ */
+function answerSchema(id: PromptId): object {
+  const correspondence = id === 'prCorrespondence' || id === 'issueCorrespondence';
+  return {
+    type: 'object',
+    required: ['statusText', 'statusClass', ...(correspondence ? ['autoArchive', 'correspondence'] : [])],
+    properties: {
+      statusText: { type: 'string' },
+      statusClass: { type: 'string', enum: ['good', 'bad'] },
+      ...(correspondence ? {
+        autoArchive: { type: 'boolean' },
+        correspondence: {
+          type: 'array',
+          items: { type: 'object', required: ['author', 'text'], properties: { author: { type: 'string' }, text: { type: 'string' }, url: { type: 'string' } } },
+        },
+      } : {}),
+    },
+  };
 }
 
 /** The whole haiku prompt: the fixed frame, around the row's data and the editable `rules`. */
@@ -400,17 +420,14 @@ export async function judgeItem(item: DashItem, me: Me, listed: (url: string) =>
   const cacheKey = hashPrompt(`${model}\n${prompt}`);
   const ask = async (): Promise<CacheEntry> => {
     const limit = limits.of(promptIdFor(item));
-    const parsed = await askWithin(prompt, async (text) => {
-      const raw = (await askClaude({ model, prompt: text, reason: `row judgement: ${item.repo}#${item.number}` })).result ?? '';
-      const match = raw.match(/\{[\s\S]*\}/);
-      return JSON.parse(match ? match[0] : raw);
-    }, (answer) => overLimit([
+    const schema = answerSchema(promptIdFor(asked));
+    const parsed = await askWithin(prompt, (text) => askJson<StatusAnswer>({ model, prompt: text, schema, reason: `row judgement: ${item.repo}#${item.number}` }), (answer) => overLimit([
       ['statusText', answer.statusText],
-      ...((answer.correspondence || []) as { text?: string }[]).map((entry, n): [string, string | undefined] => [`correspondence[${n}].text`, entry.text]),
+      ...(answer.correspondence ?? []).map((entry, n): [string, string | undefined] => [`correspondence[${n}].text`, entry.text]),
     ], limit), `${item.repo}#${item.number}`);
     const answered: CacheEntry = {
       statusText: parsed.statusText || 'Unknown',
-      statusClass: statusClassOf(parsed.statusClass, `${item.repo}#${item.number}`),
+      statusClass: parsed.statusClass,
       correspondence: parsed.correspondence || null,
       autoArchive: parsed.autoArchive === true,
       timestamp: new Date().toISOString(),
