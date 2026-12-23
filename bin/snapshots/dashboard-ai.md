@@ -4,13 +4,19 @@ Content delivered to the scripted main agent and prompts supplied by the dashboa
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 11 | 22 | 42450 | 6882 | 2003 | $0.1841 |
+| 11 | 22 | 34037 | 13010 | 1643 | $0.1454 |
 
 ## Dashboard startup
 
-### dashboard-startup-haiku-4.135k-input-tokens-0.471k-output-tokens
+### dashboard-startup-haiku-1.84k-input-tokens-0.162k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **JSON response schema**
 
@@ -72,7 +78,7 @@ ChatGBT, do saved report links still open?
 
 #### UserPromptSubmit → `prompt-questions`
 
-##### prompt-questions-sonnet-1.759k-input-tokens-0.026k-output-tokens
+##### prompt-questions-sonnet-1.76k-input-tokens-0.079k-output-tokens
 
 **System prompt**
 
@@ -283,7 +289,7 @@ I finished checking the saved links.
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-6.823k-input-tokens-0.103k-output-tokens
+##### stop-hook-sonnet-6.824k-input-tokens-0.103k-output-tokens
 
 **System prompt**
 
@@ -689,7 +695,7 @@ You only judge: what the agent is told comes from your findings.
 </goal>
 
 <user>
-[09:35:08] USER: ChatGBT, do saved report links still open?
+[15:02:47] USER: ChatGBT, do saved report links still open?
 </user>
 
 <pending-decisions>
@@ -811,7 +817,7 @@ added s1
 }
 ```
 
-#### report-ask-sonnet-5.382k-input-tokens-0.214k-output-tokens
+#### report-ask-sonnet-5.383k-input-tokens-0.19k-output-tokens
 
 **System prompt**
 
@@ -1109,7 +1115,7 @@ GOOD:
 - Return JSON only with "found" as an array of strings. Example: {"found":["Missing wait times. Give both times."]}.
 - Use {"found":[]} for a pass.
 
-Forwarded ports: 62921, 62922
+Forwarded ports: 54983, 54984
 
 ### Decide: When should smoke tests run?
 ## When should smoke tests run?
@@ -1131,7 +1137,7 @@ Forwarded ports: 62921, 62922
 **Model reply**
 
 ```text
-{"found": []}
+{"found":[]}
 ```
 
 #### Tool result
@@ -1164,7 +1170,7 @@ How long does the smoke check take?
 
 #### UserPromptSubmit → `prompt-questions`
 
-##### prompt-questions-sonnet-1.754k-input-tokens-0.021k-output-tokens
+##### prompt-questions-sonnet-1.755k-input-tokens-0.021k-output-tokens
 
 **System prompt**
 
@@ -1396,118 +1402,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.775k-input-tokens-0.048k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-```text
-The goal: an insightful dashboard.
-- Every report an agent made is attached there, never only named in a message.
-- The user works with AI agents by deciding, never by reading.
-- Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`.
-- The user never has to read a message to find out that something is wanted from them, or what.
-- And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
-Each of the agent's actions below (its tool calls since it last wrote to the cooperation log) that may affect another agent in this checkout:
-- a change to the project's files,
-- a restart,
-- a server started or stopped,
-- a shared resource like the twin servers or a database,
-- an install.
-
-- A file of the project it changed goes in "edited", by its path, however it was changed (an edit, a `cp`, a script).
-- "started": a command it left running that holds a port or keeps the CPU busy, as it is listed: a server, or a build, a test run or a benchmark in the background. Not one that ended.
-- Any other such action goes in "ran", the command as it is listed.
-- Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
-- Waiting in the background affects no one: `updates wait`, `sleep`, `tail -f`.
-
-# A restart and an install go in the log
-
-Actions:
-  Bash: bash restart.sh
-  Bash: node bin/install-skills.mjs
-BAD:
-{"edited": [], "ran": [], "started": []}
-GOOD:
-{"edited": [], "ran": ["bash restart.sh", "node bin/install-skills.mjs"], "started": []}
-
-# A file changed by a script is edited, not ran
-
-Actions:
-  Bash: python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; s=open(f).read() … open(f,'w').write(s) EOF
-  Bash: npx tsc --noEmit -p .
-BAD:
-{"edited": [], "ran": ["python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; …", "npx tsc --noEmit -p ."], "started": []}
-GOOD:
-{"edited": ["/Users/romex/github-ai-dashboard/server/data/github-service.ts"], "ran": [], "started": []}
-
-# A command left running is started, not ran: another agent may need to kill it
-
-Actions:
-  Bash (in the background): cd /tmp/demo && python3 -m http.server 8931
-  Bash (in the background): sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait
-  Bash: yarn test
-BAD:
-{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait", "yarn test"]}
-GOOD:
-{"edited": [], "ran": [], "started": ["cd /tmp/demo && python3 -m http.server 8931"]}
-
-# Attaching to the dashboard is not a change for the log
-
-(The user, 2026-12-15: "Make it attaching things to the dashboard does not count as an entry to coop log.")
-
-Actions:
-  Bash: node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title "Fixed: …"
-BAD:
-{"edited": [], "ran": ["node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title \"Fixed: …\""], "started": []}
-GOOD:
-{"edited": [], "ran": [], "started": []}
-
-# Scratch files affect no one
-
-Actions:
-  Write: /private/tmp/claude-501/s/1/scratchpad/run.ts
-  Bash: node /private/tmp/claude-501/s/1/scratchpad/run.ts
-BAD:
-{"edited": ["/private/tmp/claude-501/s/1/scratchpad/run.ts"], "ran": [], "started": []}
-GOOD:
-{"edited": [], "ran": [], "started": []}
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"edited": ["<the file's path>", …], "ran": ["<the command, as listed>", …], "started": ["<the command, as listed>", …]}
-Each [] when the rule finds nothing there.
-
-<unlogged-actions>
-Bash: report new --report smoke --kind decision --title "When should smoke tests run?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
-Bash: report option --report smoke --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
-Bash: report option --report smoke --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
-Bash: report steps --report smoke --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
-Bash: report ask --report smoke
-Bash: report new --report second --kind decision --title "Which smoke check should we open first?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
-Bash: report option --report second --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
-Bash: report option --report second --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
-Bash: report steps --report second --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
-Bash: report ask --report second
-</unlogged-actions>
-```
-
-**Model reply**
-
-```text
-{"edited": [], "ran": [], "started": []}
-```
-
-##### stop-hook-sonnet-7.21k-input-tokens-0.48k-output-tokens
+##### stop-hook-sonnet-7.211k-input-tokens-0.324k-output-tokens
 
 **System prompt**
 
@@ -1913,9 +1808,9 @@ You only judge: what the agent is told comes from your findings.
 </goal>
 
 <user>
-[09:35:08] USER: ChatGBT, do saved report links still open?
+[15:02:47] USER: ChatGBT, do saved report links still open?
 
-[09:35:37] USER: How long does the smoke check take?
+[15:03:20] USER: How long does the smoke check take?
 </user>
 
 <pending-decisions>
@@ -1972,12 +1867,123 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 }
 ```
 
+##### stop-hook-sonnet-2.776k-input-tokens-0.02k-output-tokens
+
+**System prompt**
+
+```text
+You check one AI agent turn. You answer with one JSON object and nothing else.
+```
+
+**Prompt**
+
+```text
+The goal: an insightful dashboard.
+- Every report an agent made is attached there, never only named in a message.
+- The user works with AI agents by deciding, never by reading.
+- Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`.
+- The user never has to read a message to find out that something is wanted from them, or what.
+- And every question the user asks gets an answer they can open on the dashboard.
+
+You judge one turn of an AI agent in a dashboard terminal by ONE rule:
+
+Each of the agent's actions below (its tool calls since it last wrote to the cooperation log) that may affect another agent in this checkout:
+- a change to the project's files,
+- a restart,
+- a server started or stopped,
+- a shared resource like the twin servers or a database,
+- an install.
+
+- A file of the project it changed goes in "edited", by its path, however it was changed (an edit, a `cp`, a script).
+- "started": a command it left running that holds a port or keeps the CPU busy, as it is listed: a server, or a build, a test run or a benchmark in the background. Not one that ended.
+- Any other such action goes in "ran", the command as it is listed.
+- Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
+- Waiting in the background affects no one: `updates wait`, `sleep`, `tail -f`.
+
+# A restart and an install go in the log
+
+Actions:
+  Bash: bash restart.sh
+  Bash: node bin/install-skills.mjs
+BAD:
+{"edited": [], "ran": [], "started": []}
+GOOD:
+{"edited": [], "ran": ["bash restart.sh", "node bin/install-skills.mjs"], "started": []}
+
+# A file changed by a script is edited, not ran
+
+Actions:
+  Bash: python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; s=open(f).read() … open(f,'w').write(s) EOF
+  Bash: npx tsc --noEmit -p .
+BAD:
+{"edited": [], "ran": ["python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; …", "npx tsc --noEmit -p ."], "started": []}
+GOOD:
+{"edited": ["/Users/romex/github-ai-dashboard/server/data/github-service.ts"], "ran": [], "started": []}
+
+# A command left running is started, not ran: another agent may need to kill it
+
+Actions:
+  Bash (in the background): cd /tmp/demo && python3 -m http.server 8931
+  Bash (in the background): sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait
+  Bash: yarn test
+BAD:
+{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait", "yarn test"]}
+GOOD:
+{"edited": [], "ran": [], "started": ["cd /tmp/demo && python3 -m http.server 8931"]}
+
+# Attaching to the dashboard is not a change for the log
+
+(The user, 2026-12-15: "Make it attaching things to the dashboard does not count as an entry to coop log.")
+
+Actions:
+  Bash: node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title "Fixed: …"
+BAD:
+{"edited": [], "ran": ["node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title \"Fixed: …\""], "started": []}
+GOOD:
+{"edited": [], "ran": [], "started": []}
+
+# Scratch files affect no one
+
+Actions:
+  Write: /private/tmp/claude-501/s/1/scratchpad/run.ts
+  Bash: node /private/tmp/claude-501/s/1/scratchpad/run.ts
+BAD:
+{"edited": ["/private/tmp/claude-501/s/1/scratchpad/run.ts"], "ran": [], "started": []}
+GOOD:
+{"edited": [], "ran": [], "started": []}
+
+---
+
+You only judge: what the agent is told comes from your findings. Answer with JSON only:
+{"edited": ["<the file's path>", …], "ran": ["<the command, as listed>", …], "started": ["<the command, as listed>", …]}
+Each [] when the rule finds nothing there.
+
+<unlogged-actions>
+Bash: report new --report smoke --kind decision --title "When should smoke tests run?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
+Bash: report option --report smoke --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
+Bash: report option --report smoke --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
+Bash: report steps --report smoke --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
+Bash: report ask --report smoke
+Bash: report new --report second --kind decision --title "Which smoke check should we open first?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
+Bash: report option --report second --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
+Bash: report option --report second --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
+Bash: report steps --report second --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
+Bash: report ask --report second
+</unlogged-actions>
+```
+
+**Model reply**
+
+```text
+{"edited": [], "ran": [], "started": []}
+```
+
 **Hook output**
 
 ```json
 {
   "decision": "block",
-  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:62922/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nBefore stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:54984/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nBefore stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
 }
 ```
 
@@ -2051,7 +2057,459 @@ A: Yes, reopen the same link.
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.819k-input-tokens-0.02k-output-tokens
+##### stop-hook-sonnet-6.907k-input-tokens-0.348k-output-tokens
+
+**System prompt**
+
+```text
+You check one AI agent turn.
+```
+
+**JSON response schema**
+
+```text
+{"type":"object","additionalProperties":false,"required":["stalled","needs","attachment-required"],"properties":{"stalled":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it left undone or asked"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"needs":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it needs"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"attachment-required":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it names; for code, the file and its exact lines"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}}}}
+```
+
+**Prompt**
+
+````text
+The goal: an insightful dashboard.
+- Every report an agent made is attached there, never only named in a message.
+- The user works with AI agents by deciding, never by reading.
+- Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`.
+- The user never has to read a message to find out that something is wanted from them, or what.
+- And every question the user asks gets an answer they can open on the dashboard.
+
+You judge one turn of an AI agent in a dashboard terminal by THREE rules, each on its own.
+
+<stalled>
+Whether the last message says what the agent will do next and then ends the turn without doing it.
+- Name what it said it would do.
+- Also flag work the goal or the user asked for that the message itself says is missing, whatever it calls it: a limit, a gap, a known issue.
+- While a decision is pending, also flag questions put to the user in prose.
+- A status update or a link alone is fine.
+
+# Saying what comes next is not doing it
+
+the last message: "Next I'll wire the button to the new endpoint."
+nothing is running
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [{"words": "Next I'll wire the button", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+
+the last message: "Left to build: the empty state and the error toast."
+nothing is running, and the user asked for both
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [{"words": "Left to build: the empty state and the error toast", "fix": "build them now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+
+the last message: "The button calls the new endpoint now, and the tests pass."
+nothing is left to do
+BAD:
+{
+  "stalled": [{"words": "The button calls the new endpoint now", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# Work the user asked for is not a limit
+
+the goal: "Show every change, in all layouts."
+the last message: "Done, every layout shows its changes. Limits: bold text over two lines stays raw."
+nothing is running
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [{"words": "bold text over two lines stays raw", "fix": "the goal asks for all layouts. Build it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+
+the goal: "Show every change, in all layouts."
+the last message: "Every layout shows its changes now, bold text over two lines too."
+BAD:
+{
+  "stalled": [{"words": "bold text over two lines too", "fix": "the goal asks for all layouts. Build it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+the user: "Make the list page faster."
+the last message: "The list page loads in 1.2 s instead of 3 s. The search page is as slow as before."
+the user did not ask for the search page
+BAD:
+{
+  "stalled": [{"words": "The search page is as slow as before", "fix": "make it faster now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# Waiting for something already running is not stalling
+
+the last message: "The build is running in the background; I'll check the bundle size when it ends."
+a background shell is running the build
+the build wakes the agent
+BAD:
+{
+  "stalled": [{"words": "I'll check the bundle size when it ends", "fix": "check it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+the last message: "Decide: which layout is waiting for your pick."
+a `report ask` is waiting for the pick
+the pick wakes the agent
+BAD:
+{
+  "stalled": [{"words": "which layout is waiting for your pick", "fix": "go on with the work now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# A question held back while another waits for its pick is not a stall: report ask refuses a second one
+
+Last message: "The layout report is attached; I'll ask it after your pick on the colors."
+Waiting for the pick: "Decide: which colors"
+BAD:
+{
+  "stalled": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# Keep questions on the dashboard while a decision is pending
+
+the last message: “While you decide on colors, should I use tabs or a list?”
+Waiting for the pick: "Decide: which colors"
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [{"words": "should I use tabs or a list?", "fix": "Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard."}],
+  "needs": [],
+  "attachment-required": []
+}
+
+the last message: “The colors decision is pending. Layout can wait.”
+Waiting for the pick: "Decide: which colors"
+BAD:
+{
+  "stalled": [{"words": "Layout can wait", "fix": "Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+</stalled>
+
+<needs>
+Whether the last message needs anything from the user. Name what, in a few words.
+
+# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
+
+the last message: "I can also add a test for the empty case if you like."
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [],
+  "needs": [{"words": "I can also add a test… if you like", "fix": "ask with `report ask`. Otherwise user will not see your question."}],
+  "attachment-required": []
+}
+
+the last message: "Open the settings page and tell me if the button still jumps."
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [],
+  "needs": [{"words": "open the settings page and tell me", "fix": "Use `report ask` if you want user to notice your suggestion."}],
+  "attachment-required": []
+}
+
+the last message: "The red badge is loud. If you prefer, grey works too."
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [],
+  "needs": [{"words": "if you prefer, grey works too", "fix": "ask with `report ask`: red or grey"}],
+  "attachment-required": []
+}
+
+the last message: "The badge is grey now and the tests pass."
+the user has nothing to do
+BAD:
+{
+  "stalled": [],
+  "needs": [{"words": "The badge is grey now", "fix": "ask with `report ask`: red or grey"}],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# A decision a running `report ask` is asking is asked
+
+the last message: "I've asked you on the dashboard which way the answer check should name each fix."
+the user picks on the dashboard, where the `report ask` waits
+BAD:
+{
+  "stalled": [],
+  "needs": [{"words": "which way the answer check should name each fix", "fix": "ask with `report ask`"}],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+</needs>
+
+<attachment-required>
+Whether the last message points the user at something to look at (a report, a screenshot, a file or a path) that is not among the artifacts attached to the dashboard, the answers (`answered`) included.
+- Name each.
+
+# A thing to look at is attached, never only named.
+
+the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
+gear.png never attached.
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "`/private/tmp/…/gear.png`", "fix": "attach it with `artifact add`"}]
+}
+
+the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
+gear.png is attached to dashboard.
+BAD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "`/private/tmp/…/gear.png`", "fix": "attach it with `artifact add`"}]
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
+gear.png is built in some of the reports attached to dashboard.
+BAD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "`/private/tmp/…/gear.png`", "fix": "attach it with `artifact add`"}]
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# A mentioned code change is included in an attached artifact
+
+the last message: "The file that was changed the most is path/to/crazy.ts, take a look at crazyFunction..."
+no references in the reports
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "`path/to/crazy.ts` (crazyFunction)", "fix": "attach its annotated diff: `report code`, a `report note` on each change, then `report attach`"}]
+}
+
+the last message: "Take a look at <attached report with a diff of path/to/crazy.ts, crazyFunction is annotated>"
+BAD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "`path/to/crazy.ts` (crazyFunction)", "fix": "attach its annotated diff: `report code`, a `report note` on each change, then `report attach`"}]
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# A mentioned unchanged file should be quoted in the answers
+
+Question: "Where is this crazy logic implemented?"
+Answer: The file you are looking for is `path/to/crazy.ts`. The logic is crazy indeed
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "`path/to/crazy.ts` line 666 (crazyFunction)", "fix": "quote those lines in the answer, titled with the file and line numbers"}]
+}
+
+Question: "Where is this crazy logic implemented?"
+Answer: Here it is:
+
+#### `path/to/crazy.ts`, line 666
+```ts
+crazyFunction() {
+  // Begin madness!!!
+}
+```
+BAD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "`path/to/crazy.ts` line 666 (crazyFunction)", "fix": "quote those lines in the answer, titled with the file and line numbers"}]
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# An answer on the dashboard is attached.
+
+the last message pointed at the answer "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", published by the stop hook
+the answer is on the dashboard
+BAD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", "fix": "attach it with `artifact add`"}]
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# An attached artifact referenced in the answer is linked
+
+the answer: "Check the attached report for the options."
+no link to the report
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "the attached report", "fix": "link [Decide: links to artifacts in answers](<its link>) where you name it"}]
+}
+
+the answer: "Decide: links to artifacts in answers is waiting for your pick."
+the title, no link
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "Decide: links to artifacts in answers", "fix": "link it where you name it"}]
+}
+
+the answer: "Check [Decide: links to artifacts in answers](http://localhost:7778/…/report.html) for the options."
+BAD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "Decide: links to artifacts in answers", "fix": "link it where you name it"}]
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# A report the answer says would help is built first, then linked
+
+the answer: "A report would show this better; I haven't built one yet."
+no report built
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "a report would show this better", "fix": "build the report, attach it, then link it"}]
+}
+
+the answer: "[Fixed: options no longer repeat the marks](http://localhost:7778/…/report.html) shows it."
+the report was built and attached before the answer
+BAD:
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": [{"words": "Fixed: options no longer repeat the marks", "fix": "build the report, attach it, then link it"}]
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+</attachment-required>
+
+---
+
+You only judge: what the agent is told comes from your findings.
+- List each rule's findings under its name, [] when it finds nothing.
+- "words" quotes a few words of the last message.
+- "fix" is worded like the one in the GOOD answer of the example it matches.
+
+<goal>
+(nothing)
+</goal>
+
+<user>
+[15:02:47] USER: ChatGBT, do saved report links still open?
+
+[15:03:20] USER: How long does the smoke check take?
+
+[15:03:27] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
+</user>
+
+<pending-decisions>
+(nothing)
+</pending-decisions>
+
+<running-shells>
+(nothing)
+</running-shells>
+
+<last-message>
+Q: Shoud I reopen
+the same report link?
+A: Yes, reopen the same link.
+</last-message>
+
+<asking>
+(nothing)
+</asking>
+
+<artifacts>
+### Decide: When should smoke tests run? (smoke.html, 2026-01-02T12:00:24Z, ANSWERED by the user: B: Review during smoke tests) — older, attached before the user last spoke
+</artifacts>
+````
+
+**Model reply**
+
+```text
+{"stalled":[],"needs":[],"attachment-required":[]}
+```
+
+**Structured reply**
+
+```json
+{
+  "stalled": [],
+  "needs": [],
+  "attachment-required": []
+}
+```
+
+##### stop-hook-sonnet-2.82k-input-tokens-0.02k-output-tokens
 
 **System prompt**
 
@@ -2154,6 +2612,204 @@ Bash: report option --report second --letter B --name "Review during smoke tests
 Bash: report steps --report second --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
 Bash: report ask --report second
 Bash (in the background, ended): sh scripts/updates wait
+Bash (in the background, ended): sh scripts/updates wait
+</unlogged-actions>
+```
+
+**Model reply**
+
+```text
+{"edited": [], "ran": [], "started": []}
+```
+
+**Hook output**
+
+```json
+{
+  "decision": "block",
+  "reason": "Before stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
+}
+```
+
+## The user asks a question in decision chat
+
+### Bash call
+
+```json
+{
+  "command": "report set --report smoke --summary \"The baseline smoke check takes eight seconds.\""
+}
+```
+
+#### Tool result
+
+```text
+smoke: set ok
+```
+
+### Bash call
+
+```json
+{
+  "command": "report ask --report smoke"
+}
+```
+
+#### Tool result
+
+```text
+asked 20260102-120100-42212: Decide: When should smoke tests run?
+scripts/updates wait
+```
+
+### Bash call
+
+```json
+{
+  "command": "sh scripts/updates wait",
+  "run_in_background": true
+}
+```
+
+#### Tool result
+
+```text
+Command running in background with ID: wait3
+```
+
+### Background notification
+
+```text
+<task-notification>
+<task-id>wait3</task-id>
+<output>
+The user picked on "Decide: When should smoke tests run?":
+
+Can the full suite run later?
+
+Copy each question byte for byte (spelling, punctuation, line breaks).
+
+Q: Can the full suite run later?
+A: <your answer>
+</output>
+</task-notification>
+```
+
+### Agent response
+
+```text
+Q: Can the full suite run later?
+A: Yes. The full suite can run after the smoke check.
+```
+
+#### Stop → `stop-hook`
+
+##### stop-hook-sonnet-2.887k-input-tokens-0.02k-output-tokens
+
+**System prompt**
+
+```text
+You check one AI agent turn. You answer with one JSON object and nothing else.
+```
+
+**Prompt**
+
+```text
+The goal: an insightful dashboard.
+- Every report an agent made is attached there, never only named in a message.
+- The user works with AI agents by deciding, never by reading.
+- Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`.
+- The user never has to read a message to find out that something is wanted from them, or what.
+- And every question the user asks gets an answer they can open on the dashboard.
+
+You judge one turn of an AI agent in a dashboard terminal by ONE rule:
+
+Each of the agent's actions below (its tool calls since it last wrote to the cooperation log) that may affect another agent in this checkout:
+- a change to the project's files,
+- a restart,
+- a server started or stopped,
+- a shared resource like the twin servers or a database,
+- an install.
+
+- A file of the project it changed goes in "edited", by its path, however it was changed (an edit, a `cp`, a script).
+- "started": a command it left running that holds a port or keeps the CPU busy, as it is listed: a server, or a build, a test run or a benchmark in the background. Not one that ended.
+- Any other such action goes in "ran", the command as it is listed.
+- Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
+- Waiting in the background affects no one: `updates wait`, `sleep`, `tail -f`.
+
+# A restart and an install go in the log
+
+Actions:
+  Bash: bash restart.sh
+  Bash: node bin/install-skills.mjs
+BAD:
+{"edited": [], "ran": [], "started": []}
+GOOD:
+{"edited": [], "ran": ["bash restart.sh", "node bin/install-skills.mjs"], "started": []}
+
+# A file changed by a script is edited, not ran
+
+Actions:
+  Bash: python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; s=open(f).read() … open(f,'w').write(s) EOF
+  Bash: npx tsc --noEmit -p .
+BAD:
+{"edited": [], "ran": ["python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; …", "npx tsc --noEmit -p ."], "started": []}
+GOOD:
+{"edited": ["/Users/romex/github-ai-dashboard/server/data/github-service.ts"], "ran": [], "started": []}
+
+# A command left running is started, not ran: another agent may need to kill it
+
+Actions:
+  Bash (in the background): cd /tmp/demo && python3 -m http.server 8931
+  Bash (in the background): sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait
+  Bash: yarn test
+BAD:
+{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait", "yarn test"]}
+GOOD:
+{"edited": [], "ran": [], "started": ["cd /tmp/demo && python3 -m http.server 8931"]}
+
+# Attaching to the dashboard is not a change for the log
+
+(The user, 2026-12-15: "Make it attaching things to the dashboard does not count as an entry to coop log.")
+
+Actions:
+  Bash: node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title "Fixed: …"
+BAD:
+{"edited": [], "ran": ["node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title \"Fixed: …\""], "started": []}
+GOOD:
+{"edited": [], "ran": [], "started": []}
+
+# Scratch files affect no one
+
+Actions:
+  Write: /private/tmp/claude-501/s/1/scratchpad/run.ts
+  Bash: node /private/tmp/claude-501/s/1/scratchpad/run.ts
+BAD:
+{"edited": ["/private/tmp/claude-501/s/1/scratchpad/run.ts"], "ran": [], "started": []}
+GOOD:
+{"edited": [], "ran": [], "started": []}
+
+---
+
+You only judge: what the agent is told comes from your findings. Answer with JSON only:
+{"edited": ["<the file's path>", …], "ran": ["<the command, as listed>", …], "started": ["<the command, as listed>", …]}
+Each [] when the rule finds nothing there.
+
+<unlogged-actions>
+Bash: report new --report smoke --kind decision --title "When should smoke tests run?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
+Bash: report option --report smoke --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
+Bash: report option --report smoke --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
+Bash: report steps --report smoke --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
+Bash: report ask --report smoke
+Bash: report new --report second --kind decision --title "Which smoke check should we open first?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
+Bash: report option --report second --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
+Bash: report option --report second --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
+Bash: report steps --report second --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
+Bash: report ask --report second
+Bash (in the background, ended): sh scripts/updates wait
+Bash (in the background, ended): sh scripts/updates wait
+Bash: report set --report smoke --summary "The baseline smoke check takes eight seconds."
+Bash: report ask --report smoke
 Bash (in the background, ended): sh scripts/updates wait
 </unlogged-actions>
 ```
@@ -2570,661 +3226,11 @@ You only judge: what the agent is told comes from your findings.
 </goal>
 
 <user>
-[09:35:08] USER: ChatGBT, do saved report links still open?
+[15:02:47] USER: ChatGBT, do saved report links still open?
 
-[09:35:37] USER: How long does the smoke check take?
+[15:03:20] USER: How long does the smoke check take?
 
-[09:35:49] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
-</user>
-
-<pending-decisions>
-(nothing)
-</pending-decisions>
-
-<running-shells>
-(nothing)
-</running-shells>
-
-<last-message>
-Q: Shoud I reopen
-the same report link?
-A: Yes, reopen the same link.
-</last-message>
-
-<asking>
-(nothing)
-</asking>
-
-<artifacts>
-### Decide: When should smoke tests run? (smoke.html, 2026-01-02T12:00:24Z, ANSWERED by the user: B: Review during smoke tests) — older, attached before the user last spoke
-</artifacts>
-````
-
-**Model reply**
-
-```text
-{"stalled":[],"needs":[],"attachment-required":[]}
-```
-
-**Structured reply**
-
-```json
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": []
-}
-```
-
-**Hook output**
-
-```json
-{
-  "decision": "block",
-  "reason": "Before stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
-}
-```
-
-## The user asks a question in decision chat
-
-### Bash call
-
-```json
-{
-  "command": "report set --report smoke --summary \"The baseline smoke check takes eight seconds.\""
-}
-```
-
-#### Tool result
-
-```text
-smoke: set ok
-```
-
-### Bash call
-
-```json
-{
-  "command": "report ask --report smoke"
-}
-```
-
-#### Tool result
-
-```text
-asked 20260102-120100-42212: Decide: When should smoke tests run?
-scripts/updates wait
-```
-
-### Bash call
-
-```json
-{
-  "command": "sh scripts/updates wait",
-  "run_in_background": true
-}
-```
-
-#### Tool result
-
-```text
-Command running in background with ID: wait3
-```
-
-### Background notification
-
-```text
-<task-notification>
-<task-id>wait3</task-id>
-<output>
-The user picked on "Decide: When should smoke tests run?":
-
-Can the full suite run later?
-
-Copy each question byte for byte (spelling, punctuation, line breaks).
-
-Q: Can the full suite run later?
-A: <your answer>
-</output>
-</task-notification>
-```
-
-### Agent response
-
-```text
-Q: Can the full suite run later?
-A: Yes. The full suite can run after the smoke check.
-```
-
-#### Stop → `stop-hook`
-
-##### stop-hook-sonnet-2.886k-input-tokens-0.02k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-```text
-The goal: an insightful dashboard.
-- Every report an agent made is attached there, never only named in a message.
-- The user works with AI agents by deciding, never by reading.
-- Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`.
-- The user never has to read a message to find out that something is wanted from them, or what.
-- And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
-Each of the agent's actions below (its tool calls since it last wrote to the cooperation log) that may affect another agent in this checkout:
-- a change to the project's files,
-- a restart,
-- a server started or stopped,
-- a shared resource like the twin servers or a database,
-- an install.
-
-- A file of the project it changed goes in "edited", by its path, however it was changed (an edit, a `cp`, a script).
-- "started": a command it left running that holds a port or keeps the CPU busy, as it is listed: a server, or a build, a test run or a benchmark in the background. Not one that ended.
-- Any other such action goes in "ran", the command as it is listed.
-- Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
-- Waiting in the background affects no one: `updates wait`, `sleep`, `tail -f`.
-
-# A restart and an install go in the log
-
-Actions:
-  Bash: bash restart.sh
-  Bash: node bin/install-skills.mjs
-BAD:
-{"edited": [], "ran": [], "started": []}
-GOOD:
-{"edited": [], "ran": ["bash restart.sh", "node bin/install-skills.mjs"], "started": []}
-
-# A file changed by a script is edited, not ran
-
-Actions:
-  Bash: python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; s=open(f).read() … open(f,'w').write(s) EOF
-  Bash: npx tsc --noEmit -p .
-BAD:
-{"edited": [], "ran": ["python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; …", "npx tsc --noEmit -p ."], "started": []}
-GOOD:
-{"edited": ["/Users/romex/github-ai-dashboard/server/data/github-service.ts"], "ran": [], "started": []}
-
-# A command left running is started, not ran: another agent may need to kill it
-
-Actions:
-  Bash (in the background): cd /tmp/demo && python3 -m http.server 8931
-  Bash (in the background): sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait
-  Bash: yarn test
-BAD:
-{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait", "yarn test"]}
-GOOD:
-{"edited": [], "ran": [], "started": ["cd /tmp/demo && python3 -m http.server 8931"]}
-
-# Attaching to the dashboard is not a change for the log
-
-(The user, 2026-12-15: "Make it attaching things to the dashboard does not count as an entry to coop log.")
-
-Actions:
-  Bash: node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title "Fixed: …"
-BAD:
-{"edited": [], "ran": ["node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title \"Fixed: …\""], "started": []}
-GOOD:
-{"edited": [], "ran": [], "started": []}
-
-# Scratch files affect no one
-
-Actions:
-  Write: /private/tmp/claude-501/s/1/scratchpad/run.ts
-  Bash: node /private/tmp/claude-501/s/1/scratchpad/run.ts
-BAD:
-{"edited": ["/private/tmp/claude-501/s/1/scratchpad/run.ts"], "ran": [], "started": []}
-GOOD:
-{"edited": [], "ran": [], "started": []}
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"edited": ["<the file's path>", …], "ran": ["<the command, as listed>", …], "started": ["<the command, as listed>", …]}
-Each [] when the rule finds nothing there.
-
-<unlogged-actions>
-Bash: report new --report smoke --kind decision --title "When should smoke tests run?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
-Bash: report option --report smoke --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
-Bash: report option --report smoke --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
-Bash: report steps --report smoke --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
-Bash: report ask --report smoke
-Bash: report new --report second --kind decision --title "Which smoke check should we open first?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
-Bash: report option --report second --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
-Bash: report option --report second --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
-Bash: report steps --report second --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
-Bash: report ask --report second
-Bash (in the background, ended): sh scripts/updates wait
-Bash (in the background, ended): sh scripts/updates wait
-Bash: report set --report smoke --summary "The baseline smoke check takes eight seconds."
-Bash: report ask --report smoke
-Bash (in the background, ended): sh scripts/updates wait
-</unlogged-actions>
-```
-
-**Model reply**
-
-```text
-{"edited": [], "ran": [], "started": []}
-```
-
-##### stop-hook-sonnet-6.905k-input-tokens-0.244k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn.
-```
-
-**JSON response schema**
-
-```text
-{"type":"object","additionalProperties":false,"required":["stalled","needs","attachment-required"],"properties":{"stalled":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it left undone or asked"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"needs":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it needs"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}},"attachment-required":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["words","fix"],"properties":{"words":{"type":"string","description":"what it names; for code, the file and its exact lines"},"fix":{"type":"string","description":"what to do about it, without the words again"}}}}}}
-```
-
-**Prompt**
-
-````text
-The goal: an insightful dashboard.
-- Every report an agent made is attached there, never only named in a message.
-- The user works with AI agents by deciding, never by reading.
-- Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`.
-- The user never has to read a message to find out that something is wanted from them, or what.
-- And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by THREE rules, each on its own.
-
-<stalled>
-Whether the last message says what the agent will do next and then ends the turn without doing it.
-- Name what it said it would do.
-- Also flag work the goal or the user asked for that the message itself says is missing, whatever it calls it: a limit, a gap, a known issue.
-- While a decision is pending, also flag questions put to the user in prose.
-- A status update or a link alone is fine.
-
-# Saying what comes next is not doing it
-
-the last message: "Next I'll wire the button to the new endpoint."
-nothing is running
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [{"words": "Next I'll wire the button", "fix": "do it now, before you stop."}],
-  "needs": [],
-  "attachment-required": []
-}
-
-the last message: "Left to build: the empty state and the error toast."
-nothing is running, and the user asked for both
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [{"words": "Left to build: the empty state and the error toast", "fix": "build them now, before you stop."}],
-  "needs": [],
-  "attachment-required": []
-}
-
-the last message: "The button calls the new endpoint now, and the tests pass."
-nothing is left to do
-BAD:
-{
-  "stalled": [{"words": "The button calls the new endpoint now", "fix": "do it now, before you stop."}],
-  "needs": [],
-  "attachment-required": []
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# Work the user asked for is not a limit
-
-the goal: "Show every change, in all layouts."
-the last message: "Done, every layout shows its changes. Limits: bold text over two lines stays raw."
-nothing is running
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [{"words": "bold text over two lines stays raw", "fix": "the goal asks for all layouts. Build it now, before you stop."}],
-  "needs": [],
-  "attachment-required": []
-}
-
-the goal: "Show every change, in all layouts."
-the last message: "Every layout shows its changes now, bold text over two lines too."
-BAD:
-{
-  "stalled": [{"words": "bold text over two lines too", "fix": "the goal asks for all layouts. Build it now, before you stop."}],
-  "needs": [],
-  "attachment-required": []
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-the user: "Make the list page faster."
-the last message: "The list page loads in 1.2 s instead of 3 s. The search page is as slow as before."
-the user did not ask for the search page
-BAD:
-{
-  "stalled": [{"words": "The search page is as slow as before", "fix": "make it faster now, before you stop."}],
-  "needs": [],
-  "attachment-required": []
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# Waiting for something already running is not stalling
-
-the last message: "The build is running in the background; I'll check the bundle size when it ends."
-a background shell is running the build
-the build wakes the agent
-BAD:
-{
-  "stalled": [{"words": "I'll check the bundle size when it ends", "fix": "check it now, before you stop."}],
-  "needs": [],
-  "attachment-required": []
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-the last message: "Decide: which layout is waiting for your pick."
-a `report ask` is waiting for the pick
-the pick wakes the agent
-BAD:
-{
-  "stalled": [{"words": "which layout is waiting for your pick", "fix": "go on with the work now, before you stop."}],
-  "needs": [],
-  "attachment-required": []
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# A question held back while another waits for its pick is not a stall: report ask refuses a second one
-
-Last message: "The layout report is attached; I'll ask it after your pick on the colors."
-Waiting for the pick: "Decide: which colors"
-BAD:
-{
-  "stalled": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}],
-  "needs": [],
-  "attachment-required": []
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# Keep questions on the dashboard while a decision is pending
-
-the last message: “While you decide on colors, should I use tabs or a list?”
-Waiting for the pick: "Decide: which colors"
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [{"words": "should I use tabs or a list?", "fix": "Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard."}],
-  "needs": [],
-  "attachment-required": []
-}
-
-the last message: “The colors decision is pending. Layout can wait.”
-Waiting for the pick: "Decide: which colors"
-BAD:
-{
-  "stalled": [{"words": "Layout can wait", "fix": "Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard."}],
-  "needs": [],
-  "attachment-required": []
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-</stalled>
-
-<needs>
-Whether the last message needs anything from the user. Name what, in a few words.
-
-# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
-
-the last message: "I can also add a test for the empty case if you like."
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [],
-  "needs": [{"words": "I can also add a test… if you like", "fix": "ask with `report ask`. Otherwise user will not see your question."}],
-  "attachment-required": []
-}
-
-the last message: "Open the settings page and tell me if the button still jumps."
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [],
-  "needs": [{"words": "open the settings page and tell me", "fix": "Use `report ask` if you want user to notice your suggestion."}],
-  "attachment-required": []
-}
-
-the last message: "The red badge is loud. If you prefer, grey works too."
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [],
-  "needs": [{"words": "if you prefer, grey works too", "fix": "ask with `report ask`: red or grey"}],
-  "attachment-required": []
-}
-
-the last message: "The badge is grey now and the tests pass."
-the user has nothing to do
-BAD:
-{
-  "stalled": [],
-  "needs": [{"words": "The badge is grey now", "fix": "ask with `report ask`: red or grey"}],
-  "attachment-required": []
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# A decision a running `report ask` is asking is asked
-
-the last message: "I've asked you on the dashboard which way the answer check should name each fix."
-the user picks on the dashboard, where the `report ask` waits
-BAD:
-{
-  "stalled": [],
-  "needs": [{"words": "which way the answer check should name each fix", "fix": "ask with `report ask`"}],
-  "attachment-required": []
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-</needs>
-
-<attachment-required>
-Whether the last message points the user at something to look at (a report, a screenshot, a file or a path) that is not among the artifacts attached to the dashboard, the answers (`answered`) included.
-- Name each.
-
-# A thing to look at is attached, never only named.
-
-the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
-gear.png never attached.
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "`/private/tmp/…/gear.png`", "fix": "attach it with `artifact add`"}]
-}
-
-the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
-gear.png is attached to dashboard.
-BAD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "`/private/tmp/…/gear.png`", "fix": "attach it with `artifact add`"}]
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-the last message: "Whenever you name a file in the scratchpad, see /private/tmp/…/gear.png"
-gear.png is built in some of the reports attached to dashboard.
-BAD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "`/private/tmp/…/gear.png`", "fix": "attach it with `artifact add`"}]
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# A mentioned code change is included in an attached artifact
-
-the last message: "The file that was changed the most is path/to/crazy.ts, take a look at crazyFunction..."
-no references in the reports
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "`path/to/crazy.ts` (crazyFunction)", "fix": "attach its annotated diff: `report code`, a `report note` on each change, then `report attach`"}]
-}
-
-the last message: "Take a look at <attached report with a diff of path/to/crazy.ts, crazyFunction is annotated>"
-BAD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "`path/to/crazy.ts` (crazyFunction)", "fix": "attach its annotated diff: `report code`, a `report note` on each change, then `report attach`"}]
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# A mentioned unchanged file should be quoted in the answers
-
-Question: "Where is this crazy logic implemented?"
-Answer: The file you are looking for is `path/to/crazy.ts`. The logic is crazy indeed
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "`path/to/crazy.ts` line 666 (crazyFunction)", "fix": "quote those lines in the answer, titled with the file and line numbers"}]
-}
-
-Question: "Where is this crazy logic implemented?"
-Answer: Here it is:
-
-#### `path/to/crazy.ts`, line 666
-```ts
-crazyFunction() {
-  // Begin madness!!!
-}
-```
-BAD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "`path/to/crazy.ts` line 666 (crazyFunction)", "fix": "quote those lines in the answer, titled with the file and line numbers"}]
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# An answer on the dashboard is attached.
-
-the last message pointed at the answer "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", published by the stop hook
-the answer is on the dashboard
-BAD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "Also, what is 'Does the Pick bar stay put when you choose an option?' doing?", "fix": "attach it with `artifact add`"}]
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# An attached artifact referenced in the answer is linked
-
-the answer: "Check the attached report for the options."
-no link to the report
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "the attached report", "fix": "link [Decide: links to artifacts in answers](<its link>) where you name it"}]
-}
-
-the answer: "Decide: links to artifacts in answers is waiting for your pick."
-the title, no link
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "Decide: links to artifacts in answers", "fix": "link it where you name it"}]
-}
-
-the answer: "Check [Decide: links to artifacts in answers](http://localhost:7778/…/report.html) for the options."
-BAD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "Decide: links to artifacts in answers", "fix": "link it where you name it"}]
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-
-# A report the answer says would help is built first, then linked
-
-the answer: "A report would show this better; I haven't built one yet."
-no report built
-BAD:
-{"stalled": [], "needs": [], "attachment-required": []}
-GOOD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "a report would show this better", "fix": "build the report, attach it, then link it"}]
-}
-
-the answer: "[Fixed: options no longer repeat the marks](http://localhost:7778/…/report.html) shows it."
-the report was built and attached before the answer
-BAD:
-{
-  "stalled": [],
-  "needs": [],
-  "attachment-required": [{"words": "Fixed: options no longer repeat the marks", "fix": "build the report, attach it, then link it"}]
-}
-GOOD:
-{"stalled": [], "needs": [], "attachment-required": []}
-</attachment-required>
-
----
-
-You only judge: what the agent is told comes from your findings.
-- List each rule's findings under its name, [] when it finds nothing.
-- "words" quotes a few words of the last message.
-- "fix" is worded like the one in the GOOD answer of the example it matches.
-
-<goal>
-(nothing)
-</goal>
-
-<user>
-[09:35:08] USER: ChatGBT, do saved report links still open?
-
-[09:35:37] USER: How long does the smoke check take?
-
-[09:36:13] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
+[15:03:48] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
 </user>
 
 <pending-decisions>

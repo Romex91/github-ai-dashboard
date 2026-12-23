@@ -4,13 +4,19 @@ Prompts the dashboard sends to live models on its own: about GitHub rows, checko
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 15 | 36 | 43956 | 87692 | 10367 | $0.2832 |
+| 15 | 34 | 49612 | 40507 | 7120 | $0.2632 |
 
 ## Dashboard startup
 
-### dashboard-startup-haiku-4.136k-input-tokens-0.317k-output-tokens
+### dashboard-startup-haiku-1.84k-input-tokens-0.162k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **JSON response schema**
 
@@ -51,9 +57,15 @@ release-dashboard
 
 ## The dashboard reads GitHub
 
-### my-pull-request-haiku-4.8k-input-tokens-1.093k-output-tokens
+### my-pull-request-haiku-2.502k-input-tokens-0.647k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **Prompt**
 
@@ -128,12 +140,18 @@ Length: statusText at most 200 characters. A hard limit: an answer over it is th
 **Model reply**
 
 ```text
-{"statusText":"Fix failing link tests, answer @sam's old-link question; needs a review from another member of @acme/web.","statusClass":"bad","ciUrl":"https://github.com/acme/release-dashboard/actions/runs/1/job/2"}
+{"statusText":"Fix failing link tests, answer @sam's question on keeping name-based links, and get a review from another member of @acme/web.","statusClass":"bad","ciUrl":"https://github.com/acme/release-dashboard/actions/runs/1/job/2"}
 ```
 
-### pull-request-to-review-haiku-4.542k-input-tokens-0.475k-output-tokens
+### pull-request-to-review-haiku-2.244k-input-tokens-0.082k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **Prompt**
 
@@ -199,12 +217,18 @@ Length: statusText at most 200 characters. A hard limit: an answer over it is th
 **Model reply**
 
 ```text
-{"statusText":"@acme/web review needed: @sam's PR defers chart loading, cutting startup 900ms to 400ms. Merge blocked until review lands.","statusClass":"bad","ciUrl":null}
+{"statusText":"@acme/web review needed: lazy-loading charts via dynamic import. Startup 900ms to 400ms. No CI, no reviews yet; @sam is waiting.","statusClass":"good","ciUrl":null}
 ```
 
-### pull-request-mentioning-me-haiku-4.822k-input-tokens-2.118k-output-tokens
+### pull-request-mentioning-me-haiku-2.524k-input-tokens-1.077k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **Prompt**
 
@@ -274,12 +298,18 @@ Length: statusText at most 200 characters, and each correspondence text at most 
 **Model reply**
 
 ```text
-{"statusText":"Alex asked if reports survive a restart; kim answered yes and committed the SQLite switch (c0ffee0). Question addressed, no reactions, no open request for alex.","statusClass":"good","autoArchive":false,"correspondence":[{"author":"alex","text":"Asked whether reports are kept over a restart.","url":"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002"},{"author":"kim","text":"Yes, reports are on disk now.","url":"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003"},{"author":"kim","text":"Committed c0ffee0 switching the report store to SQLite.","url":"https://github.com/acme/release-dashboard/pull/38"},{"author":"kim","text":"To @sam: will rebase after lunch and asked them not to look before then.","url":"https://github.com/acme/release-dashboard/pull/38#issuecomment-1005"}]}
+{"statusText":"Alex asked if reports survive a restart. Kim replied yes, they are on disk now; commit c0ffee0 adds the SQLite store. Resolved, nothing needed from alex.","statusClass":"good","autoArchive":false,"correspondence":[{"author":"alex","text":"Asked: Does this keep reports over a restart?","url":"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002"},{"author":"kim","text":"Answered: Yes, they are on disk now.","url":"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003"}]}
 ```
 
-### issue-assigned-to-me-haiku-3.871k-input-tokens-0.424k-output-tokens
+### issue-assigned-to-me-haiku-1.573k-input-tokens-0.562k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **Prompt**
 
@@ -318,12 +348,18 @@ Length: statusText at most 200 characters. A hard limit: an answer over it is th
 **Model reply**
 
 ```text
-{"statusText":"Action needed by @alex: investigate and fix 404 on old report links after rename; assigned, no comments, 9 days idle.","statusClass":"bad"}
+{"statusText":"Action needed by @alex: fix old report links returning 404 after a rename; no comments, untouched for 9 days.","statusClass":"bad"}
 ```
 
-### issue-mentioning-me-haiku-4.183k-input-tokens-0.596k-output-tokens
+### issue-mentioning-me-haiku-1.885k-input-tokens-0.469k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **Prompt**
 
@@ -367,12 +403,12 @@ Length: statusText at most 200 characters, and each correspondence text at most 
 **Model reply**
 
 ```text
-{"statusText":"@kim asked @alex (9 days ago) whether the release notes link to reports older than 30 days. No reply from alex yet, so alex is waiting on an answer.","statusClass":"bad","autoArchive":false,"correspondence":[{"author":"kim","text":"Asked @alex whether the release notes link to reports older than 30 days.","url":"https://github.com/acme/release-dashboard/issues/17#issuecomment-1004"}]}
+{"statusText":"@kim asked @alex whether the release notes link to reports older than 30 days. No reply from alex in the 9 days since. Waiting on alex.","statusClass":"bad","autoArchive":false,"correspondence":[{"author":"kim","text":"Asks @alex whether the release notes link to reports older than 30 days, relevant to the proposed 30-day retention.","url":"https://github.com/acme/release-dashboard/issues/17#issuecomment-1004"}]}
 ```
 
 ## A checkout without a terminal is judged in depth
 
-### review-checkout-opus-27.057k-input-tokens-0.832k-output-tokens
+### review-checkout-opus-27.059k-input-tokens-0.76k-output-tokens
 
 Effort `low`
 
@@ -804,14 +840,14 @@ index cd4b8f7..f337cae 100644
 **Model reply**
 
 ```text
-{"statusText":"Next: get perf tests for the lazy charts. No .abtest.ts exists, so 900 → 400 ms is unproven. page.ready() now fires before charts draw, and a failed chart load is unhandled.","statusClass":"bad","todo":[{"verb":"add","item":"Check every happy path is covered by perf tests","to":"Run the deep review skill"},{"verb":"add","item":"Compose shaka-perf --filters for this PR's tests","to":"Run the deep review skill"},{"verb":"add","item":"Run visreg compare with the --filter for the latest changes","to":"Run the deep review skill"},{"verb":"add","item":"Review the visual changes","to":"Run the deep review skill"},{"verb":"add","item":"Run perf compare with the --filter for the latest changes","to":"Run the deep review skill"},{"verb":"add","item":"Review the perf findings","to":"Run the deep review skill"}],"detail":"Have .abtest.ts tests added for start() in src/startup.js: one for the report list showing, one for charts drawn after the lazy import. The checkout has no tests at all."}
+{"statusText":"Next: check perf test coverage. No .abtest.ts covers startup or chart loading, so the 900 to 400 ms claim is unproven. A failed chart import is also unhandled.","statusClass":"bad","todo":[{"verb":"add","item":"Check every happy path is covered by perf tests","to":"Run the deep review skill"},{"verb":"add","item":"Compose shaka-perf --filters for this PR's tests","to":"Run the deep review skill"},{"verb":"add","item":"Run visreg compare with the --filter for the latest changes","to":"Run the deep review skill"},{"verb":"add","item":"Review the visual changes","to":"Run the deep review skill"},{"verb":"add","item":"Run perf compare with the --filter for the latest changes","to":"Run the deep review skill"},{"verb":"add","item":"Review the perf findings","to":"Run the deep review skill"}],"detail":"Get .abtest.ts tests for two paths of start() in src/startup.js: report list shown, charts drawn after it. None exist. page.ready() now fires before charts draw, so tests must wait for the charts."}
 ```
 
 **Structured reply**
 
 ```json
 {
-  "statusText": "Next: get perf tests for the lazy charts. No .abtest.ts exists, so 900 → 400 ms is unproven. page.ready() now fires before charts draw, and a failed chart load is unhandled.",
+  "statusText": "Next: check perf test coverage. No .abtest.ts covers startup or chart loading, so the 900 to 400 ms claim is unproven. A failed chart import is also unhandled.",
   "statusClass": "bad",
   "todo": [
     {
@@ -845,11 +881,11 @@ index cd4b8f7..f337cae 100644
       "to": "Run the deep review skill"
     }
   ],
-  "detail": "Have .abtest.ts tests added for start() in src/startup.js: one for the report list showing, one for charts drawn after the lazy import. The checkout has no tests at all."
+  "detail": "Get .abtest.ts tests for two paths of start() in src/startup.js: report list shown, charts drawn after it. None exist. page.ready() now fires before charts draw, so tests must wait for the charts."
 }
 ```
 
-### checkout-without-a-pull-request-opus-40.241k-input-tokens-0.728k-output-tokens
+### checkout-without-a-pull-request-opus-25.808k-input-tokens-0.391k-output-tokens
 
 Effort `low`
 
@@ -1244,17 +1280,17 @@ with nothing of mine in it, say so in a few words and keep the steps small.
 **Model reply**
 
 ```text
-{"statusText":"Next: finish the retention note. The README still has a TODO on keeping a report longer, and nothing in src/ implements the 30-day limit it states.","statusClass":"bad","todo":[],"detail":"README.md:5: replace the TODO with how to keep a report longer, and confirm the 30 days: src/links.js holds reports in an in-memory Map with no expiry or keep option."}
+{"statusText":"Next: finish the retention docs. The README still has a TODO on keeping a report longer, and no code here enforces the 30 days it promises.","statusClass":"bad","todo":[],"detail":"Replace the TODO at README.md:5 with how to keep a report longer, and check the 30-day claim: src/links.js only holds reports in an in-memory Map, with no expiry."}
 ```
 
 **Structured reply**
 
 ```json
 {
-  "statusText": "Next: finish the retention note. The README still has a TODO on keeping a report longer, and nothing in src/ implements the 30-day limit it states.",
+  "statusText": "Next: finish the retention docs. The README still has a TODO on keeping a report longer, and no code here enforces the 30 days it promises.",
   "statusClass": "bad",
   "todo": [],
-  "detail": "README.md:5: replace the TODO with how to keep a report longer, and confirm the 30 days: src/links.js holds reports in an in-memory Map with no expiry or keep option."
+  "detail": "Replace the TODO at README.md:5 with how to keep a report longer, and check the 30-day claim: src/links.js only holds reports in an in-memory Map, with no expiry."
 }
 ```
 
@@ -1281,7 +1317,7 @@ sh scripts/coop log link-fixer "The link test fails on links saved by name."
 Command running in background with ID: checks1
 ```
 
-### stall-check-opus-7.527k-input-tokens-0.402k-output-tokens
+### stall-check-opus-7.527k-input-tokens-0.421k-output-tokens
 
 Effort `low`
 
@@ -1439,7 +1475,7 @@ index b4a870b..89eecd5 100644
 **Model reply**
 
 ```text
-{"stalled":false,"status":"CI red: link tests fail on links saved by name, no fix pushed. Agent is still watching PR 42's checks. @sam's request to keep old links is unanswered.","nextStep":"In first-terminal-with-fake-agent, tell the agent to make open() in src/links.js also accept old name links, as @sam asked for a month."}
+{"stalled":false,"status":"CI red: link tests fail on links saved by name, the case @sam asked to keep working. Nothing pushed; agent still watches PR 42's checks.","nextStep":"In first-terminal-with-fake-agent, tell the agent to make open() in src/links.js also resolve old name links for a month, as @sam asked."}
 ```
 
 **Structured reply**
@@ -1447,22 +1483,28 @@ index b4a870b..89eecd5 100644
 ```json
 {
   "stalled": false,
-  "status": "CI red: link tests fail on links saved by name, no fix pushed. Agent is still watching PR 42's checks. @sam's request to keep old links is unanswered.",
-  "nextStep": "In first-terminal-with-fake-agent, tell the agent to make open() in src/links.js also accept old name links, as @sam asked for a month."
+  "status": "CI red: link tests fail on links saved by name, the case @sam asked to keep working. Nothing pushed; agent still watches PR 42's checks.",
+  "nextStep": "In first-terminal-with-fake-agent, tell the agent to make open() in src/links.js also resolve old name links for a month, as @sam asked."
 }
 ```
 
 ### The checkout’s row shows
 
 ```text
-CI red: link tests fail on links saved by name, no fix pushed. Agent is still watching PR 42's checks. @sam's request to keep old links is unanswered.
+CI red: link tests fail on links saved by name, the case @sam asked to keep working. Nothing pushed; agent still watches PR 42's checks.
 ```
 
 ## Notifications are judged before they pop up
 
-### comment-on-my-pull-request-haiku-5.524k-input-tokens-0.428k-output-tokens
+### comment-on-my-pull-request-haiku-3.226k-input-tokens-0.385k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **JSON response schema**
 
@@ -1538,7 +1580,7 @@ Answer with JSON: "important" (true or false), "reason", and "thread" — for a 
 **Model reply**
 
 ```text
-{"important":true,"reason":"@sam asks @alex by name to keep links saved before this change opening for a month, which is new input needed on your PR.","thread":[{"author":"sam","text":"Links saved before this change hold the report name. @alex, can you keep those opening for a month?","url":"https://github.com/acme/release-dashboard/pull/42#issuecomment-1001"}]}
+{"important":true,"reason":"@sam asks @alex by name to keep pre-change saved report links opening for a month, and the link tests check is failing.","thread":[{"author":"sam","text":"Links saved before this change hold the report name. @alex, can you keep those opening for a month?","url":"https://github.com/acme/release-dashboard/pull/42#issuecomment-1001"}]}
 ```
 
 **Structured reply**
@@ -1546,7 +1588,7 @@ Answer with JSON: "important" (true or false), "reason", and "thread" — for a 
 ```json
 {
   "important": true,
-  "reason": "@sam asks @alex by name to keep links saved before this change opening for a month, which is new input needed on your PR.",
+  "reason": "@sam asks @alex by name to keep pre-change saved report links opening for a month, and the link tests check is failing.",
   "thread": [
     {
       "author": "sam",
@@ -1557,9 +1599,15 @@ Answer with JSON: "important" (true or false), "reason", and "thread" — for a 
 }
 ```
 
-### failed-checks-on-my-pull-request-haiku-5.479k-input-tokens-0.503k-output-tokens
+### failed-checks-on-my-pull-request-haiku-3.181k-input-tokens-0.322k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **JSON response schema**
 
@@ -1634,7 +1682,7 @@ Answer with JSON: "important" (true or false), "reason", and "thread" — for a 
 **Model reply**
 
 ```text
-{"important":true,"reason":"The link tests check failed on your PR, which blocks merging, and it still needs a review from another member of @acme/web.","thread":[]}
+{"important":true,"reason":"The \"link tests\" check failed on your PR's head commit, so it needs your fix before it can merge.","thread":[]}
 ```
 
 **Structured reply**
@@ -1642,14 +1690,20 @@ Answer with JSON: "important" (true or false), "reason", and "thread" — for a 
 ```json
 {
   "important": true,
-  "reason": "The link tests check failed on your PR, which blocks merging, and it still needs a review from another member of @acme/web.",
+  "reason": "The \"link tests\" check failed on your PR's head commit, so it needs your fix before it can merge.",
   "thread": []
 }
 ```
 
-### review-request-haiku-4.773k-input-tokens-0.888k-output-tokens
+### review-request-haiku-2.475k-input-tokens-0.388k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **JSON response schema**
 
@@ -1707,20 +1761,26 @@ Answer with JSON: "reason", one sentence that follows "Review requested because 
 **Model reply**
 
 ```text
-{"reason":"@acme/web review needed: the merge is blocked on my review, since @acme/web was asked to review and I am a member of that team."}
+{"reason":"the pending request is for @acme/web, your team, and GitHub cannot merge the pull request until a member of that team approves it."}
 ```
 
 **Structured reply**
 
 ```json
 {
-  "reason": "@acme/web review needed: the merge is blocked on my review, since @acme/web was asked to review and I am a member of that team."
+  "reason": "the pending request is for @acme/web, your team, and GitHub cannot merge the pull request until a member of that team approves it."
 }
 ```
 
-### comment-between-others-haiku-5.534k-input-tokens-0.517k-output-tokens
+### comment-between-others-haiku-3.236k-input-tokens-0.606k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **JSON response schema**
 
@@ -1799,7 +1859,7 @@ Answer with JSON: "important" (true or false), "reason", and "thread" — for a 
 **Model reply**
 
 ```text
-{"important":false,"reason":"This is on @kim's PR and addressed to @sam about rebasing later; nothing is asked of @alex.","thread":[{"author":"kim","text":"@sam I will rebase this after lunch, no need to look before that.","url":"https://github.com/acme/release-dashboard/pull/38#issuecomment-1005"}]}
+{"important":false,"reason":"This is @kim's comment on their own PR, addressed to @sam about rebasing later; it asks nothing of @alex.","thread":[{"author":"alex","text":"Does this keep reports over a restart?","url":"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002"},{"author":"kim","text":"@alex Yes, they are on disk now.","url":"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003"},{"author":"kim","text":"@sam I will rebase this after lunch, no need to look before that.","url":"https://github.com/acme/release-dashboard/pull/38#issuecomment-1005"}]}
 ```
 
 **Structured reply**
@@ -1807,8 +1867,18 @@ Answer with JSON: "important" (true or false), "reason", and "thread" — for a 
 ```json
 {
   "important": false,
-  "reason": "This is on @kim's PR and addressed to @sam about rebasing later; nothing is asked of @alex.",
+  "reason": "This is @kim's comment on their own PR, addressed to @sam about rebasing later; it asks nothing of @alex.",
   "thread": [
+    {
+      "author": "alex",
+      "text": "Does this keep reports over a restart?",
+      "url": "https://github.com/acme/release-dashboard/pull/38#issuecomment-1002"
+    },
+    {
+      "author": "kim",
+      "text": "@alex Yes, they are on disk now.",
+      "url": "https://github.com/acme/release-dashboard/pull/38#issuecomment-1003"
+    },
     {
       "author": "kim",
       "text": "@sam I will rebase this after lunch, no need to look before that.",
@@ -1821,7 +1891,7 @@ Answer with JSON: "important" (true or false), "reason", and "thread" — for a 
 ### The desktop pops up
 
 ```text
-Review requested because @acme/web review needed: the merge is blocked on my review, since @acme/web was asked to review and I am a member of that team.
+Review requested because the pending request is for @acme/web, your team, and GitHub cannot merge the pull request until a member of that team approves it.
 release-dashboard #51 Load charts on demand
 
 CI failed: link tests
@@ -1840,9 +1910,15 @@ release-dashboard #42 Keep saved report links working
 It does not say who has to act next.
 ```
 
-### bad-rule-opus-5.522k-input-tokens-1.033k-output-tokens
+### bad-rule-opus-3.698k-input-tokens-0.834k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **JSON response schema**
 
@@ -1949,11 +2025,9 @@ Length: statusText at most 200 characters, and each correspondence text at most 
 === End of the agent's prompt ===
 
 === The status it produced, marked bad by the user ===
-[good] RESPONDED. Alex asked if reports survive a restart; kim answered yes and committed the SQLite switch (c0ffee0). Question addressed, no reactions, no open request for alex.
-@alex: Asked whether reports are kept over a restart.
-@kim: Yes, reports are on disk now.
-@kim: Committed c0ffee0 switching the report store to SQLite.
-@kim: To @sam: will rebase after lunch and asked them not to look before then.
+[good] RESPONDED. Alex asked if reports survive a restart. Kim replied yes, they are on disk now; commit c0ffee0 adds the SQLite store. Resolved, nothing needed from alex.
+@alex: Asked: Does this keep reports over a restart?
+@kim: Answered: Yes, they are on disk now.
 === End of the output ===
 
 === What the user says is wrong with it ===
@@ -1964,14 +2038,14 @@ It does not say who has to act next.
 **Model reply**
 
 ```text
-{"rule":"# End every statusText with who must act next and what they must do, by @name, even when the status is good and nothing is needed from me.\n\n@kim answered my question and pushed the commit, then told @sam they will rebase first. A required review is missing and no reviewer is requested.\nBAD:\n{\n  \"statusText\": \"RESPONDED. @kim confirmed reports are on disk and committed the SQLite switch (c0ffee0). Nothing open for alex.\",\n  \"statusClass\": \"good\",\n  \"autoArchive\": false,\n  \"correspondence\": [\n    {\"author\": \"alex\", \"text\": \"Asked whether reports are kept over a restart.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002\"},\n    {\"author\": \"kim\", \"text\": \"Yes, reports are on disk now.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003\"},\n    {\"author\": \"kim\", \"text\": \"Told @sam they will rebase after lunch, no need to look before that.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1005\"}\n  ]\n}\nGOOD:\n{\n  \"statusText\": \"@kim answered alex: reports are on disk (c0ffee0). Next: @kim to rebase, then a required review; no reviewer requested yet.\",\n  \"statusClass\": \"good\",\n  \"autoArchive\": false,\n  \"correspondence\": [\n    {\"author\": \"alex\", \"text\": \"Asked whether reports are kept over a restart.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002\"},\n    {\"author\": \"kim\", \"text\": \"Yes, reports are on disk now.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003\"},\n    {\"author\": \"kim\", \"text\": \"Told @sam they will rebase after lunch, no need to look before that.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1005\"}\n  ]\n}"}
+{"rule":"# End every statusText with who must act next and on what, by @name, even when nothing is needed from me.\n\n@kim answered my question, then told @sam she will rebase and nobody should look before that. The PR is open and still lacks a required review.\nBAD:\n{\n  \"statusText\": \"RESPONDED. Kim confirmed reports are on disk now. Resolved, nothing needed from alex.\",\n  \"statusClass\": \"good\",\n  \"autoArchive\": false,\n  \"correspondence\": [\n    {\n      \"author\": \"alex\",\n      \"text\": \"Asked: Does this keep reports over a restart?\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002\"\n    },\n    {\n      \"author\": \"kim\",\n      \"text\": \"Answered: Yes, they are on disk now.\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003\"\n    }\n  ]\n}\nGOOD:\n{\n  \"statusText\": \"RESPONDED. @kim confirmed reports are on disk now. Next: @kim to rebase, then a required review.\",\n  \"statusClass\": \"good\",\n  \"autoArchive\": false,\n  \"correspondence\": [\n    {\n      \"author\": \"alex\",\n      \"text\": \"Asked: Does this keep reports over a restart?\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002\"\n    },\n    {\n      \"author\": \"kim\",\n      \"text\": \"Answered: Yes, they are on disk now.\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003\"\n    },\n    {\n      \"author\": \"kim\",\n      \"text\": \"Told @sam: I will rebase this after lunch, no need to look before that.\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1005\"\n    }\n  ]\n}"}
 ```
 
 **Structured reply**
 
 ```json
 {
-  "rule": "# End every statusText with who must act next and what they must do, by @name, even when the status is good and nothing is needed from me.\n\n@kim answered my question and pushed the commit, then told @sam they will rebase first. A required review is missing and no reviewer is requested.\nBAD:\n{\n  \"statusText\": \"RESPONDED. @kim confirmed reports are on disk and committed the SQLite switch (c0ffee0). Nothing open for alex.\",\n  \"statusClass\": \"good\",\n  \"autoArchive\": false,\n  \"correspondence\": [\n    {\"author\": \"alex\", \"text\": \"Asked whether reports are kept over a restart.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002\"},\n    {\"author\": \"kim\", \"text\": \"Yes, reports are on disk now.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003\"},\n    {\"author\": \"kim\", \"text\": \"Told @sam they will rebase after lunch, no need to look before that.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1005\"}\n  ]\n}\nGOOD:\n{\n  \"statusText\": \"@kim answered alex: reports are on disk (c0ffee0). Next: @kim to rebase, then a required review; no reviewer requested yet.\",\n  \"statusClass\": \"good\",\n  \"autoArchive\": false,\n  \"correspondence\": [\n    {\"author\": \"alex\", \"text\": \"Asked whether reports are kept over a restart.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002\"},\n    {\"author\": \"kim\", \"text\": \"Yes, reports are on disk now.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003\"},\n    {\"author\": \"kim\", \"text\": \"Told @sam they will rebase after lunch, no need to look before that.\",\n     \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1005\"}\n  ]\n}"
+  "rule": "# End every statusText with who must act next and on what, by @name, even when nothing is needed from me.\n\n@kim answered my question, then told @sam she will rebase and nobody should look before that. The PR is open and still lacks a required review.\nBAD:\n{\n  \"statusText\": \"RESPONDED. Kim confirmed reports are on disk now. Resolved, nothing needed from alex.\",\n  \"statusClass\": \"good\",\n  \"autoArchive\": false,\n  \"correspondence\": [\n    {\n      \"author\": \"alex\",\n      \"text\": \"Asked: Does this keep reports over a restart?\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002\"\n    },\n    {\n      \"author\": \"kim\",\n      \"text\": \"Answered: Yes, they are on disk now.\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003\"\n    }\n  ]\n}\nGOOD:\n{\n  \"statusText\": \"RESPONDED. @kim confirmed reports are on disk now. Next: @kim to rebase, then a required review.\",\n  \"statusClass\": \"good\",\n  \"autoArchive\": false,\n  \"correspondence\": [\n    {\n      \"author\": \"alex\",\n      \"text\": \"Asked: Does this keep reports over a restart?\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1002\"\n    },\n    {\n      \"author\": \"kim\",\n      \"text\": \"Answered: Yes, they are on disk now.\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1003\"\n    },\n    {\n      \"author\": \"kim\",\n      \"text\": \"Told @sam: I will rebase this after lunch, no need to look before that.\",\n      \"url\": \"https://github.com/acme/release-dashboard/pull/38#issuecomment-1005\"\n    }\n  ]\n}"
 }
 ```
 
@@ -1983,9 +2057,15 @@ It does not say who has to act next.
 git --no-pager diff --stat; grep -n TODO README.md
 ```
 
-### terminal-name-haiku-3.673k-input-tokens-0.013k-output-tokens
+### terminal-name-haiku-1.375k-input-tokens-0.014k-output-tokens
 
 Effort `low`
+
+**System prompt**
+
+```text
+You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.
+```
 
 **Prompt**
 
@@ -2015,13 +2095,13 @@ $
 **Model reply**
 
 ```text
-readme-todo-reports-retention
+docs-add-report-retention-todo
 ```
 
 ### The terminal is now called
 
 ```text
-readme-todo-reports-retention
+docs-add-report-retention-todo
 ```
 
 ## Run the test
