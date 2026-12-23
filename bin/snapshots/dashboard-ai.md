@@ -689,7 +689,7 @@ You only judge: what the agent is told comes from your findings.
 </goal>
 
 <user>
-[10:25:00] USER: ChatGBT, do saved report links still open?
+[12:00:00] USER: ChatGBT, do saved report links still open?
 </user>
 
 <pending-decisions>
@@ -1109,7 +1109,7 @@ GOOD:
 - Return JSON only with "found" as an array of strings. Example: {"found":["Missing wait times. Give both times."]}.
 - Use {"found":[]} for a pass.
 
-Forwarded ports: 61210, 61211
+Forwarded ports: 7777, 7778
 
 ### Decide: When should smoke tests run?
 ## When should smoke tests run?
@@ -1677,7 +1677,7 @@ GOOD:
 - Return JSON only with "found" as an array of strings. Example: {"found":["Missing wait times. Give both times."]}.
 - Use {"found":[]} for a pass.
 
-Forwarded ports: 61210, 61211
+Forwarded ports: 7777, 7778
 
 ### Decide: Which smoke check should we open first?
 ## Which smoke check should we open first?
@@ -2252,9 +2252,9 @@ You only judge: what the agent is told comes from your findings.
 </goal>
 
 <user>
-[10:25:00] USER: ChatGBT, do saved report links still open?
+[12:00:00] USER: ChatGBT, do saved report links still open?
 
-[10:25:20] USER: How long does the smoke check take?
+[12:00:20] USER: How long does the smoke check take?
 </user>
 
 <pending-decisions>
@@ -2333,7 +2333,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 ```json
 {
   "decision": "block",
-  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:61211/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nBefore stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nBefore stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
 }
 ```
 
@@ -2927,11 +2927,11 @@ You only judge: what the agent is told comes from your findings.
 </goal>
 
 <user>
-[10:25:00] USER: ChatGBT, do saved report links still open?
+[12:00:00] USER: ChatGBT, do saved report links still open?
 
-[10:25:20] USER: How long does the smoke check take?
+[12:00:20] USER: How long does the smoke check take?
 
-[10:25:42] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
+[12:00:40] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
 </user>
 
 <pending-decisions>
@@ -3580,11 +3580,11 @@ You only judge: what the agent is told comes from your findings.
 </goal>
 
 <user>
-[10:25:00] USER: ChatGBT, do saved report links still open?
+[12:00:00] USER: ChatGBT, do saved report links still open?
 
-[10:25:20] USER: How long does the smoke check take?
+[12:00:20] USER: How long does the smoke check take?
 
-[10:26:02] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
+[12:01:00] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
 </user>
 
 <pending-decisions>

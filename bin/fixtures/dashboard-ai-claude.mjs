@@ -35,7 +35,7 @@ if (stretched) {
   response.stdout = JSON.stringify({ ...reply, result: JSON.stringify(answer) });
 }
 appendFileSync(capture, JSON.stringify({
-  operation: Number(operation), args, input, stdout: response.stdout, stderr: response.stderr, status: response.status, stretched, cached: response.cached,
+  operation: Number(operation), check: process.env.GHD_STOP_HOOK ?? '', args, input, stdout: response.stdout, stderr: response.stderr, status: response.status, stretched, cached: response.cached,
 }) + '\n');
 if (response.status !== 0) {
   let reason = response.stderr || 'Claude exited without a reply';

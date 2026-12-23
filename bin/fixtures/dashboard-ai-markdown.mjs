@@ -31,6 +31,8 @@ export function renderTrace(events, calls, display, { title, intro, file }) {
   function render(event, depth) {
     const heading = title => `\n${'#'.repeat(depth)} ${title}\n`;
     const modelCalls = byOperation.get(event.id) ?? [];
+    // A hook sends its checks together, and whichever process starts first is recorded first. By name: a prompt's edit moves nothing.
+    if (event.kind === 'hook') modelCalls.sort((a, b) => a.check.localeCompare(b.check));
     let body;
     switch (event.kind) {
       case 'message': {

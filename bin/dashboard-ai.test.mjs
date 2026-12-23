@@ -19,7 +19,7 @@ await scenario({
 });
 
 async function session({ smoke, work, server, query, terminalId, checkoutId, checkoutPath, readme, scripts, secrets, artifactOrder, bashPane,
-  begin, record, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom, logTimes, run, request, prompt }) {
+  begin, record, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom, run, request, prompt }) {
   const checkoutQuery = { clonePath: work };
   const questions = new Map();
   const decisions = new Map();
@@ -86,7 +86,6 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   });
   const coop = bash('sh scripts/coop new', () => run('sh', [join(scripts, 'coop'), 'new']));
   assert.match(coop, new RegExp(`\\[${bashTerminal}\\] Shortened the footer text`), 'The cooperation log did not show the other terminal’s entry');
-  logTimes(coop);
 
   begin('The dashboard requires the question verbatim');
   const wrong = stop('Q: ChatGPT, do saved report links still open?\nA: Yes.');

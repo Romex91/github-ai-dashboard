@@ -159,7 +159,7 @@ export function start(page) {
   };
 }
 
-async function session({ smoke, root, home, server, query, bashPane, begin, note, helper, event, toolUse, coopFrom, logTimes, stateOf, tmuxCommand, request, work, scripts, run }) {
+async function session({ smoke, root, home, server, query, bashPane, begin, note, helper, event, toolUse, coopFrom, stateOf, tmuxCommand, request, work }) {
   const checkout = name => join(home, 'Projects', name);
   const log = () => readFileSync(join(root, 'dashboard.log'), 'utf8');
   if (smoke) {
@@ -205,7 +205,6 @@ async function session({ smoke, root, home, server, query, bashPane, begin, note
 
   begin('The agent ends its turn with a watcher running');
   coopFrom(bashPane, 'link-fixer', 'The link test fails on links saved by name.');
-  logTimes(run('sh', [join(scripts, 'coop'), 'new']));
   toolUse('Bash', { command: 'gh pr checks 42 --watch', run_in_background: true }, () => 'Command running in background with ID: checks1');
   event('Notification', { notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
   const verdict = () => Object.entries(existsSync(join(root, 'dashboard/data/turn-stalls.json')) ? JSON.parse(readFileSync(join(root, 'dashboard/data/turn-stalls.json'), 'utf8')) : {})

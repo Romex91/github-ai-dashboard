@@ -7,7 +7,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { basename, join, resolve } from 'node:path';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { keepReplies } from './dashboard-ai-cache.mjs';
+import { keepReplies, PORT } from './dashboard-ai-cache.mjs';
 import { renderTrace } from './dashboard-ai-markdown.mjs';
 import { frames, startDashboard, until } from './dashboard-ai-http.mjs';
 
@@ -122,6 +122,13 @@ function snapshotValues(root, artifacts, secrets) {
     ids.set(id, `${prefix}-${suffix}`);
     dates.set(created, date);
   }
+  const ports = new Map(secrets.filter(([real]) => /^http:/.test(real)).map(([real, sample]) => [new URL(real).port, new URL(sample).port]));
+  // The user's messages, 20 seconds apart in the order the trace shows them.
+  const clocks = new Map();
+  const clock = real => {
+    if (!clocks.has(real)) clocks.set(real, `[${new Date(exampleStart + clocks.size * 20_000).toISOString().slice(11, 19)}]`);
+    return clocks.get(real);
+  };
   const checkout = join(root, 'home', 'Projects', 'release-dashboard');
   const checkoutKey = Buffer.from(`${fixtureMachine}:${checkout}`).toString('base64url');
   const exampleKey = Buffer.from(`macbook-pro:${exampleCheckout}`).toString('base64url');
@@ -133,7 +140,9 @@ function snapshotValues(root, artifacts, secrets) {
     .replaceAll(join(root, 'home'), exampleHome)
     .replaceAll(root, '/private/tmp/dashboard-ai-review')
     .replace(/\b20\d{6}-\d{6}-\d+(?:-\d+)?\b/g, id => ids.get(id) ?? id)
-    .replace(/\b20\d{2}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b/g, date => dates.get(date) ?? date);
+    .replace(/\b20\d{2}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b/g, date => dates.get(date) ?? date)
+    .replace(new RegExp(PORT, 'g'), port => ports.get(port) ?? port)
+    .replace(/^\[\d\d:\d\d:\d\d\](?= USER\b)/gm, clock);
 }
 
 async function conversation(root, smoke, { setup, session }) {
@@ -243,10 +252,13 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     record('dashboard', { name: 'Attach terminal stream', stream: true, request: { method: 'GET', url }, response: { session: terminalId, sid } });
     await session({
       smoke, root, home, work, server, query, terminalId, checkoutId, checkoutPath, readme, scripts, secrets, artifactOrder,
-      begin, record, note, helper, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom, logTimes,
+      begin, record, note, helper, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom,
       stateOf, tmuxCommand, run, bashPane, request, prompt: (text, hooks) => prompt(query('/api/terminals/input', { sid }), text, hooks),
     });
-    if (!smoke) await helperCalls(call => call.operation === startup.id, 'the dashboard checkout-naming helper');
+    if (!smoke) {
+      await helperCalls(call => call.operation === startup.id, 'the dashboard checkout-naming helper');
+      logTimes();
+    }
     const artifacts = [...artifactOrder].map(id => {
       const meta = readFileSync(join(artifactStore, id, 'meta'), 'utf8');
       return { id, created: /^created=(.*)$/m.exec(meta)[1], question: /^question=.+$/m.test(meta) };
@@ -280,9 +292,13 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
   }
   function rememberArtifacts() {
     if (!existsSync(artifactStore)) return;
-    for (const id of readdirSync(artifactStore)) {
-      if (existsSync(join(artifactStore, id, 'meta'))) artifactOrder.add(id);
-    }
+    // Found in one look, their ids do not tell which came first: an answer goes before the decision asked again with it, then by file name.
+    const place = id => {
+      const meta = readFileSync(join(artifactStore, id, 'meta'), 'utf8');
+      return `${/^question_id=/m.test(meta) ? 0 : 1} ${/^file=(.*)$/m.exec(meta)[1]} ${id}`;
+    };
+    const found = readdirSync(artifactStore).filter(id => !artifactOrder.has(id) && existsSync(join(artifactStore, id, 'meta')));
+    for (const [, id] of found.map(id => [place(id), id]).sort()) artifactOrder.add(id);
   }
   function entry(type, content) {
     appendFileSync(transcript, JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content } }) + '\n');
@@ -444,10 +460,12 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     try { withOperation(action, () => run('sh', [join(scripts, 'coop'), 'log', name, text])); }
     finally { process.env.TMUX_PANE = earlier; }
   }
-  /** The log's own clock, shown as the example day's. */
-  function logTimes(log) {
-    const times = [...log.matchAll(/^(\d{4}-\d\d-\d\d \d\d:\d\d) \[/gm)].map(match => match[1]);
-    assert.ok(times.length, 'The cooperation log has no line');
+  /** The clock of every checkout's log, shown as the example day's: a run may pass from one minute to the next. */
+  function logTimes() {
+    const checkouts = join(home, '.local/state/github-ai-dashboard/checkouts');
+    const logs = readdirSync(checkouts).map(name => join(checkouts, name, 'cooperation.md')).filter(existsSync);
+    const times = new Set(logs.flatMap(log => [...readFileSync(log, 'utf8').matchAll(/^(\d{4}-\d\d-\d\d \d\d:\d\d) \[/gm)].map(match => match[1])));
+    assert.ok(times.size, 'The cooperation log has no line');
     for (const time of times) secrets.push([time, '2026-01-02 12:00']);
   }
   /** The recorded calls that match, each with its place in the capture, once there is one and `settled` holds. */

@@ -7,11 +7,13 @@ import { callKey, commandCache, runHost } from '../../twin-servers/command-cache
 
 const KEPT_IN = '.cache/github-ai-dashboard-snapshot-replies';
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+/** A port of the run's dashboard, where its prompts name one. */
+export const PORT = '(?<=localhost:|127\\.0\\.0\\.1:|Forwarded ports: (?:\\d+, )*)\\d{4,5}\\b';
 const RUN_VALUES = new RegExp([
   '(?<time>\\b20\\d\\d-\\d\\d-\\d\\d[T ]\\d\\d:\\d\\d(?::\\d\\d)?(?:\\.\\d+)?Z?|\\[\\d\\d:\\d\\d:\\d\\d\\])',
   '(?<artifact>\\b20\\d{6}-\\d{6}-\\d+(?:-\\d+)?\\b)',
   `(?<session>\\b${uuid}\\b)`,
-  '(?<port>(?<=localhost:|127\\.0\\.0\\.1:|Forwarded ports: (?:\\d+, )*)\\d{4,5}\\b)',
+  `(?<port>${PORT})`,
   '(?<checkout>[\\w-]{60,})',
 ].join('|'), 'g');
 
