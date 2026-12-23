@@ -60,20 +60,35 @@ export function release(dir: string, terminalId: string): void {
 export const needsTime = ({ held }: Chain): string => held ? read(join(held.folder, 'held')) : '';
 export const tellNeedsTime = ({ folder }: Asked, why: string): void => writeFileSync(join(folder, 'held'), why);
 
-/** The commands of `report` an answer is met with, each with what it does. */
+/** The user typed words with their answer: they talk in the decision's chat, and are answered there. */
+export const typed = ({ folder }: Asked): boolean => existsSync(join(folder, 'chat-question'));
+/**
+ * What the agent said there would take a while: the decision is open again (the user, 2026-12-23: a short response in the chat
+ * "instead of staring at ethernally spinning progress wheels"), and its next version is still to come. The `promised` file of the
+ * version that says so holds it: no page lists that one as waiting on the user, and a new version or the user's next answer ends it.
+ */
+export function owed({ shown }: Chain): string {
+  const file = shown && join(shown.folder, 'promised');
+  return file && existsSync(file) ? `You told the user on "${shown.title}" that it will take a while: "${read(file)}". Nothing of yours still runs. Finish it, then run \`node ${join(dirname(import.meta.dirname), 'report')} answer-question "<your answer>"\`, \`show-next-decision "<your answer>"\` when nothing is left to decide there, or \`ask --report ${shown.report}\` for a new version.` : '';
+}
+
+/** The commands of `report` an answer is met with, each with what it does. One that moves on carries the answer to typed words too (saysToo). */
 const CHOICES: Record<string, (held: Asked, next?: Asked) => string> = {
   'answer-question "<your answer>"': (held) => `"${held.title}" opens again, with your answer in its chat. Preferred: \`from my current understanding <immediate answer>, want me to double-check?\``,
-  'show-next-decision': (held, next) => next ? `"${next.title}" opens.` : `"${held.title}" closes: you have nothing more to ask there.`,
+  'show-next-decision': (held, next) => `${typed(held) ? 'the user reads your answer, and ' : ''}${next ? `"${next.title}" opens.` : `"${held.title}" closes: you have nothing more to ask there.`}`,
   'discard-queue': (_, next) => next ? 'the queued decisions are outdated. Rebuild them and ask them again.' : '',
-  'let-user-know-it-needs-time "<what takes time>"': (held) => `the user sees why they wait. Then run another one, or \`ask --report ${held.report}\` once you rebuilt it.`,
+  'let-user-know-it-needs-time "<what takes time>"': (held) => typed(held) ? `"${held.title}" opens again, and its chat says that it will take a while. Do the work, then run \`answer-question\`, or \`ask --report ${held.report}\` for a new version.`
+    : `the user sees why they wait. Then run another one, or \`ask --report ${held.report}\` once you rebuilt it.`,
 };
+/** The user typed words, and the command leaves their decision: it says the agent's answer to them, or they wait for one for ever (2026-12-23). */
+export const saysToo = (command: string, held: Asked): boolean => ['show-next-decision', 'discard-queue'].includes(command) && typed(held);
 export const isChoice = (command: string): boolean => Object.keys(CHOICES).some((usage) => usage.split(' ')[0] === command);
 
 /** What the user waits for its agent to say: '' for nothing. */
 export function demand({ held, queue }: Chain): string {
   if (!held) return '';
   const report = join(dirname(import.meta.dirname), 'report');
-  const choices = Object.entries(CHOICES).map(([usage, does]) => [usage, does(held, queue[0])]).filter(([, does]) => does);
+  const choices = Object.entries(CHOICES).map(([usage, does]) => [saysToo(usage, held) ? `${usage} "<your answer>"` : usage, does(held, queue[0])]).filter(([, does]) => does);
   return `If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with \`let-user-know-it-needs-time\`. Run one of these with \`node ${report}\`:\n${choices.map(([usage, does]) => `- \`${usage}\`: ${does}`).join('\n')}`;
 }
 

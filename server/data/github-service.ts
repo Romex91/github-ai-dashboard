@@ -402,6 +402,8 @@ export class GithubService {
   /** Open decision pages, each told its decision's state whenever it changes (watchPickState). */
   private stateWatchers = new Set<{ checkout: string; id: string; key: string; sent: string; send: (state: PickState) => void }>();
   /** Decision pages that answered and wait for their checkout's next question (waitNextAsk). */
+  /** How many answers `pick` took: a read of the artifacts that one overtook is thrown away. */
+  private answersGiven = 0;
   private askWaiters = new Set<{ addr: string; after: string; send: (next: NextAsk) => void }>();
   private heldSids = new Map<string, string>();
   private shownSids = new Set<string>();
@@ -1168,6 +1170,7 @@ export class GithubService {
    * list would replace the newer, hiding what was attached in between.
    */
   private async readArtifacts(): Promise<void> {
+    const answers = this.answersGiven;
     const places = [{ host: null as string | null, index: this.clones }, ...this.walks(this.allHosts)];
     // A machine counts once it was walked (before that it lists no checkout); a host whose read fails, not at all.
     const covered = new Set(places.map(({ host }) => host).filter((host) => (host === null ? this.clonesWalked : this.walked.has(host))));
@@ -1179,6 +1182,8 @@ export class GithubService {
         return [];
       });
     }));
+    // The user answered a decision meanwhile: this read may show it unanswered. The answer asked for another read (pick).
+    if (this.answersGiven !== answers) return;
     this.queues = new Map();
     for (const { addr, artifact } of found.flat().filter((row) => row.artifact.queued).sort((a, b) => a.artifact.queued - b.artifact.queued)) {
       const key = chainKey(addr, artifact);
@@ -1191,7 +1196,7 @@ export class GithubService {
     const drawn = (rows: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[]): Map<string, string> => {
       const by = new Map<string, string>();
       // An asked decision that got its answer, or that its agent stopped waiting on, reads differently too.
-      for (const { addr, artifact, fresh } of rows) by.set(addr, `${by.get(addr) ?? ''}${artifact.id}${fresh ? '+' : '-'}${artifact.ask ? (artifact.answer ? 'a' : artifact.waiting ? '?' : 's') : ''}${artifact.replied ? 'r' : ''} `);
+      for (const { addr, artifact, fresh } of rows) by.set(addr, `${by.get(addr) ?? ''}${artifact.id}${fresh ? '+' : '-'}${artifact.ask ? (artifact.answer ? 'a' : artifact.promised ? 'p' : artifact.waiting ? '?' : 's') : ''}${artifact.replied ? 'r' : ''} `);
       return by;
     };
     const was = drawn([...this.artifacts, ...this.unanswered]);
@@ -1766,8 +1771,13 @@ export class GithubService {
     return !!line?.ask && line.at > (this.answeredAt.get(addr) ?? 0);
   }
 
-  /** The decisions asked in the checkout at `addr` with `report ask` that wait on a pick, the oldest first. */
+  /** The decisions asked in the checkout at `addr` with `report ask` that wait on the user, the oldest first: not one its agent works on again (`promised`). */
   private askedDecisions(addr: string): Artifact[] {
+    return this.openDecisions(addr).filter((artifact) => !artifact.promised);
+  }
+
+  /** Those whose page takes a pick or words, the promised ones too. */
+  private openDecisions(addr: string): Artifact[] {
     if (!this.connected(addr)) return [];
     return this.artifacts.filter((row) => row.addr === addr && row.artifact.ask).map((row) => this.grouped(row))
       .filter((row) => this.askState(row.artifact, row.terminated) === 'pending')
@@ -1806,18 +1816,31 @@ export class GithubService {
     const { addr, artifact, terminated } = this.askedReport(checkout, id, key);
     const state = this.askState(artifact, terminated);
     return {
+      decision: decisionOf(artifact),
       state,
       questionPending: artifact.chatQuestion ? !terminated && !this.artifacts.some(row =>
         row.addr === addr && row.artifact.terminalId === artifact.terminalId && row.artifact.questionId === `chat-${id}`) : undefined,
       held: this.isHeld({ addr, artifact }),
       needsTime: artifact.held ?? '',
+      reply: this.lastReply(addr, artifact),
       pendingHere: this.askedDecisions(addr).length,
       // The page's tab icon. A decision waiting for its pick is red, blocked by the user, whatever the checkout's
       // row says (it reads Working... while another agent works); once read-only, the checkout's own colour.
-      status: state === 'pending' ? 'bad' : this.checkoutRow(addr)?.ai?.statusClass ?? '',
+      status: state === 'pending' && !artifact.promised ? 'bad' : this.checkoutRow(addr)?.ai?.statusClass ?? '',
       answer: artifact.answer,
       newest: artifact.versions,
     };
+  }
+
+  /** What the agent said last to the words the user typed on this decision: on this version, or on the one before it that this one is open for (promised). */
+  private lastReply(addr: string, artifact: Artifact): string {
+    if (!artifact.answer && !artifact.promised) return '';
+    const here = this.artifacts.filter((row) => row.addr === addr && row.artifact.terminalId === artifact.terminalId).map((row) => row.artifact)
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+    const typed = artifact.answer ? artifact : here.findLast((each) => each.file === artifact.file && !!each.answer);
+    const head = here.findLast((each) => !!typed && each.questionId === `chat-${typed.id}`)?.answerHead ?? '';
+    // The listing holds a long one's first bytes only: never shown cut, it is whole in the report's chat.
+    return Buffer.byteLength(head) < 500 ? head : 'The answer is long: reload this page to read it in the chat.';
   }
 
   /**
@@ -1841,7 +1864,8 @@ export class GithubService {
       && (!artifact.ask?.thread || each.ask?.thread === artifact.ask.thread))
       .map((each) => ({
         who: 'user' as const, version: each.version, text: each.answer, at: Date.parse(each.created), id: each.id,
-        pending: !terminated && each.chatQuestion && !here.some(answer => answer.terminalId === artifact.terminalId && answer.questionId === `chat-${each.id}`),
+        // A new version of the decision answers them too.
+        pending: !terminated && each.version === artifact.versions && each.chatQuestion && !here.some(answer => answer.terminalId === artifact.terminalId && answer.questionId === `chat-${each.id}`),
       }));
     // Only the answers to words typed on THIS report: the terminal's answers to anything else since its first version
     // bled into its chat (2026-12-16: a note on one report showed on the next). The question is those words, or a part
@@ -1866,7 +1890,7 @@ export class GithubService {
         { who: 'agent' as const, version, text: (await artifactFile(addr, each.id, each.open)).toString('utf8'), at },
       ];
     }))).flat();
-    return { pending: this.askState(artifact, terminated) === 'pending', posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
+    return { decision: decisionOf(artifact), pending: this.askState(artifact, terminated) === 'pending', posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
   }
 
   /**
@@ -1904,7 +1928,7 @@ export class GithubService {
   waitNextAsk(checkout: string, id: string, key: string, send: (next: NextAsk) => void): () => void {
     const { addr } = this.askedReport(checkout, id, key);
     const waiter = { addr, after: id, send };
-    const now = this.askedDecisions(addr).find((each) => each.id !== id);
+    const now = this.openDecisions(addr).find((each) => each.id !== id);
     if (now) { send(this.nextAsk(addr, now)); return () => {}; }
     this.askWaiters.add(waiter);
     return () => this.askWaiters.delete(waiter);
@@ -1913,7 +1937,7 @@ export class GithubService {
   /** After a read of the artifacts: each waiting page whose checkout was asked something new gets it. */
   private tellAskWaiters(): void {
     for (const waiter of this.askWaiters) {
-      const next = this.askedDecisions(waiter.addr).find((each) => each.id !== waiter.after);
+      const next = this.openDecisions(waiter.addr).find((each) => each.id !== waiter.after);
       if (!next) continue;
       this.askWaiters.delete(waiter);
       waiter.send(this.nextAsk(waiter.addr, next));
@@ -1961,8 +1985,13 @@ export class GithubService {
     this.noteAnswer(addr, Date.now());
     // A pick is a touch of the checkout, like opening its artifact (the Decisions order, part 6).
     this.noteActive(addr, 'artifact', id);
-    await this.scanArtifacts();
+    // Said on every page now, not after a read of every machine: the decision waits on its agent, no more on the user.
+    this.answersGiven++;
+    Object.assign(artifact, { answer: text, held: '', waiting: false, promised: false, chatQuestion: !!words });
+    this.artifactsAt.set(addr, Date.now());
+    this.holdChains();
     this.restateAt(addr);
+    this.rescanArtifacts();
   }
 
   /**
@@ -2161,7 +2190,7 @@ export class GithubService {
    */
   private grouped(row: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>): ArtifactRow {
     const { group, terminated } = this.terminalOf(row);
-    const pending = !!row.artifact.ask && this.askState(row.artifact, terminated) === 'pending';
+    const pending = !!row.artifact.ask && !row.artifact.promised && this.askState(row.artifact, terminated) === 'pending';
     // A decision blocks its agent while it waits; made or abandoned, it is history: under "older".
     return { ...row, fresh: pending || (!row.artifact.ask && row.fresh), group, terminated, pending };
   }
@@ -3331,3 +3360,8 @@ const BAD_LABELS: Record<PromptId, string> = {
   nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopUnanswered: 'refusal', stopNeeds: 'refusal', stopStalling: 'refusal', stopAttachmentRequired: 'refusal', stopCoopWrite: 'refusal', reportDecision: 'refusal',
   needsMe: 'notification triage', reviewReason: 'review request reason',
 };
+
+/** What names a decision through all its versions (PickState's `decision`). */
+function decisionOf(artifact: Artifact): string {
+  return artifact.ask?.thread ?? artifact.id;
+}

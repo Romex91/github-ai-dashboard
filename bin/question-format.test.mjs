@@ -150,6 +150,19 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   assert.match(stop('Finished.').reason, /Q: Dude!\nA: <your answer>/);
   assert.equal(stop('Q: Dude!\nA: Sorry.'), null);
 
+  // The user answered and waits: the agent's next command is its answer, and nothing else runs before it.
+  const pre = (command, more = {}) => { const out = run(process.execPath, ['scripts/hooks/answer-first.ts'], JSON.stringify({ ...hook, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, ...more })); return out && JSON.parse(out).hookSpecificOutput; };
+  writeFileSync(join(decision, 'held'), '');
+  assert.equal(pre('git status').permissionDecision, 'deny');
+  assert.match(pre('git status').permissionDecisionReason, /^Not run: the user waits for you first\. .*`let-user-know-it-needs-time`/);
+  assert.equal(pre('sleep 60; node /x/scripts/report answer-question "Yes"').permissionDecision, 'deny', 'Nothing slow before the answer');
+  for (const answer of ['node /x/scripts/report answer-question "Yes"', 'cd /x && node ~/.claude/x/scripts/report let-user-know-it-needs-time "Tests"; npm test', 'node "/x/scripts/report" show-next-decision']) assert.equal(pre(answer), '', answer);
+  assert.equal(pre('git status', { agent_id: 'sub' }), '', 'A subagent goes on');
+  writeFileSync(join(decision, 'held'), 'Taking screenshots');
+  assert.equal(pre('git status'), '', 'The user knows it works on it');
+  rmSync(join(decision, 'held'));
+  assert.equal(pre('git status'), '', 'Nobody waits');
+
   // The agent said it needs time: its turn ends while something of it still runs, and not once it forgot.
   writeFileSync(join(decision, 'held'), 'Taking screenshots');
   const end = () => run(process.execPath, ['scripts/hooks/stop-hook.ts'], JSON.stringify({ ...hook, last_assistant_message: 'Working on it.', stop_hook_active: true }));
@@ -165,4 +178,10 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   }
   writeTranscript(assistant('Working on it.'));
   assert.match(end(), /let-user-know-it-needs-time/, 'Nothing runs, and the user still waits');
+  // Words typed: the decision is open again with "It will take a while", and the agent owes its next version.
+  for (const mark of ['held', 'answer', 'stopped']) rmSync(join(decision, mark), { force: true });
+  writeFileSync(join(decision, 'promised'), 'Taking screenshots');
+  assert.match(JSON.parse(end()).reason, /it will take a while: "Taking screenshots"\. Nothing of yours still runs\. Finish it, then run `node .*report answer-question "<your answer>"`, `show-next-decision "<your answer>"` when nothing is left to decide there, or `ask --report /);
+  writeTranscript(uses('t1', 'Bash', { command: 'shoot' }), answers('t1', 'Command running in background with ID: abc1. Output is being written to: /x'), assistant('Working on it.'));
+  assert.equal(end(), '');
 });

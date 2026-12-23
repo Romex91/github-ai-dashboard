@@ -191,7 +191,7 @@ export function waitingDecisions(input: Pick<HookInput, 'session_id' | 'cwd'>): 
     if (m.terminal_id !== where.terminalId || !m.file) continue;
     newest.set(m.file, { id, title: m.title ?? id });
   }
-  return [...newest].filter(([, { id }]) => waits(join(store, id)))
+  return [...newest].filter(([, { id }]) => waits(join(store, id)) && !existsSync(join(store, id, 'promised')))
     .map(([file, { title }]) => ({ title, report: basename(file, '.html') }));
 }
 

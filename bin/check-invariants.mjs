@@ -953,7 +953,9 @@ check('the installer appends one line to each present agent\'s global instructio
     && /const parent = a\.has\('under'\) \? section\(r, a\.one\('under'\)\) : null;/.test(cli) && /type: 'steps', title: a\.one\('title'\) \|\| 'Reproduction steps'/.test(cli)
     && /artifact'\), 'add'/.test(cli) && /if \(found\.length\) \{/.test(cli)
     // attach checks before it adds: the rules, then the page's red boxes in headless Chrome.
-    && /const found = rules\(r\);\n    if \(!found\.length\) found\.push\(\.\.\.redBoxes\(out\)\);/.test(cli)
+    && /const found = rules\(r\);\n    if \(!found\.length\) found\.push\(\.\.\.redBoxes\(draft\)\);/.test(cli)
+    // And builds a draft: only a report that passed replaces the page the user has open (2026-12-23: a check took a decision's chat away).
+    && (cli.match(/'report\.html'\), 'utf8'|join\(dirOf\(slug\), 'report\.html'\)/g) || []).length === 2 && /postDecision\(slug, publish\(slug, draft\), title/.test(cli)
     // Hidden rows never ride in the page, and every change is counted: coverage after an attach, and on demand.
     && /const whole = Buffer\.byteLength\(oldText\) \+ Buffer\.byteLength\(newText\) <= WHOLE_FILE_MAX \* 2;/.test(cli) && /foreignNotes\(gap\.rows\)\.map\(patchNote\)/.test(page) && /if \(command === 'coverage'\)/.test(cli) && /printCoverage\(\.\.\.\[\.\.\.pairs\]\[0\]\.split\('\\t'\), true\)/.test(cli)
     // The sides are named once per report, with report option for every kind (a change's A and B too): no --left-/--right- flag
@@ -997,8 +999,22 @@ check('the installer appends one line to each present agent\'s global instructio
 
 // A decision an agent waits on blocks its work: its artifact says so in red, and is never folded under "older".
 // Made or abandoned, it is history: read-only, under "older", and an open page turns read-only the moment its agent stops waiting.
+// The user, 2026-12-23: "I don't want to see pending decision chip while you are working on it", and "AI has to respond immediately with
+// either the answer or letting you know that it is working on it".
+check('the user\'s answer takes the chip away at once, only a decision asked again brings it back, and the agent answers before it runs anything else',
+  /this\.openDecisions\(addr\)\.filter\(\(artifact\) => !artifact\.promised\)/.test(read('server/data/github-service.ts'))
+    && /Object\.assign\(artifact, \{ answer: text, held: '', waiting: false, promised: false/.test(read('server/data/github-service.ts'))
+    && /register\('PreToolUse', 'answer-first'/.test(read('server/data/skill-install.ts')),
+  'the chip says the agent is blocked by the user while the user waits for the agent');
+// The user, 2026-12-23: "I responded but it kept hanging on the screen with the spinner in Agent chat. Agent should respond, report should
+// auto-navigate to the waiting for next decision screen".
+check('words typed on a decision are answered before it closes, and its page, loaded again since, then waits for the next question with that answer on it',
+  /const takesWords = stays \|\| saysToo\(command, held\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+    && /if \(held\) afterHeld = \(reply\) => waitNext\(now\.answer, reply\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /reply: this\.lastReply\(addr, artifact\),/.test(read('server/data/github-service.ts')),
+  'the chat spins for an answer that never comes, on a page that leads nowhere');
 check('a decision report takes a pick until it is picked, asked again or withdrawn: then it carries a red "pending decision" chip among the fresh artifacts; otherwise it is read-only, under "older", and its open page is told at once',
-  /const pending = !!row\.artifact\.ask && this\.askState\(row\.artifact, terminated\) === 'pending';\s*[^\n]*\n\s*return \{ \.\.\.row, fresh: pending \|\| \(!row\.artifact\.ask && row\.fresh\),/.test(read('server/data/github-service.ts'))
+  /const pending = !!row\.artifact\.ask && !row\.artifact\.promised && this\.askState\(row\.artifact, terminated\) === 'pending';\s*[^\n]*\n\s*return \{ \.\.\.row, fresh: pending \|\| \(!row\.artifact\.ask && row\.fresh\),/.test(read('server/data/github-service.ts'))
     && /pending \? ` <span class="art-pending" data-testid="art-pending" title="This agent is blocked by your decision">/.test(read('server/render/artifact-view.ts'))
     && /if \(!artifact\.waiting\) return 'stopped';/.test(read('server/data/github-service.ts'))
     && /if \(asked && !answered && !there\(a "\/stopped"\) && \(!old \|\| system\("kill -0 "/.test(read('server/data/artifacts.ts'))
@@ -2113,7 +2129,7 @@ check('a question\'s dialog and a report\'s "Chat about it" draw the same conver
     /if \(s\.type === 'screencast'\) return \{ \.\.\.s, sides: s\.sides\.map\(\(x\) => \(x\?\.video \? \{ \.\.\.x, video: inline\(slug, x\.video\) \} : x\)\) \};/.test(tool)
       && /r\.ask = \{ asked: true \};/.test(tool) && !/r\.ask = \{ key/.test(tool) && !/R\.ask\??\.key/.test(page)
       && /fetch\('key'\)\.then\(/.test(page) && /const ask = \(askKey\) => \{/.test(page)
-      && /if \(st\.state === 'stopped'\) \{ stream\.close\(\); leaveAlone\(\); return; \}/.test(page)
+      && /if \(st\.state === 'stopped'\) \{\s*stream\.close\(\);[^}]*waitNext\('', st\.reply\); return; \}\s*leaveAlone\(\); if \(previousState === 'pending'\) awaitNext\(\); return;/.test(page)
       && /stream\.onerror = \(\) => !reached \? \(stream\.close\(\), leaveAlone\(\)\) : trouble\(/.test(page)
       && /row\.classList\.add\('unanswered'\);/.test(page) && /close\.hidden = true;/.test(page)
       // Saved from the browser: Ctrl+S downloads the built file, and a copy of the drawn page ("Save page as") starts from the empty page.
@@ -2129,7 +2145,7 @@ check('a question\'s dialog and a report\'s "Chat about it" draw the same conver
 }
 // A report's chat cut each answer at the listing's 600 bytes, mid-sentence (2026-12-17): the head is only for the Questions column's line.
 check('a report\'s "Chat about it" shows each answer whole',
-  (svc.match(/answerHead/g) || []).length === 1 && /the listing carries only its first bytes \(answerHead\)/.test(svc)
+  (svc.match(/answerHead/g) || []).length === 2 && /Buffer\.byteLength\(head\) < 500 \? head : /.test(svc) && /the listing carries only its first bytes \(answerHead\)/.test(svc)
   && /text: \(await artifactFile\(addr, each\.id, each\.open\)\)\.toString\('utf8'\), at \},/.test(svc)
   && /\.\.\.await githubService\.reportChat\(fromPath\(checkout\), id, key\)/.test(read('server/server.ts')),
   'an answer to my question that stops mid-sentence in the report\'s chat');
@@ -2338,6 +2354,18 @@ check('a question typed in a terminal shows in the Questions column at once, wai
     && /this\.unanswered\.map\(\(row\) => this\.grouped\(row\)\)\.filter\(\(row\) => row\.group && !row\.terminated\)/.test(read('server/data/github-service.ts'))
     && /const ARTIFACT_PARTS = \['artifacts', 'reports', 'questions'\];/.test(read('server/data/checkout-dir.ts')),
   'the user types a question and sees nothing of it until the answer, or an answered one waits again once its answer is deleted');
+// The user, 2026-12-23: "I got your response. And yet I see this": the banner stayed, with no box to write in.
+check('a decision page moves on to what its agent does: words sent are heard as taken, and a new version or the next decision opens there',
+  /else if \(!sending && questionPending !== st\.questionPending\) thread\.src = thread\.src;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /if \(previousState === 'pending' && st\.state === 'replaced'\) \{ stream\.close\(\); awaitNext\(\); return; \}/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'the page says "Waiting for agent response" for ever, over an answer that is there');
+// The user, 2026-12-23: "I was typing in the report and then it got reloadid and I lost what I typed there".
+check('what the user types on a decision outlives its version: kept under the decision, and no page opens while they type',
+  /const draft = chatDraftKey\(decision\);/.test(read('server/render/report-chat-view.ts'))
+    && /ghd: 'chat-typing'/.test(read('server/render/report-chat-view.ts'))
+    && /`ghd-draft:note:\$\{st\.decision\}`/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /stream\.close\(\); openNext\(next\.path\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'a decision asked again while the user types opens with an empty box');
 check('an answered decision stays open until its agent says what is next; only a pick without words has a time limit',
   /\.filter\(\(\{ artifact \}\) => !artifact\.held && !artifact\.chatQuestion\)/.test(read('server/data/github-service.ts'))
     && /held: this\.isHeld\(\{ addr, artifact \}\)/.test(read('server/data/github-service.ts'))

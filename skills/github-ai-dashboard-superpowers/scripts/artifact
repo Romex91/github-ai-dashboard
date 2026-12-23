@@ -155,8 +155,8 @@ case "$cmd" in
     fi
     git status --short > "$dir/status" 2>/dev/null || :
     # report ask: the decision it asks, with the key its pick must carry and the waiting process (ReportAsk, shared/types.ts).
-    if [ -n "${ARTIFACT_ASK:-}" ]; then printf %s "$ARTIFACT_ASK" > "$dir/ask"; [ -z "${ARTIFACT_QUEUED:-}" ] || printf %s "$ARTIFACT_QUEUED" > "$dir/queued"; echo "asked in $dir"; fi
-    # ARTIFACT_QUEUED: its place behind another decision (hooks/chain.ts).
+    if [ -n "${ARTIFACT_ASK:-}" ]; then printf %s "$ARTIFACT_ASK" > "$dir/ask"; [ -z "${ARTIFACT_QUEUED:-}" ] || printf %s "$ARTIFACT_QUEUED" > "$dir/queued"; [ -z "${ARTIFACT_PROMISED:-}" ] || printf %s "$ARTIFACT_PROMISED" > "$dir/promised"; echo "asked in $dir"; fi
+    # ARTIFACT_QUEUED: its place behind another decision; ARTIFACT_PROMISED: what its agent works on first (hooks/chain.ts).
     # Written last: the dashboard lists an artifact once its meta exists.
     {
       printf 'title=%s\n' "$title"

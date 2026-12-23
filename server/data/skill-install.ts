@@ -125,6 +125,8 @@ export function hooksScript(): string {
     "for (const event of Object.keys(s.hooks)) { s.hooks[event] = s.hooks[event].filter((m) => !ours(m)); if (!s.hooks[event].length) delete s.hooks[event]; }",
     "const register = (event, name, entry) => { s.hooks[event] = [...(s.hooks[event] || []), entry]; };",
     "register('PreToolUse', 'ask-hook', { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: command('ask-hook') }] });",
+    // While the user waits on a decision they answered, the agent answers before it runs anything else (answer-first.ts).
+    "register('PreToolUse', 'answer-first', { hooks: [{ type: 'command', command: command('answer-first') }] });",
     // Its checks run at once, each an Opus call of at most 400 s (200 s, tried twice): 900 s holds them, so a slow call is never cut off.
     "register('Stop', 'stop-hook', { hooks: [{ type: 'command', command: command('stop-hook'), timeout: 900 }] });",
     // Each session's turn, for the status line (turn-state.ts): started, interrupted, idle a minute after its end, gone.

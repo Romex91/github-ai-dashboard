@@ -71,6 +71,8 @@ BEGIN {
     if (asked && !answered && !there(a "/stopped") && (!old || system("kill -0 " substr(ask, RSTART + 6, RLENGTH - 6) " 2>/dev/null") == 0)) print "waiting=1"
     # Behind another decision of its terminal: its place (hooks/chain.ts).
     if (there(a "/queued")) print "queued=" slurp(a "/queued")
+    # Open for words, while its agent works on its next version (promised in hooks/chain.ts).
+    if (there(a "/promised")) print "promised=1"
     # Answered, and its page waits for its agent: empty, or what the agent says takes time.
     if (there(a "/held")) print "held=" slurp(a "/held")
     o = line(meta[i], "open")
@@ -139,7 +141,7 @@ function unanswered(lists: string[], answered: Set<string>): Artifact[] {
     return questions.filter(({ id, answeredBy }) => id && isId(id) && !answeredBy && !answered.has(id)).map(({ id, text, at }): Artifact => ({
       id: id!, question: text, questionId: '', created: new Date(at).toISOString(), terminalId: list.slice(0, end), replied: true, unanswered: true,
       title: text, file: '', kind: 'text', commit: '', branch: '', path: '', open: '', source: '', changedFiles: 0, bytes: 0, seen: '', terminal: '', hidden: false,
-      chatQuestion: false, answerHead: '', ask: null, answer: '', waiting: false, queued: 0, held: null, chatSince: '', version: 1, versions: 1,
+      chatQuestion: false, answerHead: '', ask: null, answer: '', waiting: false, queued: 0, promised: false, held: null, chatSince: '', version: 1, versions: 1,
     }));
   }).sort((a, b) => (a.created < b.created ? 1 : -1));
 }
@@ -181,6 +183,7 @@ function parse(printed: string): { listed: Artifact[]; queued: Artifact[]; asked
       answer: lines(text('answer')),
       waiting: field.has('waiting'),
       queued: Number(field.get('queued') ?? 0),
+      promised: field.has('promised'),
       held: field.has('held') ? lines(text('held')) : null,
       replied: false,
       unanswered: false,

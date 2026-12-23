@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decisions } from './fixtures/decisions.mjs';
 
@@ -35,11 +35,18 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   answer('fonts', 'Is it readable?', 'Is it readable?');
   assert.doesNotMatch(news(), /^Q: /m);
   report(['answer-question'], 1);
-  report(['let-user-know-it-needs-time', 'Taking screenshots']);
-  assert.equal(readFileSync(join(folder('fonts'), 'held'), 'utf8'), 'Taking screenshots');
+  assert.match(report(['let-user-know-it-needs-time', 'Taking screenshots']), /^asked .*Decide: Fonts, with your answer\nIt waits on you now/);
+  assert.deepEqual(shown(), ['Fonts'], 'Typed words get an answer in the chat, not a spinner');
+  assert.equal(readFileSync(join(folder('fonts'), 'promised'), 'utf8'), 'Taking screenshots');
+  assert.match(report(['answer-question', 'It is.']), /^asked .*with your answer/, 'The answer after the work');
+  assert.ok(!has('fonts', 'promised'));
+  assert.match(ask('fonts'), /^asked /);
+  assert.ok(!has('fonts', 'promised'), 'Its next version keeps the promise');
+  answer('fonts', 'Is it readable in the dark?', 'Is it readable in the dark?');
+  news();
   assert.match(report(['answer-question', 'Yes.\nQ: no question here']), /^asked .*Decide: Fonts, with your answer/);
   assert.deepEqual(shown(), ['Fonts']);
-  const answers = readdirSync(store).map((id) => join(store, id)).filter((dir) => /^question=Is it readable\?$/m.test(readFileSync(join(dir, 'meta'), 'utf8')));
+  const answers = readdirSync(store).map((id) => join(store, id)).filter((dir) => /^question=Is it readable in the dark\?$/m.test(readFileSync(join(dir, 'meta'), 'utf8')));
   assert.equal(answers.length, 1);
   assert.equal(readFileSync(join(answers[0], 'file', readdirSync(join(answers[0], 'file'))[0]), 'utf8'), 'Yes.\nQ: no question here\n');
   // Rebuilt and asked again: first too.
@@ -76,6 +83,30 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   assert.match(ask('layout'), /^asked /);
 });
 
+test('checking or changing a report leaves the page the user has open as it was asked', (t) => {
+  const { store, report, folder, ask } = decisions(t);
+  ask('colors');
+  const page = () => readFileSync(join(folder('colors'), 'dir', 'report.html'), 'utf8');
+  const asked = page();
+  assert.match(asked, /"ask":\{"asked":true\}/, 'It takes a pick');
+  report(['show', '--report', 'colors']);
+  assert.equal(page(), asked, 'report show');
+  // An ask the checks refuse: an option its steps say nothing of.
+  report(['option', '--report', 'colors', '--letter', 'C', '--name', 'Colors C', '--summary', 'C']);
+  assert.match(report(['ask', '--report', 'colors'], 1), /NOT asked/);
+  assert.equal(page(), asked, 'a refused ask');
+});
+
+test('a decision the user just answered is not asked again before its agent heard the answer', (t) => {
+  const { report, news, shown, ask, answer } = decisions(t);
+  ask('colors');
+  answer('colors', 'B: Colors B');
+  assert.match(report(['ask', '--report', 'colors'], 1), /the user answered "Decide: Colors"/);
+  assert.deepEqual(shown(), []);
+  assert.match(news(), /^The user picked "B: Colors B"/);
+  assert.match(ask('colors'), /^asked /);
+});
+
 test('an answer that arrives while the next decision is being queued still waits for the agent, and the queue goes on', (t) => {
   const { dir, news, report, folder, has, shown, ask } = decisions(t);
   ask('colors');
@@ -88,4 +119,25 @@ test('an answer that arrives while the next decision is being queued still waits
   assert.match(news(), /show-next-decision`: "Decide: Layout" opens/);
   report(['show-next-decision']);
   assert.deepEqual(shown(), ['Layout']);
+});
+
+test('words the user typed get an answer before their decision closes, also after "it will take a while"', (t) => {
+  const { store, report, news, shown, has, ask, answer } = decisions(t);
+  const said = (words) => readdirSync(store).some((id) => existsSync(join(store, id, 'file')) && readdirSync(join(store, id, 'file')).some((file) => readFileSync(join(store, id, 'file', file), 'utf8') === `${words}\n`));
+  ask('colors');
+  ask('layout');
+  answer('colors', 'Repeat every question', 'Repeat every question');
+  assert.match(news(), /`show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Layout" opens\./);
+  assert.match(report(['show-next-decision'], 1), /takes one text in quotes: your answer to what the user typed/);
+  assert.ok(has('colors', 'held'), 'Refused: the page still waits');
+  assert.match(report(['show-next-decision', 'Agreed, I do that now.']), /"Decide: Layout" is shown/);
+  assert.ok(said('Agreed, I do that now.'));
+
+  answer('layout', 'Is it fast?', 'Is it fast?');
+  news();
+  report(['let-user-know-it-needs-time', 'Measuring']);
+  assert.match(report(['show-next-decision', 'Yes, 20 ms.']), /"Decide: Layout" is closed/);
+  assert.ok(said('Yes, 20 ms.'));
+  assert.deepEqual(shown(), []);
+  assert.ok(has('layout', 'stopped'));
 });

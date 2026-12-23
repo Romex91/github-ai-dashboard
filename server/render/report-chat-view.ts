@@ -17,9 +17,10 @@ export interface ReportChatPage extends ReportChat {
 }
 
 /** The chat page. Its reply, once the dashboard took it, tells the report (reportChatSent). */
-export function reportChatPage({ checkout, id, key, posts, pending, query }: ReportChatPage): string {
-  // What is typed is kept in the tab until it is sent: a reload (the dashboard restarted) puts it back. Sent, the box empties and so does the draft.
-  const draft = chatDraftKey(checkout, id);
+export function reportChatPage({ checkout, id, key, decision, posts, pending, query }: ReportChatPage): string {
+  // What is typed is kept in the tab until it is sent: a reload (the dashboard restarted) or a new version of the decision puts it back,
+  // with the cursor after it. Sent, the box empties and so does the draft.
+  const draft = chatDraftKey(decision);
   // The report is told first, so its own stream does not take the decision's end for an answer from elsewhere.
   const send = `window.parent.postMessage({ghd: 'chat-sending'}, '*'), @post('${href('/api/report-chat', { checkout, id, key }, query)}', {filterSignals: {include: /^_chatWords$/, exclude: /^$/}})`;
   return '<!DOCTYPE html>\n' + (
@@ -33,10 +34,12 @@ export function reportChatPage({ checkout, id, key, posts, pending, query }: Rep
       + ` data-effect="${attr(`$_chatWords ? sessionStorage.setItem(${JSON.stringify(draft)}, $_chatWords) : sessionStorage.removeItem(${JSON.stringify(draft)})`)}">`
       + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
       // The report sizes its frame to what this holds: told now and whenever the box under the posts grows.
-      + `<div class="q-modal qa-page" data-testid="report-chat" data-init="${attr(`new ResizeObserver(() => window.parent.postMessage({ghd: 'chat-height', h: [...el.children].reduce((sum, part) => sum + part.scrollHeight, 0) + 16}, '*')).observe(el)`)}">`
+      // And that the user is typing: it opens nothing over them then.
+      + `<div class="q-modal qa-page" data-testid="report-chat" data-on:input="${attr(`window.parent.postMessage({ghd: 'chat-typing'}, '*')`)}" data-init="${attr(`new ResizeObserver(() => window.parent.postMessage({ghd: 'chat-height', h: [...el.children].reduce((sum, part) => sum + part.scrollHeight, 0) + 16}, '*')).observe(el)`)}">`
         + threadView(null, posts, pending ? { send, signal: '_chatWords', hint: 'Ask, or ask for a change…' } : null, 'Nothing said about earlier versions.')
       + `</div>`
       + `<div id="chat-sent"></div>`
+      + (pending ? `<div hidden data-init="${attr(`$_chatWords && document.querySelector('textarea').focus()`)}"></div>` : '')
       + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
     + `</body></html>`
   );
@@ -48,8 +51,8 @@ export function reportChatSent(words: string): string {
 }
 
 /** Where the tab keeps a report chat's unsent words. */
-function chatDraftKey(checkout: string, id: string): string {
-  return `ghd-draft:chat:${checkout}/${id}`;
+function chatDraftKey(decision: string): string {
+  return `ghd-draft:chat:${decision}`;
 }
 
 // The report's look, not the dashboard's: the column stands among the report's white columns, with no frame of its own.

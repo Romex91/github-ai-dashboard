@@ -36,9 +36,13 @@ test('an agent is told what the user answered and what it can do', (t) => {
   answered('The user types instead of picking, and the agent needs time', 'Show me a third option', 'Show me a third option');
   told();
   run(['let-user-know-it-needs-time', 'Taking screenshots of a third option, two minutes']);
-  run(['ask', '--report', 'layout'], 1);
   run(['ask', '--report', 'colors']);
   clear('colors', 'layout', 'fonts');
+
+  answered('The user types what to do, and there is nothing more to decide', 'Repeat every question', 'Repeat every question', []);
+  told();
+  run(['show-next-decision'], 1);
+  run(['show-next-decision', 'Agreed, I do that now.']);
 
   answered('The answer makes the queued decisions outdated', 'A: Colors A');
   told();

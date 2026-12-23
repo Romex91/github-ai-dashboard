@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { askJson } from './claude.ts';
 import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
-import { chainOf, demand, needsTime } from './chain.ts';
+import { chainOf, demand, needsTime, owed } from './chain.ts';
 import { CHECKS, judgePrompt, TURN_CHECKS, TURN_SCHEMA, turnPrompt, turnText, type CheckName } from './checks.ts';
 import { publishTranscriptAnswers, responseFormat, takeUpdates, heldId } from './questions.ts';
 import { readCheck, refusal } from './rules.ts';
@@ -25,7 +25,13 @@ if (!context) process.exit(0);
 const chain = chainOf(context.dir, context.terminalId);
 const question = demand(chain);
 // It said it needs time: its turn may end while something it started still runs. With nothing running, it forgot the user.
-if (question && !(needsTime(chain) && readTranscript(input.transcript_path).running.length)) {
+const forgot = () => !readTranscript(input.transcript_path).running.length;
+if (owed(chain) && forgot()) {
+  writeTurnState(input, 'working');
+  process.stdout.write(JSON.stringify({ decision: 'block', reason: [owed(chain), takeUpdates(context)].filter(Boolean).join('\n\n') }));
+  process.exit(0);
+}
+if (question && (!needsTime(chain) || forgot())) {
   const news = takeUpdates(context);
   writeTurnState(input, 'working');
   process.stdout.write(JSON.stringify({ decision: 'block', reason: news.includes(question) ? news : [question, news].filter(Boolean).join('\n\n') }));
