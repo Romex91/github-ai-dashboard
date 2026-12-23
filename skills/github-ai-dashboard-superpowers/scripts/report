@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -457,17 +457,49 @@ function outline(slug, r) {
 
 // ---- code: the diff comes from git, a note finds its line by text
 function side(path, where) {
+  const file = fileOf(path, where);
+  if (!file && where.startsWith('file:')) refuse(`${path}: no file ${resolve(where.slice(5))} for "${where}"`);
+  return file ? file.toString('utf8') : '';
+}
+/** A file's bytes in one version; null when that version has no such file. */
+function fileOf(path, where) {
   // A version that is not in git: an option built and saved as a file of its own (a decision's --option-version file:<path>).
-  if (where.startsWith('file:')) {
-    const file = resolve(where.slice(5));
-    return existsSync(file) ? readFileSync(file, 'utf8') : refuse(`${path}: no file ${file} for "${where}"`);
-  }
-  if (where === 'worktree') return existsSync(join(TOP, path)) ? readFileSync(join(TOP, path), 'utf8') : '';
+  const disk = where.startsWith('file:') ? resolve(where.slice(5)) : where === 'worktree' ? join(TOP, path) : null;
+  if (disk) return existsSync(disk) && statSync(disk).isFile() ? readFileSync(disk) : null;
   if (where !== 'index' && spawnSync('git', ['rev-parse', '--verify', '--quiet', `${where}^{commit}`], { cwd: TOP }).status !== 0) refuse(`${path}: "${where}" is not a commit, nor "worktree" or "index"`);
   const ref = where === 'index' ? `:${path}` : `${where}:${path}`;
-  // Only a file missing from that side is "": cat-file -e answers just that.
-  if (spawnSync('git', ['cat-file', '-e', ref], { cwd: TOP }).status !== 0) return '';
-  return execFileSync('git', ['show', ref], { cwd: TOP, encoding: 'utf8', maxBuffer: 1 << 28 });
+  // Only a file missing from that side is null: cat-file -e answers just that.
+  if (spawnSync('git', ['cat-file', '-e', ref], { cwd: TOP }).status !== 0) return null;
+  return execFileSync('git', ['show', ref], { cwd: TOP, maxBuffer: 1 << 28 });
+}
+const PICTURE_MAX = 5 * 1024 * 1024;
+/**
+ * The pictures a Markdown file shows, in each version compared: `sides` has a key for each path as it is written, `data` each
+ * picture once. A path is read from the same version as the text, so the old picture stands next to the new one.
+ * Null for any other file, or one with no picture of its own (one on the web is the browser's to load).
+ */
+function picturesOf(versions) {
+  if (!/\.(md|markdown)$/i.test(versions.at(-1).path)) return null;
+  const data = {}, sides = versions.map(({ path, where, text }) => {
+    const found = {};
+    const paths = [...text.matchAll(/!\[[^\]]*\]\(\s*<?([^()\s<>]+)|<img\s[^>]*?\bsrc\s*=\s*["']([^"']+)|^ {0,3}\[[^\]]+\]:\s+<?([^\s>]+)/gim)].map((m) => m[1] ?? m[2] ?? m[3]);
+    for (const src of new Set(paths)) {
+      const name = src.replace(/[?#].*$/, '').replace(/(?:%[\da-f]{2})+/gi, (hex) => Buffer.from(hex.replace(/%/g, ''), 'hex').toString()), type = MIME[extname(name).toLowerCase()];
+      if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(src) || !type?.startsWith('image/')) continue;
+      const saved = where.startsWith('file:');
+      const root = saved ? dirname(resolve(where.slice(5))) : TOP;
+      const at = name.startsWith('/') ? join(root, name) : resolve(root, saved ? '.' : dirname(path), name);
+      // A picture lies in the project (for a saved file, in its folder): a path out of it is not read.
+      if (!at.startsWith(`${root}/`)) continue;
+      const bytes = fileOf(at.slice(root.length + 1), saved ? `file:${at}` : where);
+      if (!bytes || bytes.length > PICTURE_MAX) continue;
+      const key = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+      data[key] = `data:${type};base64,${bytes.toString('base64')}`;
+      found[src] = key;
+    }
+    return found;
+  });
+  return Object.keys(data).length ? { data, sides } : null;
 }
 /** git's diff of two texts. `align`: the diff algorithm and the anchors (`git diff --anchored`) that keep moved lines paired with their own. */
 function diffOf(oldText, newText, align = {}) {
@@ -670,9 +702,11 @@ function built(slug, r) {
     sections: r.sections.map((s) => {
       if (s.type === 'code') {
         const files = s.files.map((f) => {
-          if (f.versions) return optionsFile(f);
-          const { cover: _, ...page } = codeFile(f);
-          return page;
+          const { cover: _, ...page } = f.versions ? optionsFile(f) : codeFile(f);
+          const [from, to] = f.versions ? [] : texts(f);
+          const pictures = picturesOf(f.versions ? f.versions.map((where, i) => ({ path: f.path, where, text: page.texts[i] }))
+            : [{ path: f.oldPath || f.path, where: f.from, text: from }, { path: f.path, where: f.to, text: to }]);
+          return pictures ? { ...page, pictures } : page;
         });
         return { ...s, files };
       }
@@ -778,7 +812,8 @@ function redBoxes(file) {
   const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
   const boxes = [...r.stdout.matchAll(/<div class="broken">([^<]*)/g)].map((m) => unescape(m[1]).replace(/^This is broken: /, ''));
   // Chrome writes: CONSOLE(<line>)] "<message>", source: <url> — the message may hold quotes of its own.
-  const errors = [...r.stderr.matchAll(/CONSOLE[^"]*"(.*)", source: /g)].map((m) => m[1].replace(/^Error: /, '')).filter((e) => !boxes.some((b) => e.includes(b)));
+  // A picture on the web that does not load is said on the page, in its place: no fault of the report.
+  const errors = [...r.stderr.matchAll(/CONSOLE[^"]*"(.*)", source: (\S*)/g)].filter((m) => !(m[1].startsWith('Failed to load resource') && /^https?:/.test(m[2]))).map((m) => m[1].replace(/^Error: /, '')).filter((e) => !boxes.some((b) => e.includes(b)));
   return [...boxes.map((b) => `red box: ${b}`), ...errors.map((e) => `console: ${e}`)];
 }
 

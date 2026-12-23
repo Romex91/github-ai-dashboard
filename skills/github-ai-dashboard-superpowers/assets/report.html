@@ -151,6 +151,13 @@
   table.diff.md .li { display: inline-block; min-width: 1.4em; color: #57606a; }
   table.diff.md .quote { display: inline-block; padding-left: 10px; border-left: 3px solid #d0d7de; color: #57606a; }
   table.diff.md .cmt { color: #8c959f; }
+  table.diff.md .target { color: #57606a; font: 12.5px ui-monospace, Menlo, monospace; } table.diff.md .link { color: #0969da; }
+  table.diff.md .img { display: inline-block; max-width: 100%; padding: 4px; vertical-align: top; border: 1px solid #d0d7de; border-radius: 4px; }
+  table.diff.md .img img { display: block; max-width: 100%; max-height: 320px; margin-bottom: 2px; background: #fff; }
+  table.diff.md .add .img:has(mark) { border: 2px solid var(--good); } table.diff.md .del .img:has(mark) { border: 2px solid var(--bad); } table.diff.md .img.swapped { border: 2px solid #bf8700; }
+  table.diff.md kbd { padding: 0 5px; font: 12px ui-monospace, Menlo, monospace; border: 1px solid #afb8c1; border-radius: 4px; } table.diff.md sup, table.diff.md sub { line-height: 0; }
+  table.diff.md .tr { display: grid; } table.diff.md .tr > span { padding: 1px 8px; border-left: 1px solid #d0d7de; } table.diff.md .th > span { font-weight: 650; }
+  table.diff.md .hr { display: block; height: 1px; margin: 6px 0; background: #afb8c1; }
   .file > .sides > span { padding: 0 8px; }
   .file > .sides em { font-weight: 400; }
   table.diff tr.band td { height: 70px; background: #fff; }
@@ -291,26 +298,199 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   /** Markdown, one line at a time: a diff keeps its rows (and the notes on them), each drawn as it reads. */
   const isMd = (path) => /\.(md|markdown)$/i.test(path);
-  function fences(lines) {
-    const inside = new Set(); let open = false;
-    lines.forEach((l, i) => { const f = /^\s*(```|~~~)/.test(l); if (open || f) inside.add(i + 1); if (f) open = !open; });
-    return inside;
+  /** What a line alone cannot tell: `kind` (pre, comment, setext heading, rule, table row, quote) by line number. `doc`: the link targets defined anywhere, and the picture a path stands for. */
+  function blocksOf(lines, doc = { refs: new Map(), picture: () => null }) {
+    const at = new Map(), n = lines.length;
+    const FENCE = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}|~{3,})(.*)$/, LIST = /^\s*(?:[-*+]|\d+[.)])(?:\s|$)/;
+    const blank = (i) => i < 0 || i >= n || !lines[i].trim();
+    let i = 0, inList = false, para = null;
+    // Front matter: settings, not prose.
+    if (lines[0] === '---') {
+      const end = lines.indexOf('---', 1);
+      if (end > 0) for (; i <= end; i++) at.set(i + 1, { kind: 'pre' });
+    }
+    while (i < n) {
+      const s = lines[i], fence = FENCE.exec(s), open = para;
+      para = null;
+      if (fence && !(fence[1][0] === '`' && fence[2].includes('`'))) {
+        const close = new RegExp(`^\\s*${fence[1][0]}{${fence[1].length},}\\s*$`);
+        at.set(++i, { kind: 'pre' });
+        while (i < n) { const last = close.test(lines[i]); at.set(++i, { kind: 'pre' }); if (last) break; }
+        continue;
+      }
+      if (/^ {0,3}>/.test(s)) {
+        const from = i;
+        while (i < n && /^ {0,3}>/.test(lines[i])) i++;
+        const inner = lines.slice(from, i).map((l) => l.replace(/^ {0,3}> ?/, ''));
+        const blocks = blocksOf(inner, doc);
+        inner.forEach((text, k) => at.set(from + k + 1, { kind: 'quote', text, blocks, line: k + 1 }));
+        inList = false;
+        continue;
+      }
+      const code = s.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, '');
+      if (code.lastIndexOf('<!--') > code.lastIndexOf('-->')) {
+        i++;
+        while (i < n) { at.set(i + 1, { kind: 'comment' }); if (lines[i++].includes('-->')) break; }
+        continue;
+      }
+      const head = s.includes('|') && lines[i + 1]?.includes('|') && cellsOf(s), rule = head && cellsOf(lines[i + 1]);
+      if (head && head.length === rule.length && rule.every((c) => /^:?-+:?$/.test(c))) {
+        const from = i;
+        i += 2;
+        while (i < n && lines[i].includes('|')) i++;
+        const rows = lines.slice(from, i).map(cellsOf);
+        const cols = head.map((_, c) => `minmax(0,${Math.max(...rows.map((r, k) => k === 1 ? 0 : (r[c] ?? '').length)) + 3}ch)`).join(' ');
+        const align = rule.map((c) => (c.endsWith(':') ? (c.startsWith(':') ? 'center' : 'right') : ''));
+        rows.forEach((cells, k) => at.set(from + k + 1, k === 1 ? { kind: 'rule' } : { kind: 'row', cells, cols, align, head: k === 0 }));
+        continue;
+      }
+      const def = /^ {0,3}\[([^\]^][^\]]*)\]:\s+<?([^\s>]+)>?/.exec(s);
+      if (def) doc.refs.set(def[1].toLowerCase(), def[2]);
+      if (LIST.test(s)) inList = true;
+      else if (/^\S/.test(s)) inList = false;
+      if (!inList && /^(?: {4}|\t)/.test(s) && s.trim() && (blank(i - 1) || at.get(i)?.kind === 'pre')) at.set(i + 1, { kind: 'pre' });
+      else if (!inList && s.trim() && !def && !/^ {0,3}#{1,6}(\s|$)/.test(s) && !MD_RULE.test(s) && /^ {0,3}(=+|-+)\s*$/.test(lines[i + 1] ?? '')) {
+        at.set(i + 1, { kind: 'heading', level: lines[i + 1].includes('=') ? 1 : 2 });
+        at.set(i + 2, { kind: 'rule' });
+        i++;
+      }
+      else if (s.trim() && !def && !MD_RULE.test(s) && !/^ {0,3}#{1,6}(\s|$)/.test(s)) {
+        const item = MD_ITEM.exec(s);
+        // An item that holds a heading, a quote or a list of its own is drawn alone; so is a footnote's text.
+        if (!(item ? /^(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s)/.test(item[5] ?? '') || !item[5] : /^ {0,3}\[\^/.test(s))) {
+          para = item || !open ? { texts: [] } : open;
+          para.texts.push(item ? item[5] : s);
+          at.set(i + 1, { kind: 'para', para, k: para.texts.length - 1, item });
+        }
+      }
+      i++;
+    }
+    return { at, doc };
   }
-  function mdInline(s) {
-    return esc(s)
-      .replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`)
-      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
-      .replace(/(^|[\s(])[*_]([^*_\s][^*_]*)[*_](?=[\s).,:;!?]|$)/g, '$1<i>$2</i>')
-      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>')
-      .replace(/&lt;!--.*?--&gt;/g, (c) => `<span class="cmt">${c}</span>`);
+  const MD_ITEM = /^(\s*)([-*+]|\d+[.)])(?:(\s+)(?:\[([ xX])\]\s+)?(.*))?$/;
+  /** A paragraph's lines, drawn as one text and cut at its line ends: what is open there is closed, and opened again on the next. */
+  function paraLines(texts, doc) {
+    const text = texts.join('\n');
+    if (texts.length === 1 || text.length > 20000) return texts.map((x) => mdInline(x, doc));
+    const open = [], out = [''];
+    for (const [part, close, tag] of mdInline(text, doc).matchAll(/<(\/?)(\w+)[^>]*>|\n|[^<\n]+/g)) {
+      if (part === '\n') {
+        out[out.length - 1] += open.map((x) => `</${x.tag}>`).reverse().join('');
+        out.push(open.map((x) => x.part).join(''));
+        continue;
+      }
+      if (tag && close) open.pop(); else if (tag && tag !== 'img') open.push({ tag, part });
+      out[out.length - 1] += part;
+    }
+    return out;
   }
-  function mdLine(s, fenced) {
-    if (fenced) return `<span class="pre">${esc(s) || ' '}</span>`;
+  function mdBullet([, indent, sign, , box]) {
+    const bullet = /\d/.test(sign) ? sign : box ? '' : '•';
+    return `${indent}<span class="li" data-source="${esc(sign)}">${[bullet, box && (box === ' ' ? '☐' : '☑')].filter(Boolean).join(' ')}</span>`;
+  }
+  const MD_RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
+  const cellsOf = (l) => l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+  // What may stand between two marks: an escaped character or a code span is stepped over whole, so a mark inside it closes nothing.
+  const mdBody = (name) => `(?<${name}>(?:[^\`\\\\]|\\\\.|\\\\$|\`[^\`]*\`|\`(?![^\`]*\`))+?)`;
+  const MD_LABEL = '(?:`[^`]*`|\\\\.|!\\[[^\\]]*\\]\\([^)]*\\)|[^\\[\\]`\\\\])';
+  const MD_TARGET = (name) => `\\(\\s*<?(?<${name}>(?:[^()\\s<>]|\\([^()\\s]*\\))*)>?(?:\\s+(?<${name}Title>"[^"]*"|'[^']*'))?\\s*\\)`;
+  const MD_INLINE = new RegExp([
+    '\\\\(?<escaped>[!-\\/:-@\\[-`{-~])',
+    '(?<!`)(?<tick>`+)(?!`)(?<code>[^]+?)(?<!`)\\k<tick>(?!`)',
+    '(?<cmt><!--(?:.*?-->|.*$))',
+    `!\\[(?<alt>[^\\]]*)\\]${MD_TARGET('src')}`,
+    '!\\[(?<refAlt>[^\\]]*)\\]\\[(?<srcRef>[^\\]]*)\\]',
+    `\\[(?<label>${MD_LABEL}+)\\]${MD_TARGET('href')}`,
+    '\\[\\^(?<foot>[^\\]\\s]+)\\]',
+    `(?<reference>\\[(?<refLabel>${MD_LABEL}+)\\](?:\\[(?<ref>[^\\]]*)\\])?)`,
+    '<(?<auto>https?:\\/\\/[^\\s<>]+|mailto:[^\\s<>]+|[\\w.+-]+@[\\w-]+\\.[\\w.-]+)>',
+    `<(?<tag>kbd|sub|sup|b|strong|i|em|u|s|del|ins)>${mdBody('tagged')}<\\/\\k<tag>>`,
+    '(?<html><\\/?[a-zA-Z][\\w-]*(?:\\s[^<>]*)?\\/?>)',
+    '(?<entity>&(?:#\\d{1,7}|#[xX][\\da-fA-F]{1,6}|[a-zA-Z][a-zA-Z\\d]{1,31});)',
+    '(?<url>(?:https?:\\/\\/|(?<![\\w.\\/])www\\.)[^\\s<>]*[^\\s<>.,:;!?\'"*_~)\\]|`])',
+    `(?<!\\*)\\*\\*(?![\\s/])${mdBody('b1')}(?<!\\s)\\*\\*(?!\\*)`,
+    `(?<!\\w)__(?!\\s)${mdBody('b2')}(?<!\\s)__(?!\\w)`,
+    `(?<![\\w*/])\\*(?![\\s*])${mdBody('i1')}(?<![\\s*])\\*(?![\\w*])`,
+    `(?<!\\w)_(?![\\s_])${mdBody('i2')}(?<![\\s_])_(?!\\w)`,
+    `(?<!~)~~(?![\\s~])${mdBody('strike')}(?<![\\s~])~~(?!~)`,
+  ].join('|'), 'g');
+  /** A picture over its name and path, which carry the marks. `data-picture` names it; the page puts it in once the rows are drawn (showPictures). */
+  function mdPicture(doc, src, caption, size = '') {
+    const found = doc.picture(src);
+    return `<span class="img${found?.swapped ? ' swapped' : ''}">${found ? `<img data-picture="${esc(found.key)}"${size}>` : ''}<span class="caption">${caption}${found ? '' : ' (no picture at this path)'}${found?.swapped ? ' (another picture, same path)' : ''}</span></span>`;
+  }
+  function mdInline(s, doc, inLink = false) {
+    let out = '', from = 0;
+    const inner = (x) => mdInline(x, doc, inLink);
+    const written = (source, html) => `<span data-source="${esc(source)}">${html}</span>`;
+    // Only a web address can be opened; any other target is there to read, on hover.
+    const link = (target, html, title = '') => {
+      if (inLink) return html;
+      const shown = `data-target="${esc(target + (title && ` ${title}`))}" title="${esc(target)}"`;
+      return /^https?:\/\//i.test(target) ? `<a href="${esc(target)}" ${shown} target="_blank" rel="noopener">${html}</a>` : `<span class="link" ${shown}>${html}</span>`;
+    };
+    for (const m of s.matchAll(MD_INLINE)) {
+      const g = m.groups;
+      out += esc(s.slice(from, m.index));
+      from = m.index + m[0].length;
+      if (g.escaped) out += written('\\', esc(g.escaped));
+      else if (g.code) out += `<code data-source="${g.tick}">${esc(g.tick.length > 1 ? g.code.replace(/^ ([^]*) $/, '$1') : g.code)}</code>`;
+      else if (g.cmt) out += `<span class="cmt">${esc(g.cmt)}</span>`;
+      else if (g.src !== undefined) out += mdPicture(doc, g.src, `${esc(g.alt || 'image')} <span class="target">${esc(g.src + (g.srcTitle ? ` ${g.srcTitle}` : ''))}</span>`);
+      else if (g.srcRef !== undefined) {
+        const src = doc.refs.get((g.srcRef || g.refAlt).toLowerCase());
+        out += src === undefined ? esc(m[0]) : mdPicture(doc, src, `${esc(g.refAlt || 'image')} <span class="target">[${esc(g.srcRef || g.refAlt)}] ${esc(src)}</span>`);
+      }
+      else if (g.label) out += link(g.href, mdInline(g.label, doc, true), g.hrefTitle);
+      else if (g.foot) out += `<sup>${esc(g.foot)}</sup>`;
+      else if (g.reference) {
+        const target = doc.refs.get((g.ref || g.refLabel).toLowerCase());
+        out += target === undefined ? `[${inner(g.refLabel)}]${g.ref === undefined ? '' : esc(`[${g.ref}]`)}` : written(`[${g.ref ?? ''}]`, link(target, mdInline(g.refLabel, doc, true)));
+      }
+      else if (g.auto) out += written('<', link(/^[a-z]+:/.test(g.auto) ? g.auto : `mailto:${g.auto}`, esc(g.auto)));
+      else if (g.tag) out += `<${g.tag} data-source="&lt;">${inner(g.tagged)}</${g.tag}>`;
+      else if (g.html) {
+        const src = /^<img\s(?:[^>]*\s)?src\s*=\s*(["'])(.*?)\1/i.exec(g.html)?.[2];
+        out += src ? mdPicture(doc, src, `<span class="target">${esc(g.html)}</span>`,
+          [...g.html.matchAll(/\s(width|height)\s*=\s*["']?(\d+%?)/gi)].map((x) => ` ${x[1].toLowerCase()}="${x[2]}"`).join('')) : `<span class="cmt">${esc(g.html)}</span>`;
+      }
+      else if (g.entity) out += written(g.entity, g.entity);
+      else if (g.url) out += link(g.url.startsWith('www.') ? `http://${g.url}` : g.url, esc(g.url));
+      else if (g.b1 ?? g.b2) out += `<b data-source="${g.b1 ? '**' : '__'}">${inner(g.b1 ?? g.b2)}</b>`;
+      else if (g.i1 ?? g.i2) out += `<i data-source="${g.i1 ? '*' : '_'}">${inner(g.i1 ?? g.i2)}</i>`;
+      else out += `<s>${inner(g.strike)}</s>`;
+    }
+    return out + esc(s.slice(from));
+  }
+  function mdLine(s, { at, doc }, line) {
+    const b = at.get(line), inline = (x) => mdInline(x, doc);
+    if (b?.kind === 'pre') return `<span class="pre">${esc(s) || ' '}</span>`;
+    if (b?.kind === 'rule') return '<span class="hr"></span>';
+    if (b?.kind === 'heading') return `<span class="h h${b.level}" data-source="underlined">${inline(s.trim())}</span>`;
+    if (b?.kind === 'comment') {
+      const end = s.includes('-->') ? s.indexOf('-->') + 3 : s.length;
+      return `<span class="cmt">${esc(s.slice(0, end)) || ' '}</span>${inline(s.slice(end))}`;
+    }
+    if (b?.kind === 'row') return `<span class="tr${b.head ? ' th' : ''}" style="grid-template-columns:${b.cols}">`
+      + b.cells.map((c, i) => `<span${b.align[i] ? ` style="text-align:${b.align[i]}"` : ''}>${inline(c)}</span>`).join('') + '</span>';
+    if (b?.kind === 'quote') {
+      const alert = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/.exec(b.text);
+      return `<span class="quote">${alert ? `<b>${alert[1]}</b>` : mdLine(b.text, b.blocks, b.line)}</span>`;
+    }
+    if (b?.kind === 'para') return (b.item ? mdBullet(b.item) : '') + ((b.para.html ??= paraLines(b.para.texts, doc))[b.k] || ' ');
+    return mdText(s, doc);
+  }
+  /** A line that needs no other line to be read, or what stands after a list item's bullet. */
+  function mdText(s, doc) {
+    if (MD_RULE.test(s)) return '<span class="hr"></span>';
     let m;
-    if ((m = /^(#{1,6})\s+(.*)$/.exec(s))) return `<span class="h h${m[1].length}">${mdInline(m[2])}</span>`;
-    if ((m = /^(\s*)([-*+]|\d+\.)\s+(.*)$/.exec(s))) return `${m[1]}<span class="li">${/\d/.test(m[2]) ? m[2] : '•'}</span>${mdInline(m[3])}`;
-    if ((m = /^>\s?(.*)$/.exec(s))) return `<span class="quote">${mdInline(m[1])}</span>`;
-    return mdInline(s) || ' ';
+    if ((m = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/.exec(s))) return `<span class="h h${m[1].length}">${mdInline(m[2] ?? '', doc) || ' '}</span>`;
+    if ((m = MD_ITEM.exec(s))) return mdBullet(m) + (m[5] ? mdText(m[5], doc) : '');
+    if ((m = /^ {0,3}> ?(.*)$/.exec(s))) return `<span class="quote">${mdText(m[1], doc)}</span>`;
+    if ((m = /^ {0,3}(\[[^\]]+\]:)\s+(.*)$/.exec(s))) return m[1][1] === '^'
+      ? `<sup>${esc(m[1].slice(2, -2))}</sup> ${mdInline(m[2], doc)}`
+      : `<span class="cmt">${esc(m[1])}</span> ${mdInline(m[2], doc)}`;
+    return mdInline(s, doc) || ' ';
   }
   /** The Raw / Formatted switch on a Markdown file's header (Formatted first): redraws the rows, then the notes on them. */
   function viewSwitch(f, head, redraw) {
@@ -583,37 +763,138 @@
     const cut = (x) => (p + s >= x.length ? esc(x) : `${esc(x.slice(0, p))}<mark>${esc(x.slice(p, x.length - s))}</mark>${esc(x.slice(x.length - s))}`);
     return [cut(a), cut(b)];
   }
-  // Compare the visible prose, then mark its text nodes without altering Markdown elements.
+  /**
+   * Two versions of a Markdown line, each drawn as it reads, with what changed marked word by word: other text, or the
+   * same text in another format. Null when a change would not show, as both read the same there: the caller then shows the source.
+   */
   function markedMarkdown(a, b) {
-    const left = el('div', '', a), right = el('div', '', b);
-    const [start, suffix] = changedSpan(left.textContent, right.textContent);
-    return [left, right].map((line) => {
-      const end = line.textContent.length - suffix;
-      if (start >= end) return line.innerHTML;
-      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-      const nodes = [];
-      while (walker.nextNode()) nodes.push(walker.currentNode);
-      let offset = 0;
-      for (const node of nodes) {
-        const text = node.data;
-        const from = Math.max(0, start - offset), to = Math.min(text.length, end - offset);
-        offset += text.length;
-        if (from >= to) continue;
-        const mark = document.createElement('mark');
-        mark.textContent = text.slice(from, to);
-        node.replaceWith(text.slice(0, from), mark, text.slice(to));
-      }
-      return line.innerHTML;
+    const sides = [el('div', '', a), el('div', '', b)];
+    // A link's target is not on the page. Where it changed, it is written after the link.
+    const targets = sides.map((side) => [...side.querySelectorAll('[data-target]')]);
+    const known = targets.map((links) => new Set(links.map((x) => x.dataset.target)));
+    targets.forEach((links, i) => {
+      for (const x of links) if (!known[1 - i].has(x.dataset.target) && x.textContent !== x.dataset.target) x.after(el('span', 'target', ` (${esc(x.dataset.target)})`));
     });
+    const [left, right] = sides.map(wordsOf);
+    const [keptLeft, keptRight] = commonWords(left, right);
+    if (keptLeft.size === left.length && keptRight.size === right.length) return null;
+    // Kept words written in another way (`_a_`, `*a*`) read the same: only the source shows that change too.
+    const inOrder = (kept, list) => [...kept].sort((x, y) => x - y).map((i) => list[i].source).join('\n');
+    if (inOrder(keptLeft, left) !== inOrder(keptRight, right)) return null;
+    markWords(left, keptLeft);
+    markWords(right, keptRight);
+    return sides.map((side) => side.innerHTML);
   }
-  function pairs(lines) {
+  /** The words of a drawn line, in order: the text node each is in, and its text with the format around it. */
+  function wordsOf(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      let format = '', source = '';
+      for (let x = node.parentElement; x !== root; x = x.parentElement) {
+        if (x.className || !x.matches('span')) format += `${x.tagName}.${x.className} `;
+        source += `${x.dataset.source ?? ''} `;
+      }
+      for (const [text] of node.data.matchAll(/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu)) found.push({ node, text, source, key: `${format}\n${text}` });
+    }
+    return found;
+  }
+  /** The indexes of the words both lines have, in the same order. */
+  function commonWords(a, b) {
+    const [start, end] = changedSpan(a.map((w) => w.key), b.map((w) => w.key));
+    const n = a.length - start - end, m = b.length - start - end;
+    const kept = [new Set(), new Set()];
+    const keep = (i, j) => { kept[0].add(i); kept[1].add(j); };
+    for (let k = 0; k < start; k++) keep(k, k);
+    for (let k = 1; k <= end; k++) keep(a.length - k, b.length - k);
+    if (n * m > 1e6) return kept;
+    const best = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+      best[i][j] = a[start + i].key === b[start + j].key ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+    }
+    const middle = [];
+    for (let i = 0, j = 0; i < n && j < m;) {
+      if (a[start + i].key === b[start + j].key) middle.push([start + i++, start + j++]);
+      else if (best[i + 1][j] >= best[i][j + 1]) i++; else j++;
+    }
+    // Two sentences that share a few small words are a rewrite: marked whole, not in specks.
+    const letters = (list) => list.reduce((sum, w) => sum + w.text.trim().length, 0);
+    const shared = letters(middle.map(([i]) => a[i]));
+    if (shared * 3 >= Math.min(letters(a.slice(start, start + n)), letters(b.slice(start, start + m)))) for (const [i, j] of middle) keep(i, j);
+    return kept;
+  }
+  function markWords(list, kept) {
+    const changed = list.map((w, i) => !kept.has(i) || (!w.text.trim() && i > 0 && i < list.length - 1 && !kept.has(i - 1) && !kept.has(i + 1)));
+    for (const node of new Set(list.map((w) => w.node))) {
+      const parts = [];
+      list.forEach((w, i) => {
+        if (w.node !== node) return;
+        if (parts.at(-1)?.changed === changed[i]) parts.at(-1).text += w.text;
+        else parts.push({ changed: changed[i], text: w.text, own: i === 0 || i === list.length - 1 || kept.has(i - 1) || kept.has(i + 1) });
+      });
+      node.replaceWith(...parts.map((p) => {
+        if (!p.changed) return p.text;
+        const mark = document.createElement('mark');
+        mark.textContent = p.own && !p.text.trim() ? spaceSigns(p.text) : p.text;
+        return mark;
+      }));
+    }
+  }
+  /** A changed space or tab, which would be an empty mark or none at all. */
+  const spaceSigns = (s) => s.replace(/ /g, '·').replace(/\t/g, '→');
+  /** Two sources as they are written, marked word by word. */
+  function markedSource(a, b) {
+    const sides = [a, b].map((s) => el('div', '', `<span class="pre">${esc(s)}</span>`));
+    const words = sides.map(wordsOf), kept = commonWords(...words);
+    words.forEach((list, i) => markWords(list, kept[i]));
+    return sides.map((side) => side.innerHTML);
+  }
+  /**
+   * Which removed line became which added one, when some of them are only removed or only added: the pairs, in order,
+   * that share the most words. Null where the counts match, or there are too many: line by line then.
+   */
+  function alikePairs(del, addl) {
+    if (!del.length || !addl.length || del.length === addl.length || del.length * addl.length > 40000) return null;
+    // Signs count only in a line of nothing else (a table's `|---|`): two rows with other words share all of theirs.
+    const words = (l) => l.s.match(/[\p{L}\p{N}_]+/gu) ?? l.s.match(/\S/g) ?? [];
+    const right = addl.map(words);
+    const alike = del.map((l) => {
+      const left = words(l);
+      return right.map((other) => {
+        const rest = new Map();
+        for (const w of left) rest.set(w, (rest.get(w) ?? 0) + 1);
+        let shared = 0;
+        for (const w of other) if (rest.get(w)) { rest.set(w, rest.get(w) - 1); shared++; }
+        const score = 2 * shared / (left.length + other.length || 1);
+        return score >= 0.4 ? score : 0;
+      });
+    });
+    const best = Array.from({ length: del.length + 1 }, () => new Float64Array(addl.length + 1));
+    for (let i = del.length - 1; i >= 0; i--) for (let j = addl.length - 1; j >= 0; j--) {
+      best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], alike[i][j] ? alike[i][j] + best[i + 1][j + 1] : 0);
+    }
+    const found = [];
+    for (let i = 0, j = 0; i < del.length && j < addl.length;) {
+      if (alike[i][j] && best[i][j] === alike[i][j] + best[i + 1][j + 1]) found.push([i++, j++]);
+      else if (best[i][j] === best[i + 1][j]) i++; else j++;
+    }
+    return found;
+  }
+  function pairs(lines, byWords = false) {
     const rows = [];
     for (let i = 0; i < lines.length;) {
       if (lines[i].t === ' ') { rows.push([lines[i], lines[i]]); i++; continue; }
       const del = [], addl = [];
       while (i < lines.length && lines[i].t === '-') del.push(lines[i++]);
       while (i < lines.length && lines[i].t === '+') addl.push(lines[i++]);
-      for (let k = 0; k < Math.max(del.length, addl.length); k++) rows.push([del[k] || null, addl[k] || null]);
+      const alike = byWords ? alikePairs(del, addl) : null;
+      if (!alike) { for (let k = 0; k < Math.max(del.length, addl.length); k++) rows.push([del[k] || null, addl[k] || null]); continue; }
+      let a = 0, b = 0;
+      for (const [x, y] of [...alike, [del.length, addl.length]]) {
+        while (a < x) rows.push([del[a++], null]);
+        while (b < y) rows.push([null, addl[b++]]);
+        if (x < del.length) rows.push([del[a++], addl[b++]]);
+      }
     }
     return rows;
   }
@@ -636,7 +917,7 @@
     });
     const gaps = hidden(f, hunks);
     const rows = hunks.flatMap(h => [
-      { gap: h.gapBefore }, ...pairs(h.lines).map(pairRow),
+      { gap: h.gapBefore }, ...pairs(h.lines, isMd(f.path)).map(pairRow),
     ]);
     rows.push({ gap: hunks.end });
     for (const gap of gaps) if (gap.rows) {
@@ -680,7 +961,7 @@
     const gaps = [];
     const addGap = (o0, o1, n0, n1, after, before, title) => {
       if (o1 < o0 && n1 < n0) return null;
-      const rows = pairs(lineDiff(old, neu, o0, o1, n0, n1));
+      const rows = pairs(lineDiff(old, neu, o0, o1, n0, n1), isMd(f.path));
       // Edits in it are another decision's: closed until the reader opens all of it, and then marked as such.
       const foreign = rows.some(([a, b]) => !(a && b && a === b));
       gaps.push({ rows, after, before, title, o0, o1, n0, n1, foreign, top: after && !foreign ? 10 : 0, bottom: before && !foreign ? 10 : 0 });
@@ -824,8 +1105,8 @@
       stretch(prev + 1, s0 - 1, prev > 0 && shown, !folded(region));
       // For three or four options, each variant shows the lines it drops from A as ghosts.
       const changed = n === 2
-        ? pairs(lineDiff(A, T[1], s0, e, (maps[1][s0 - 1] ?? 0) + 1, maps[1][e + 1] - 1)).map(pairRow)
-        : variantRegion(T, maps, s0, e);
+        ? pairs(lineDiff(A, T[1], s0, e, (maps[1][s0 - 1] ?? 0) + 1, maps[1][e + 1] - 1), isMd(f.path)).map(pairRow)
+        : variantRegion(T, maps, s0, e, isMd(f.path));
       shown = !folded(region);
       if (shown) rows.push(...changed);
       else { gaps.push({ rows: changed, after: false, before: false, top: 0, bottom: 0 }); rows.push({ gap: gaps.length - 1 }); }
@@ -854,7 +1135,7 @@
     return { rows, gaps, annotations, files: f.texts, patch: false };
   }
 
-  function variantRegion(files, maps, start, end) {
+  function variantRegion(files, maps, start, end, byWords) {
     const base = files[0];
     const columns = files.map((lines, side) => {
       if (side === 0) return base.slice(start - 1, end).map((s, i) => ({ line: start + i, s, kind: ' ' }));
@@ -864,7 +1145,7 @@
       const cells = new Map(changes.map(l => [l, l.t === '-'
         ? { line: l.o, side: 0, s: l.s, kind: '-', ghost: true }
         : { line: l.n, side, s: l.s, kind: l.t }]));
-      for (const [old, next] of pairs(changes)) {
+      for (const [old, next] of pairs(changes, byWords)) {
         if (old && next && old !== next) linkReplacement(cells.get(old), cells.get(next));
       }
       return [...cells.values()];
@@ -872,6 +1153,23 @@
     return Array.from({ length: Math.max(...columns.map(c => c.length)) }, (_, row) => ({
       cells: columns.map(c => c[row] || null),
     }));
+  }
+
+  /** The picture a path stands for on one side: one the report holds, or one on the web. `swapped`: the same path holds another picture on the side it is compared with. */
+  function pictureOf(f, side, src) {
+    if (/^(https?:|data:image\/)/i.test(src)) return { key: src };
+    const key = f.pictures?.sides[side]?.[src], other = f.pictures?.sides[side ? 0 : f.pictures.sides.length === 2 ? 1 : 0]?.[src];
+    return key === undefined ? null : { key, swapped: other !== undefined && other !== key };
+  }
+  /** Puts the pictures into the drawn rows. Each one makes its row taller, so the notes' arrows are drawn again. */
+  function showPictures(f, table, box) {
+    for (const img of table.querySelectorAll('img[data-picture]')) {
+      const key = img.dataset.picture;
+      img.referrerPolicy = 'no-referrer';
+      img.onload = () => { if (!box.closest('.section.folded')) box.draw(); };
+      img.onerror = () => img.replaceWith(el('span', 'cmt', 'This picture did not load. '));
+      img.src = f.pictures?.data[key] ?? key;
+    }
   }
 
   function codeBox(f) {
@@ -890,13 +1188,13 @@
     box.append(head, titles);
     const table = el('table', 'diff');
     if (decision) table.style.width = `calc(${cols} * var(--col) + ${cols - 1} * var(--gap))`;
-    const fenced = files.map(file => fences(file?.split('\n') ?? []));
-    const text = (c, i, formatted) => formatted ? mdLine(c.s, fenced[c.side ?? i].has(c.line)) : esc(c.s);
+    const blocks = files.map((file, side) => blocksOf(file?.split('\n') ?? [], { refs: new Map(), picture: (src) => pictureOf(f, side, src) }));
+    const text = (c, i, formatted) => formatted ? mdLine(c.s, blocks[c.side ?? i], c.line) : esc(c.s);
     const content = (c, i) => {
       if (!c.replacement) return text(c, i, f.md);
       const [left, right] = c.kind === '-' ? [c, c.replacement] : [c.replacement, c];
       const result = f.md
-        ? markedMarkdown(text(left, i, true), text(right, i, true))
+        ? markedMarkdown(text(left, i, true), text(right, i, true)) ?? markedSource(left.s, right.s)
         : marked(left.s, right.s);
       return result[c.kind === '-' ? 0 : 1];
     };
@@ -948,6 +1246,7 @@
           + g.rows.slice(g.rows.length - g.bottom).map(row).join('');
       }).join('');
       linkNumbers(table);
+      showPictures(f, table, box);
     };
     const redraw = () => { fill(); box.draw(); };
     viewSwitch(f, head, redraw);
