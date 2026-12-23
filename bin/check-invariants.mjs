@@ -924,8 +924,8 @@ check('the installer appends one line to each present agent\'s global instructio
 {
   const page = read('skills/github-ai-dashboard-superpowers/assets/report.html');
   const cli = read('skills/github-ai-dashboard-superpowers/scripts/report');
-  const gone = ['annotated-diff.html', 'decision.html', 'chunk-review.html', 'check-report', 'deep-review/scripts/report'];
-  const sources = ['server/data/skill-install.ts', 'server/data/prompts.ts', 'skills/github-ai-dashboard-superpowers/SKILL.md', 'skills/github-ai-dashboard-deep-review/SKILL.md'].map(read).join('\n');
+  const gone = ['annotated-diff.html', 'decision.html', 'chunk-review.html', 'check-report', 'explain-diff/scripts/report'];
+  const sources = ['server/data/skill-install.ts', 'server/data/prompts.ts', 'skills/github-ai-dashboard-superpowers/SKILL.md', 'skills/github-ai-dashboard-explain-diff/SKILL.md'].map(read).join('\n');
   check('one report CLI and one report page; any section, steps too, can go inside another with --under',
     gone.every((name) => !sources.includes(name))
     // A pair is a triage of two (2026-12-17): one way to place labels (bands), for screenshots and for code; no label in a gap between two sides.
@@ -959,7 +959,7 @@ check('the installer appends one line to each present agent\'s global instructio
     && /'old-match'/.test(cli) && /lineOf\(all, to, which, `\$\{what\} --\$\{which\}-last-line-containing`, \{ after: line \}\)/.test(cli)
     // A pair speaks through its marks only: no caption or verdict flags on a pair or a console pair.
     && !/'left-caption'|'left-verdict'|'right-caption'|'right-verdict'/.test(cli)
-    && /if \(!g\.rows\)/.test(page) && /\*\*Every change is explained\.\*\*/.test(read('skills/github-ai-dashboard-deep-review/SKILL.md')),
+    && /if \(!g\.rows\)/.test(page) && /\*\*Every change is explained\.\*\*/.test(read('skills/github-ai-dashboard-explain-diff/SKILL.md')),
     'a second template, an attach that skips the check, steps apart from their screenshots, hidden rows that ride in the page, or changes nobody counts');
 }
 
@@ -969,12 +969,12 @@ check('the installer appends one line to each present agent\'s global instructio
 {
   const installer = read('server/data/skill-install.ts');
   const listed = [...installer.matchAll(/name: '([a-z-]+)', files: \[([^\]]*)\]/g)].map((m) => [m[1], [...m[2].matchAll(/'([^']+)'/g)].map((f) => f[1])]);
-  check('the deep review and suggest-improvements skills are installed next to superpowers, and their descriptions say when to use them',
-    listed.some(([name]) => name === 'github-ai-dashboard-deep-review')
+  check('the explain-diff and suggest-improvements skills are installed next to superpowers, and their descriptions say when to use them',
+    listed.some(([name]) => name === 'github-ai-dashboard-explain-diff')
     && listed.some(([name]) => name === 'github-ai-dashboard-suggest-improvements')
     && /^description: Use when the user asks .*without settling its details/m.test(read('skills/github-ai-dashboard-suggest-improvements/SKILL.md'))
     && listed.every(([name, files]) => files.every((file) => existsSync(new URL(`../skills/${name}/${file}`, import.meta.url))))
-    && /^description: Use whenever the user wants to review something/m.test(read('skills/github-ai-dashboard-deep-review/SKILL.md'))
+    && /^description: Use whenever the user wants to review something/m.test(read('skills/github-ai-dashboard-explain-diff/SKILL.md'))
     && /watch\(dir, \{ recursive: true \}/.test(installer) && /new URL\('\.\.\/\.\.\/skills', import\.meta\.url\)/.test(installer),
     'a skill that never reaches the machines, or one no agent is told to use');
 }

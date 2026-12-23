@@ -196,7 +196,7 @@ agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
 `cooperation.md` of the checkout's folder), the checkout's status line (`scripts/status`) and the VS Code terminal picker
 (`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
 add a skill for a new need; add a section. The two exceptions, each asked
-for by the user as a skill of its own: `github-ai-dashboard-deep-review`, the
+for by the user as a skill of its own: `github-ai-dashboard-explain-diff`, the
 user's way of reviewing code with an agent (superpowers' "Code review" section
 sends agents to it), and `github-ai-dashboard-suggest-improvements`, the way an
 agent puts its own ideas to the user (superpowers' "Ideas" section). The

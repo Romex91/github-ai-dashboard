@@ -110,6 +110,9 @@
   #trouble { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; margin: 0; box-shadow: 0 4px 14px #0002; }
   .askstate { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; background: #fff8c5; border: 1px solid #d4a72c; font-weight: 600; }
   .option b { font-size: 17px; }
+  /* An option's words: its line breaks show, and {green:…}, {orange:…}, {red:…} are the words to see first. */
+  .option .says { margin-top: 6px; white-space: pre-line; }
+  .option .says strong.green { color: var(--good); } .option .says strong.orange { color: #b35900; } .option .says strong.red { color: var(--bad); }
   .key { display: inline-block; min-width: 24px; padding: 0 6px; margin-right: 6px; text-align: center; color: #fff; background: var(--ink); border-radius: 5px; font: 700 13px/1.6 ui-monospace, Menlo, monospace; }
   .rec-chip { margin-left: 6px; padding: 1px 8px; color: #fff; background: #57606a; border-radius: 10px; font-size: 12px; font-weight: 700; }
   .section { position: relative; margin: 0 0 28px; padding: 16px 8px; border: 1px solid var(--line); border-radius: 12px; }
@@ -536,6 +539,9 @@
   }
   // Text in backticks is something to copy (a branch, a commit, a command): drawn as a chip a click copies. The rest is text.
   const rich = (text) => String(text ?? '').split('`').map((part, i) => (i % 2 ? `<code data-copy="${esc(part)}" title="Click to copy">${esc(part)}</code>` : proseLinks(part))).join('');
+  /** An option's summary: rich text where `{green:words}`, `{orange:words}` and `{red:words}` are bold and in that color. */
+  const optionText = (text) => String(text ?? '').split(/(`[^`]*`)/).map((part) => (part.startsWith('`') ? rich(part)
+    : part.split(/\{(green|orange|red):([^{}]+)\}/).map((x, i, all) => (i % 3 === 0 ? proseLinks(x) : i % 3 === 1 ? `<strong class="${x}">${proseLinks(all[i + 1].trim())}</strong>` : '')).join(''))).join('');
   // A side's name where it labels something (an outcome, a bar): its text alone; the chips to copy are in its heads.
   const sideName = (side) => esc(side.name.split('`').filter((_, i) => i % 2 === 0).join(' ').replace(/\s+/g, ' ').trim()) || rich(side.name);
   /** A side's head: its name, linked when it has a link, and the pieces of text a click copies. */
@@ -587,7 +593,7 @@
       for (const o of R.options) {
         limit(`option ${o.key}'s summary`, o.summary, 45);
         const card = el('div', 'option',
-          `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div>${rich(o.summary)}</div>`);
+          `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div class="says">${optionText(o.summary)}</div>`);
         card.dataset.side = R.options.indexOf(o);
         box.append(card);
       }

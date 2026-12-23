@@ -89,7 +89,7 @@ Reuse the report name after feedback to keep the discussion. Use `--new-decision
 
 Paste PR and reference URLs directly into report prose. Keep literal URLs in backticks.
 
-For screens, capture each running option in order. For files, use the paired diff in **deep-review** or the three/four-option example in **suggest-improvements**.
+For screens, capture each running option in order. For files, use the paired diff in **explain-diff** or the three/four-option example in **suggest-improvements**.
 
 
 # Throwaway checkouts

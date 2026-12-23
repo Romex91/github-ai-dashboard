@@ -4,11 +4,11 @@ Prompts the dashboard sends to live models on its own: about GitHub rows, checko
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 17 | 42 | 46826 | 104361 | 10243 | $0.2947 |
+| 17 | 42 | 46250 | 105564 | 10866 | $0.2960 |
 
 ## Dashboard startup
 
-### dashboard-startup-haiku-4.136k-input-tokens-0.306k-output-tokens
+### dashboard-startup-haiku-4.136k-input-tokens-0.655k-output-tokens
 
 Effort `low`
 
@@ -427,7 +427,7 @@ The limit is a hard rule: nothing is cut to fit, an answer over it is thrown awa
 
 ## A checkout without a terminal is judged in depth
 
-### review-checkout-opus-27.057k-input-tokens-0.729k-output-tokens
+### review-checkout-opus-41.625k-input-tokens-1.034k-output-tokens
 
 Effort `low`
 
@@ -467,20 +467,20 @@ Judge where this pull request really stands. I am @alex.
 - Then statusText is the first open item of my checklist and what I do for it now, from its detail.
 - It is bad: the next move is mine.
 
-Every agent is idle. The deep review attached 3 reports about the current head. The first open item is "Walk through the reports".
+Every agent is idle. The explain-diff review attached 3 reports about the current head. The first open item is "Walk through the reports".
 BAD:
 {
-  "statusText": "All agents are idle; the deep review finished.",
+  "statusText": "All agents are idle; the explain-diff review finished.",
   "statusClass": "bad",
   "todo": [],
-  "detail": "Open the 3 reports the deep review attached and answer each."
+  "detail": "Open the 3 reports the explain-diff review attached and answer each."
 }
 GOOD:
 {
-  "statusText": "Next: walk through the reports. The deep review attached 3, about the current head.",
+  "statusText": "Next: walk through the reports. The explain-diff review attached 3, about the current head.",
   "statusClass": "bad",
   "todo": [],
-  "detail": "Open the 3 reports the deep review attached and answer each."
+  "detail": "Open the 3 reports the explain-diff review attached and answer each."
 }
 
 # When that item can't move until someone else acts (the author hasn't answered or pushed since my review, a reviewer, CI), it is good: I am waiting, not blocked. statusText opens with "Waiting on @who:" and why, even when an agent's own status is still true (it comes after).
@@ -662,7 +662,7 @@ GOOD:
 
 What @alex does on a checkout of a pull request their review was asked for, in order:
 
-- [ ] Run the deep review skill
+- [ ] Run the explain-diff skill
 - [ ] Run the QA skill
 - [ ] Walk through the reports
 - [ ] Approve the PR or request changes
@@ -672,7 +672,7 @@ Ticking:
 - "Walk through the reports" is done when no attached report about the current head has a question waiting on me.
 - The last item is done when my latest review is of the current head.
 
-A performance optimization (the point of the change is to make something faster or lighter): once you see it is one, add these, in this order, before "Run the deep review skill" (perf coverage comes before any other check):
+A performance optimization (the point of the change is to make something faster or lighter): once you see it is one, add these, in this order, before "Run the explain-diff skill" (perf coverage comes before any other check):
 - Check every happy path is covered by perf tests
 - Compose shaka-perf --filters for this PR's tests
 - Run visreg compare with the --filter for the latest changes
@@ -723,7 +723,7 @@ never cut. What matters most first.
 What I, a person, do on this pull request, in order: [x] is done, [ ] is still
 open. Its first open item is all my TODO list shows.
 
-- [ ] Run the deep review skill
+- [ ] Run the explain-diff skill
 - [ ] Run the QA skill
 - [ ] Walk through the reports
 - [ ] Approve the PR or request changes
@@ -859,52 +859,52 @@ index cd4b8f7..f337cae 100644
 **Model reply**
 
 ```text
-{"statusText":"Next: check perf test coverage. No perf test backs @sam's 900 to 400 ms claim; page.ready() now fires before charts draw, and a failed chart load is unhandled.","statusClass":"bad","todo":[{"verb":"add","item":"Check every happy path is covered by perf tests","to":"Run the deep review skill"},{"verb":"add","item":"Compose shaka-perf --filters for this PR's tests","to":"Run the deep review skill"},{"verb":"add","item":"Run visreg compare with the --filter for the latest changes","to":"Run the deep review skill"},{"verb":"add","item":"Review the visual changes","to":"Run the deep review skill"},{"verb":"add","item":"Run perf compare with the --filter for the latest changes","to":"Run the deep review skill"},{"verb":"add","item":"Review the perf findings","to":"Run the deep review skill"}],"detail":"The checkout has no .abtest.ts file. Get tests for start() in src/startup.js: the report list showing first, and charts drawing after the lazy import. Ask @sam for them or have an agent add them."}
+{"statusText":"Next: get perf tests for startup. None back the 900 to 400 ms claim, and page.ready() now fires before charts draw, with no handling if their load fails.","statusClass":"bad","todo":[{"verb":"add","item":"Check every happy path is covered by perf tests","to":"Run the explain-diff skill"},{"verb":"add","item":"Compose shaka-perf --filters for this PR's tests","to":"Run the explain-diff skill"},{"verb":"add","item":"Run visreg compare with the --filter for the latest changes","to":"Run the explain-diff skill"},{"verb":"add","item":"Review the visual changes","to":"Run the explain-diff skill"},{"verb":"add","item":"Run perf compare with the --filter for the latest changes","to":"Run the explain-diff skill"},{"verb":"add","item":"Review the perf findings","to":"Run the explain-diff skill"}],"detail":"No .abtest.ts exists here. Ask @sam for tests of start() in src/startup.js: report list shown, then charts drawn. Also raise the missing .catch on import('./charts.js')."}
 ```
 
 **Structured reply**
 
 ```json
 {
-  "statusText": "Next: check perf test coverage. No perf test backs @sam's 900 to 400 ms claim; page.ready() now fires before charts draw, and a failed chart load is unhandled.",
+  "statusText": "Next: get perf tests for startup. None back the 900 to 400 ms claim, and page.ready() now fires before charts draw, with no handling if their load fails.",
   "statusClass": "bad",
   "todo": [
     {
       "verb": "add",
       "item": "Check every happy path is covered by perf tests",
-      "to": "Run the deep review skill"
+      "to": "Run the explain-diff skill"
     },
     {
       "verb": "add",
       "item": "Compose shaka-perf --filters for this PR's tests",
-      "to": "Run the deep review skill"
+      "to": "Run the explain-diff skill"
     },
     {
       "verb": "add",
       "item": "Run visreg compare with the --filter for the latest changes",
-      "to": "Run the deep review skill"
+      "to": "Run the explain-diff skill"
     },
     {
       "verb": "add",
       "item": "Review the visual changes",
-      "to": "Run the deep review skill"
+      "to": "Run the explain-diff skill"
     },
     {
       "verb": "add",
       "item": "Run perf compare with the --filter for the latest changes",
-      "to": "Run the deep review skill"
+      "to": "Run the explain-diff skill"
     },
     {
       "verb": "add",
       "item": "Review the perf findings",
-      "to": "Run the deep review skill"
+      "to": "Run the explain-diff skill"
     }
   ],
-  "detail": "The checkout has no .abtest.ts file. Get tests for start() in src/startup.js: the report list showing first, and charts drawing after the lazy import. Ask @sam for them or have an agent add them."
+  "detail": "No .abtest.ts exists here. Ask @sam for tests of start() in src/startup.js: report list shown, then charts drawn. Also raise the missing .catch on import('./charts.js')."
 }
 ```
 
-### checkout-without-a-pull-request-opus-40.241k-input-tokens-0.742k-output-tokens
+### checkout-without-a-pull-request-opus-25.94k-input-tokens-0.491k-output-tokens
 
 Effort `low`
 
@@ -944,20 +944,20 @@ Judge where this pull request really stands. I am @alex.
 - Then statusText is the first open item of my checklist and what I do for it now, from its detail.
 - It is bad: the next move is mine.
 
-Every agent is idle. The deep review attached 3 reports about the current head. The first open item is "Walk through the reports".
+Every agent is idle. The explain-diff review attached 3 reports about the current head. The first open item is "Walk through the reports".
 BAD:
 {
-  "statusText": "All agents are idle; the deep review finished.",
+  "statusText": "All agents are idle; the explain-diff review finished.",
   "statusClass": "bad",
   "todo": [],
-  "detail": "Open the 3 reports the deep review attached and answer each."
+  "detail": "Open the 3 reports the explain-diff review attached and answer each."
 }
 GOOD:
 {
-  "statusText": "Next: walk through the reports. The deep review attached 3, about the current head.",
+  "statusText": "Next: walk through the reports. The explain-diff review attached 3, about the current head.",
   "statusClass": "bad",
   "todo": [],
-  "detail": "Open the 3 reports the deep review attached and answer each."
+  "detail": "Open the 3 reports the explain-diff review attached and answer each."
 }
 
 # When that item can't move until someone else acts (the author hasn't answered or pushed since my review, a reviewer, CI), it is good: I am waiting, not blocked. statusText opens with "Waiting on @who:" and why, even when an agent's own status is still true (it comes after).
@@ -1140,7 +1140,7 @@ GOOD:
 What @alex does on a checkout of their own pull request, in order:
 
 - [ ] Finish and commit the initial implementation
-- [ ] Run the deep review skill on my own diff
+- [ ] Run the explain-diff skill on my own diff
 - [ ] Run the QA skill
 - [ ] Walk through the reports
 - [ ] Get CI green
@@ -1150,7 +1150,7 @@ What @alex does on a checkout of their own pull request, in order:
 Ticking:
 - An item is done when the checkout, its terminals, its artifacts or the pull request show it:
   - commits pushed and nothing uncommitted for the implementation;
-  - a deep review or QA run finished in a terminal, or its reports attached;
+  - an explain-diff review or QA run finished in a terminal, or its reports attached;
   - green checks;
   - every review thread answered or resolved;
   - the pull request merged.
@@ -1201,7 +1201,7 @@ What I, a person, do on this pull request, in order: [x] is done, [ ] is still
 open. Its first open item is all my TODO list shows.
 
 - [ ] Finish and commit the initial implementation
-- [ ] Run the deep review skill on my own diff
+- [ ] Run the explain-diff skill on my own diff
 - [ ] Run the QA skill
 - [ ] Walk through the reports
 - [ ] Get CI green
@@ -1299,17 +1299,17 @@ with nothing of mine in it, say so in a few words and keep the steps small.
 **Model reply**
 
 ```text
-{"statusText":"Next: finish the retention note in the README. How to keep a report longer than 30 days is still a TODO, and no code here backs the 30-day limit.","statusClass":"bad","todo":[],"detail":"README.md:5: replace the TODO with how to keep a report longer, and confirm the 30 days: src/links.js only holds reports in an in-memory Map, with no expiry or keep option. Then commit."}
+{"statusText":"Next: finish the retention docs. The README still has a TODO on keeping a report past 30 days, and no code in src/ enforces the 30-day limit.","statusClass":"bad","todo":[],"detail":"Replace the TODO at README.md:5 with how to keep a report longer. Check the 30-day claim first: src/links.js holds reports in an in-memory Map with no expiry or keep option."}
 ```
 
 **Structured reply**
 
 ```json
 {
-  "statusText": "Next: finish the retention note in the README. How to keep a report longer than 30 days is still a TODO, and no code here backs the 30-day limit.",
+  "statusText": "Next: finish the retention docs. The README still has a TODO on keeping a report past 30 days, and no code in src/ enforces the 30-day limit.",
   "statusClass": "bad",
   "todo": [],
-  "detail": "README.md:5: replace the TODO with how to keep a report longer, and confirm the 30 days: src/links.js only holds reports in an in-memory Map, with no expiry or keep option. Then commit."
+  "detail": "Replace the TODO at README.md:5 with how to keep a report longer. Check the 30-day claim first: src/links.js holds reports in an in-memory Map with no expiry or keep option."
 }
 ```
 
@@ -1321,7 +1321,7 @@ with nothing of mine in it, say so in a few words and keep the steps small.
 Check what the page shows when the chart code fails to load
 ```
 
-### review-checkout-again-opus-15.289k-input-tokens-0.28k-output-tokens
+### review-checkout-again-opus-15.647k-input-tokens-0.306k-output-tokens
 
 Effort `low`
 
@@ -1357,7 +1357,7 @@ changes to the checklist are in it already.
 - [ ] Review the visual changes (an AI added it)
 - [ ] Run perf compare with the --filter for the latest changes (an AI added it)
 - [ ] Review the perf findings (an AI added it)
-- [ ] Run the deep review skill
+- [ ] Run the explain-diff skill
 - [ ] Run the QA skill
 - [ ] Walk through the reports
 - [ ] Approve the PR or request changes
@@ -1367,17 +1367,17 @@ changes to the checklist are in it already.
 **Model reply**
 
 ```text
-{"statusText":"Next: check perf test coverage. No perf test backs @sam's 900 to 400 ms claim; page.ready() now fires before charts draw, and a failed chart load is unhandled.","statusClass":"bad","todo":[],"detail":"The checkout has no .abtest.ts file. Get tests for start() in src/startup.js: the report list showing first, and charts drawing after the lazy import. Ask @sam for them or have an agent add them."}
+{"statusText":"Next: get perf tests for startup. None back the 900 to 400 ms claim, and a failed chart load is unhandled: the reports stay, the charts never draw.","statusClass":"bad","todo":[],"detail":"No .abtest.ts exists here. Ask @sam for tests of start() in src/startup.js: report list shown, then charts drawn. Also ask for a .catch on import('./charts.js')."}
 ```
 
 **Structured reply**
 
 ```json
 {
-  "statusText": "Next: check perf test coverage. No perf test backs @sam's 900 to 400 ms claim; page.ready() now fires before charts draw, and a failed chart load is unhandled.",
+  "statusText": "Next: get perf tests for startup. None back the 900 to 400 ms claim, and a failed chart load is unhandled: the reports stay, the charts never draw.",
   "statusClass": "bad",
   "todo": [],
-  "detail": "The checkout has no .abtest.ts file. Get tests for start() in src/startup.js: the report list showing first, and charts drawing after the lazy import. Ask @sam for them or have an agent add them."
+  "detail": "No .abtest.ts exists here. Ask @sam for tests of start() in src/startup.js: report list shown, then charts drawn. Also ask for a .catch on import('./charts.js')."
 }
 ```
 
@@ -1404,7 +1404,7 @@ sh scripts/coop log link-fixer "The link test fails on links saved by name."
 Command running in background with ID: checks1
 ```
 
-### stall-check-opus-7.527k-input-tokens-0.421k-output-tokens
+### stall-check-opus-7.529k-input-tokens-0.615k-output-tokens
 
 Effort `low`
 
@@ -1462,7 +1462,7 @@ Each at most 200 characters, a hard limit: an answer over it is thrown away.
 # My checklist
 
 - [ ] Finish and commit the initial implementation
-- [ ] Run the deep review skill on my own diff
+- [ ] Run the explain-diff skill on my own diff
 - [ ] Run the QA skill
 - [ ] Walk through the reports
 - [ ] Get CI green
@@ -1562,7 +1562,7 @@ index b4a870b..89eecd5 100644
 **Model reply**
 
 ```text
-{"stalled":false,"status":"CI red: link tests fail on links saved by name, the case @sam asked to keep working. Nothing pushed; agent still watches PR 42's checks.","nextStep":"In first-terminal-with-fake-agent, tell the agent to make open() in src/links.js also resolve old name links for a month, as @sam asked."}
+{"stalled":false,"status":"CI red: link tests fail on links saved by name; no fix pushed. Agent still watches PR 42's checks. @sam's request to keep old links is unanswered.","nextStep":"In first-terminal-with-fake-agent, tell the agent to make open() in src/links.js also resolve old name-based links, as @sam asked."}
 ```
 
 **Structured reply**
@@ -1570,15 +1570,15 @@ index b4a870b..89eecd5 100644
 ```json
 {
   "stalled": false,
-  "status": "CI red: link tests fail on links saved by name, the case @sam asked to keep working. Nothing pushed; agent still watches PR 42's checks.",
-  "nextStep": "In first-terminal-with-fake-agent, tell the agent to make open() in src/links.js also resolve old name links for a month, as @sam asked."
+  "status": "CI red: link tests fail on links saved by name; no fix pushed. Agent still watches PR 42's checks. @sam's request to keep old links is unanswered.",
+  "nextStep": "In first-terminal-with-fake-agent, tell the agent to make open() in src/links.js also resolve old name-based links, as @sam asked."
 }
 ```
 
 ### The checkout’s row shows
 
 ```text
-CI red: link tests fail on links saved by name, the case @sam asked to keep working. Nothing pushed; agent still watches PR 42's checks.
+CI red: link tests fail on links saved by name; no fix pushed. Agent still watches PR 42's checks. @sam's request to keep old links is unanswered.
 ```
 
 ## Notifications are judged before they pop up

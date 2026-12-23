@@ -2,7 +2,7 @@
 // host the dashboard is connected to: github-ai-dashboard-superpowers, so the
 // agents working in its checkouts know how to attach artifacts and keep the
 // cooperation log, and so a terminal opened in VS Code lands in the checkout's
-// tmux session; github-ai-dashboard-deep-review, the way the user
+// tmux session; github-ai-dashboard-explain-diff, the way the user
 // reviews code with them; and github-ai-dashboard-suggest-improvements, the
 // way agents put their own ideas to the user.
 //
@@ -38,12 +38,12 @@ const SKILLS: { name: string; files: string[]; commands: string[] }[] = [
     files: ['SKILL.md', 'scripts/artifact', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/tmux', 'scripts/tmux-picker.sh', 'scripts/updates', 'scripts/terminals', 'rules/ask.md', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/agents/README', 'scripts/agents/who.sh', 'scripts/agents/name.sh', 'scripts/agents/names.awk', 'assets/report.html'],
     commands: ['scripts/artifact', 'scripts/terminals', 'scripts/report', 'scripts/coop', 'scripts/status', 'scripts/todo', 'scripts/checkout-dir', 'scripts/dashboard-terminal', 'scripts/ports', 'scripts/updates'],
   },
-  { name: 'github-ai-dashboard-deep-review', files: ['SKILL.md'], commands: [] },
+  { name: 'github-ai-dashboard-explain-diff', files: ['SKILL.md'], commands: [] },
   { name: 'github-ai-dashboard-suggest-improvements', files: ['SKILL.md'], commands: [] },
 ];
 /**
  * What these skills were called before: superpowers before it grew past
- * artifacts, deep-review before it walked one report at a time. An installed
+ * artifacts, explain-diff before it walked one report at a time, and before the user renamed it. An installed
  * copy under an old name is one of them, out of date, and is removed.
  */
 /** Ends the line that sources the picker, so a second install finds the first one's. */
@@ -51,7 +51,7 @@ const RC_MARK = '# github-ai-dashboard: a VS Code terminal attaches to its check
 const PICKER = `~/.claude/skills/${SKILL_NAME}/scripts/tmux-picker.sh`;
 const RC_LINE = `[ -f ${PICKER} ] && . ${PICKER} ${RC_MARK}`;
 
-const OLD_NAMES = ['dashboard-artifacts', 'github-ai-dashboard-diff-by-diff-review'];
+const OLD_NAMES = ['dashboard-artifacts', 'github-ai-dashboard-diff-by-diff-review', 'github-ai-dashboard-deep-review'];
 /**
  * The line every agent on the machine is told at the start of every session.
  * A skill's description only INVITES an agent to load it, and agents decline;

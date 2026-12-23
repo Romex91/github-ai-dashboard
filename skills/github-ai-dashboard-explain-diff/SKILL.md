@@ -1,9 +1,9 @@
 ---
-name: github-ai-dashboard-deep-review
+name: github-ai-dashboard-explain-diff
 description: Use whenever the user wants to review something — a diff, a branch, a PR, staged changes, "what you did" — and when a code-level discussion turns into the user dictating details. Splits the change into functional chunks, gives each a visual report (annotated diff, screenshots, repro steps, measurements), and walks the user through every decision in it with `report ask`.
 ---
 
-# Deep review
+# Explain diff
 
 The user reviews a change chunk by chunk, as a chain of decisions: ask every chunk's decision, each with its annotated diff, in the order to review them. The user sees one at a time, and the next opens after each pick. Label A **Keep Current** and describe the behavior B changes in a few words. Explain what the user will see in each summary. Keep branch names and Git operations in the review notes and commands.
 
@@ -38,7 +38,7 @@ Log it: `sh <superpowers>/scripts/coop log <name> "Review: <what>, <N> files"`.
 
 ### Check the checkout before starting
 
-Run `git status --short --untracked-files=all`. If the checkout has unstashed changes, pause the deep review and ask this decision before preparing any hunk. List the affected paths in the steps or a text section. Scope “discard” to the listed changes. Keep ignored files and existing stashes outside this action.
+Run `git status --short --untracked-files=all`. If the checkout has unstashed changes, pause the review and ask this decision before preparing any hunk. List the affected paths in the steps or a text section. Scope “discard” to the listed changes. Keep ignored files and existing stashes outside this action.
 
 ```sh
 report() { node "$SKILL/scripts/report" "$@"; }

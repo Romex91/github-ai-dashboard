@@ -31,6 +31,8 @@ START
          Write URLs directly in report prose to create links.
          A decision has two to four, each with --summary "…" (what it does), one of them --recommended,
          and a color (default grey). Run it again with the same letter to change a side.
+         A line break in an option's --summary shows as one, and {green:words}, {orange:words} and
+         {red:words} are bold and in that color: --summary 'Token usage: {green:low}'
          Text in \`backticks\` is copied with a click: --name 'PR #42 \`fix-logout\`' (a branch, a commit);
          single quotes, or the shell runs what is in backticks. The same goes for steps, outcomes,
          summaries and titles, not for marks and notes
@@ -756,7 +758,7 @@ function markdownOf(r) {
   };
   const out = [`## ${r.title}`, `**Problem:** ${r.problem}`];
   if (r.summary) out.push(r.summary);
-  if (r.kind === 'decision') for (const o of r.options) out.push(`- **${o.key}: ${o.name}**${o.recommended ? ' (recommended)' : ''} — ${o.summary}`);
+  if (r.kind === 'decision') for (const o of r.options) out.push(`- **${o.key}: ${o.name}**${o.recommended ? ' (recommended)' : ''} — ${o.summary.replace(/\{(?:green|orange|red):([^{}]+)\}/g, '**$1**').replace(/\n/g, '\n  ')}`);
   else out.push(`Sides: ${names.join(' → ')}`);
   const section = (s, depth) => {
     out.push(`${'#'.repeat(depth)} ${s.title || s.type}`, ...body(s));
