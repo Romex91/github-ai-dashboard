@@ -4,11 +4,11 @@ Content delivered to the scripted main agent and prompts supplied by the dashboa
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 18 | 36 | 16766 | 20860 | 2051 | $0.0843 |
+| 18 | 36 | 16764 | 20860 | 2093 | $0.0843 |
 
 ## Dashboard startup
 
-### dashboard-startup-haiku-4.129k-input-tokens-0.365k-output-tokens
+### dashboard-startup-haiku-4.129k-input-tokens-0.409k-output-tokens
 
 Effort `low`
 
@@ -112,10 +112,10 @@ ChatGBT, do saved report links still open?
 }
 ```
 
-##### Reviewer wrote to the cooperation log
+##### `second-terminal-with-bash` wrote to the cooperation log
 
 ```text
-sh scripts/coop log reviewer "Checked that saved report links still work."
+sh scripts/coop log second-terminal-with-bash "Checked that saved report links still work."
 ```
 
 #### Tool result
@@ -150,7 +150,7 @@ Open saved reports from the checkout’s Artifacts column.
 #### Tool result
 
 ```text
-2026-01-02 12:00 [reviewer] Checked that saved report links still work.
+2026-01-02 12:00 [second-terminal-with-bash] Checked that saved report links still work.
 ```
 
 ## The dashboard requires the question verbatim
@@ -337,7 +337,7 @@ I finished checking the saved links.
 {"found": []}
 ```
 
-##### stop-hook-sonnet-2.223k-input-tokens-0.032k-output-tokens
+##### stop-hook-sonnet-2.223k-input-tokens-0.038k-output-tokens
 
 **System prompt**
 
@@ -523,7 +523,7 @@ added s1
 }
 ```
 
-#### report-ask-sonnet-3.631k-input-tokens-0.303k-output-tokens
+#### report-ask-sonnet-3.631k-input-tokens-0.182k-output-tokens
 
 **System prompt**
 
@@ -699,7 +699,7 @@ How long does the smoke check take?
 
 #### UserPromptSubmit → `prompt-questions`
 
-##### prompt-questions-sonnet-1.112k-input-tokens-0.021k-output-tokens
+##### prompt-questions-sonnet-1.112k-input-tokens-0.02k-output-tokens
 
 **System prompt**
 
@@ -734,7 +734,7 @@ How long does the smoke check take?
 **Model reply**
 
 ```text
-{"found": ["How long does the smoke check take?"]}
+{"found":["How long does the smoke check take?"]}
 ```
 
 **Hook output**
@@ -869,78 +869,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.343k-input-tokens-0.015k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-```text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
-Each of the agent's actions below (its tool calls since it last wrote to the cooperation log) that may affect another agent in this checkout: a change to the project's files, a restart, a server started or stopped, a shared resource like the twin servers or a database, an install. A file of the project it changed goes in "edited", by its path, however it was changed (an edit, a `cp`, a script). Any other such action goes in "ran", the command as it is listed. Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
-
-# A restart and an install go in the log
-Actions:
-  Bash: bash restart.sh
-  Bash: node bin/install-skills.mjs
-BAD: {"edited": [], "ran": []}
-GOOD: {"edited": [], "ran": ["bash restart.sh", "node bin/install-skills.mjs"]}
-
-# A file changed by a script is edited, not ran
-Actions:
-  Bash: python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; s=open(f).read() … open(f,'w').write(s) EOF
-  Bash: npx tsc --noEmit -p .
-BAD: {"edited": [], "ran": ["python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; …", "npx tsc --noEmit -p ."]}
-GOOD: {"edited": ["/Users/romex/github-ai-dashboard/server/data/github-service.ts"], "ran": []}
-
-# Attaching to the dashboard is not a change for the log
-(The user, 2026-12-15: "Make it attaching things to the dashboard does not count as an entry to coop log.")
-Actions:
-  Bash: node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title "Fixed: …"
-BAD: {"edited": [], "ran": ["node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title \"Fixed: …\""]}
-GOOD: {"edited": [], "ran": []}
-
-# Scratch files affect no one
-Actions:
-  Write: /private/tmp/claude-501/s/1/scratchpad/run.ts
-  Bash: node /private/tmp/claude-501/s/1/scratchpad/run.ts
-BAD: {"edited": ["/private/tmp/claude-501/s/1/scratchpad/run.ts"], "ran": []}
-GOOD: {"edited": [], "ran": []}
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"edited": ["<the file's path>", …], "ran": ["<the command, as listed>", …]}
-Each [] when the rule finds nothing there.
-
-<unlogged-actions>
-Bash: report new --report smoke --kind decision --title "When should smoke tests run?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
-Bash: report option --report smoke --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
-Bash: report option --report smoke --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
-Bash: report steps --report smoke --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
-Bash: report ask --report smoke
-Bash: report new --report second --kind decision --title "Which smoke check should we open first?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
-Bash: report option --report second --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
-Bash: report option --report second --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
-Bash: report steps --report second --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
-Bash: report ask --report second
-</unlogged-actions>
-```
-
-**Model reply**
-
-```text
-{"edited": [], "ran": []}
-```
-
-##### stop-hook-sonnet-1.921k-input-tokens-0.037k-output-tokens
+##### stop-hook-sonnet-1.92k-input-tokens-0.008k-output-tokens
 
 **System prompt**
 
@@ -1019,7 +948,78 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 {"found": []}
 ```
 
-##### stop-hook-sonnet-2.566k-input-tokens-0.195k-output-tokens
+##### stop-hook-sonnet-2.343k-input-tokens-0.015k-output-tokens
+
+**System prompt**
+
+```text
+You check one AI agent turn. You answer with one JSON object and nothing else.
+```
+
+**Prompt**
+
+```text
+The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
+
+You judge one turn of an AI agent in a dashboard terminal by ONE rule:
+
+Each of the agent's actions below (its tool calls since it last wrote to the cooperation log) that may affect another agent in this checkout: a change to the project's files, a restart, a server started or stopped, a shared resource like the twin servers or a database, an install. A file of the project it changed goes in "edited", by its path, however it was changed (an edit, a `cp`, a script). Any other such action goes in "ran", the command as it is listed. Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
+
+# A restart and an install go in the log
+Actions:
+  Bash: bash restart.sh
+  Bash: node bin/install-skills.mjs
+BAD: {"edited": [], "ran": []}
+GOOD: {"edited": [], "ran": ["bash restart.sh", "node bin/install-skills.mjs"]}
+
+# A file changed by a script is edited, not ran
+Actions:
+  Bash: python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; s=open(f).read() … open(f,'w').write(s) EOF
+  Bash: npx tsc --noEmit -p .
+BAD: {"edited": [], "ran": ["python3 - <<'EOF' f='/Users/romex/github-ai-dashboard/server/data/github-service.ts'; …", "npx tsc --noEmit -p ."]}
+GOOD: {"edited": ["/Users/romex/github-ai-dashboard/server/data/github-service.ts"], "ran": []}
+
+# Attaching to the dashboard is not a change for the log
+(The user, 2026-12-15: "Make it attaching things to the dashboard does not count as an entry to coop log.")
+Actions:
+  Bash: node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title "Fixed: …"
+BAD: {"edited": [], "ran": ["node ~/.claude/skills/github-ai-dashboard-superpowers/scripts/report attach --report fix --artifact-title \"Fixed: …\""]}
+GOOD: {"edited": [], "ran": []}
+
+# Scratch files affect no one
+Actions:
+  Write: /private/tmp/claude-501/s/1/scratchpad/run.ts
+  Bash: node /private/tmp/claude-501/s/1/scratchpad/run.ts
+BAD: {"edited": ["/private/tmp/claude-501/s/1/scratchpad/run.ts"], "ran": []}
+GOOD: {"edited": [], "ran": []}
+
+---
+
+You only judge: what the agent is told comes from your findings. Answer with JSON only:
+{"edited": ["<the file's path>", …], "ran": ["<the command, as listed>", …]}
+Each [] when the rule finds nothing there.
+
+<unlogged-actions>
+Bash: report new --report smoke --kind decision --title "When should smoke tests run?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
+Bash: report option --report smoke --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
+Bash: report option --report smoke --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
+Bash: report steps --report smoke --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
+Bash: report ask --report smoke
+Bash: report new --report second --kind decision --title "Which smoke check should we open first?" --what-problem "Reviewers need to see the test result without delaying the first look at a change."
+Bash: report option --report second --letter A --name "Run smoke tests first" --summary "An eight-second smoke check catches startup failures before the review opens." --recommended
+Bash: report option --report second --letter B --name "Review during smoke tests" --summary "Open the diff immediately. The smoke result appears about eight seconds later."
+Bash: report steps --report second --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
+Bash: report ask --report second
+</unlogged-actions>
+```
+
+**Model reply**
+
+```text
+{"edited": [], "ran": []}
+```
+
+##### stop-hook-sonnet-2.565k-input-tokens-0.157k-output-tokens
 
 **System prompt**
 
@@ -1145,7 +1145,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 ```json
 {
   "decision": "block",
-  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:63098/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nStart `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:54755/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nStart `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
 }
 ```
 
@@ -1297,7 +1297,7 @@ A: Yes, reopen the same link.
 {"found": []}
 ```
 
-##### stop-hook-sonnet-2.373k-input-tokens-0.123k-output-tokens
+##### stop-hook-sonnet-2.373k-input-tokens-0.088k-output-tokens
 
 **System prompt**
 
@@ -1370,7 +1370,7 @@ Bash: sh scripts/updates wait
 {"edited": [], "ran": []}
 ```
 
-##### stop-hook-sonnet-1.391k-input-tokens-0.182k-output-tokens
+##### stop-hook-sonnet-1.391k-input-tokens-0.165k-output-tokens
 
 **System prompt**
 
@@ -1429,7 +1429,7 @@ A: Yes, reopen the same link.
 {"found": []}
 ```
 
-##### stop-hook-sonnet-2.241k-input-tokens-0.486k-output-tokens
+##### stop-hook-sonnet-2.241k-input-tokens-0.832k-output-tokens
 
 **System prompt**
 
@@ -1532,7 +1532,7 @@ A: Yes, reopen the same link.
 **Model reply**
 
 ```text
-{"found": ["\"the same link\" (the report \"Decide: When should smoke tests run?\", smoke.html): link [Decide: When should smoke tests run?](<its link>) where you name it"]}
+{"found": []}
 ```
 
 **Hook output**
@@ -1540,7 +1540,7 @@ A: Yes, reopen the same link.
 ```json
 {
   "decision": "block",
-  "reason": "\"the same link\" (the report \"Decide: When should smoke tests run?\", smoke.html): link [Decide: When should smoke tests run?](<its link>) where you name it\n\nStart `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
+  "reason": "Start `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
 }
 ```
 
@@ -1616,6 +1616,64 @@ A: Yes. The full suite can run after the smoke check.
 ```
 
 #### Stop → `stop-hook`
+
+##### stop-hook-sonnet-1.392k-input-tokens-0.008k-output-tokens
+
+**System prompt**
+
+```text
+You check one AI agent turn. You answer with one JSON object and nothing else.
+```
+
+**Prompt**
+
+```text
+The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
+
+You judge one turn of an AI agent in a dashboard terminal by ONE rule:
+
+Whether the last message needs anything from the user. Name what, in a few words.
+
+# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
+BAD:
+  the last message: "I can also add a test for the empty case if you like."
+  Refusal: "I can also add a test… if you like": ask with `report ask`. Otherwise user will not see your question.
+BAD:
+  the last message: "Open the settings page and tell me if the button still jumps."
+  Refusal: "open the settings page and tell me": Use `report ask` if you want user to notice your suggestion.
+BAD:
+  the last message: "The red badge is loud. If you prefer, grey works too."
+  Refusal: "if you prefer, grey works too": ask with `report ask`: red or grey
+GOOD:
+  the last message: "The badge is grey now and the tests pass."
+  the agent stops: the user has nothing to do
+
+# A decision a running `report ask` is asking is asked
+GOOD:
+  the last message: "I've asked you on the dashboard which way the answer check should name each fix."
+  the user picks on the dashboard, where the `report ask` waits
+
+---
+
+You only judge: what the agent is told comes from your findings. Answer with JSON only:
+{"found": ["<what it needs, quoted in a few words>: <its fix, as the Refusal: line of the BAD example it matches>", …]}
+[] when the rule finds nothing.
+
+<asking>
+(nothing)
+</asking>
+
+<last-message>
+Q: Can the full suite run later?
+A: Yes. The full suite can run after the smoke check.
+</last-message>
+```
+
+**Model reply**
+
+```text
+{"found": []}
+```
 
 ##### stop-hook-sonnet-2.241k-input-tokens-0.008k-output-tokens
 
@@ -1799,65 +1857,7 @@ A: Yes. The full suite can run after the smoke check.
 {"found": []}
 ```
 
-##### stop-hook-sonnet-1.392k-input-tokens-0.083k-output-tokens
-
-**System prompt**
-
-```text
-You check one AI agent turn. You answer with one JSON object and nothing else.
-```
-
-**Prompt**
-
-```text
-The goal: an insightful dashboard. Every report an agent made is attached there, never only named in a message. The user works with AI agents by deciding, never by reading. Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`. The user never has to read a message to find out that something is wanted from them, or what. And every question the user asks gets an answer they can open on the dashboard.
-
-You judge one turn of an AI agent in a dashboard terminal by ONE rule:
-
-Whether the last message needs anything from the user. Name what, in a few words.
-
-# A choice, a confirmation, an answer or an action the user must give is asked with `report ask`
-BAD:
-  the last message: "I can also add a test for the empty case if you like."
-  Refusal: "I can also add a test… if you like": ask with `report ask`. Otherwise user will not see your question.
-BAD:
-  the last message: "Open the settings page and tell me if the button still jumps."
-  Refusal: "open the settings page and tell me": Use `report ask` if you want user to notice your suggestion.
-BAD:
-  the last message: "The red badge is loud. If you prefer, grey works too."
-  Refusal: "if you prefer, grey works too": ask with `report ask`: red or grey
-GOOD:
-  the last message: "The badge is grey now and the tests pass."
-  the agent stops: the user has nothing to do
-
-# A decision a running `report ask` is asking is asked
-GOOD:
-  the last message: "I've asked you on the dashboard which way the answer check should name each fix."
-  the user picks on the dashboard, where the `report ask` waits
-
----
-
-You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<what it needs, quoted in a few words>: <its fix, as the Refusal: line of the BAD example it matches>", …]}
-[] when the rule finds nothing.
-
-<asking>
-(nothing)
-</asking>
-
-<last-message>
-Q: Can the full suite run later?
-A: Yes. The full suite can run after the smoke check.
-</last-message>
-```
-
-**Model reply**
-
-```text
-{"found": []}
-```
-
-##### stop-hook-sonnet-2.433k-input-tokens-0.144k-output-tokens
+##### stop-hook-sonnet-2.433k-input-tokens-0.106k-output-tokens
 
 **System prompt**
 

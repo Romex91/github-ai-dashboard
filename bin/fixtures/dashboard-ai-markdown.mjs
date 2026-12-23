@@ -49,7 +49,7 @@ export function renderTrace(events, calls, display) {
         body = heading('Tool result') + (event.output ? block(event.output) : '\nEmpty output.\n');
         break;
       case 'coop-entry':
-        body = heading('Reviewer wrote to the cooperation log') + block(event.text);
+        body = heading(`\`${event.terminal}\` wrote to the cooperation log`) + block(event.text);
         break;
       default: throw new Error(`Unknown trace event ${event.kind}`);
     }

@@ -13,6 +13,7 @@ const fixture = new URL('./fixtures/dashboard-ai-claude.mjs', import.meta.url);
 const snapshot = new URL('./snapshots/dashboard-ai.md', import.meta.url);
 const skillName = 'github-ai-dashboard-superpowers';
 const fixtureMachine = 'fixture';
+const bashTerminal = 'second-terminal-with-bash';
 const exampleHome = '/Users/alex';
 const exampleCheckout = `${exampleHome}/Projects/release-dashboard`;
 const exampleStart = Date.parse('2026-01-02T12:00:00Z');
@@ -167,8 +168,8 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     tmuxCommand(['set-option', '-t', paneId, '@ghs_checkout', work]);
     return paneId;
   }
-  const agentPane = terminal('release-review', `exec "${process.execPath}" "${pane}" "${callsFile}"`);
-  const reviewerPane = terminal('reviewer', 'exec sleep 3600');
+  const agentPane = terminal('first-terminal-with-fake-agent', `exec "${process.execPath}" "${pane}" "${callsFile}"`);
+  const bashPane = terminal(bashTerminal, 'exec bash');
   process.env.TMUX = tmuxCommand(['display-message', '-t', agentPane, '-p', '#{socket_path}']);
   process.env.TMUX_PANE = agentPane;
   let server;
@@ -206,7 +207,7 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     record('dashboard', { name: 'Attach terminal stream', stream: true, request: { method: 'GET', url }, response: { session: terminalId, sid } });
     const questions = new Map();
     const decisions = new Map();
-    await session({ server, query, sid, terminalId, checkoutId, checkoutPath, questions, decisions, reviewerPane, smoke, startupId: startup.id });
+    await session({ server, query, sid, terminalId, checkoutId, checkoutPath, questions, decisions, bashPane, smoke, startupId: startup.id });
   } finally {
     terminalStream?.abort();
     await server?.close();
@@ -361,7 +362,7 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
   }
 
 
-  async function session({ server, query, sid, terminalId, checkoutId, checkoutPath, questions, decisions, reviewerPane, smoke, startupId }) {
+  async function session({ server, query, sid, terminalId, checkoutId, checkoutPath, questions, decisions, bashPane, smoke, startupId }) {
     let typed = 0;
     const checkoutQuery = { clonePath: work };
     async function request(method, url, body, type = 'application/json') {
@@ -444,14 +445,14 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     assert.match(start.map(result => result.hookSpecificOutput?.additionalContext ?? '').join(''), /Q: ChatGBT, do saved report links still open\?/);
     toolUse('Read', { file_path: readme }, () => {
       const earlier = process.env.TMUX_PANE;
-      const action = record('coop-entry', { text: 'sh scripts/coop log reviewer "Checked that saved report links still work."' });
-      process.env.TMUX_PANE = reviewerPane;
-      try { withOperation(action, () => run('sh', [join(scripts, 'coop'), 'log', 'reviewer', 'Checked that saved report links still work.'])); }
+      const action = record('coop-entry', { terminal: bashTerminal, text: `sh scripts/coop log ${bashTerminal} "Checked that saved report links still work."` });
+      process.env.TMUX_PANE = bashPane;
+      try { withOperation(action, () => run('sh', [join(scripts, 'coop'), 'log', bashTerminal, 'Checked that saved report links still work.'])); }
       finally { process.env.TMUX_PANE = earlier; }
       return readFileSync(readme, 'utf8');
     });
     const coop = bash('sh scripts/coop new', () => run('sh', [join(scripts, 'coop'), 'new']));
-    const logTime = /^(\d{4}-\d\d-\d\d \d\d:\d\d) \[reviewer\] Checked that saved report links still work/m.exec(coop)?.[1];
+    const logTime = new RegExp(`^(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d) \\[${bashTerminal}\\] Checked that saved report links still work`, 'm').exec(coop)?.[1];
     assert.ok(logTime, 'The cooperation log did not show the other terminal’s entry');
     secrets.push([logTime, '2026-01-02 12:00']);
 
