@@ -73,7 +73,7 @@ Use `scripts/terminals list` and `scripts/terminals show <name> <lines>` when yo
 
 # Decisions
 
-Ask on the dashboard, one question per report with 2–4 options. Ask several in the order the user should answer: they see the first, the others queue behind it. After each pick, answer at once with `report rebuild no` to show the next, or `report rebuild yes` to discard the queue when the pick makes it outdated. Ten seconds without an answer discards it. Take one back with `report withdraw --report <name>`. Keep questions out of prose. Show what each pick does, including material costs or risks. For a process choice, steps and outcomes can be enough.
+Ask on the dashboard, one question per report with 2–4 options. Ask several in the order the user should answer: they see the first, the others queue behind it. After every answer the user waits on that page: at once run one of the commands the notice lists. Take one back with `report withdraw --report <name>`. Keep questions out of prose. Show what each pick does, including material costs or risks. For a process choice, steps and outcomes can be enough.
 
 ```sh
 report() { node "$SKILL/scripts/report" "$@"; }

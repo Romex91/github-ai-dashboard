@@ -1,43 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { decisions } from './fixtures/decisions.mjs';
 
-test('decisions queue behind the one the user sees, and each pick asks the agent about the next', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'decision-chain-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const skill = new URL('../skills/github-ai-dashboard-superpowers/', import.meta.url);
-  for (const path of ['scripts', 'rules', 'assets']) cpSync(new URL(path, skill), join(dir, path), { recursive: true });
-  const env = { ...process.env, HOME: dir, REPORT_TEST_STATE: join(dir, 'state'), TMUX: '', CLAUDE_CODE_SESSION_ID: 'one', CHROME: join(dir, 'chrome') };
-  writeFileSync(env.CHROME, '#!/bin/sh\necho ok\n', { mode: 0o755 });
-  writeFileSync(join(dir, 'scripts/checkout-dir'), 'echo "$REPORT_TEST_STATE"\n');
-  writeFileSync(join(dir, 'scripts/hooks/claude.ts'), 'export async function askJson() { return { found: [] }; }');
-  const store = join(dir, 'state/artifacts');
-  const run = (cmd, args, status = 0) => {
-    const done = spawnSync(cmd, args, { cwd: dir, env, encoding: 'utf8' });
-    assert.equal(done.status, status, done.stdout + done.stderr);
-    return done.stdout + done.stderr;
-  };
-  const report = (args, status) => run(process.execPath, ['scripts/report', ...args], status);
-  const news = () => run(process.execPath, ['--input-type=module', '-e', `import { takeUpdates } from './scripts/hooks/questions.ts';
-    process.stdout.write(takeUpdates({ dir: process.env.REPORT_TEST_STATE, terminalId: '' }));`]);
-  const folder = (name) => join(store, readFileSync(join(dir, 'state/reports', name, 'asking'), 'utf8'));
-  const has = (name, mark) => existsSync(join(folder(name), mark));
-  const shown = () => readdirSync(store).filter((id) => !['queued', 'answer', 'stopped'].some((mark) => existsSync(join(store, id, mark))))
-    .map((id) => /^title=Decide: (.*)$/m.exec(readFileSync(join(store, id, 'meta'), 'utf8'))[1]);
-  const ask = (name) => report(['ask', '--report', name]);
-  const pick = (name, words) => writeFileSync(join(folder(name), 'answer'), words);
-  run('git', ['init', '-q']);
-  run('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-qm', 'base']);
-  for (const title of ['Colors', 'Layout', 'Fonts']) {
-    const name = title.toLowerCase();
-    report(['new', '--report', name, '--kind', 'decision', '--title', title, '--what-problem', 'Review']);
-    for (const key of ['A', 'B']) report(['option', '--report', name, '--letter', key, '--name', `${title} ${key}`, '--summary', key]);
-    report(['steps', '--report', name, '--step', 'Open', '--outcomes', 'One,Two']);
-  }
-
+test('decisions queue behind the one the user sees, and each answer waits for the agent to say what is next', (t) => {
+  const { store, report, news, folder, has, shown, ask, answer } = decisions(t);
   assert.match(ask('colors'), /^asked /);
   assert.match(ask('layout'), /^queued .*after "Decide: Colors"\)/);
   assert.match(ask('fonts'), /^queued /);
@@ -46,15 +14,15 @@ test('decisions queue behind the one the user sees, and each pick asks the agent
   assert.match(ask('colors'), /^asked /);
   assert.deepEqual(shown(), ['Colors']);
 
-  pick('colors', 'B: Colors B');
-  assert.match(report(['ask', '--report', 'fonts'], 1), /the user picked and waits/);
+  answer('colors', 'B: Colors B');
+  assert.match(report(['ask', '--report', 'fonts'], 1), /the user answered "Decide: Colors"\. If you don't answer immediately/);
   const told = news();
-  assert.match(told, /^User picked "B: Colors B" for "Decide: Colors"\. React quickly, can we show "Decide: Layout" or do you need to rebuild it\? Respond with `node .*report rebuild yes`.*The user is waiting!$/);
+  assert.match(told, /^The user picked "B: Colors B" on "Decide: Colors"\.\n\nIf you don't answer immediately without thinking, the user will have to wait! .*`let-user-know-it-needs-time`\. Run one of these with `node .*report`:\n- `answer-question "<your answer>"`: .* Preferred: `from my current understanding <immediate answer>, want me to double-check\?`\n- `show-next-decision`: "Decide: Layout" opens\.\n- `discard-queue`: .*\n- `let-user-know-it-needs-time "<what takes time>"`: /);
   assert.equal(news(), '', 'Told once');
-  assert.match(report(['rebuild', 'no']), /"Decide: Layout" is shown/);
+  assert.match(report(['show-next-decision']), /"Decide: Layout" is shown/);
   assert.deepEqual(shown(), ['Layout']);
-  assert.match(report(['rebuild', 'yes']), /No queued decision waits/);
-  assert.ok(!has('fonts', 'stopped'), 'A late yes discards nothing');
+  assert.match(report(['discard-queue']), /No answered decision waits/);
+  assert.ok(!has('fonts', 'stopped'), 'A late word discards nothing');
 
   // Taken back unanswered: no pick can have changed the next one.
   report(['withdraw', '--report', 'layout']);
@@ -62,21 +30,47 @@ test('decisions queue behind the one the user sees, and each pick asks the agent
 
   ask('colors');
   ask('layout');
-  pick('fonts', 'Show me a third option');
-  assert.match(news(), /^User replied "Show me a third option" for "Decide: Fonts"\. React quickly, can we show "Decide: Colors"/);
   const gone = /"Decide: Colors", "Decide: Layout" were discarded, queue them again using `report ask --report colors`, `report ask --report layout` if you want them to reach the user\./;
-  assert.match(report(['rebuild', 'yes']), gone);
+  // A question: time to think, then the answer, and the same decision takes a pick again before the queued ones.
+  answer('fonts', 'Is it readable?', 'Is it readable?');
+  assert.doesNotMatch(news(), /^Q: /m);
+  report(['answer-question'], 1);
+  report(['let-user-know-it-needs-time', 'Taking screenshots']);
+  assert.equal(readFileSync(join(folder('fonts'), 'held'), 'utf8'), 'Taking screenshots');
+  assert.match(report(['answer-question', 'Yes.\nQ: no question here']), /^asked .*Decide: Fonts, with your answer/);
+  assert.deepEqual(shown(), ['Fonts']);
+  const answers = readdirSync(store).map((id) => join(store, id)).filter((dir) => /^question=Is it readable\?$/m.test(readFileSync(join(dir, 'meta'), 'utf8')));
+  assert.equal(answers.length, 1);
+  assert.equal(readFileSync(join(answers[0], 'file', readdirSync(join(answers[0], 'file'))[0]), 'utf8'), 'Yes.\nQ: no question here\n');
+  // Rebuilt and asked again: first too.
+  answer('fonts', 'Show me a third option', 'Show me a third option');
+  news();
+  assert.match(ask('fonts'), /^asked /);
+  // A note with a pick may be a question too.
+  answer('fonts', 'B: Fonts B — Slower?', 'Slower?');
+  assert.match(news(), /^The user picked "B: Fonts B — Slower\?" on "Decide: Fonts"\./);
+  assert.match(report(['answer-question', 'No.']), /^asked /);
+  answer('fonts', 'B: Fonts B');
+  assert.match(report(['discard-queue']), gone);
   assert.deepEqual(shown(), []);
-  assert.equal(news(), '');
 
-  // Too slow: the dashboard discarded the queue (discardQueue in server/data/artifacts.ts). The pick is told as the last one's is.
+  // Nothing queued: the page waits all the same.
+  ask('fonts');
+  answer('fonts', 'A: Fonts A');
+  const alone = news();
+  assert.match(alone, /show-next-decision`: "Decide: Fonts" closes/);
+  assert.doesNotMatch(alone, /discard-queue/);
+  assert.match(report(['show-next-decision']), /"Decide: Fonts" is closed/);
+
+  // Too slow after a pick without words: the dashboard discarded the queue (releaseHeld in server/data/artifacts.ts).
   ask('fonts');
   ask('colors');
   ask('layout');
-  pick('fonts', 'A: Fonts A');
+  answer('fonts', 'A: Fonts A');
   for (const name of ['colors', 'layout']) writeFileSync(join(folder(name), 'stopped'), 'no answer in 10 seconds');
+  rmSync(join(folder('fonts'), 'held'));
   const late = news();
-  assert.match(late, /^The user picked on "Decide: Fonts":\n\nA: Fonts A/);
+  assert.match(late, /^The user picked "A: Fonts A" on "Decide: Fonts"\./);
   assert.match(late, gone);
   assert.match(late, /You made the user wait for 10 seconds\. Please, respond faster the next time\./);
   assert.match(ask('layout'), /^asked /);

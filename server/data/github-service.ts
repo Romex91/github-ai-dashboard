@@ -48,7 +48,7 @@ import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { AgentSetup } from './agent-setup.ts';
 import { Focus } from './focus.ts';
-import { answer as answerArtifact, discardQueue, showQueued, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, clearAll as clearArtifactFiles, overview as artifactOverview } from './artifacts.ts';
+import { answer as answerArtifact, releaseHeld, showQueued, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, clearAll as clearArtifactFiles, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import type { SystemEvent } from '../../shared/plugin.ts';
 import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
@@ -325,7 +325,7 @@ function folderOf(addr: string): string {
 /** Words compared as the user meant them: case and spacing aside. */
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
-/** How long the user waits for an agent to say whether its next queued decision still stands (the user, 2026-12-23). */
+/** How long the user waits after a pick without words for its agent to say what is next (the user, 2026-12-23). */
 const HOLD_MS = 10_000;
 /** One terminal's decisions in one checkout: a chain. */
 const chainKey = (addr: string, { terminalId }: Artifact): string => `${addr}\n${terminalId}`;
@@ -347,10 +347,8 @@ export class GithubService {
   private artifacts: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[] = [];
   /** The decisions queued behind another of their terminal, in their order, by chainKey: no page lists them (hooks/chain.ts of the skill). */
   private queues = new Map<string, { addr: string; artifacts: Artifact[] }>();
-  /** By chainKey: a chain whose user picked, until its agent says whether the next decision stands or HOLD_MS pass. */
+  /** By address and id: a decision picked without words, until its agent says what is next or HOLD_MS pass. */
   private holds = new Map<string, NodeJS.Timeout>();
-  /** By chainKey: the decision the user picked on last, whose page waits for the agent. */
-  private pickedLast = new Map<string, string>();
   /** By clone address: when what is attached to it last read differently — see artifactsChangedSince. */
   private artifactsAt = new Map<string, number>();
   /**
@@ -1214,16 +1212,25 @@ export class GithubService {
     this.tellStateWatchers();
   }
 
-  /** After a read: a chain with nothing shown waits for its agent's yes or no, HOLD_MS at most; then its queue is discarded, as on a yes. */
+  /**
+   * After a read: an answered decision's page waits for its agent to say what is next. After a pick without words,
+   * HOLD_MS at most, unless the agent says what takes time; words may be a question, and wait (the user, 2026-12-23).
+   */
   private holdChains(): void {
-    const held = new Set([...this.queues.keys()].filter((key) => !this.chainShown(key)));
-    for (const [key, timer] of this.holds) if (!held.has(key)) { clearTimeout(timer); this.holds.delete(key); }
-    for (const key of held) if (!this.holds.has(key)) this.holds.set(key, setTimeout(() => {
-      const queue = this.queues.get(key)!;
-      void discardQueue(queue.addr, queue.artifacts.map(({ id }) => id)).then(() => this.scanArtifacts()).catch(reportFailure);
+    const held = this.artifacts.filter((row) => this.isHeld(row));
+    const limited = new Map(held.filter(({ artifact }) => !artifact.held && !artifact.chatQuestion).map((row) => [`${row.addr}\n${row.artifact.id}`, row]));
+    for (const [key, timer] of this.holds) if (!limited.has(key)) { clearTimeout(timer); this.holds.delete(key); }
+    for (const [key, { addr, artifact }] of limited) if (!this.holds.has(key)) this.holds.set(key, setTimeout(() => {
+      const queue = this.queues.get(chainKey(addr, artifact))?.artifacts ?? [];
+      void releaseHeld(addr, artifact.id, queue.map(({ id }) => id)).then(() => this.scanArtifacts()).catch(reportFailure);
     }, HOLD_MS));
     // No home watch (Linux) tells of the agent's answer, and the user is waiting for it.
-    if (!this.watchingHome && held.size) setTimeout(() => this.rescanArtifacts(), 1000);
+    if (!this.watchingHome && held.length) setTimeout(() => this.rescanArtifacts(), 1000);
+  }
+
+  /** Whether the page of an answered decision waits for its agent (hooks/chain.ts of the skill). */
+  private isHeld({ addr, artifact }: { addr: string; artifact: Artifact }): boolean {
+    return artifact.held !== null && artifact.version === artifact.versions && !this.grouped({ addr, artifact } as ArtifactRow).terminated && !this.chainShown(chainKey(addr, artifact));
   }
 
   /** The decision a chain shows the user, if any. */
@@ -1797,7 +1804,8 @@ export class GithubService {
       state,
       questionPending: artifact.chatQuestion ? !terminated && !this.artifacts.some(row =>
         row.addr === addr && row.artifact.terminalId === artifact.terminalId && row.artifact.questionId === `chat-${id}`) : undefined,
-      held: this.holds.has(chainKey(addr, artifact)) && this.pickedLast.get(chainKey(addr, artifact)) === id,
+      held: this.isHeld({ addr, artifact }),
+      needsTime: artifact.held ?? '',
       pendingHere: this.askedDecisions(addr).length,
       // The page's tab icon. A decision waiting for its pick is red, blocked by the user, whatever the checkout's
       // row says (it reads Working... while another agent works); once read-only, the checkout's own colour.
@@ -1841,14 +1849,16 @@ export class GithubService {
           : typedHere.some((typed) => typed.text.includes(flat(each.question!)) && Date.parse(each.created) >= typed.at)))
       .sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
     const replies = (await Promise.all(asked.map(async (each, n) => {
-      const at = Date.parse(each.created);
+      // An answer stands right after its question: the decision asked again with it can be of the same second.
+      const said = answers.find((post) => each.questionId === `chat-${post.id}`);
+      const { at, version } = said ?? { at: Date.parse(each.created), version: standing(each.created) };
       return [
         // Words typed on the page since the reply before are already there as that version's answer: the reply's
         // question repeats them, often in the agent's own spelling, so it is never compared word for word.
         ...(each.questionId || answers.some((said) => said.at <= at && (n === 0 || said.at > Date.parse(asked[n - 1]!.created)))
-          ? [] : [{ who: 'user' as const, version: standing(each.created), text: each.question, at }]),
+          ? [] : [{ who: 'user' as const, version, text: each.question, at }]),
         // The whole answer, as a question's dialog shows it: the listing carries only its first bytes (answerHead), which cut it mid-sentence here.
-        { who: 'agent' as const, version: standing(each.created), text: (await artifactFile(addr, each.id, each.open)).toString('utf8'), at },
+        { who: 'agent' as const, version, text: (await artifactFile(addr, each.id, each.open)).toString('utf8'), at },
       ];
     }))).flat();
     return { pending: this.askState(artifact, terminated) === 'pending', posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
@@ -1942,7 +1952,6 @@ export class GithubService {
     if (!option && !words) throw new Error('Pick an option or write something.');
     const text = option ? `${option.key}: ${option.name}${words ? ` — ${words}` : ''}` : words;
     await answerArtifact(addr, id, text, words);
-    this.pickedLast.set(chainKey(addr, artifact), id);
     this.noteAnswer(addr, Date.now());
     // A pick is a touch of the checkout, like opening its artifact (the Decisions order, part 6).
     this.noteActive(addr, 'artifact', id);

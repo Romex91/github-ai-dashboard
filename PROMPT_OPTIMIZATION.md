@@ -8,7 +8,12 @@ an end-to-end scenario with scripted actions and live Claude helpers.
 | [dashboard-ai.md](bin/snapshots/dashboard-ai.md) | [An agent and its hooks](bin/dashboard-ai.test.mjs) | What the scripted main agent is given, and the hooks' checks |
 | [dashboard-ai-judges.md](bin/snapshots/dashboard-ai-judges.md) | [The dashboard by itself](bin/dashboard-ai-judges.test.mjs) | Row statuses, in-depth and stall checks, notifications, the `bad` rule, terminal names |
 
-Both run on one [harness](bin/fixtures/dashboard-ai-harness.mjs), recorder and
+A third, [decision-answers.md](bin/snapshots/decision-answers.md), asks no model:
+it shows what an agent is told when the user answers its decision, and what each
+command says back. `DECISION_ANSWERS_RECORD=1 node --test bin/decision-answers.test.mjs`
+rewrites it.
+
+The first two run on one [harness](bin/fixtures/dashboard-ai-harness.mjs), recorder and
 renderer. A new scenario is a `scenario({ … })` call with a `setup` and a
 `session`, never a harness of its own.
 

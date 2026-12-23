@@ -4,7 +4,7 @@ Content delivered to the scripted main agent and prompts supplied by the dashboa
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 12 | 24 | 38225 | 16759 | 2363 | $0.1701 |
+| 12 | 24 | 43630 | 11890 | 2655 | $0.1941 |
 
 ## Dashboard startup
 
@@ -2360,11 +2360,28 @@ Command running in background with ID: wait1
 <task-notification>
 <task-id>wait1</task-id>
 <output>
-The user picked on "Decide: When should smoke tests run?":
+The user picked "B: Review during smoke tests" on "Decide: When should smoke tests run?".
 
-B: Review during smoke tests
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: When should smoke tests run?" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision`: "Decide: When should smoke tests run?" closes: you have nothing more to ask there.
+- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report smoke` once you rebuilt it.
 </output>
 </task-notification>
+```
+
+### Bash call
+
+```json
+{
+  "command": "node scripts/report show-next-decision"
+}
+```
+
+#### Tool result
+
+```text
+"Decide: When should smoke tests run?" is closed.
 ```
 
 ### Bash call
@@ -2407,7 +2424,7 @@ A: Yes, reopen the same link.
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.832k-input-tokens-0.02k-output-tokens
+##### stop-hook-sonnet-2.85k-input-tokens-0.02k-output-tokens
 
 **System prompt**
 
@@ -2511,6 +2528,7 @@ Bash: report steps --report second --step "Open a change with a build ready for 
 Bash: report ask --report second
 Bash: report withdraw --report second
 Bash (in the background, ended): sh scripts/updates wait
+Bash: node scripts/report show-next-decision
 Bash (in the background, ended): sh scripts/updates wait
 </unlogged-actions>
 ```
@@ -3036,14 +3054,12 @@ Command running in background with ID: wait3
 <task-notification>
 <task-id>wait3</task-id>
 <output>
-The user picked on "Decide: When should smoke tests run?":
+The user replied "Can the full suite run later?" on "Decide: When should smoke tests run?".
 
-Can the full suite run later?
-
-Copy each question byte for byte (spelling, punctuation, line breaks).
-
-Q: Can the full suite run later?
-A: <your answer>
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: When should smoke tests run?" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision`: "Decide: When should smoke tests run?" closes: you have nothing more to ask there.
+- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report smoke` once you rebuilt it.
 </output>
 </task-notification>
 ```
@@ -3051,13 +3067,46 @@ A: <your answer>
 ### Agent response
 
 ```text
-Q: Can the full suite run later?
-A: Yes. The full suite can run after the smoke check.
+The full suite can wait.
 ```
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.899k-input-tokens-0.082k-output-tokens
+**Hook output**
+
+```json
+{
+  "decision": "block",
+  "reason": "If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision`: \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what takes time>\"`: the user sees why they wait. Then run another one, or `ask --report smoke` once you rebuilt it."
+}
+```
+
+### Bash call
+
+```json
+{
+  "command": "node scripts/report answer-question \"Yes. The full suite can run after the smoke check.\""
+}
+```
+
+#### Tool result
+
+```text
+asked 20260102-120136-42251: Decide: When should smoke tests run?, with your answer
+scripts/updates wait
+```
+
+### Agent response
+
+```text
+I answered in the report's chat.
+
+http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html
+```
+
+#### Stop → `stop-hook`
+
+##### stop-hook-sonnet-2.949k-input-tokens-0.092k-output-tokens
 
 **System prompt**
 
@@ -3161,10 +3210,12 @@ Bash: report steps --report second --step "Open a change with a build ready for 
 Bash: report ask --report second
 Bash: report withdraw --report second
 Bash (in the background, ended): sh scripts/updates wait
+Bash: node scripts/report show-next-decision
 Bash (in the background, ended): sh scripts/updates wait
 Bash: report set --report smoke --summary "The baseline smoke check takes eight seconds."
 Bash: report ask --report smoke
 Bash (in the background, ended): sh scripts/updates wait
+Bash: node scripts/report answer-question "Yes. The full suite can run after the smoke check."
 </unlogged-actions>
 ```
 
@@ -3174,7 +3225,7 @@ Bash (in the background, ended): sh scripts/updates wait
 {"edited": [], "ran": [], "started": []}
 ```
 
-##### stop-hook-sonnet-6.928k-input-tokens-0.103k-output-tokens
+##### stop-hook-sonnet-7.396k-input-tokens-0.385k-output-tokens
 
 **System prompt**
 
@@ -3584,11 +3635,13 @@ You only judge: what the agent is told comes from your findings.
 
 [12:00:20] USER: How long does the smoke check take?
 
+[12:00:40] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
+
 [12:01:00] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
 </user>
 
 <pending-decisions>
-(nothing)
+- Decide: When should smoke tests run? (asked, waiting for the user's pick)
 </pending-decisions>
 
 <running-shells>
@@ -3596,8 +3649,9 @@ You only judge: what the agent is told comes from your findings.
 </running-shells>
 
 <last-message>
-Q: Can the full suite run later?
-A: Yes. The full suite can run after the smoke check.
+I answered in the report's chat.
+
+http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html
 </last-message>
 
 <asking>
@@ -3605,9 +3659,29 @@ A: Yes. The full suite can run after the smoke check.
 </asking>
 
 <artifacts>
-### Decide: When should smoke tests run? (smoke.html, 2026-01-02T12:01:12Z, ANSWERED by the user: Can the full suite run later?) — older, attached before the user last spoke
+### Decide: When should smoke tests run? (smoke.html, 2026-01-02T12:01:36Z)
+## When should smoke tests run?
+
+**Problem:** Reviewers need to see the test result without delaying the first look at a change.
+
+The baseline smoke check takes eight seconds.
+
+- **A: Run smoke tests first** (recommended) — An eight-second smoke check catches startup failures before the review opens.
+
+- **B: Review during smoke tests** — Open the diff immediately. The smoke result appears about eight seconds later.
+
+### Reproduction steps
+
+1. Open a change with a build ready for review
+
+- **A: Run smoke tests first:** Diff opens with the smoke result
+- **B: Review during smoke tests:** Diff opens while tests run
+
 
 ### Decide: Which smoke check should we open first? (second.html, 2026-01-02T12:00:36Z) — older, attached before the user last spoke
+
+### Can the full suite run later? (q-4544a257bd09b12da5cd3afe.md, 2026-01-02T12:01:24.247Z)
+Yes. The full suite can run after the smoke check.
 </artifacts>
 ````
 
@@ -3632,7 +3706,7 @@ A: Yes. The full suite can run after the smoke check.
 ```json
 {
   "decision": "block",
-  "reason": "Before stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html\n\nBefore stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
 }
 ```
 

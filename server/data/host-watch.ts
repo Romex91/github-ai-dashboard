@@ -59,7 +59,7 @@ while :; do
   repos=$(printf '%s\\n' "$gits" | while IFS= read -r g; do [ -n "$g" ] || continue; h=$(cat "$g/HEAD" 2>/dev/null); printf '%s\\t%s %s %s\\n' "$g" "$h" "$(stat -c %Y "$g/index" 2>/dev/null || stat -f %m "$g/index" 2>/dev/null)" "$(cat "$g/refs/remotes/origin/\${h#ref: refs/heads/}" 2>/dev/null)"; done)
   if [ "$skills" != "$skills_were" ]; then [ -z "$skills_were" ] || echo skills; skills_were=$skills; fi
   # A decision answered, or its \`report ask\` gone (a stopped mark, or killed outright), or a queued one shown, changes it too.
-  arts=$( { ls ${ALL_DIRS}/*/artifacts; ls -d ${ALL_DIRS}/*/artifacts/*/answer ${ALL_DIRS}/*/artifacts/*/stopped ${ALL_DIRS}/*/artifacts/*/queued; for q in ${ALL_DIRS}/*/artifacts/*/ask; do [ -f "$q" ] && kill -0 "$(sed -n 's/.*"pid":\\([0-9]*\\).*/\\1/p' "$q")" 2>/dev/null && echo "$q"; done; } 2>/dev/null | cksum)
+  arts=$( { ls ${ALL_DIRS}/*/artifacts; ls -d ${ALL_DIRS}/*/artifacts/*/answer ${ALL_DIRS}/*/artifacts/*/stopped ${ALL_DIRS}/*/artifacts/*/queued; cat ${ALL_DIRS}/*/artifacts/*/held; for q in ${ALL_DIRS}/*/artifacts/*/ask; do [ -f "$q" ] && kill -0 "$(sed -n 's/.*"pid":\\([0-9]*\\).*/\\1/p' "$q")" 2>/dev/null && echo "$q"; done; } 2>/dev/null | cksum)
   if [ "$repos" != "$repos_were" ]; then
     # Which of them: a line in one listing and not in the other is a checkout that came, went or moved.
     [ "$round" -eq 0 ] || { printf '%s\\n' "$repos_were"; printf '\\036\\n'; printf '%s\\n' "$repos"; } | awk -F '\\t' '

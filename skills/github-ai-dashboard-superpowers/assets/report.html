@@ -1987,10 +1987,11 @@
     // The agent has not said yet whether its next decision stands: the answered report stays, under a banner. `afterHeld` runs once it said
     // that nothing more is queued; a decision that is shown opens here by itself (awaitNext).
     let held = false, afterHeld = null;
-    const agentWait = el('div', '', '<div class="spin"></div><div>Waiting for agent response... This may take a few seconds.</div>');
+    const agentWait = el('div', '', '<div class="spin"></div><div></div>');
     agentWait.id = 'agentwait';
     const holdFor = (st) => {
       held = st.held;
+      agentWait.lastElementChild.textContent = st.needsTime ? `The agent needs time: ${st.needsTime}` : 'Waiting for agent response... This may take a few seconds.';
       if (held) document.body.append(agentWait);
       else if (!st.pendingHere) { agentWait.remove(); afterHeld?.(); afterHeld = null; }
     };

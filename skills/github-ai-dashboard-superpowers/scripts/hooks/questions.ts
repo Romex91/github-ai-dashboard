@@ -2,9 +2,9 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
-import { chainOf, held, rebuildQuestion, takeTimeout } from './chain.ts';
+import { chainOf, demand, needsTime, takeTimeout, type Chain } from './chain.ts';
 import { judgePrompt } from './checks.ts';
 import { readCheck } from './rules.ts';
 
@@ -157,47 +157,54 @@ export function publishAnswers(where: Terminal, cwd: string, text: string, quest
   const done = new Set<string>();
   const replies = responses(text, questions);
   if (!replies.length) return done;
-  const existing = terminalArtifacts(where);
-  const answered = new Set(existing.map(a => a.meta.question_id));
+  const answered = new Set(terminalArtifacts(where).map(a => a.meta.question_id));
   for (const { question, answer } of replies) {
     done.add(question.id);
-    if (answered.has(question.id)) continue;
-    const created = new Date(at).toISOString();
-    // Hooks seeing the same assistant message publish the same artifact ID.
-    const key = BigInt(`0x${digest(`${where.terminalId}/${question.id}`)}`);
-    const id = created.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + created.slice(20, 23) + key;
-    const title = question.thread?.title ?? question.text.replace(/[\r\n]/g, ' ');
-    const file = question.thread?.file ?? existing.find(a => a.meta.question === title)?.meta.file ?? `q-${digest(title)}.md`;
-    const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-    const meta = { title, file, open: `file/${file}`, source: file, created, commit: git(['rev-parse', 'HEAD']),
-      branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), terminal: where.name, terminal_id: where.terminalId, question: title, question_id: question.id, answer_source: source };
-    const draft = mkdtempSync(join(where.dir, 'answer-'));
-    try {
-      mkdirSync(join(draft, 'file'));
-      writeFileSync(join(draft, 'file', file), answer + '\n');
-      writeFileSync(join(draft, 'meta'), Object.entries(meta).map(([k,v]) => `${k}=${v}\n`).join(''));
-      mkdirSync(storeOf(where), { recursive: true });
-      const folder = join(storeOf(where), id);
-      try { renameSync(draft, folder); }
-      catch (error) { if (!existsSync(join(folder, 'meta'))) throw error; }
-    } finally {
-      rmSync(draft, { recursive: true, force: true });
-    }
+    if (!answered.has(question.id)) publishAnswer(where, cwd, question, answer, at, source);
   }
   return done;
 }
 
+export function publishAnswer(where: Terminal, cwd: string, question: Question, answer: string, at = Date.now(), source = ''): void {
+  const created = new Date(at).toISOString();
+  // Hooks seeing the same assistant message publish the same artifact ID.
+  const key = BigInt(`0x${digest(`${where.terminalId}/${question.id}`)}`);
+  const id = created.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + created.slice(20, 23) + key;
+  const title = question.thread?.title ?? question.text.replace(/[\r\n]/g, ' ');
+  const file = question.thread?.file ?? terminalArtifacts(where).find(a => a.meta.question === title)?.meta.file ?? `q-${digest(title)}.md`;
+  const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const meta = { title, file, open: `file/${file}`, source: file, created, commit: git(['rev-parse', 'HEAD']),
+    branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), terminal: where.name, terminal_id: where.terminalId, question: title, question_id: question.id, answer_source: source };
+  const draft = mkdtempSync(join(where.dir, 'answer-'));
+  try {
+    mkdirSync(join(draft, 'file'));
+    writeFileSync(join(draft, 'file', file), answer + '\n');
+    writeFileSync(join(draft, 'meta'), Object.entries(meta).map(([k,v]) => `${k}=${v}\n`).join(''));
+    mkdirSync(storeOf(where), { recursive: true });
+    const folder = join(storeOf(where), id);
+    try { renameSync(draft, folder); }
+    catch (error) { if (!existsSync(join(folder, 'meta'))) throw error; }
+  } finally {
+    rmSync(draft, { recursive: true, force: true });
+  }
+}
+
+/** The question registered for the user's words on the held decision. */
+export const heldId = ({ held }: Chain): string => held ? `chat-${basename(held.folder)}` : '';
+
 /** Called by the start hook and the listener. A notice never marks a question answered. */
 export function takeUpdates(where: Where): string {
-  const [next] = held(chainOf(where.dir, where.terminalId));
+  const chain = chainOf(where.dir, where.terminalId);
+  const wanted = needsTime(chain) ? '' : demand(chain);
   const picks = terminalArtifacts(where).flatMap(({ folder, meta }) => {
     if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || existsSync(join(folder, 'answer.told'))) return [];
     writeFileSync(join(folder, 'answer.told'), '');
     const answer = read(join(folder, 'answer'));
-    if (next) return [`User ${isPick(folder, answer) ? 'picked' : 'replied'} "${answer}" for "${meta.title}". ${rebuildQuestion(next)}`];
-    return [`The user picked on "${meta.title}":\n\n${answer}`];
+    return [`The user ${isPick(folder, answer) ? 'picked' : 'replied'} "${answer}" on "${meta.title}".`];
   });
   const questions = pendingQuestions(where).filter(q => q.notice && !existsSync(q.notice));
   for (const q of questions) writeFileSync(q.notice!, '');
-  return [...picks, takeTimeout(where.dir, where.terminalId), responseFormat(questions)].filter(Boolean).join('\n\n');
+  // Words on the held decision are answered with a command: it opens the decision again.
+  const elsewhere = questions.filter(q => !wanted || q.id !== heldId(chain));
+  return [...picks, picks.length ? wanted : '', takeTimeout(where.dir, where.terminalId), responseFormat(elsewhere)].filter(Boolean).join('\n\n');
 }

@@ -137,7 +137,7 @@ export function turnText(of: HookContext, reads: readonly Part[]): string {
     // What they typed, and what they answered on the dashboard to a `report ask`, in the order they said it.
     user: () => [
       ...of.said.map((one) => ({ at: one.at, text: one.how === 'typed' ? `USER: ${one.text}` : `USER, in the prompt tool, to "${one.asked}": ${one.text}` })),
-      ...of.artifacts.filter((a) => a.answer).map((a) => ({ at: a.answeredAt!, text: `USER, on the dashboard, to "${a.title}": ${a.answer}` })),
+      ...of.answers.map(({ title, text, at }) => ({ at, text: `USER, on the dashboard, to "${title}": ${text}` })),
     ].sort((a, b) => a.at - b.at).slice(-12).map((one) => `[${clock(one.at)}] ${one.text}`).join('\n\n'),
     // Only the answers since the user's last 3 messages: every answer ever was a third of each report check, ~10,000
     // tokens, and dropping the old ones gave the same refusals at half the cost (the user, 2026-12-16).

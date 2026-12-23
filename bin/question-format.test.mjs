@@ -87,6 +87,8 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   writeFileSync(join(decision, 'meta'), `terminal_id=${terminalId}\ntitle=Pick a layout\nfile=layout.html\ncreated=2026-01-01T01:01:01Z\n`);
   writeFileSync(join(decision, 'ask'), '{"options":[{"key":"A","name":"Tabs"}]}');
   await api.answer(dir, '20260101-010101-500', 'A: Tabs — Shoud we\nkeep the menu?', 'Shoud we\nkeep the menu?');
+  // Its agent moved on (report show-next-decision): the words are still a question to answer.
+  rmSync(join(decision, 'held'));
 
   const purePick = join(state, 'artifacts', '20260101-010102-501');
   mkdirSync(join(purePick, 'file'), { recursive: true });
@@ -94,6 +96,7 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   writeFileSync(join(purePick, 'meta'), `terminal_id=${terminalId}\ntitle=Pick only\nfile=pure.html\ncreated=2026-01-01T01:01:02Z\n`);
   writeFileSync(join(purePick, 'ask'), '{"options":[{"key":"A","name":"Tabs"}]}');
   await api.answer(dir, '20260101-010102-501', 'A: Tabs');
+  rmSync(join(purePick, 'held'));
   const notice = run('sh', ['scripts/updates', 'wait']);
   assert.match(notice, /Q:  First reply  \nA:/);
   assert.match(notice, /Q: Second reply\nwith a typo teh\nA:/);

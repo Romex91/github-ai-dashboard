@@ -69,6 +69,8 @@ BEGIN {
     if (asked && !answered && !there(a "/stopped") && (!old || system("kill -0 " substr(ask, RSTART + 6, RLENGTH - 6) " 2>/dev/null") == 0)) print "waiting=1"
     # Behind another decision of its terminal: its place (hooks/chain.ts).
     if (there(a "/queued")) print "queued=" slurp(a "/queued")
+    # Answered, and its page waits for its agent: empty, or what the agent says takes time.
+    if (there(a "/held")) print "held=" slurp(a "/held")
     o = line(meta[i], "open")
     gsub(/\001/, "\n", meta[i]); print meta[i]
     # Its page in the folder it was attached from is gone (the report was removed or is being rebuilt): it opens its kept copy.
@@ -155,6 +157,7 @@ function parse(out: string): { listed: Artifact[]; queued: Artifact[] } {
       answer: lines(text('answer')),
       waiting: field.has('waiting'),
       queued: Number(field.get('queued') ?? 0),
+      held: field.has('held') ? lines(text('held')) : null,
       replied: false,
       chatSince: text('chat_since'),
       version: 0,
@@ -283,7 +286,8 @@ done`, ids, `clear ${ids.length} artifacts`);
 
 /**
  * The user's pick for a decision asked with `report ask`: written to the
- * artifact's `answer` file, which the waiting agent reads.
+ * artifact's `answer` file, which the waiting agent reads. Its `held`
+ * mark keeps the page open until that agent says what is next (hooks/chain.ts).
  */
 export async function answer(addr: string, id: string, text: string, question = ''): Promise<void> {
   assertId(id);
@@ -291,6 +295,7 @@ export async function answer(addr: string, id: string, text: string, question = 
 [ -f "$d/ask" ] || { echo "artifact $1 asks nothing" >&2; exit 1; }
 [ -e "$d/answer" ] && { echo "artifact $1 is answered already" >&2; exit 1; }
 if [ -n "$3" ]; then printf %s "$3" > "$d/chat-question.part" && mv "$d/chat-question.part" "$d/chat-question" || exit 1; fi
+: > "$d/held" || exit 1
 printf %s "$2" > "$d/answer.part" && mv "$d/answer.part" "$d/answer"`, [id, text, question], `answer the decision ${id}`);
 }
 
@@ -301,13 +306,14 @@ export async function showQueued(addr: string, id: string): Promise<void> {
 }
 
 /**
- * The agent said nothing about its queued decisions `ids`, in their order: they are discarded, and its next look tells
- * it so (takeTimeout in hooks/chain.ts, which knows these words). An answer that came first stands: `no` took the first one's `queued` away.
+ * The agent said nothing after the pick on `id`: its page waits no more, and the decisions queued behind it, `queue` in
+ * their order, are discarded; its next look tells it so (takeTimeout in hooks/chain.ts, which knows these words). An
+ * agent that spoke first took `held` away, or wrote in it what takes time.
  */
-export async function discardQueue(addr: string, ids: string[]): Promise<void> {
-  ids.forEach(assertId);
-  await sh(addr, `${STORE}; [ -f "$s/$1/queued" ] && [ ! -f "$s/$1/stopped" ] || exit 0
-for id; do printf 'no answer in 10 seconds' > "$s/$id/stopped"; done`, ids, `discard ${ids.length} queued decisions`);
+export async function releaseHeld(addr: string, id: string, queue: string[]): Promise<void> {
+  [id, ...queue].forEach(assertId);
+  await sh(addr, `${STORE}; h="$s/$1/held"; [ -f "$h" ] && [ ! -s "$h" ] || exit 0
+shift; for id; do printf 'no answer in 10 seconds' > "$s/$id/stopped"; done; rm -f "$h"`, [id, ...queue], `stop waiting after the pick on ${id}`);
 }
 
 /**

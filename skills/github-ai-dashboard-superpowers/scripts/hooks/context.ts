@@ -45,8 +45,6 @@ export interface Artifact {
   queued: '' | 'behind' | 'discarded';
   /** What the user answered to its `report ask` (a pick, or their words): a report settled, not one still to judge. */
   answer?: string;
-  /** When that answer came, in ms: the user's last interaction may be a pick on the dashboard. */
-  answeredAt?: number;
 
 }
 
@@ -77,6 +75,8 @@ export interface HookContext {
   asking: string[];
   /** The latest `updates wait` was sent off with `&` (Transcript.waitSentOff). */
   waitSentOff: boolean;
+  /** The user's answers to its decisions, a pick or words, on every version: one asked again was answered before. */
+  answers: { title: string; text: string; at: number }[];
   /** This terminal's artifacts, reports and answers to the user's questions among them. */
   artifacts: Artifact[];
   /** The checkout's TODO list, in order. */
@@ -107,7 +107,7 @@ function named(dir: string, log: string[]): string[] {
  */
 /** When the user spoke to this terminal `nth` time from the end (1: last): a typed line, or an answer on the dashboard. 0 when never. */
 export function lastSpoke(of: HookContext, nth = 1): number {
-  const times = [...of.said.map((one) => one.at), ...of.artifacts.map((a) => a.answeredAt ?? 0)].filter(Boolean).sort((a, b) => b - a);
+  const times = [...of.said.map((one) => one.at), ...of.answers.map((one) => one.at)].filter(Boolean).sort((a, b) => b - a);
   return times[nth - 1] ?? 0;
 }
 
@@ -120,7 +120,7 @@ export function loadContext(input: HookInput): HookContext | null {
     terminal: name,
     terminalId,
     ...pick(readTranscript(input.transcript_path)),
-    artifacts: artifacts(join(dir, 'artifacts'), terminalId),
+    ...artifacts(join(dir, 'artifacts'), terminalId),
     todo: lines(join(dir, 'todo.md')).flatMap((line) => {
       const [, mark, text] = /^- \[( |x)\] (.*)$/.exec(line) ?? [];
       return text === undefined ? [] : [{ done: mark === 'x', text }];
@@ -153,14 +153,18 @@ type Meta = Partial<Record<'title' | 'file' | 'open' | 'source' | 'created' | 'q
 const meta = (path: string): Meta =>
   Object.fromEntries(lines(path).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
 
-function artifacts(store: string, terminalId: string): Artifact[] {
+function artifacts(store: string, terminalId: string): Pick<HookContext, 'artifacts' | 'answers'> {
   const newest = new Map<string, Artifact>();
+  const answers: HookContext['answers'] = [];
   for (const id of existsSync(store) ? readdirSync(store).sort() : []) {
     const m = meta(join(store, id, 'meta'));
     if (m.terminal_id !== terminalId || !m.file || !m.title || !m.created || !m.source) continue;
     // A report opens through `dir/` (its folder); everything else is the copy in `file/`.
     const report = m.open?.startsWith('dir/');
     const body = report ? join(dirname(m.source), 'report.md') : join(store, id, 'file', m.file);
+    const answered = join(store, id, 'answer');
+    const answer = existsSync(answered) ? readFileSync(answered, 'utf8').trim() : undefined;
+    if (answer !== undefined) answers.push({ title: m.title, text: answer, at: statSync(answered).mtimeMs });
     // Every answer, each version: the same question asked twice is answered twice. Of anything else, the newest version.
     newest.set(m.question ? id : m.file, {
       id,
@@ -171,10 +175,10 @@ function artifacts(store: string, terminalId: string): Artifact[] {
       text: (report || TEXT_FILE.test(m.file)) && existsSync(body) ? readFileSync(body, 'utf8').slice(0, TEXT_LIMIT) : '',
       waiting: waits(join(store, id)),
       queued: !existsSync(join(store, id, 'queued')) ? '' : live(join(store, id)) ? 'behind' : 'discarded',
-      ...(existsSync(join(store, id, 'answer')) && { answer: readFileSync(join(store, id, 'answer'), 'utf8').trim(), answeredAt: statSync(join(store, id, 'answer')).mtimeMs }),
+      ...(answer !== undefined && { answer }),
     });
   }
-  return [...newest.values()];
+  return { artifacts: [...newest.values()], answers };
 }
 
 /** The decisions this terminal asked that still wait for the user's pick: their title and report name. */

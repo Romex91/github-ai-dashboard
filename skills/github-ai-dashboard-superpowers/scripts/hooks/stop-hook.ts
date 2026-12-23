@@ -12,9 +12,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
 import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
-import { chainOf, held, rebuildQuestion } from './chain.ts';
+import { chainOf, demand, needsTime } from './chain.ts';
 import { CHECKS, judgePrompt, TURN_CHECKS, TURN_SCHEMA, turnPrompt, turnText, type CheckName } from './checks.ts';
-import { publishTranscriptAnswers, responseFormat, takeUpdates } from './questions.ts';
+import { publishTranscriptAnswers, responseFormat, takeUpdates, heldId } from './questions.ts';
 import { readCheck, refusal } from './rules.ts';
 import { writeTurnState } from './turn-state.ts';
 
@@ -23,11 +23,11 @@ if (process.env.GHD_STOP_HOOK) process.exit(0);
 const input: HookInput = JSON.parse(readFileSync(0, 'utf8'));
 let context = loadContext(input);
 if (!context) process.exit(0);
-// Before anything slow: the user picked and waits, at most 10 seconds, for this agent to say whether its next decision stands.
-const [next] = held(chainOf(context.dir, context.terminalId));
-if (next) {
+// Before anything slow: the user answered a decision and waits for this agent to say what is next.
+const chain = chainOf(context.dir, context.terminalId);
+const question = demand(chain);
+if (question && !needsTime(chain)) {
   const news = takeUpdates(context);
-  const question = rebuildQuestion(next);
   writeTurnState(input, 'working');
   process.stdout.write(JSON.stringify({ decision: 'block', reason: news.includes(question) ? news : [question, news].filter(Boolean).join('\n\n') }));
   process.exit(0);
@@ -41,7 +41,9 @@ context = loadContext(input)!;
 const transcript = readTranscript(input.transcript_path);
 const final = input.last_assistant_message;
 const unanswered = publishTranscriptAnswers({ ...context, name: context.terminal }, input.cwd, input.transcript_path,
-  final?.trim() === transcript.lastMessage ? undefined : final);
+  final?.trim() === transcript.lastMessage ? undefined : final)
+  // The user knows it needs time: the turn may end while work in the background goes on.
+  .filter(({ id }) => !needsTime(chain) || id !== heldId(chain));
 if (unanswered.length) {
   writeTurnState(input, 'working');
   process.stdout.write(JSON.stringify({ decision: 'block', reason: responseFormat(unanswered) }));
