@@ -764,8 +764,8 @@
     return [cut(a), cut(b)];
   }
   /**
-   * Two versions of a Markdown line, each drawn as it reads, with what changed marked word by word: other text, or the
-   * same text in another format. Null when a change would not show, as both read the same there: the caller then shows the source.
+   * Two versions of a Markdown line, each drawn as it reads, with the letters that changed marked, as in any other
+   * file: other text, or the same text in another format. Null when a change would not show, as both read the same there: the caller then shows the source.
    */
   function markedMarkdown(a, b) {
     const sides = [el('div', '', a), el('div', '', b)];
@@ -781,8 +781,7 @@
     // Kept words written in another way (`_a_`, `*a*`) read the same: only the source shows that change too.
     const inOrder = (kept, list) => [...kept].sort((x, y) => x - y).map((i) => list[i].source).join('\n');
     if (inOrder(keptLeft, left) !== inOrder(keptRight, right)) return null;
-    markWords(left, keptLeft);
-    markWords(right, keptRight);
+    markLetters(left, keptLeft, right, keptRight);
     return sides.map((side) => side.innerHTML);
   }
   /** The words of a drawn line, in order: the text node each is in, and its text with the format around it. */
@@ -795,7 +794,7 @@
         if (x.className || !x.matches('span')) format += `${x.tagName}.${x.className} `;
         source += `${x.dataset.source ?? ''} `;
       }
-      for (const [text] of node.data.matchAll(/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu)) found.push({ node, text, source, key: `${format}\n${text}` });
+      for (const [text] of node.data.matchAll(/\s+|[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu)) found.push({ node, text, format, source, key: `${format}\n${text}` });
     }
     return found;
   }
@@ -823,30 +822,44 @@
     if (shared * 3 >= Math.min(letters(a.slice(start, start + n)), letters(b.slice(start, start + m)))) for (const [i, j] of middle) keep(i, j);
     return kept;
   }
-  function markWords(list, kept) {
-    const changed = list.map((w, i) => !kept.has(i) || (!w.text.trim() && i > 0 && i < list.length - 1 && !kept.has(i - 1) && !kept.has(i + 1)));
-    for (const node of new Set(list.map((w) => w.node))) {
+  /** Marks, between the words both lines have, the letters that differ: `500` and `2000` share their last two. */
+  function markLetters(left, keptLeft, right, keptRight) {
+    const order = (kept, list) => [...[...kept].sort((x, y) => x - y), list.length];
+    const ends = [order(keptLeft, left), order(keptRight, right)];
+    let i = 0, j = 0;
+    ends[0].forEach((end, k) => {
+      const letters = [left.slice(i, end), right.slice(j, ends[1][k])].map((words) => words.flatMap((w) => [...w.text].map((letter) => ({ w, letter, key: `${w.format}\n${letter}` }))));
+      const [start, same] = changedSpan(...letters.map((side) => side.map((x) => x.key)));
+      for (const side of letters) side.forEach((x, n) => (x.w.letters ??= []).push({ letter: x.letter, changed: n >= start && n < side.length - same }));
+      i = end + 1; j = ends[1][k] + 1;
+    });
+    for (const list of [left, right]) {
+      const all = list.flatMap((w) => (w.letters ?? [...w.text].map((letter) => ({ letter, changed: false }))).map((x) => ({ ...x, node: w.node })));
       const parts = [];
-      list.forEach((w, i) => {
-        if (w.node !== node) return;
-        if (parts.at(-1)?.changed === changed[i]) parts.at(-1).text += w.text;
-        else parts.push({ changed: changed[i], text: w.text, own: i === 0 || i === list.length - 1 || kept.has(i - 1) || kept.has(i + 1) });
+      all.forEach((x, n) => {
+        const last = parts.at(-1);
+        if (last?.node === x.node && last.changed === x.changed) last.text += x.letter;
+        else parts.push({ node: x.node, changed: x.changed, text: x.letter, after: all[n - 1]?.changed });
       });
-      node.replaceWith(...parts.map((p) => {
-        if (!p.changed) return p.text;
+      const shown = new Map();
+      parts.forEach((part, n) => {
+        if (!shown.has(part.node)) shown.set(part.node, []);
+        if (!part.changed) { shown.get(part.node).push(part.text); return; }
         const mark = document.createElement('mark');
-        mark.textContent = p.own && !p.text.trim() ? spaceSigns(p.text) : p.text;
-        return mark;
-      }));
+        // Spaces alone would be an empty mark: signs, unless changed letters stand next to them.
+        mark.textContent = part.text.trim() || part.after || parts[n + 1]?.changed ? part.text : spaceSigns(part.text);
+        shown.get(part.node).push(mark);
+      });
+      for (const [node, pieces] of shown) node.replaceWith(...pieces);
     }
   }
   /** A changed space or tab, which would be an empty mark or none at all. */
   const spaceSigns = (s) => s.replace(/ /g, '·').replace(/\t/g, '→');
-  /** Two sources as they are written, marked word by word. */
+  /** Two sources as they are written, with the letters that changed marked. */
   function markedSource(a, b) {
     const sides = [a, b].map((s) => el('div', '', `<span class="pre">${esc(s)}</span>`));
     const words = sides.map(wordsOf), kept = commonWords(...words);
-    words.forEach((list, i) => markWords(list, kept[i]));
+    markLetters(words[0], kept[0], words[1], kept[1]);
     return sides.map((side) => side.innerHTML);
   }
   /**
