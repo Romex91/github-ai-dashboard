@@ -1,8 +1,16 @@
 # Dashboard prompt optimization
 
-Use the [prompt snapshot](bin/snapshots/dashboard-ai.md) to review what the
-dashboard gives the scripted main agent and what it sends to live helper
-models in the [end-to-end scenario](bin/dashboard-ai.test.mjs).
+Two prompt snapshots show what the dashboard sends to models. Each comes from
+an end-to-end scenario with scripted actions and live Claude helpers.
+
+| Snapshot | Scenario | Shows |
+| --- | --- | --- |
+| [dashboard-ai.md](bin/snapshots/dashboard-ai.md) | [An agent and its hooks](bin/dashboard-ai.test.mjs) | What the scripted main agent is given, and the hooks' checks |
+| [dashboard-ai-judges.md](bin/snapshots/dashboard-ai-judges.md) | [The dashboard by itself](bin/dashboard-ai-judges.test.mjs) | Row statuses, in-depth and stall checks, notifications, the `bad` rule, terminal names |
+
+Both run on one [harness](bin/fixtures/dashboard-ai-harness.mjs), recorder and
+renderer. A new scenario is a `scenario({ … })` call with a `setup` and a
+`session`, never a harness of its own.
 
 ## Snapshot expectations
 
@@ -22,13 +30,18 @@ models in the [end-to-end scenario](bin/dashboard-ai.test.mjs).
   calls at the Claude CLI boundary. Generate the snapshot from those records.
   Keep scenario scripts focused on driving actions and asserting outcomes.
   Use live helper replies for a refreshed snapshot.
+- The dashboard sends its own calls from one process. The judges scenario
+  names each with `helper(name, matches)`, and fails on a call nobody named.
 
 The browser actions and main agent are scripted. The test runs a local
 dashboard, tmux, installed hooks, the report CLI, and live Claude helpers in
 the full scenario. GitHub responses use a fixture. The scenario covers
 terminal questions and verbatim answers, cooperation notices, decision
 validation and revision, pending decisions, picks, question-thread replies,
-and decision chat. The capture ends at the Claude CLI boundary. Context added
+and decision chat. The judges scenario covers three checkouts of one
+repository, three pull requests, two issues, four notifications, a status
+marked bad and a new terminal. It leaves out length retries, resumed in-depth
+sessions (off under `TWIN_SERVERS`) and plugins. The capture ends at the Claude CLI boundary. Context added
 internally by the CLI or provider is outside that capture.
 
 ## When and how to run
@@ -39,12 +52,13 @@ Run after changes to the test harness or the dashboard-to-terminal path. Use
 the project root with dependencies installed and `tmux` on `PATH`.
 
 ```sh
-node --test bin/dashboard-ai.test.mjs
+node --test bin/dashboard-ai.test.mjs bin/dashboard-ai-judges.test.mjs
 ```
 
 This checks that terminal input reaches the scripted agent through the
 dashboard and tmux, and that the installed hook denies the built-in question
-tool. It makes zero model calls and leaves the checked-in snapshot intact.
+tool, and that the dashboard lists the rows of the scripted GitHub. It makes
+zero model calls and leaves the checked-in snapshots intact.
 
 ### Live snapshot
 
@@ -58,13 +72,13 @@ validation, and an authenticated Claude CLI on `PATH`.
 
 ```sh
 DASHBOARD_AI_RECORD=1 DASHBOARD_AI_CLAUDE="$(command -v claude)" \
-  node --test bin/dashboard-ai.test.mjs
+  node --test bin/dashboard-ai.test.mjs   # or bin/dashboard-ai-judges.test.mjs
 ```
 
 Set `CHROME` to the browser executable if report validation cannot find it.
 The harness starts its own loopback dashboard and tmux server. The live run
-uses real model quota and rewrites `bin/snapshots/dashboard-ai.md` only after
-the scenario passes.
+uses real model quota and rewrites the scenario's own snapshot only after it
+passes.
 
 Review the snapshot diff for changes to what was sent, which calls ran, and
 how many tokens they used. The headings include cached and uncached input

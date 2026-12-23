@@ -1,5 +1,5 @@
 // Show what reaches the agents. The test keeps the transport and hook records.
-export function renderTrace(events, calls, display) {
+export function renderTrace(events, calls, display, { title, intro, file }) {
   const children = Map.groupBy(events, event => event.parent);
   const byOperation = Map.groupBy(calls, call => call.operation);
   const totals = calls.reduce((sum, call) => {
@@ -8,8 +8,7 @@ export function renderTrace(events, calls, display) {
       read: sum.read + read, out: sum.out + out, cost: sum.cost + cost };
   }, { uncached: 0, write: 0, read: 0, out: 0, cost: 0 });
 
-  let trace = '# Dashboard prompt trace\n\n'
-    + 'Content delivered to the scripted main agent and prompts supplied by the dashboard to live models. Paths, IDs, and times are normalized.\n\n'
+  let trace = `# ${title}\n\n${intro}\n\n`
     + '| Model calls | Uncached input | Cache write | Cache read | Output | Cost |\n'
     + '| ---: | ---: | ---: | ---: | ---: | ---: |\n'
     + `| ${calls.length} | ${totals.uncached} | ${totals.write} | ${totals.read} | ${totals.out} | $${totals.cost.toFixed(4)} |\n`;
@@ -18,8 +17,8 @@ export function renderTrace(events, calls, display) {
   }
   return trace
     + '\n## Run the test\n\n'
-    + '- Smoke: `node --test bin/dashboard-ai.test.mjs`\n'
-    + '- Live: `DASHBOARD_AI_RECORD=1 DASHBOARD_AI_CLAUDE="$(command -v claude)" node --test bin/dashboard-ai.test.mjs`\n';
+    + `- Smoke: \`node --test ${file}\`\n`
+    + `- Live: \`DASHBOARD_AI_RECORD=1 DASHBOARD_AI_CLAUDE="$(command -v claude)" node --test ${file}\`\n`;
 
   function render(event, depth) {
     const heading = title => `\n${'#'.repeat(depth)} ${title}\n`;
@@ -39,8 +38,11 @@ export function renderTrace(events, calls, display) {
         break;
       case 'tool-execution':
       case 'dashboard':
-      case 'startup':
+      case 'helper':
         body = '';
+        break;
+      case 'note':
+        body = heading(event.title) + block(event.text);
         break;
       case 'tool-denied':
         body = '\n**Tool did not run**\n';

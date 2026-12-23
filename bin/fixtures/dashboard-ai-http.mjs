@@ -61,7 +61,7 @@ globalThis.setInterval = (fn, ms, ...args) => interval(fn, ms === 60000 ? 250 : 
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let logs = '';
-  const logChunk = chunk => { logs = (logs + chunk).slice(-24_000); writeFileSync(log, logs); };
+  const logChunk = chunk => { logs += chunk; writeFileSync(log, logs); };
   child.stdout.on('data', logChunk);
   child.stderr.on('data', logChunk);
   async function close() {
@@ -90,7 +90,7 @@ export async function until(check, what, timeout = 12_000) {
     if (value) return value;
     await sleep(30);
   } while (Date.now() < end);
-  throw new Error(`Timed out waiting for ${what}`);
+  throw new Error(`Timed out waiting for ${typeof what === 'function' ? what() : what}`);
 }
 
 export async function frames(url, consume, timeout = 12_000) {
