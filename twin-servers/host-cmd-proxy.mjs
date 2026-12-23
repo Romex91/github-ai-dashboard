@@ -16,11 +16,10 @@
 //     first is still running, it attaches to the same child instead of
 //     spawning a duplicate.
 import http from 'node:http';
-import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { callKey, commandCache, runHost } from './command-cache.mjs';
 
 // Colour only when attached to a terminal, so a redirected log stays clean.
 const COLOR = process.stdout.isTTY;
@@ -231,15 +230,6 @@ let refusedCalls = 0;
 // exception is a TCP connect timeout (isConnectTimeout below): those happened
 // several times per run and each one broke a row for good.
 const cache = new Map();   // key -> { code, stdout, stderr }
-const pending = new Map(); // key -> Promise<{ code, stdout, stderr }>
-
-function cacheKey(bin, args, stdinB64) {
-  return createHash('sha256')
-    .update(bin).update('\0')
-    .update(JSON.stringify(args || [])).update('\0')
-    .update(stdinB64 || '')
-    .digest('hex');
-}
 
 /**
  * gh's message when the TCP connection to GitHub never opened. Go words it two
@@ -256,47 +246,32 @@ function isConnectTimeout(result) {
     && /dial tcp [^\n]*(operation timed out|i\/o timeout)|TLS handshake timeout|read: connection reset by peer/.test(Buffer.from(result.stderr || '', 'base64').toString());
 }
 
-function runHost(bin, args, stdinB64, cwd = undefined) {
-  return new Promise((resolve) => {
-    // Run the real binary with the host's own env so credentials/HOME resolve
-    // correctly. Drop CLAUDECODE so a nested `claude` behaves like a normal CLI
-    // call (the proxy itself may have been launched from within Claude Code).
-    // Neutralize colour forcing: if the host has CLICOLOR_FORCE/GH_FORCE_TTY set
-    // (Overmind runs us under a tmux PTY), `gh api` emits ANSI codes that break
-    // the app's JSON.parse. NO_COLOR + dropping the forcing vars keeps output plain.
-    // DISABLE_AUTOUPDATER: a `claude` that self-updates replaces the binary
-    // under every sibling still starting, and they die with `spawn claude
-    // EACCES`. Sixteen may be starting at once here.
-    const env = { ...process.env, NO_COLOR: '1', DISABLE_AUTOUPDATER: '1' };
-    delete env.CLAUDECODE;
-    delete env.CLICOLOR_FORCE;
-    delete env.GH_FORCE_TTY;
-    delete env.FORCE_COLOR;
-    const child = spawn(bin, args || [], { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
-    childrenRunning++;
-    const out = [], err = [];
-    let settled = false;
-    // Safety net: strip any SGR colour codes that slip through, so callers
-    // always get parseable text regardless of how the host was launched.
-    const stripAnsi = (buf) => Buffer.from(buf.toString('utf8').replace(/\x1b\[[0-9;]*m/g, ''));
-    const settle = (obj) => {
-      if (settled) return;
-      settled = true;
-      childrenRunning--;
-      totalServed++;
-      resolve(obj);
-    };
-    child.stdout.on('data', (d) => out.push(d));
-    child.stderr.on('data', (d) => err.push(d));
-    child.on('error', (e) => settle({ code: 127, stdout: '', stderr: Buffer.from(`${bin}: ${e.message}`).toString('base64') }));
-    child.on('close', (code) => settle({
-      code: code ?? 1,
-      stdout: stripAnsi(Buffer.concat(out)).toString('base64'),
-      stderr: stripAnsi(Buffer.concat(err)).toString('base64'),
-    }));
-    if (stdinB64) child.stdin.write(Buffer.from(stdinB64, 'base64'));
-    child.stdin.end();
-  });
+// Not cached: answers that say nothing about GitHub's data, only that the
+// host could not reach it for a moment. Cache one and every later
+// identical call on both A/B sides fails for the proxy's lifetime.
+// - Code 127 is a spawn failure on the HOST — the binary was missing or
+//   not executable for a moment (Claude Code replaces its own binary when
+//   it self-updates).
+// - A TCP connect timeout (`dial tcp …: connect: operation timed out` or
+//   `dial tcp …: i/o timeout`): the request never reached GitHub, so
+//   there is no answer to share.
+const answer = commandCache(cache, (result) => result.code !== 127 && !isConnectTimeout(result));
+
+/** One host child. Only claude waits for a slot of the concurrency cap (gh runs immediately). */
+async function runCounted(bin, args, stdin, cwd) {
+  const gated = bin === 'claude';
+  if (gated) await acquireClaudeSlot();
+  childrenRunning++;
+  // try/FINALLY, no catch: errors propagate untouched. The finally only
+  // returns the slot, which must happen on the failure path too or the
+  // concurrency cap leaks a permit.
+  // eslint-disable-next-line no-restricted-syntax -- try/finally has no catch; nothing is swallowed
+  try { return await runHost(bin, args, stdin, { cwd }); }
+  finally {
+    childrenRunning--;
+    totalServed++;
+    if (gated) releaseClaudeSlot();
+  }
 }
 
 // A failure logs the last line of its stderr, because a bare "Command failed:
@@ -343,46 +318,13 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ error: `refused, this proxy is read-only: ${reason}` }));
       return;
     }
-    const key = cacheKey(bin, dir ? [...args, `cwd=${dir}`] : args, stdin);
-    let result;
-    let source = 'ran';
-    if (cache.has(key)) {
+    const key = callKey(bin, dir ? [...args, `cwd=${dir}`] : args, stdin);
+    const { result, source } = await answer(key, () => runCounted(bin, args, stdin, dir ?? undefined));
+    if (source === 'deduped') dedupedCalls++;
+    if (source === 'cached') {
       cacheHits++;
-      source = 'cached';
-      result = cache.get(key);
       // Deliberately delay cache hits before replying (see HIT_DELAY_MS).
       await new Promise((r) => setTimeout(r, HIT_DELAY_MS));
-    } else if (pending.has(key)) {
-      dedupedCalls++;
-      source = 'deduped';
-      result = await pending.get(key);
-    } else {
-      // Gate only claude through the concurrency cap (gh runs immediately). The
-      // promise is parked in `pending` immediately so concurrent identical calls
-      // still dedupe onto it while it waits for a slot — they don't each take one.
-      const gated = bin === 'claude';
-      const p = (async () => {
-        if (gated) await acquireClaudeSlot();
-        // try/FINALLY, no catch: errors propagate untouched. The finally only
-        // returns the slot, which must happen on the failure path too or the
-        // concurrency cap leaks a permit.
-        // eslint-disable-next-line no-restricted-syntax -- try/finally has no catch; nothing is swallowed
-        try { return await runHost(bin, args, stdin, dir); }
-        finally { if (gated) releaseClaudeSlot(); }
-      })();
-      pending.set(key, p);
-      result = await p;
-      pending.delete(key);
-      // Not cached: answers that say nothing about GitHub's data, only that the
-      // host could not reach it for a moment. Cache one and every later
-      // identical call on both A/B sides fails for the proxy's lifetime.
-      // - Code 127 is a spawn failure on the HOST — the binary was missing or
-      //   not executable for a moment (Claude Code replaces its own binary when
-      //   it self-updates).
-      // - A TCP connect timeout (`dial tcp …: connect: operation timed out` or
-      //   `dial tcp …: i/o timeout`): the request never reached GitHub, so
-      //   there is no answer to share.
-      if (result.code !== 127 && !isConnectTimeout(result)) cache.set(key, result);
     }
     logOutcome(source, bin, args, result);
     res.writeHead(200, { 'Content-Type': 'application/json' });

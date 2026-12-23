@@ -75,6 +75,15 @@ DASHBOARD_AI_RECORD=1 DASHBOARD_AI_CLAUDE="$(command -v claude)" \
   node --test bin/dashboard-ai.test.mjs   # or bin/dashboard-ai-judges.test.mjs
 ```
 
+Replies are kept in `~/.cache/github-ai-dashboard-snapshot-replies`, by the
+request without the run's own folder, ports, ids and times (for an in-depth check
+also the files of its checkout), once a recording has passed. A recording asks
+the models only what no earlier one asked, so prompts you did not touch keep
+their reply, tokens and cost in the snapshot. The table's cost is what the
+replies cost when they were made. Set `DASHBOARD_AI_FRESH=1` to ask for every
+reply again, for example after a new model release. The code that runs and
+keeps the calls is [shared with the twin servers' proxy](twin-servers/command-cache.mjs).
+
 Set `CHROME` to the browser executable if report validation cannot find it.
 The harness starts its own loopback dashboard and tmux server. The live run
 uses real model quota and rewrites the scenario's own snapshot only after it

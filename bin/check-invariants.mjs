@@ -579,7 +579,7 @@ check('the in-flight key is read before judgeItem can move the row',
 // when it self-updates, and three sweeps' prompts hit that window. Cached, every
 // later identical call on BOTH A/B sides failed for the proxy's lifetime.
 check('the proxy never caches a spawn failure',
-  /if \(result\.code !== 127 && !isConnectTimeout\(result\)\) cache\.set\(key, result\)/.test(proxy),
+  /commandCache\(cache, \(result\) => result\.code !== 127 && !isConnectTimeout\(result\)\)/.test(proxy) && /if \(keep\(result\)\) store\.set\(key, result\)/.test(read('twin-servers/command-cache.mjs')),
   'a transient EACCES on the host would be served as the permanent answer');
 // Same for a TCP connect timeout to GitHub: the request never left the host,
 // and one cached blip left a row `failed — see dev console` for the whole run.

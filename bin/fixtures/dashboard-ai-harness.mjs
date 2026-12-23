@@ -7,6 +7,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { join, resolve } from 'node:path';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { keepReplies } from './dashboard-ai-cache.mjs';
 import { renderTrace } from './dashboard-ai-markdown.mjs';
 import { frames, startDashboard, until } from './dashboard-ai-http.mjs';
 
@@ -56,6 +57,8 @@ export async function scenario({ url, name, title, intro, smoke, live, env = {},
     for (const real of [homedir(), hostname(), userInfo().username]) {
       assert.ok(!new RegExp(`(?<![\\w-])${RegExp.escape(real)}(?![\\w-])`).test(written), `The snapshot names this machine or its user: ${real}`);
     }
+    keepReplies(root);
+    t.diagnostic(`${calls.filter(call => call.cached).length} of ${calls.length} replies came from an earlier recording`);
     writeFileSync(snapshot, report);
   });
 }
@@ -76,10 +79,13 @@ function runConversation(t, here, smoke, extra) {
   if (!smoke) {
     env.DASHBOARD_AI_AUTH_ENV = join(root, 'provider-environment.json');
     writeFileSync(env.DASHBOARD_AI_AUTH_ENV, JSON.stringify(process.env), { mode: 0o600 });
+    env.DASHBOARD_AI_FRESH = process.env.DASHBOARD_AI_FRESH ?? '';
     if (process.env.CHROME) env.CHROME = process.env.CHROME;
   }
   const result = spawnSync(process.execPath, [here, '--conversation', root, smoke ? 'smoke' : 'live'],
     { env, encoding: 'utf8', timeout: smoke ? 55_000 : 890_000 });
+  // A changed follow-up of a kept session: the cache forgot that session, and asks for all of it now.
+  if (result.status !== 0 && existsSync(join(root, 'ask-again'))) return runConversation(t, here, smoke, extra);
   assert.equal(result.status, 0, [result.stderr, String(result.error),
     existsSync(join(root, 'dashboard.log')) ? readFileSync(join(root, 'dashboard.log'), 'utf8').slice(-3500) : ''].join('\n'));
   const capture = JSON.parse(readFileSync(join(root, 'conversation.json'), 'utf8'));
