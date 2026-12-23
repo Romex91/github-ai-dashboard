@@ -52,7 +52,7 @@ test('an agent that left a server running is told to log its PID, until it logs 
   // The judge, scripted: it lists what the hook marked as running in the background.
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
     export async function askJson(prompt, system, what) {
-      if (what === 'stop turn') return { stalled: [], needs: [], 'reports-attached': [] };
+      if (what === 'stop turn') return { stalled: [], needs: [], 'attachment-required': [] };
       return { edited: [], ran: [], started: [...prompt.split('<unlogged-actions>').at(-1).matchAll(/^Bash \\(in the background\\): (.*)$/gm)].map((m) => m[1]) };
     }
   `);

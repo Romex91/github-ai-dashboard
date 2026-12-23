@@ -83,7 +83,7 @@ test('one review uses the active thread and a reset excludes earlier discussions
   assert.match(report('ask', [], 1), /--new-decision/);
   assert.equal(latest(), prior);
   const reportPrompt = calls()[1].prompt;
-  for (const text of ['Run tests?', 'Wait for tests?', 'How long?', 'Twenty minutes', 'Feedback for BAD']) {
+  for (const text of ['Run tests?', 'Wait for tests?', 'How long?', 'Twenty minutes', 'Can the user choose confidently']) {
     assert.ok(reportPrompt.includes(text), text);
   }
   report('ask');
@@ -109,7 +109,7 @@ test('one review uses the active thread and a reset excludes earlier discussions
   report('set', ['--title', 'Colors']);
   report('ask');
   assert.match(calls()[2].prompt, /Theme/);
-  assert.match(calls()[2].prompt, /Feedback for BAD/);
+  assert.match(calls()[2].prompt, /Can the user choose confidently/);
   assert.doesNotMatch(calls()[2].prompt, /Twenty minutes|How long\?|Run tests\?/);
   writeFileSync(join(latest(), 'answer'), 'A');
   // A pending decision belonging to another terminal must not block this one.

@@ -106,7 +106,7 @@ function teamsIn(pr: DashItem, me: Me): string[] {
 }
 
 /** A team paraphrased ("performance team member") is a team the user has to guess: the slug is what they search for. */
-const VERBATIM = ' Write every team exactly as its slug is given here, with the @ and the organisation (e.g. @<org>/<team>); never paraphrase it ("the performance team", "a performance team member").';
+const VERBATIM = '\n- Write every team exactly as its slug is given here, with the @ and the organisation (e.g. @<org>/<team>); never paraphrase it ("the performance team", "a performance team member").';
 
 function myTeams(pr: DashItem, d: Details, me: Me): string {
   const teams = teamsIn(pr, me);
@@ -115,9 +115,9 @@ function myTeams(pr: DashItem, d: Details, me: Me): string {
   // GitHub never counts an author's approval of their own PR: on mine, a team
   // of mine needs ANOTHER member, and "self-review via the team" is wrong advice.
   if ((d.author?.login || pr.author) === me.login) {
-    return `Me: @${me.login}, the author of this PR. I am a member of these teams: ${listed}. GitHub never counts an author's approval of their own PR, so a review required from one of these teams must come from ANOTHER member: say "needs a review from another member of @<org>/<team>", naming the team the data shows; when the data names none, every team above that could own it. Never suggest that I review or approve my own PR.${VERBATIM}`;
+    return `Me: @${me.login}, the author of this PR. I am a member of these teams: ${listed}.\n- GitHub never counts an author's approval of their own PR, so a review required from one of these teams must come from ANOTHER member: say "needs a review from another member of @<org>/<team>", naming the team the data shows; when the data names none, every team above that could own it.\n- Never suggest that I review or approve my own PR.${VERBATIM}`;
   }
-  return `Me: @${me.login}. I am a member of these teams: ${listed}, so a review asked of one of them is one I can give. Name it by the team, as "@<org>/<team> review needed", not as "your review".${VERBATIM}`;
+  return `Me: @${me.login}. I am a member of these teams: ${listed}, so a review asked of one of them is one I can give.\n- Name it by the team, as "@<org>/<team> review needed", not as "your review".${VERBATIM}`;
 }
 
 /**

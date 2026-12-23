@@ -3256,6 +3256,6 @@ export const githubService = new GithubService();
 /** What each kind of answer is called, to the model that writes a rule against it. */
 const BAD_LABELS: Record<PromptId, string> = {
   prStatus: 'status', prCorrespondence: 'status', issueStatus: 'status', issueCorrespondence: 'status', deepJudge: 'status',
-  nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopUnanswered: 'refusal', stopNeeds: 'refusal', stopStalling: 'refusal', stopReportsAttached: 'refusal', stopCoopWrite: 'refusal', reportDecision: 'refusal',
+  nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopUnanswered: 'refusal', stopNeeds: 'refusal', stopStalling: 'refusal', stopAttachmentRequired: 'refusal', stopCoopWrite: 'refusal', reportDecision: 'refusal',
   needsMe: 'notification triage', reviewReason: 'review request reason',
 };

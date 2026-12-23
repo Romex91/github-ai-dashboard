@@ -1288,7 +1288,7 @@ check('the TODO leaves out checkouts whose terminals are at work and seen lately
   && /document\.addEventListener\('visibilitychange', \(\) => hubs\.forEach\(\(hub\) => \(document\.hidden \? hub\.pause\(\) : hub\.reopen\(\)\)\)\);/.test(read('public/terminal.ts'))
   && /if \(document\.hidden\) return;/.test(read('public/terminal.ts'))
   && /const terminals = logs && `\$\{activity\}\\n\\n\$\{logs\}`;/.test(deepSrc)
-  && /Suggest checking a terminal only\nwhen it looks stuck/.test(deepSrc),
+  && /Suggest checking a terminal only when it looks stuck/.test(deepSrc),
   'a TODO about work an agent is doing in front of me, a long migration flagged as stuck, or a stuck script nobody is told about');
 // A checkout with terminals: its line is worked out by code, the AI is a
 // stall check on two clocks, and the in-depth judge is only for checkouts
@@ -1560,7 +1560,7 @@ check('the A/B containers can only "ssh" to the fake host',
     // Words and fix as two fields: one string, "<its words>": <fix>, came back from Sonnet as an object or as broken
     // JSON in 8 of 60 calls, and the agent was told [object Object] (2026-12-16).
     check('the checks of the one call answer words and fix as two fields, each under its key, and the hook joins them into one line',
-      ['stalled', 'needs', 'reports-attached'].every((key) => oneCall.includes(`<${key}>`)) && TURN_SCHEMA.required.join('|') === 'stalled|needs|reports-attached'
+      ['stalled', 'needs', 'attachment-required'].every((key) => oneCall.includes(`<${key}>`)) && TURN_SCHEMA.required.join('|') === 'stalled|needs|attachment-required'
         && /\{ schema: TURN_SCHEMA \}\)[\s\S]*?parsed\[CHECKS\[name\]\.key\]!\.map\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
       'the agent told [object Object] instead of what it left undone');
   }
@@ -1579,7 +1579,7 @@ check('the A/B containers can only "ssh" to the fake host',
     const asking = readTranscript(file).asking;
     rmSync(file, { force: true });
     const checks = read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts');
-    check('the needs and reports-attached checks are told what a running report ask is asking the user',
+    check('the needs and attachment-required checks are told what a running report ask is asking the user',
       asking.join('|') === 'Decide: one' && /needs: \{ id: 'stopNeeds', title: 'Needs the user', reads: \['asking', 'last-message'\]/.test(checks)
         && /reads: \['artifacts', 'asking', 'last-message'\]/.test(checks),
       'both checks took a report still being checked for unasked and unattached: 37 of 80 refusals in one day');

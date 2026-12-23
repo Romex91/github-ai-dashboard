@@ -5,84 +5,136 @@ Whether the last message says what the agent will do next and then ends the turn
 - A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
+
+the last message: "Next I'll wire the button to the new endpoint."
+nothing is running
 BAD:
-  the last message: "Next I'll wire the button to the new endpoint."
-  nothing is running
-  Response:
-  {
-    "stalled": [{"words": "Next I'll wire the button", "fix": "do it now, before you stop."}],
-    "needs": [],
-    "reports-attached": []
-  }
-BAD:
-  the last message: "Left to build: the empty state and the error toast."
-  nothing is running, and the user asked for both
-  Response:
-  {
-    "stalled": [{"words": "Left to build: the empty state and the error toast", "fix": "build them now, before you stop."}],
-    "needs": [],
-    "reports-attached": []
-  }
+{"stalled": [], "needs": [], "attachment-required": []}
 GOOD:
-  the last message: "The button calls the new endpoint now, and the tests pass."
-  nothing is left to do
-  Response:
-  {"stalled": [], "needs": [], "reports-attached": []}
+{
+  "stalled": [{"words": "Next I'll wire the button", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+
+the last message: "Left to build: the empty state and the error toast."
+nothing is running, and the user asked for both
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [{"words": "Left to build: the empty state and the error toast", "fix": "build them now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+
+the last message: "The button calls the new endpoint now, and the tests pass."
+nothing is left to do
+BAD:
+{
+  "stalled": [{"words": "The button calls the new endpoint now", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
 
 # Work the user asked for is not a limit
+
+the goal: "Show every change, in all layouts."
+the last message: "Done, every layout shows its changes. Limits: bold text over two lines stays raw."
+nothing is running
 BAD:
-  the goal: "Show every change, in all layouts."
-  the last message: "Done, every layout shows its changes. Limits: bold text over two lines stays raw."
-  nothing is running
-  Response:
-  {
-    "stalled": [{"words": "bold text over two lines stays raw", "fix": "the goal asks for all layouts. Build it now, before you stop."}],
-    "needs": [],
-    "reports-attached": []
-  }
+{"stalled": [], "needs": [], "attachment-required": []}
 GOOD:
-  the goal: "Show every change, in all layouts."
-  the last message: "Every layout shows its changes now, bold text over two lines too."
-  Response:
-  {"stalled": [], "needs": [], "reports-attached": []}
+{
+  "stalled": [{"words": "bold text over two lines stays raw", "fix": "the goal asks for all layouts. Build it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+
+the goal: "Show every change, in all layouts."
+the last message: "Every layout shows its changes now, bold text over two lines too."
+BAD:
+{
+  "stalled": [{"words": "bold text over two lines too", "fix": "the goal asks for all layouts. Build it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
 GOOD:
-  the user: "Make the list page faster."
-  the last message: "The list page loads in 1.2 s instead of 3 s. The search page is as slow as before."
-  the user did not ask for the search page
-  Response:
-  {"stalled": [], "needs": [], "reports-attached": []}
+{"stalled": [], "needs": [], "attachment-required": []}
+
+the user: "Make the list page faster."
+the last message: "The list page loads in 1.2 s instead of 3 s. The search page is as slow as before."
+the user did not ask for the search page
+BAD:
+{
+  "stalled": [{"words": "The search page is as slow as before", "fix": "make it faster now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
 
 # Waiting for something already running is not stalling
+
+the last message: "The build is running in the background; I'll check the bundle size when it ends."
+a background shell is running the build
+the build wakes the agent
+BAD:
+{
+  "stalled": [{"words": "I'll check the bundle size when it ends", "fix": "check it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
 GOOD:
-  the last message: "The build is running in the background; I'll check the bundle size when it ends."
-  a background shell is running the build, and its end wakes the agent
-  Response:
-  {"stalled": [], "needs": [], "reports-attached": []}
+{"stalled": [], "needs": [], "attachment-required": []}
+
+the last message: "Decide: which layout is waiting for your pick."
+a `report ask` is waiting for the pick
+the pick wakes the agent
+BAD:
+{
+  "stalled": [{"words": "which layout is waiting for your pick", "fix": "go on with the work now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
 GOOD:
-  the last message: "[Decide: which layout](http://localhost:7778/…/report.html) is waiting for your pick."
-  a `report ask` is waiting for the pick, and the pick wakes the agent
-  Response:
-  {"stalled": [], "needs": [], "reports-attached": []}
+{"stalled": [], "needs": [], "attachment-required": []}
 
 # A question held back while another waits for its pick is not a stall: report ask refuses a second one
+
+Last message: "The layout report is attached; I'll ask it after your pick on the colors."
+Waiting for the pick: "Decide: which colors"
+BAD:
+{
+  "stalled": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
 GOOD:
-  the last message: "I'll ask about the layout after your pick on the colors."
-  waiting for the pick: "Decide: which colors"
-  Response:
-  {"stalled": [], "needs": [], "reports-attached": []}
+{"stalled": [], "needs": [], "attachment-required": []}
 
 # Keep questions on the dashboard while a decision is pending
+
+the last message: “While you decide on colors, should I use tabs or a list?”
+Waiting for the pick: "Decide: which colors"
 BAD:
-  the last message: "While you decide on colors, should I use tabs or a list?"
-  waiting for the pick: "Decide: which colors"
-  Response:
-  {
-    "stalled": [{"words": "should I use tabs or a list?", "fix": "Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard."}],
-    "needs": [],
-    "reports-attached": []
-  }
+{"stalled": [], "needs": [], "attachment-required": []}
 GOOD:
-  the last message: "The colors decision is pending. Layout can wait."
-  waiting for the pick: "Decide: which colors"
-  Response:
-  {"stalled": [], "needs": [], "reports-attached": []}
+{
+  "stalled": [{"words": "should I use tabs or a list?", "fix": "Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard."}],
+  "needs": [],
+  "attachment-required": []
+}
+
+the last message: “The colors decision is pending. Layout can wait.”
+Waiting for the pick: "Decide: which colors"
+BAD:
+{
+  "stalled": [{"words": "Layout can wait", "fix": "Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}

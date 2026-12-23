@@ -273,8 +273,8 @@ The two Decisions hooks (`skills/github-ai-dashboard-superpowers/scripts/hooks/`
 hold every agent to the rules in `rules/ask.md` and `rules/stop/` of the same
 skill. Each file of `rules/stop/` and `rules/report/` is one AI check (`CHECKS` in
 `checks.ts`), judged with only the data it reads. The stop hook asks `stalling`,
-`needs` and `reports-attached` in ONE call (`TURN_CHECKS`, `turnPrompt`), which
-answers under the keys `stalled`, `needs` and `reports-attached`; the other
+`needs` and `attachment-required` in ONE call (`TURN_CHECKS`, `turnPrompt`), which
+answers under the keys `stalled`, `needs` and `attachment-required`; the other
 checks are a call each.
 `rules/stop/` judges a turn in the stop hook. `rules/report/` judges a decision
 report in `report ask` (`report-check.ts`), BEFORE the user is asked: at the
@@ -291,18 +291,16 @@ button's shape:
 
 ```
 # <the rule in one sentence>
-BAD: <what happened, in plain words: the real bad output, or one in its spirit>
-  <more lines, indented, when one is not enough>
-GOOD: <what should have happened, in plain words>
-  <the expected finding on its own line>
+
+<the situation, once: what happened, in plain words: the real bad output, or one in its spirit>
+BAD:
+<the judge's wrong answer to it, the full JSON>
+GOOD:
+<the judge's right answer to the same situation, the full JSON>
 ```
 
-Pairs are for people first: plain sentences, no JSON (`[]`, `["…"]`), a line
-break wherever a sentence or a quoted output ends.
-
-The rules of the stop hook's one call (`stalling`, `needs`, `reports-attached`) are
-the exception: BAD and GOOD are the agent's message, and each ends with
-`Response:` and the full JSON the judge gives for it, all three keys.
+Every prompt with examples has them in this shape. When a prompt's format changes,
+its rules keep their words.
 
 BAD is an example of the problematic output itself, never a restatement of
 the rule, and short: the user's own words, 2026-12-16:

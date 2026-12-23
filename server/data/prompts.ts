@@ -66,13 +66,15 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     usedBy: `${CORRESPONDENCE_USED_BY} a PR I was mentioned in or commented on`,
     placeholders: ['username'],
     onSave: JUDGES_AGAIN,
-    builtIn: `- correspondence: Your primary focus. Return a "correspondence" array of ALL relevant conversation starting from the first time {username} appears, in chronological order. Very important to extract ALL citations so outside readers understand what happened without opening the PR.
+    builtIn: `- correspondence: Your primary focus. Return a "correspondence" array of ALL relevant conversation starting from the first time {username} appears, in chronological order.
+  - Very important to extract ALL citations so outside readers understand what happened without opening the PR.
 - statusText: if there was a response, or conversation is just hanging waiting somebody. What is the current state of the discussion involving {username}?
 - Consider emoji reactions as implicit response (e.g. thumbs-up on a comment means acknowledgment). Mention reactions in statusText.
 - Consider appropriate code change as implicit response. Mention in statusText
 - good: no action needed from me now: discussion resolved, my points addressed, PR state makes it moot, or the others are still talking and nobody waits on me
 - bad: {username} was asked something and haven't responded, or my comment was ignored
-- autoArchive: set to true if {username}'s involvement is trivial and not worth tracking. Examples: only approved with "LGTM", only left emoji reactions, only short acknowledgments like "thanks" or "looks good". If there is any meaningful conversation, code review feedback, or unresolved questions involving {username}, set to false.`,
+- autoArchive: set to true if {username}'s involvement is trivial and not worth tracking. Examples: only approved with "LGTM", only left emoji reactions, only short acknowledgments like "thanks" or "looks good".
+  - If there is any meaningful conversation, code review feedback, or unresolved questions involving {username}, set to false.`,
   },
   issueStatus: {
     title: 'Issue status',
@@ -90,13 +92,15 @@ const DEFINITIONS: Record<PromptId, Definition> = {
     usedBy: `${CORRESPONDENCE_USED_BY} an issue I was mentioned in or commented on`,
     placeholders: ['username'],
     onSave: JUDGES_AGAIN,
-    builtIn: `- correspondence: Your primary focus. Return a "correspondence" array of ALL relevant conversation starting from the first time {username} appears, in chronological order. Very important to extract ALL citations so outside readers understand what happened without opening the issue.
+    builtIn: `- correspondence: Your primary focus. Return a "correspondence" array of ALL relevant conversation starting from the first time {username} appears, in chronological order.
+  - Very important to extract ALL citations so outside readers understand what happened without opening the issue.
 - statusText: if there was a response, or conversation is just hanging waiting somebody. What is the current state of the discussion involving {username}?
 - Consider emoji reactions as implicit response (e.g. thumbs-up on a comment means acknowledgment). Mention reactions in statusText.
 - If no response yet but issue is closed, note that it's resolved
 - good: no action needed from me now: discussion resolved, my points addressed, issue closed, or the others are still talking and nobody waits on me
 - bad: {username} was asked something and haven't responded, or my comment was ignored
-- autoArchive: set to true if {username}'s involvement is trivial and not worth tracking. Examples: only left emoji reactions, only short acknowledgments like "thanks" or "looks good". If there is any meaningful conversation or unresolved questions involving {username}, set to false.`,
+- autoArchive: set to true if {username}'s involvement is trivial and not worth tracking. Examples: only left emoji reactions, only short acknowledgments like "thanks" or "looks good".
+  - If there is any meaningful conversation or unresolved questions involving {username}, set to false.`,
   },
   deepJudge: {
     title: 'In-depth judgement of a checked-out PR',
@@ -114,48 +118,200 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - bad: it needs my action: blocked on me, broken, or going stale
 
 # When the work in the terminals is done and they stand still, the status proposes my next step from my checklist.
-Done means: no command runs, and no agent waits on an answer from me (that question is the status instead). Then statusText is the first open item of my checklist and what I do for it now, from its detail. It is bad: the next move is mine.
-BAD status: All agents are idle; the deep review finished.
-GOOD status: Next: walk through the reports. The deep review attached 3, about the current head.
+- Done means: no command runs, and no agent waits on an answer from me (that question is the status instead).
+- Then statusText is the first open item of my checklist and what I do for it now, from its detail.
+- It is bad: the next move is mine.
+
+Every agent is idle. The deep review attached 3 reports about the current head. The first open item is "Walk through the reports".
+BAD:
+{
+  "statusText": "All agents are idle; the deep review finished.",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Open the 3 reports the deep review attached and answer each."
+}
+GOOD:
+{
+  "statusText": "Next: walk through the reports. The deep review attached 3, about the current head.",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Open the 3 reports the deep review attached and answer each."
+}
 
 # When that item can't move until someone else acts (the author hasn't answered or pushed since my review, a reviewer, CI), it is good: I am waiting, not blocked. statusText opens with "Waiting on @who:" and why, even when an agent's own status is still true (it comes after).
-BAD status (bad): Next: check my previous review was addressed. @leejroberts hasn't answered your section-bar bug, and no commits have landed since.
-GOOD status (good): Waiting on @leejroberts: no answer to your section-bar bug, no commits since your review. Round 3 QA found no new bugs.
 
-# Never suggest pressing enter or finishing half-typed text. Think about the goals, do not teach users to interact with terminals.
-BAD status: Press Enter in split-tray-notifications: your note on dashboard disconnects is unsent. It fixed skill Apply with spinners and error popups…
-GOOD status: graceful-degrader is working on error popups, look at the bug report and review the pending fix.
+The first open item is "Check my previous review was addressed". @leejroberts has not answered my section-bar bug or pushed since my review. An agent's status says round 3 QA found no new bugs.
+BAD:
+{
+  "statusText": "Next: check my previous review was addressed. @leejroberts hasn't answered your section-bar bug, and no commits have landed since.",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "When @leejroberts answers or pushes, check the section-bar bug against the new code."
+}
+GOOD:
+{
+  "statusText": "Waiting on @leejroberts: no answer to your section-bar bug, no commits since your review. Round 3 QA found no new bugs.",
+  "statusClass": "good",
+  "todo": [],
+  "detail": "When @leejroberts answers or pushes, check the section-bar bug against the new code."
+}
+
+# Never suggest pressing enter or finishing half-typed text.
+- Think about the goals, do not teach users to interact with terminals.
+
+A note of mine about dashboard disconnects is half-typed in split-tray-notifications. graceful-degrader is working on error popups; its bug report is attached and a fix is pending.
+BAD:
+{
+  "statusText": "Press Enter in split-tray-notifications: your note on dashboard disconnects is unsent. It fixed skill Apply with spinners and error popups…",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Read the attached bug report, then review the pending fix for error popups."
+}
+GOOD:
+{
+  "statusText": "graceful-degrader is working on error popups, look at the bug report and review the pending fix.",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Read the attached bug report, then review the pending fix for error popups."
+}
 
 # Open with the work and what it waits on; never spend the status on git bookkeeping (no PR, N uncommitted, not pushed) the row already shows.
-BAD status: No PR. 10 files uncommitted, HEAD not pushed.
-GOOD status: Retry skill Apply on roman-cc and tell split-tray-notifications if it was fixed.
 
-# Lead with the work running in the checkout's terminals and what it waits on. Only restate CI, and approvals when terminals don't have something more recent/interesting.
-BAD status: Only the @Popmenu/performance review blocks the PR. @lesley-r approved and CI is green. Main bundle grows 0.25 KB; the bar…
-GOOD status: Coverage audit re-running; visreg vs parent tip 9465e8f2fb next. AI prepares additional artifacts for <user-or-team> review.
+There is no pull request, 10 files are uncommitted and HEAD is not pushed. Skill Apply failed on roman-cc, and split-tray-notifications wants to know if it is fixed.
+BAD:
+{
+  "statusText": "No PR. 10 files uncommitted, HEAD not pushed.",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Press Apply for roman-cc again and see whether it still fails."
+}
+GOOD:
+{
+  "statusText": "Retry skill Apply on roman-cc and tell split-tray-notifications if it was fixed.",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Press Apply for roman-cc again and see whether it still fails."
+}
 
-# Never restate commit or push state in other words ("only on this disk", "not saved yet"). When the work is blocked by some measurable long task, just state the progress.
-BAD status: Plate 1 of 8 is printing (~24 h) and cc2_status.py tracks it. The 8-plate rework and printer_tools/ are still only on this disk. 30 files uncommited
-GOOD status: Plate 1 of 8 prints until ~14:30 tomorrow (1% done). # That's it, no need to write a book.
+# Lead with the work running in the checkout's terminals and what it waits on.
+- Only restate CI, and approvals when terminals don't have something more recent/interesting.
+
+A coverage audit is running again in a terminal, visreg against parent tip 9465e8f2fb comes next, and an agent prepares artifacts for the review. @lesley-r approved, CI is green, the @Popmenu/performance review is missing.
+BAD:
+{
+  "statusText": "Only the @Popmenu/performance review blocks the PR. @lesley-r approved and CI is green. Main bundle grows 0.25 KB; the bar…",
+  "statusClass": "good",
+  "todo": [],
+  "detail": "Nothing yet: the audit and visreg finish first."
+}
+GOOD:
+{
+  "statusText": "Coverage audit re-running; visreg vs parent tip 9465e8f2fb next. AI prepares additional artifacts for <user-or-team> review.",
+  "statusClass": "good",
+  "todo": [],
+  "detail": "Nothing yet: the audit and visreg finish first."
+}
+
+# Never restate commit or push state in other words ("only on this disk", "not saved yet").
+- When the work is blocked by some measurable long task, just state the progress.
+- That's it, no need to write a book.
+
+Plate 1 of 8 is printing, 1% done, until ~14:30 tomorrow. 30 files are uncommitted.
+BAD:
+{
+  "statusText": "Plate 1 of 8 is printing (~24 h) and cc2_status.py tracks it. The 8-plate rework and printer_tools/ are still only on this disk. 30 files uncommited",
+  "statusClass": "good",
+  "todo": [],
+  "detail": "Start plate 2 when plate 1 is done."
+}
+GOOD:
+{
+  "statusText": "Plate 1 of 8 prints until ~14:30 tomorrow (1% done).",
+  "statusClass": "good",
+  "todo": [],
+  "detail": "Start plate 2 when plate 1 is done."
+}
 
 # When some task is running, focus on it, do not write a book.
-BAD status: Plate 1 is printing and should finish around this time tomorrow (~24 h). The fixed status script now reads port 8081… The rework isn't committed yet.
-GOOD status: Plate 1 of 8 prints until ~14:30 tomorrow (2% done). # that is enough, really.
+- that is enough, really.
 
-# Report the newest terminal activity (the command running now and what it waits on), never an older finished result or whether files are tracked/in a PR. Also, do not state whether PR is merged or open, draft or ready for review. Also, don't mention git status.
-BAD status: Merged by @leejroberts with the @Popmenu/performance review still open. Your 2 new custom-page visreg tests pass 6/6 but are untracked here.
-GOOD status: Your 2 new custom-page visreg tests pass 6/6. Review the attached artifacts
+Plate 1 of 8 is printing, 2% done, until ~14:30 tomorrow. The status script was fixed earlier. The rework is uncommitted.
+BAD:
+{
+  "statusText": "Plate 1 is printing and should finish around this time tomorrow (~24 h). The fixed status script now reads port 8081… The rework isn't committed yet.",
+  "statusClass": "good",
+  "todo": [],
+  "detail": "Start plate 2 when plate 1 is done."
+}
+GOOD:
+{
+  "statusText": "Plate 1 of 8 prints until ~14:30 tomorrow (2% done).",
+  "statusClass": "good",
+  "todo": [],
+  "detail": "Start plate 2 when plate 1 is done."
+}
+
+# Report the newest terminal activity (the command running now and what it waits on), never an older finished result or whether files are tracked/in a PR.
+- Also, do not state whether PR is merged or open, draft or ready for review.
+- Also, don't mention git status.
+
+The 2 new custom-page visreg tests just passed 6/6 in a terminal, and their artifacts are attached. The test files are untracked. @leejroberts merged the PR with the @Popmenu/performance review still open.
+BAD:
+{
+  "statusText": "Merged by @leejroberts with the @Popmenu/performance review still open. Your 2 new custom-page visreg tests pass 6/6 but are untracked here.",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Open the artifacts of the 2 custom-page visreg tests."
+}
+GOOD:
+{
+  "statusText": "Your 2 new custom-page visreg tests pass 6/6. Review the attached artifacts",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Open the artifacts of the 2 custom-page visreg tests."
+}
 
 # Never mention typed or unsent text at a terminal prompt ("sits unsent", "press Enter", "may sit unsent"); say what decision the agent needs, in goal terms.
-BAD status: Coverage audit: your "go with option 3" sits unsent in its prompt, press Enter. Your "show me the first report" may sit unsent.
-GOOD status: Coverage audit waits on your pick
+
+The coverage audit asked me to pick an option. "go with option 3" stands typed at its prompt.
+BAD:
+{
+  "statusText": "Coverage audit: your \"go with option 3\" sits unsent in its prompt, press Enter. Your \"show me the first report\" may sit unsent.",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Pick one of the options the coverage audit listed."
+}
+GOOD:
+{
+  "statusText": "Coverage audit waits on your pick",
+  "statusClass": "bad",
+  "todo": [],
+  "detail": "Pick one of the options the coverage audit listed."
+}
 
 # Text at a terminal's ❯ prompt is my own next order, never a status.
-Skip it entirely and report the agent's running work and its progress. Whenever you suggest to interact with unfinished prompt thew user will be frustrated. For some reason you are ignoring all the previous GOOD/BAD examples for this one. Seriously, don't. Never ever ever say PRESS ENTER. Each time you do it a puppy dies.
+- Skip it entirely and report the agent's running work and its progress.
+- Whenever you suggest to interact with unfinished prompt thew user will be frustrated.
+- For some reason you are ignoring all the previous GOOD/BAD examples for this one.
+- Seriously, don't.
+- Never ever ever say PRESS ENTER.
+- Each time you do it a puppy dies.
 
-- BAD status: Your message "check which env vars the rake tasks need" is typed but unsent; press Enter. All 18 pending reports were regenerated…
-
-- GOOD status: Theme diffs in 7 of 22 CSS migration reports, 15 still running; nav-footer-list-items gets attached and re-asked next.`,
+An agent is regenerating 22 CSS migration reports: 7 have theme diffs, 15 are still running. "check which env vars the rake tasks need" stands typed at its prompt.
+BAD:
+{
+  "statusText": "Your message \"check which env vars the rake tasks need\" is typed but unsent; press Enter. All 18 pending reports were regenerated…",
+  "statusClass": "good",
+  "todo": [],
+  "detail": "Nothing yet: 15 reports are still running."
+}
+GOOD:
+{
+  "statusText": "Theme diffs in 7 of 22 CSS migration reports, 15 still running; nav-footer-list-items gets attached and re-asked next.",
+  "statusClass": "good",
+  "todo": [],
+  "detail": "Nothing yet: 15 reports are still running."
+}`,
   },
   nextSteps: {
     title: 'TODO list: my PRs',
@@ -173,12 +329,19 @@ Skip it entirely and report the agent's running work and its progress. Whenever 
 - [ ] Merge
 
 Ticking:
-- An item is done when the checkout, its terminals, its artifacts or the pull request show it: commits pushed and nothing uncommitted for the implementation; a deep review or QA run finished in a terminal, or its reports attached; green checks; every review thread answered or resolved; the pull request merged.
+- An item is done when the checkout, its terminals, its artifacts or the pull request show it:
+  - commits pushed and nothing uncommitted for the implementation;
+  - a deep review or QA run finished in a terminal, or its reports attached;
+  - green checks;
+  - every review thread answered or resolved;
+  - the pull request merged.
 - "Walk through the reports" is done when every attached report is about the current head and no question in one waits on me.
 
 Keeping it tidy — it is my plan, not my inbox:
-- An item is a milestone: a stage of this pull request that takes real work, like the items above. Keep the list short: what I would write in a plan, at most about ten items.
-- A question waiting on me, a reply I owe, a pick in a report, one file to review or one command to run is never an item. It goes in the detail of the open item, or it is part of a milestone already there ("Walk through the reports", "Request review and address the comments").
+- An item is a milestone: a stage of this pull request that takes real work, like the items above.
+- Keep the list short: what I would write in a plan, at most about ten items.
+- A question waiting on me, a reply I owe, a pick in a report, one file to review or one command to run is never an item.
+  - It goes in the detail of the open item, or it is part of a milestone already there ("Walk through the reports", "Request review and address the comments").
 - Say each item so I understand it with nothing else open: plain words, no agent names, report file names or commit hashes.
 - An item an agent added that is not a milestone: remove it.
 
@@ -199,7 +362,8 @@ A perf item is done when the checkout shows what follows its name:
 
 Changing the list — be mindful, it is my plan:
 - Change it only on evidence you can point to in the checkout, its terminals, its artifacts, the cooperation log or the pull request. When unsure, leave it.
-- An item I added or reworded keeps its wording. Reword it only when what it says is no longer true. An item an agent added or reworded is like one of yours: change it as freely.
+- An item I added or reworded keeps its wording. Reword it only when what it says is no longer true.
+- An item an agent added or reworded is like one of yours: change it as freely.
 - Never add back an item I removed.
 
 The detail of the open item:
@@ -240,17 +404,21 @@ A perf item is done when the checkout shows what follows its name:
 
 Changing the list — be mindful, it is my plan:
 - Change it only on evidence you can point to in the checkout, its terminals, its artifacts, the cooperation log or the pull request. When unsure, leave it.
-- An item I added or reworded keeps its wording. Reword it only when what it says is no longer true. An item an agent added or reworded is like one of yours: change it as freely.
+- An item I added or reworded keeps its wording. Reword it only when what it says is no longer true.
+- An item an agent added or reworded is like one of yours: change it as freely.
 - Never add back an item I removed.
 
 Keeping it tidy — it is my plan, not my inbox:
-- An item is a milestone: a stage of this pull request that takes real work, like the items above. Keep the list short: what I would write in a plan, at most about ten items.
-- A question waiting on me, a reply I owe, a pick in a report, one file to review or one command to run is never an item. It goes in the detail of the open item, or it is part of a milestone already there ("Walk through the reports", "Request review and address the comments").
+- An item is a milestone: a stage of this pull request that takes real work, like the items above.
+- Keep the list short: what I would write in a plan, at most about ten items.
+- A question waiting on me, a reply I owe, a pick in a report, one file to review or one command to run is never an item.
+  - It goes in the detail of the open item, or it is part of a milestone already there ("Walk through the reports", "Request review and address the comments").
 - Say each item so I understand it with nothing else open: plain words, no agent names, report file names or commit hashes.
 - An item an agent added that is not a milestone: remove it.
 
 My previous review:
-- When @{username} has reviewed this pull request before, check every comment of my latest review against the commits pushed since. An outdated review comment means its lines changed, not that it was addressed: read the code.
+- When @{username} has reviewed this pull request before, check every comment of my latest review against the commits pushed since.
+  - An outdated review comment means its lines changed, not that it was addressed: read the code.
 - Add "Check my previous review was addressed" when any of it is not, and in its detail list each comment that is not, with its file, and what is still missing.
 - When all of it is addressed, say so in the detail of the open item.
 
@@ -279,9 +447,11 @@ The detail of the open item:
     builtIn: `Decide whether this is worth a notification for me, @{username}: is my input actually required because of it?
 
 - On my PR — important: someone asks me something or asks me to change something, a reviewer or a bot finds a new bug or problem in my code, the checks failed, or my PR can be merged now.
-- On someone else's PR, the comments are theirs to handle — their reviewers' notes, bots' reports, reminders that a review is needed. Important only when it asks me by name, replies to my own comment, or answers a question I asked.
+- On someone else's PR, the comments are theirs to handle — their reviewers' notes, bots' reports, reminders that a review is needed.
+  - Important only when it asks me by name, replies to my own comment, or answers a question I asked.
 - A mention of a team of mine is not asking me: important only when it needs something no other member of that team could give.
-- Only what THIS one asks or changes counts. An action that was expected from me before it — a review already requested, checks already failing, a question already asked — does not make it important; neither does a bot repeating it.
+- Only what THIS one asks or changes counts.
+  - An action that was expected from me before it — a review already requested, checks already failing, a question already asked — does not make it important; neither does a bot repeating it.
 - An approval is important only when it unlocks my PR for merging: the review decision is now APPROVED and nothing else blocks the merge.
 - Not important: other people talking with each other, a "thanks" or "LGTM", news that asks nothing of me.
 - When unsure, it is not important.

@@ -214,11 +214,12 @@ skill), each as {verb, item, to}:
 - rename: an open item whose wording no longer fits the work; "to" is the new wording.
 - remove: an open item that no longer applies, or one an agent added that is
   not a milestone (see the checklist's rules on keeping it tidy).
-"item" is an open item word for word as it stands above (for add, the new
-item); "to" is '' for done and remove. Change only what the evidence calls for:
-most of the time, nothing. An item I added you only mark done: never remove
-or rename it. One I reworded stands unless it is done or plainly no longer
-applies. One an agent added or reworded is like your own.
+- "item" is an open item word for word as it stands above (for add, the new
+  item); "to" is '' for done and remove.
+- Change only what the evidence calls for: most of the time, nothing.
+- An item I added you only mark done: never remove or rename it.
+- One I reworded stands unless it is done or plainly no longer applies.
+- One an agent added or reworded is like your own.
 - "detail": what exactly I do now for the first item still open once your
   changes are made: the file, the person, the command, and what you found that
   it should look at. At most ${limits.of('deepJudge')} characters. With no item open, say what is left, if anything.
@@ -249,11 +250,12 @@ running, a question an agent is waiting on. Weigh it like the uncommitted change
 ${terminals}
 
 When the terminals have been printing for long and I have not looked at them,
-decide whether that work is expected or stuck. Long work that is still moving is
-expected, and is never a step: a database operation, a migration, a data
-backfill, a long build or test suite, a deploy. Suggest checking a terminal only
-when it looks stuck: the same lines over and over, retries in a loop, no
-progress for a long time, a script hung on a prompt, a lock or the network.
+decide whether that work is expected or stuck.
+- Long work that is still moving is expected, and is never a step: a database
+  operation, a migration, a data backfill, a long build or test suite, a deploy.
+- Suggest checking a terminal only when it looks stuck: the same lines over and
+  over, retries in a loop, no progress for a long time, a script hung on a
+  prompt, a lock or the network.
 
 # Cooperation log
 
@@ -510,19 +512,27 @@ You can read any file in it. You cannot change anything and cannot run commands.
 
 AI agents work in the terminals of this checkout. One of them just ended its
 turn without asking me, the person they work for, for a decision (what it is
-named below, under the terminals). Decide whether the work here has stalled: an agent stopped and waits
-on me without having asked, a script hangs on a prompt, the same lines repeat,
-a loop of retries, an error nobody acts on, or a turn that ended without
-finishing the checklist's open item. An AI agent whose turn or session has
-ended, sitting at its prompt or gone back to the shell, with no decision asked
-of me, has stalled: its work waits on me to move on. Long work that is still moving (a build,
-a test suite, a migration, a deploy) has not stalled. A plain shell with
-nothing running and nothing left open on the checklist has not stalled either.
-An agent that ended its turn waiting on something I told it to wait for
-(reviews, an approval, a timer), with the background task that watches for it
-still running (its screen says shells or tasks are still running), has not
-stalled, whatever else is open: red CI or open checklist items go in "status"
-and "nextStep", but "stalled" stays false.
+named below, under the terminals). Decide whether the work here has stalled:
+- an agent stopped and waits on me without having asked,
+- a script hangs on a prompt,
+- the same lines repeat,
+- a loop of retries,
+- an error nobody acts on,
+- or a turn that ended without finishing the checklist's open item.
+
+An AI agent whose turn or session has ended, sitting at its prompt or gone back
+to the shell, with no decision asked of me, has stalled: its work waits on me to
+move on.
+
+- Long work that is still moving (a build, a test suite, a migration, a deploy)
+  has not stalled.
+- A plain shell with nothing running and nothing left open on the checklist has
+  not stalled either.
+- An agent that ended its turn waiting on something I told it to wait for
+  (reviews, an approval, a timer), with the background task that watches for it
+  still running (its screen says shells or tasks are still running), has not
+  stalled, whatever else is open: red CI or open checklist items go in "status"
+  and "nextStep", but "stalled" stays false.
 
 Answer:
 - "stalled": true only when the work needs me to move on.

@@ -43,11 +43,11 @@ const judgeNeeds = (!input.stop_hook_active || transcript.heard) && !context.art
 const SCRIPTS = join(dirname(new URL(import.meta.url).pathname), '..');
 /** What a refusal's {placeholders} take, from what its check found. */
 const fill: Partial<Record<CheckName, (found: string[]) => Record<string, string>>> = {
-  // Each finding is its own refusal (the Responses of its rule's BAD examples): one a line.
+  // Each finding is its own refusal (the GOOD answers of its rule's examples): one a line.
   needs: (found) => ({ found: found.join('\n') }),
   stalling: (found) => ({ found: found.join('\n') }),
-  // Each finding is its own fix (the Responses of its rule's BAD examples): one a line.
-  'reports-attached': (found) => ({ found: found.join('\n') }),
+  // Each finding is its own fix (the GOOD answers of its rule's examples): one a line.
+  'attachment-required': (found) => ({ found: found.join('\n') }),
   // One line per action, in the user's words (2026-12-15).
   'coop-write': (found) => ({ found: found.join('\n') }),
 };

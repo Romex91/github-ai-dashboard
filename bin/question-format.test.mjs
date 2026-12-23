@@ -25,7 +25,7 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   writeFileSync(join(dir, 'scripts/artifact'), 'echo https://example.org/artifact\n');
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
     export async function askJson(prompt, system, what) {
-      if (what === 'stop turn') return {stalled: [], needs: [], 'reports-attached': []};
+      if (what === 'stop turn') return {stalled: [], needs: [], 'attachment-required': []};
       if (what === 'start questions' && prompt.endsWith('Again? Again?')) return {found: ['Again?', 'Again?']};
       return {found: what === 'start questions' ? ['ChatGBT, where is my glasses', 'Second  question?'] : []};
     }

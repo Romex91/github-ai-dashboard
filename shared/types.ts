@@ -653,7 +653,7 @@ export const MANUAL_REVIEW = 'Review PR manually';
  * - `reviewReason`: why my review was asked for, in a review request's notification
  */
 /** The stop hook's checks, one prompt each: CHECKS in the skill's scripts/hooks/checks.ts names the same ids (check-invariants holds them equal). */
-export const CHECK_PROMPT_IDS = ['stopUnanswered', 'stopNeeds', 'stopStalling', 'stopReportsAttached', 'stopCoopWrite', 'reportDecision'] as const;
+export const CHECK_PROMPT_IDS = ['stopUnanswered', 'stopNeeds', 'stopStalling', 'stopAttachmentRequired', 'stopCoopWrite', 'reportDecision'] as const;
 export type CheckPromptId = typeof CHECK_PROMPT_IDS[number];
 export const isCheckPrompt = (id: string): id is CheckPromptId => (CHECK_PROMPT_IDS as readonly string[]).includes(id);
 export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'askHook', ...CHECK_PROMPT_IDS, 'needsMe', 'reviewReason'] as const;

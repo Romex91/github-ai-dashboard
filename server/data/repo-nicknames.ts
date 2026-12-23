@@ -21,10 +21,9 @@ interface Saved { repos: string[]; nicknames: RepoNicknames; prompt?: string }
 
 const PROMPT = `Give each of these repositories a nickname for a browser tab title: one short word a person would call it by, lowercase.
 - Take the word that tells it apart from the others, not its first letters: "github-ai-dashboard" next to "github-status" is "dashboard" (and "github-status" is "status"), never "gia" or "github-ai-dashboard".
-- Cut a long single word to a short form that still reads as it: "popmenu" is "pop", "printivity" is "print".
+- A long single word is cut to a short form that still reads as it ("popmenu" is "pop", "printivity" is "print").
 - Never a single letter.
-- No two nicknames the same, and none that could be read as another repo.
-- When two repos would get one nickname, give each a word of its own: "popmenu" next to "pophotels" is "popmenu" and "pophotels".`;
+- No two nicknames the same, and none that could be read as another repo: when two repos would get one nickname, give each a word of its own ("popmenu" next to "pophotels" is "popmenu" and "pophotels").`;
 
 const SHAPE = {
   type: 'object',
