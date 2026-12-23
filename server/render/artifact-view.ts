@@ -102,7 +102,7 @@ function line(origin: string, query: string, { checkout, artifact, pending }: Ar
   );
 }
 
-/** An answer to the user's question (`scripts/question answer`), not a file to look at: it has its own column and its own lines. */
+/** An answer to the user's question (from the stop hook), not a file to look at: it has its own column and its own lines. */
 const isQuestion = (row: ArtifactRow): boolean => !!row.artifact.question;
 /** A question's line: its newest answer only. A click opens the whole thread, every answer and reply in it, so an older answer's line would open the same thread again. */
 const isThread = (row: ArtifactRow): boolean => isQuestion(row) && row.artifact.version === row.artifact.versions;
@@ -112,7 +112,7 @@ const isThread = (row: ArtifactRow): boolean => isQuestion(row) && row.artifact.
  * Markdown, cut to a few lines. A click opens the whole answer in a dialog
  * of the page (answerDialog).
  */
-function questionLine(query: string, { checkout, artifact }: ArtifactRow): string {
+function questionLine(query: string, { checkout, artifact, terminated }: ArtifactRow): string {
   const when = `${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`;
   return (
     `<div class="q-row" data-testid="question">`
@@ -122,7 +122,7 @@ function questionLine(query: string, { checkout, artifact }: ArtifactRow): strin
         + `<span class="q-text" data-testid="question-text">${escapeHtml(artifact.question)}</span>`
         + `<span class="q-answer md-mini" data-testid="question-answer">${markdown(artifact.answerHead)}</span>`
         // The user replied to its newest answer: the agent's next answer is on its way. An older version's reply was answered.
-        + (artifact.replied && artifact.version === artifact.versions ? `<span class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</span>` : '')
+        + (artifact.replied && !terminated && artifact.version === artifact.versions ? `<span class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</span>` : '')
       + `</div>`
       + `<span class="q-tools">${versionChip(artifact)}`
         // Hidden already: it is under "older questions", where the cross would do nothing.
@@ -341,7 +341,7 @@ export function answerDialog(thread: QuestionThread, query: string): string {
   return (
     `<div id="q-modal" class="q-modal" data-testid="q-modal">`
       + `<div class="q-modal-head">${versionChip(artifact)}${closeCross('question-close', CLOSE_ANSWER)}</div>`
-      + threadView(artifact.question, posts, {
+      + threadView(artifact.question, posts, thread.row.terminated ? null : {
         send: `@post('${href('/api/question-reply', { checkout, id: artifact.id }, query)}', {filterSignals: {include: /^_qReply$/, exclude: /^$/}})`,
         signal: '_qReply', hint: 'Reply: the agent that answered must answer it',
       }, '', threadId(thread.row))
@@ -379,7 +379,7 @@ export function threadView(question: string | null, posts: QuestionThread['posts
           + `<div>${post.version ? `<div class="qa-version">version ${post.version}</div>` : ''}${markdown(post.text)}</div>`
         + `</div>`).join('') : empty && `<p class="qa-empty">${escapeHtml(empty)}</p>`)
       // The user spoke last: the agent has not answered yet, and the thread says it is waiting.
-      + (posts.at(-1)?.who === 'user' ? `<div class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</div>` : '')
+      + (posts.some(post => post.pending === true) ? `<div class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</div>` : '')
     + `</article>`
     + (reply && send ? `<div class="qa-reply">`
       + `<textarea data-testid="question-reply" rows="3" placeholder="${attr(reply.hint)}" data-bind:${reply.signal.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`

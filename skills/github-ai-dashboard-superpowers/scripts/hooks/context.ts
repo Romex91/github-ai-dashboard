@@ -13,6 +13,7 @@ export interface HookInput {
   cwd: string;
   /** Stop only: the hook already sent this turn back once. */
   stop_hook_active?: boolean;
+  last_assistant_message?: string;
   /** PreToolUse only: the AskUserQuestion call being made. */
   tool_input?: { questions?: { question: string; options?: { label: string; description?: string }[] }[] };
 }
@@ -44,8 +45,7 @@ export interface Artifact {
   answer?: string;
   /** When that answer came, in ms: the user's last interaction may be a pick on the dashboard. */
   answeredAt?: number;
-  /** An answer's replies, typed in its thread on the dashboard (`followups/<ms>.md` of its folder), oldest first. */
-  replies?: { at: number; text: string }[];
+
 }
 
 export interface TodoItem {
@@ -63,10 +63,10 @@ export interface HookContext {
   terminalId: string;
   /** The user's words in this session: typed, and answers given in the prompt tool. */
   said: Said[];
+  /** The `/goal` the session works towards (Transcript.goal). */
+  goal: string;
   /** The agent's text after the user's last words: what the turn is about to end on. */
   lastMessage: string;
-  /** The agent's last `report ask` and the chat since (Transcript.reportAttempt). */
-  reportAttempt: Transcript['reportAttempt'];
   /** The background shells still running (Transcript.running). */
   running: string[];
   /** The agent's tool calls since its last `coop log` (Transcript.unlogged). */
@@ -77,11 +77,6 @@ export interface HookContext {
   waitSentOff: boolean;
   /** This terminal's artifacts, reports and answers to the user's questions among them. */
   artifacts: Artifact[];
-  /**
-   * What the user typed in the chat of this terminal's reports, every version's (a newer version replaces the one it
-   * was typed on): each a question the agent answers, whatever it says (questions.ts). A pick, with its note or not, is none.
-   */
-  chat: { at: number; text: string; report: string }[];
   /** The checkout's TODO list, in order. */
   todo: TodoItem[];
   /** The last lines of the checkout's cooperation log: every agent, and the user's lines from every terminal. */
@@ -124,7 +119,6 @@ export function loadContext(input: HookInput): HookContext | null {
     terminalId,
     ...pick(readTranscript(input.transcript_path)),
     artifacts: artifacts(join(dir, 'artifacts'), terminalId),
-    chat: chat(join(dir, 'artifacts'), terminalId),
     todo: lines(join(dir, 'todo.md')).flatMap((line) => {
       const [, mark, text] = /^- \[( |x)\] (.*)$/.exec(line) ?? [];
       return text === undefined ? [] : [{ done: mark === 'x', text }];
@@ -175,28 +169,9 @@ function artifacts(store: string, terminalId: string): Artifact[] {
       text: (report || TEXT_FILE.test(m.file)) && existsSync(body) ? readFileSync(body, 'utf8').slice(0, TEXT_LIMIT) : '',
       waiting: waits(join(store, id)),
       ...(existsSync(join(store, id, 'answer')) && { answer: readFileSync(join(store, id, 'answer'), 'utf8').trim(), answeredAt: statSync(join(store, id, 'answer')).mtimeMs }),
-      ...(m.question && existsSync(join(store, id, 'followups')) && {
-        replies: readdirSync(join(store, id, 'followups')).filter((name) => /^\d+\.md$/.test(name)).sort()
-          .map((name) => ({ at: Number(name.slice(0, -3)), text: readFileSync(join(store, id, 'followups', name), 'utf8').trim() })),
-      }),
     });
   }
   return [...newest.values()];
-}
-
-/**
- * Words typed in a report's chat: the `answer` of an asked report that is no pick. The dashboard writes a pick as
- * "<key>: <name>", a note after it; words typed in the chat alone (github-service.ts, pick).
- */
-function chat(store: string, terminalId: string): HookContext['chat'] {
-  return (existsSync(store) ? readdirSync(store).sort() : []).flatMap((id) => {
-    const folder = join(store, id);
-    if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || meta(join(folder, 'meta')).terminal_id !== terminalId) return [];
-    const { options = [] } = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8')) as { options?: { key: string; name: string }[] };
-    const text = readFileSync(join(folder, 'answer'), 'utf8').trim();
-    if (!text || options.some((o) => text.startsWith(`${o.key}: ${o.name}`))) return [];
-    return [{ at: statSync(join(folder, 'answer')).mtimeMs, text, report: meta(join(folder, 'meta')).title ?? id }];
-  });
 }
 
 /** The decisions this terminal asked that still wait for the user's pick: their title and report name. */
@@ -204,18 +179,15 @@ export function waitingDecisions(input: Pick<HookInput, 'session_id' | 'cwd'>): 
   const where = terminalOf(input);
   if (!where) return [];
   const store = join(where.dir, 'artifacts');
-  // Only a report's newest ask, and none of a report answered on any version (as `report ask` counts them, pendingAsk).
+  // The dashboard counts versions by terminal and filename, including plain attachments.
   const newest = new Map<string, { id: string; title: string }>();
-  const answered = new Set<string>();
   for (const id of existsSync(store) ? readdirSync(store).sort() : []) {
     const m = meta(join(store, id, 'meta'));
-    if (m.terminal_id !== where.terminalId || !m.source || !existsSync(join(store, id, 'ask'))) continue;
-    // scripts/report builds each report in reports/<name>/.
-    const report = basename(dirname(m.source));
-    if (existsSync(join(store, id, 'answer'))) answered.add(report);
-    newest.set(report, { id, title: m.title ?? id });
+    if (m.terminal_id !== where.terminalId || !m.file) continue;
+    newest.set(m.file, { id, title: m.title ?? id });
   }
-  return [...newest].filter(([report, { id }]) => !answered.has(report) && waits(join(store, id))).map(([report, { title }]) => ({ title, report }));
+  return [...newest].filter(([, { id }]) => waits(join(store, id)))
+    .map(([file, { title }]) => ({ title, report: basename(file, '.html') }));
 }
 
 /**
@@ -235,20 +207,18 @@ const HEREDOC = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\1(?=\n|$)/g;
 const READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'ToolSearch', 'TaskOutput', 'ListAgents', 'AskUserQuestion']);
 
 export interface Transcript {
+  lastMessageAt: number;
   said: Said[];
+  /** The `/goal` the user set, until it is met, cleared or given up; empty without one. */
+  goal: string;
   lastMessage: string;
   /** The transcript ends with the turn's text: a Stop hook can start before Claude Code wrote it. */
   ended: boolean;
   /** The user spoke after a Stop hook last sent the agent back (true when none did). */
   heard: boolean;
-  /**
-   * The agent's last `report ask` in this session and the chat since: what it answered (refused, or asked), then
-   * every word of the user's and every message of the agent's after it, in order. Null: it never ran one.
-   */
-  reportAttempt: { answer: string; since: string[] } | null;
   /** The background shells this session started and that have not ended yet: what each was started to do. */
   running: string[];
-  /** The agent's tool calls since its last `coop log` (all of them when it never logged), one line each. */
+  /** The agent's tool calls since its last `coop log` (all of them when it never logged), one line each, and those before it still running with no PID logged. */
   unlogged: string[];
   /** Whether the latest `updates wait` was sent off with `&` inside a command: alive, but its end wakes no one. */
   waitSentOff: boolean;
@@ -259,25 +229,40 @@ export interface Transcript {
 /** A shell command that sends something off with `&`: not `&&`, `2>&1`, `&>` or `|&`. */
 const sendsOff = (command: string): boolean => /&(\s|$)/.test(command.replace(/&&|[0-9]?>&[0-9]?|&>|\|&/g, ''));
 
-const pick = ({ said, lastMessage, reportAttempt, running, unlogged, asking, waitSentOff }: Transcript): Pick<HookContext, 'said' | 'lastMessage' | 'reportAttempt' | 'running' | 'unlogged' | 'asking' | 'waitSentOff'> => ({ said, lastMessage, reportAttempt, running, unlogged, asking, waitSentOff });
+/** How many PIDs a log line names: "PID 42", "PID $!", "PIDs 42, 43 and 44". What stands in brackets is about one of them. */
+function pidsIn(line: string): number {
+  const pid = /\$\([^)]*\)|\$!|\$\{?\w+\}?|\b\d{2,}\b/g;
+  return [...line.replace(/(?<!\$)\([^()]*\)/g, '').matchAll(/\bPID(s?)\b((?:(?!\bPID)[^.;])*)/gi)]
+    .reduce((sum, [, many, after]) => sum + (many ? after!.match(pid)?.length ?? 0 : Number(/^[\s:=#]*(\$|\d{2,})/.test(after!))), 0);
+}
+/** A command up to where it waits for its own `&` jobs or kills them: those have ended when it returns. */
+const ENDS_JOBS = /^[\s\S]*(?:^|[;&|(\n])\s*(?:wait|kill(?! -0))\b/;
+/** Left running, but nothing another agent would kill. */
+const LISTENS = /scripts\/updates wait\b|\breport ask\b|\/coop monitor\b|^\s*(sleep|tail)\b/;
+
+const pick = ({ said, goal, lastMessage, running, unlogged, asking, waitSentOff }: Transcript): Pick<HookContext, 'said' | 'goal' | 'lastMessage' | 'running' | 'unlogged' | 'asking' | 'waitSentOff'> => ({ said, goal, lastMessage, running, unlogged, asking, waitSentOff });
 
 export function readTranscript(transcript: string): Transcript {
   const said: Said[] = [];
+  let goal = '';
   let lastMessage = '';
+  let lastMessageAt = 0;
   let ended = false;
   let heard = true;
-  let reportAttempt: Transcript['reportAttempt'] = null;
   /** Background shells: tool call id -> what it does, then task id -> what it does, until its end notice. */
   const described = new Map<string, string>();
   const running = new Map<string, string>();
   /** Background `report ask` calls: tool call id -> title, then task id -> title until they end. */
   const askTitles = new Map<string, string>();
   const asking = new Map<string, string>();
-  let unlogged: string[] = [];
+  /** `left`: it was left running, in the background or with `&`; `logged`: a later log line named no PID. */
+  let calls: { id: string; tool: string; text: string; left: boolean; logged?: boolean }[] = [];
+  /** Background shells: task id -> tool call id, and the calls whose shell has ended. */
+  const callOf = new Map<string, string>();
+  const over = new Set<string>();
   let waitSentOff = false;
   const spoke = (one: Omit<Said, 'at'>, at: string): void => {
     said.push({ ...one, at: Date.parse(at) }); lastMessage = ''; heard = true;
-    reportAttempt?.since.push(one.how === 'typed' ? `USER: ${one.text}` : `USER, in the prompt tool, to "${one.asked}": ${one.text}`);
   };
   for (const line of lines(transcript)) {
     const entry = JSON.parse(line);
@@ -289,18 +274,16 @@ export function readTranscript(transcript: string): Transcript {
       // A command's output, a task's notice, an interruption: the harness wrote those, not the user.
       if (typed && !typed.startsWith('<') && !typed.startsWith('[Request interrupted')) spoke({ how: 'typed', text: typed }, entry.timestamp);
       for (const [asked, text] of Object.entries(entry.toolUseResult?.answers ?? {})) spoke({ how: 'prompt-tool', text: String(text), asked }, entry.timestamp);
-      // What a `report ask` answered, wherever the agent first read it (a foreground call, or a background task's output):
-      // the chat about it starts here.
       for (const part of Array.isArray(content) ? content : []) {
         if (part.type !== 'tool_result') continue;
         const answer = typeof part.content === 'string' ? part.content : (part.content ?? []).map((one: { text?: string }) => one.text ?? '').join('\n');
-        if (/: NOT asked: |waiting for the user's pick on the dashboard/.test(answer)) reportAttempt = { answer: answer.slice(0, 4000), since: [] };
         const started = /^Command running in background with ID: (\w+)/.exec(answer);
+        if (started) callOf.set(started[1]!, part.tool_use_id);
         if (started) running.set(started[1]!, described.get(part.tool_use_id) ?? 'a background shell');
         if (started && askTitles.has(part.tool_use_id)) asking.set(started[1]!, askTitles.get(part.tool_use_id)!);
         // Stopped by the agent: no end notice follows.
         const stopped = /Successfully stopped task: (\w+)/.exec(answer);
-        if (stopped) { running.delete(stopped[1]!); asking.delete(stopped[1]!); }
+        if (stopped) { running.delete(stopped[1]!); asking.delete(stopped[1]!); over.add(callOf.get(stopped[1]!) ?? ''); }
       }
     }
     // Typed while the agent was working: Claude Code hands it over mid-turn, as an attachment.
@@ -312,13 +295,14 @@ export function readTranscript(transcript: string): Transcript {
       ended = false;
     }
     // A background shell's end notice, queued the moment it ends (it reaches the agent later, as a user entry).
-    if (entry.type === 'queue-operation' || entry.type === 'user') for (const [, id] of String(entry.content ?? (typeof content === 'string' ? content : '')).matchAll(/<task-id>(\w+)<\/task-id>/g)) { running.delete(id!); asking.delete(id!); }
+    if (entry.type === 'queue-operation' || entry.type === 'user') for (const [, id] of String(entry.content ?? (typeof content === 'string' ? content : '')).matchAll(/<task-id>(\w+)<\/task-id>/g)) { running.delete(id!); asking.delete(id!); over.add(callOf.get(id!) ?? ''); }
+    // A `/goal` is no message of the user's: Claude Code writes it down, and each verdict on it, as an attachment.
+    if (entry.type === 'attachment' && entry.attachment?.type === 'goal_status') goal = entry.attachment.met || entry.attachment.failed ? '' : entry.attachment.condition;
     if (entry.type === 'attachment' && entry.attachment?.type === 'hook_blocking_error' && entry.attachment.hookEvent === 'Stop') heard = false;
     if (entry.type === 'assistant' && Array.isArray(content)) {
       const text = content.filter((part: { type: string }) => part.type === 'text').map((part: { text: string }) => part.text).join('\n').trim();
       ended = !!text;
-      if (text) lastMessage = text;
-      if (text) reportAttempt?.since.push(`AGENT: ${text}`);
+      if (text) { lastMessage = text; lastMessageAt = Date.parse(entry.timestamp) || 0; }
       for (const part of content) {
         if (part.type === 'tool_use' && part.input?.run_in_background === true) {
           described.set(part.id, String(part.input.description ?? part.input.command ?? ''));
@@ -331,16 +315,26 @@ export function readTranscript(transcript: string): Transcript {
           const input = part.input ?? {};
           // A command that logs covers what it does, and everything before it; a heredoc that mentions `coop log` does not log.
           // The script by any path: `scripts/coop log`, `$S/coop log` (a log through a variable went unseen, roman-cc 2026-12-16).
-          if (/\/coop log\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged = [];
+          const ran = String(input.command ?? '').replace(HEREDOC, '');
+          const call = { id: String(part.id), tool: String(part.name), text: String(input.command ?? input.file_path ?? JSON.stringify(input)).replace(/\s+/g, ' '),
+            left: input.run_in_background === true || sendsOff(ran.replace(/"[^"]*"|'[^']*'/g, '').replace(ENDS_JOBS, '')) };
+          if (/\/coop log\b/.test(ran)) {
+            // But what is still running stays until its PID is logged, so another agent can kill it (the user, 2026-12-23).
+            // Each needs its own: a line that names fewer settles the latest started.
+            const left = [...calls, call].filter((one) => one.left && !over.has(one.id) && !LISTENS.test(one.text));
+            calls = left.slice(0, Math.max(0, left.length - pidsIn(ran.slice(ran.search(/\/coop log\b/))))).map((one) => ({ ...one, logged: true }));
+          }
           // Reading the log (`coop new`, `read`) never counts as a change (the user, 2026-12-15).
-          else if (!/\/coop\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged.push(`${part.name}: ${String(input.command ?? input.file_path ?? JSON.stringify(input)).replace(/\s+/g, ' ')}`);
+          else if (!/\/coop\b/.test(ran)) calls.push(call);
         }
         const command = part.type === 'tool_use' && part.name === 'Bash' ? String(part.input?.command ?? '').replace(HEREDOC, '') : '';
         if (/scripts\/updates wait\b/.test(command)) waitSentOff = sendsOff(command) && part.input?.run_in_background !== true;
       }
     }
   }
-  return { said, lastMessage, ended, heard, reportAttempt, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
+  const unlogged = calls.filter((one) => !(one.logged && over.has(one.id)))
+    .map((one) => `${one.tool}${!one.left ? '' : over.has(one.id) ? ' (in the background, ended)' : ' (in the background)'}: ${one.text}`);
+  return { said, goal, lastMessage, lastMessageAt, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
 }
 
 // `node context.ts <hook input as JSON>`: print the context a hook would get.

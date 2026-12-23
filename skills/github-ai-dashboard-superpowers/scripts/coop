@@ -96,16 +96,26 @@ case "$cmd" in
     # neither read (`new`) nor been told of; told once, then not again until something newer comes.
     [ -n "$key" ] || exit 0
     mkdir -p "$dir/coop-seen"
+    # A session's first prompt (the hook names the session): the log's end itself, as this agent has read none of it.
+    if [ -n "${1:-}" ] && [ -s "$log" ] && [ "$(cat "$marks.session" 2>/dev/null)" != "$1" ]; then
+      printf %s "$1" > "$marks.session"
+      rm -f "$marks.since"
+      wc -l < "$log" | tr -d ' ' | tee "$marks.told" > "$marks.read"
+      echo "The cooperation log of the agents in this checkout:"
+      tail -n 50 "$log" | named
+      echo "(run \`sh $0 read 200\` if you need to see older logs)"
+      exit 0
+    fi
     # No log yet: every line to come is news.
     [ -f "$log" ] || { [ -f "$marks.told" ] || echo 0 > "$marks.told"; exit 0; }
-    # A terminal's first look: what is already there is not news (the agent reads the log when it starts).
+    # A terminal's first look outside a prompt: what is already there is not news.
     if [ ! -f "$marks.read" ] && [ ! -f "$marks.told" ]; then wc -l < "$log" | tr -d ' ' > "$marks.told"; exit 0; fi
     from=$(mark read); told=$(mark told)
     [ "$told" -gt "$from" ] && from=$told
     n=$(others "$from" | wc -l | tr -d ' ')
     wc -l < "$log" | tr -d ' ' > "$marks.told"
     [ "$n" -gt 0 ] && [ ! -f "$marks.since" ] && echo "$from" > "$marks.since"
-    [ "$n" -gt 0 ] && echo "New messages from other agents ($n) in the cooperation log: sh $0 new"
+    [ "$n" -gt 0 ] && echo "New messages from other agents ($n): sh $0 new"
     exit 0
     ;;
   path)

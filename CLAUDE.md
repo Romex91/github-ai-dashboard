@@ -38,6 +38,9 @@ their real checkouts, on every connected machine, and shows on their screen.
   live one, only read: press nothing that writes, and treat any GET that takes
   `start` or `new` as a write.
 
+See [Prompt optimization](PROMPT_OPTIMIZATION.md) for the dashboard prompt
+snapshot and when to run its smoke test or refresh the live capture.
+
 ## Experiments: twin servers, never a live restart
 
 The user works in the live dashboard while you work. An experiment runs on
@@ -269,13 +272,13 @@ Consequences worth knowing before you change something:
 The two Decisions hooks (`skills/github-ai-dashboard-superpowers/scripts/hooks/`)
 hold every agent to the rules in `rules/ask.md` and `rules/stop/` of the same
 skill. Each file of `rules/stop/` and `rules/report/` is one AI check (`CHECKS` in
-`checks.ts`), its own model call with only the data it reads, all run at once.
+`checks.ts`), judged with only the data it reads. The stop hook asks `stalling`,
+`needs` and `attachment-required` in ONE call (`TURN_CHECKS`, `turnPrompt`), which
+answers under the keys `stalled`, `needs` and `attachment-required`; the other
+checks are a call each.
 `rules/stop/` judges a turn in the stop hook. `rules/report/` judges a decision
 report in `report ask` (`report-check.ts`), BEFORE the user is asked: at the
-stop it came after the question had already reached them. It reads the report
-with the whole session around it (the session `report ask` runs in,
-`CLAUDE_CODE_SESSION_ID`), and the report's earlier refusals (`refusals.md` in
-its folder, cleared on a pass), told how many rounds it took. Each file is the built-in text of a prompt (`askHook`, `stopUnanswered`
+stop it came after the question had already reached them. The first review per report per session includes any earlier versions and discussion. A pass or refusal marks the report reviewed. Later asks still check structure and rendering. Use `--new-decision` for a fresh chat. Each file is the built-in text of a prompt (`askHook`, `stopUnanswered`
 and the other `CHECK_PROMPT_IDS`), opened from the gear under a checkout's
 terminals, and the installer puts the text in use on every machine. A new stop
 check is a file, a line in `CHECKS` and its id in `CHECK_PROMPT_IDS`. The "unanswered questions" check keeps a list per terminal (`questions/<terminal id>.json` in the checkout's folder, `questions.ts`): it reads only the user's words since it last ran and puts their questions on the list, each with the answer that answers it; what is open is read in code. One stop check is code, no judge: a `report ask` the agent sent off with a bare `&` since the user last spoke (`untracked` in `context.ts`), whose pick nothing would tell it of. `context.ts` is all a hook knows: what the user
@@ -288,14 +291,16 @@ button's shape:
 
 ```
 # <the rule in one sentence>
-BAD: <what happened, in plain words: the real bad output, or one in its spirit>
-  <more lines, indented, when one is not enough>
-GOOD: <what should have happened, in plain words>
-  <the expected finding on its own line>
+
+<the situation, once: what happened, in plain words: the real bad output, or one in its spirit>
+BAD:
+<the judge's wrong answer to it, the full JSON>
+GOOD:
+<the judge's right answer to the same situation, the full JSON>
 ```
 
-Pairs are for people first: plain sentences, no JSON (`[]`, `["…"]`), a line
-break wherever a sentence or a quoted output ends.
+Every prompt with examples has them in this shape. When a prompt's format changes,
+its rules keep their words.
 
 BAD is an example of the problematic output itself, never a restatement of
 the rule, and short: the user's own words, 2026-12-16:

@@ -5,13 +5,13 @@
 //
 // The fixed part is not written down twice. Each caller builds its real prompt
 // and this view of it with the same function (haikuFrame, deepFrame, nameFrame,
-// artifactsSection, judgePrompt),
+// artifactsSection, judgePrompt, turnPrompt),
 // so what the dialog shows cannot drift from what is sent.
 import { haikuFrame, type HaikuData } from './ai-status.ts';
 import { DEEP_FORMAT, deepFrame, type DeepData } from './deep-judge.ts';
 import { nameFrame } from './tmux.ts';
 import { artifactsSection } from './skill-install.ts';
-import { CHECKS, judgePrompt, NO_TURN, type CheckName } from '../../skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts';
+import { CHECKS, judgePrompt, NO_TURN, TURN_CHECKS, turnPrompt, type CheckName } from '../../skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts';
 import { eventFrame, type EventData } from './event-judge.ts';
 import { describe, isPluginPrompt, prompts, USER_PROMPT_END, USER_PROMPT_START } from './prompts.ts';
 import { jobOf, models } from './models.ts';
@@ -22,6 +22,13 @@ import type { PluginOutput } from '../../shared/plugin.ts';
 
 /** The stop check a prompt id is. */
 const checkNamed = (id: CheckPromptId): CheckName => (Object.keys(CHECKS) as CheckName[]).find((name) => CHECKS[name].id === id)!;
+
+/** A check's prompt as the hook sends it. The checks of one call show each other's rules as they are in use. */
+function checkFrame(id: CheckPromptId): string {
+  const check = checkNamed(id);
+  if (!TURN_CHECKS.some((name) => name === check)) return judgePrompt(check, SLOT, NO_TURN);
+  return turnPrompt((name) => (name === check ? SLOT : prompts.text(CHECKS[name].id).trim()), NO_TURN);
+}
 
 /** Where the editable text goes in a frame: a byte no prompt holds. */
 const SLOT = '\x00';
@@ -38,7 +45,7 @@ function frame(id: PromptId, of: PromptData): string {
   // Not a prompt this server sends: the part of the installed skill the user's text sits in.
   if (id === 'artifacts') return artifactsSection(SLOT);
   // Sent by the stop hook on each machine, not by this server; the ask hook sends nothing: it only checks.
-  if (isCheckPrompt(id)) return judgePrompt(checkNamed(id), SLOT, NO_TURN);
+  if (isCheckPrompt(id)) return checkFrame(id);
   if (id === 'askHook') return SLOT;
   if (id === 'needsMe' || id === 'reviewReason') return eventFrame(id, SLOT, of.event);
   return haikuFrame(id, SLOT, of.haiku);

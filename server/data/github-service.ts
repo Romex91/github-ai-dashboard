@@ -16,7 +16,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
-import { gh, daysSince, retryUnreachable, runCmd, runIn, shOn } from '../lib/helpers.ts';
+import { coalesce, gh, daysSince, retryUnreachable, runCmd, runIn, shOn } from '../lib/helpers.ts';
 import { forgetReach, onReach, reachOf } from '../lib/ssh-reach.ts';
 import { machineName, setMachineName, thisMachineName } from './machine-name.ts';
 import { clonePaths, ignoreCheckouts, rereadClones, rereadHostClones, buildCloneIndex, scanForClones, walkHost, checkDivergence, cloneRepo, DEFAULT_BRANCHES, isLocalOnly, type HostWalk } from './repo-scan.ts';
@@ -48,7 +48,7 @@ import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { AgentSetup } from './agent-setup.ts';
 import { Focus } from './focus.ts';
-import { answer as answerArtifact, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
+import { answer as answerArtifact, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, clearAll as clearArtifactFiles, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import type { SystemEvent } from '../../shared/plugin.ts';
 import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
@@ -129,6 +129,7 @@ const SWEEP_WORKERS = 8;
 const IDLE_CHECKOUT_MS = 7 * 24 * 60 * 60 * 1000;
 /** How long a row whose judgement failed shows that failure to a page before a view asks again (judgeLive). */
 const FAILED_WAIT_MS = 5 * 60 * 1000;
+const DEEP_FAILURE_RETRY_MS = 5 * 60 * 1000;
 /**
  * The in-depth judge runs `claude` inside the checkout. Under twin-servers
  * claude is not in the container at all — it is proxied to the HOST, where the
@@ -279,15 +280,6 @@ function toSections(deduped: ReturnType<typeof dedupe>) {
 
 const idle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** The run in flight under `key`, or the one `start` begins now: callers that ask for the same thing share one computation. */
-function coalesce<T>(inFlight: Map<string, Promise<T>>, key: string, start: () => Promise<T>): Promise<T> {
-  const running = inFlight.get(key);
-  if (running) return running;
-  const run = start().finally(() => { inFlight.delete(key); });
-  inFlight.set(key, run);
-  return run;
-}
-
 /** The verdict answers the row as it was judged; a row that moved on is a different question. */
 function dropStaleVerdict(row: DashItem): void {
   if (row.ai && (row.ai.updatedAt !== row.updated_at || row.ai.days !== row.days)) delete row.ai;
@@ -415,12 +407,6 @@ export class GithubService {
   private turnStalls = new Map<string, StallVerdict & { for: number }>(Object.entries(readJson<Record<string, StallVerdict & { for: number }>>(SAVED_TURN_STALLS, {})));
   /** By clone address: when this process first saw the checkout's newest status. A page that is open asks for the rows restated since its last look. */
   private restatedAt = new Map<string, number>();
-  /**
-   * By clone address: when its last news was let through, once quiet. Part of the in-depth question, so news makes it
-   * run again. A time, not a count: a count starts again at a restart, and "news 1" would be an answer cached before it.
-   * Set only when the wait ends, so a judge asked meanwhile (a TODO drawn) still asks the old question.
-   */
-  private news = new Map<string, number>();
   /** By clone address: the news waiting for its judge — see hasNews. */
   private newsDue = new Map<string, { timer: NodeJS.Timeout; since: number }>();
   /** When the newest pass landed. The footer reports this, not the render time. */
@@ -1783,6 +1769,8 @@ export class GithubService {
     const state = this.askState(artifact, terminated);
     return {
       state,
+      questionPending: artifact.chatQuestion ? !terminated && !this.artifacts.some(row =>
+        row.addr === addr && row.artifact.terminalId === artifact.terminalId && row.artifact.questionId === `chat-${id}`) : undefined,
       pendingHere: this.askedDecisions(addr).length,
       // The page's tab icon. A decision waiting for its pick is red, blocked by the user, whatever the checkout's
       // row says (it reads Working... while another agent works); once read-only, the checkout's own colour.
@@ -1796,7 +1784,7 @@ export class GithubService {
    * A decision report's "Chat about it", oldest first, from the report's first
    * version on: each version's answer (the user's), and each question the user
    * asked in its terminal meanwhile with the agent's reply, whole
-   * (`scripts/question answer`). `pending`: it still waits for a pick.
+   * (from the stop hook). `pending`: it still waits for a pick.
    */
   async reportChat(checkout: string, id: string, key: string): Promise<ReportChat> {
     const { addr, artifact, terminated } = this.askedReport(checkout, id, key);
@@ -1809,8 +1797,12 @@ export class GithubService {
     const first = Math.max(Math.min(...versions.map((each) => Date.parse(each.created))), artifact.chatSince ? Math.floor(Date.parse(artifact.chatSince) / 1000) * 1000 : 0);
     const standing = (at: string) => Math.max(1, ...versions.filter((each) => Date.parse(each.created) <= Date.parse(at)).map((each) => each.version));
     // Every version's answer, this one's included.
-    const answers = versions.filter((each) => each.version <= artifact.version && each.answer && Date.parse(each.created) >= first)
-      .map((each) => ({ who: 'user' as const, version: each.version, text: each.answer, at: Date.parse(each.created) }));
+    const answers = versions.filter((each) => each.version <= artifact.version && each.answer && Date.parse(each.created) >= first
+      && (!artifact.ask?.thread || each.ask?.thread === artifact.ask.thread))
+      .map((each) => ({
+        who: 'user' as const, version: each.version, text: each.answer, at: Date.parse(each.created), id: each.id,
+        pending: !terminated && each.chatQuestion && !here.some(answer => answer.terminalId === artifact.terminalId && answer.questionId === `chat-${each.id}`),
+      }));
     // Only the answers to words typed on THIS report: the terminal's answers to anything else since its first version
     // bled into its chat (2026-12-16: a note on one report showed on the next). The question is those words, or a part
     // of them (the stop hook lists each question in them, in the user's words).
@@ -1818,14 +1810,15 @@ export class GithubService {
     const typedHere = answers.map((said) => ({ text: flat(said.text), at: said.at }));
     const asked = here
       .filter((each) => each.question && each.terminalId === artifact.terminalId && Date.parse(each.created) >= first
-        && typedHere.some((typed) => typed.text.includes(flat(each.question!)) && Date.parse(each.created) >= typed.at))
+        && (each.questionId ? answers.some(post => each.questionId === `chat-${post.id}`)
+          : typedHere.some((typed) => typed.text.includes(flat(each.question!)) && Date.parse(each.created) >= typed.at)))
       .sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
     const replies = (await Promise.all(asked.map(async (each, n) => {
       const at = Date.parse(each.created);
       return [
         // Words typed on the page since the reply before are already there as that version's answer: the reply's
         // question repeats them, often in the agent's own spelling, so it is never compared word for word.
-        ...(answers.some((said) => said.at <= at && (n === 0 || said.at > Date.parse(asked[n - 1]!.created)))
+        ...(each.questionId || answers.some((said) => said.at <= at && (n === 0 || said.at > Date.parse(asked[n - 1]!.created)))
           ? [] : [{ who: 'user' as const, version: standing(each.created), text: each.question, at }]),
         // The whole answer, as a question's dialog shows it: the listing carries only its first bytes (answerHead), which cut it mid-sentence here.
         { who: 'agent' as const, version: standing(each.created), text: (await artifactFile(addr, each.id, each.open)).toString('utf8'), at },
@@ -1918,10 +1911,10 @@ export class GithubService {
     if (state !== 'pending') throw new Error(`This decision takes no pick: ${state === 'replaced' ? `version ${artifact.versions} replaced it` : state === 'ended' ? 'its terminal ended' : state === 'stopped' ? 'the agent stopped waiting for it' : 'it is answered'}.`);
     const option = artifact.ask!.options.find((each) => each.key === pick);
     if (pick && !option) throw new Error(`No option ${pick} in this decision.`);
-    const words = note.trim();
+    const words = note.trim() ? note : '';
     if (!option && !words) throw new Error('Pick an option or write something.');
     const text = option ? `${option.key}: ${option.name}${words ? ` — ${words}` : ''}` : words;
-    await answerArtifact(addr, id, text);
+    await answerArtifact(addr, id, text, words);
     this.noteAnswer(addr, Date.now());
     // A pick is a touch of the checkout, like opening its artifact (the Decisions order, part 6).
     this.noteActive(addr, 'artifact', id);
@@ -2071,8 +2064,14 @@ export class GithubService {
     const versions = this.artifacts.filter((row) => row.addr === addr && row.artifact.question === asked.question && row.artifact.terminalId === asked.terminalId)
       .map((row) => row.artifact).sort((a, b) => a.created.localeCompare(b.created));
     const answers = await Promise.all(versions.map(async (each) => ({ who: 'agent' as const, at: Date.parse(each.created), version: each.version, text: (await artifactFile(addr, each.id, each.open)).toString('utf8') })));
-    const replies = (await artifactReplies(addr, versions.map((each) => each.id))).map((each) => ({ who: 'user' as const, ...each }));
-    return { row: this.artifactOf(addr, versions.at(-1)!.id), posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
+    const row = this.artifactOf(addr, versions.at(-1)!.id);
+    const answered = new Set(versions.map(each => each.questionId));
+    const replies = (await artifactReplies(addr, versions.map(each => each.id))).map(({ id, at, text, legacy }) => ({
+      who: 'user' as const, at, text,
+      pending: !row.terminated && !answered.has(id)
+        && !(legacy && versions.some(each => !each.questionId && Date.parse(each.created) > at)),
+    }));
+    return { row, posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
   }
 
   /**
@@ -2084,7 +2083,8 @@ export class GithubService {
   async replyTo(addr: string, id: string, text: string): Promise<QuestionThread> {
     if (!text.trim()) throw new Error('An empty reply.');
     const { row } = await this.threadOf(addr, id);
-    await replyArtifact(addr, row.artifact.id, text.trim(), Date.now());
+    if (row.terminated) throw new Error('This question’s terminal has ended.');
+    await replyArtifact(addr, row.artifact.id, text, Date.now());
     // Waiting on the agent from now: the Questions column says so on every page, before the next read lists the mark.
     this.artifacts = this.artifacts.map((each) => (each.addr === addr && each.artifact.id === row.artifact.id ? { ...each, artifact: { ...each.artifact, replied: true } } : each));
     this.artifactsAt.set(addr, Date.now());
@@ -2123,21 +2123,25 @@ export class GithubService {
   }
 
   /** The user pressed the cross on an artifact: it leaves every page now, and stays out of every later read — an answer moves under "older questions" instead. */
-  async hideArtifact(addr: string, id: string, mark: 'hidden' | 'cleared' = 'hidden'): Promise<void> {
+  async hideArtifact(addr: string, id: string): Promise<void> {
     this.requireConnected(addr);
     this.artifactOf(addr, id);
-    await hideArtifactFile(addr, id, mark);
+    await hideArtifactFile(addr, id);
     // A hidden answer stays, under "older questions" (as the next read lists it); anything else leaves.
     this.artifacts = this.artifacts.flatMap((each) => (each.addr !== addr || each.artifact.id !== id ? [each]
-      : each.artifact.question && mark === 'hidden' ? [{ ...each, fresh: false, artifact: { ...each.artifact, hidden: true } }] : []));
+      : each.artifact.question ? [{ ...each, fresh: false, artifact: { ...each.artifact, hidden: true } }] : []));
     this.artifactsAt.set(addr, Date.now());
   }
 
   /** "clear all" on an ended terminal: every artifact it attached in the checkout at `addr`, answers included, is cleared away. */
   async hideTerminalArtifacts(addr: string, terminalId: string): Promise<void> {
-    const ids = this.artifacts.filter((each) => each.addr === addr && each.artifact.terminalId === terminalId).map((each) => each.artifact.id);
-    if (!ids.length) throw new Error(`No artifacts of that terminal in ${addr}. Reload the page.`);
-    for (const id of ids) await this.hideArtifact(addr, id, 'cleared');
+    this.requireConnected(addr);
+    const ids = new Set(this.artifacts.filter((each) => each.addr === addr && each.artifact.terminalId === terminalId).map((each) => each.artifact.id));
+    if (!ids.size) throw new Error(`No artifacts of that terminal in ${addr}. Reload the page.`);
+    // All of them in one command, then off the list in one step: nothing reads the list in between.
+    await clearArtifactFiles(addr, [...ids]);
+    this.artifacts = this.artifacts.filter((each) => each.addr !== addr || !ids.has(each.artifact.id));
+    this.artifactsAt.set(addr, Date.now());
   }
 
   /** The machines of these clone addresses, each once, in their order: ssh alias (null: this machine) and name. */
@@ -2289,7 +2293,7 @@ export class GithubService {
   judge(item: DashItem): Promise<AiVerdict> {
     // judgeItem() rewrites a checkout row's html_url when it finds the PR, so the key is taken before it runs.
     const key = rowKey(item);
-    return coalesce(this.judging, key, () => judgeItem(item, { login: this.username, teams: this.teams }).then(
+    return coalesce(this.judging, key, () => judgeItem(item, { login: this.username, teams: this.teams }, (url) => this.listedPr(url)).then(
       (ai) => {
         item.ai = { ...ai, pushed: this.pushedOf(item, ai) }; delete item.aiFailed; delete item.aiError; this.failedAt.delete(key);
         this.judgedAt.set(key, Date.now());
@@ -2304,6 +2308,11 @@ export class GithubService {
         throw err;
       },
     ));
+  }
+
+  /** The row a PR has among my own PRs or the ones my review was asked for. */
+  private listedPr(url: string): DashItem | undefined {
+    return [...this.rows.values()].find((row) => row.html_url === url && (row.section === 'mine' || row.section === 'review'));
   }
 
   /** Write the verdicts down a few seconds after the last one landed: a sweep lands dozens in a row. */
@@ -2369,15 +2378,15 @@ export class GithubService {
     const clone = this.cloneFor(item, ai);
     // A checkout with terminals gets its agents' stall checks, and nothing more (checkEndedTurns).
     if (!clone || this.withTerminals.has(clone.path)) return;
+    const inSync = clone.localHead && clone.localHead === clone.trackingHead;
+    if (!item.html_url && !clone.dirty && inSync && ['main', 'master'].includes(clone.currentBranch ?? '')) return;
     const progress = this.progressOf(url);
     const review = this.isReview(url);
-    // Left out while there was no news since the start: the answers given before a restart stay valid.
-    const news = this.news.get(clone.path);
-    const key = deepKey(item, ai, clone, news ? `${progress.stamp}/news ${news}` : progress.stamp, review);
+    const key = deepKey(item, ai, clone, progress.stamp, review);
     // A branch without a PR has no such moment — its row's date is the scan's — and comes after every PR.
     const changedAt = item.html_url ? item.updated_at : '';
     const known = this.deeps.get(url);
-    if (known?.key === key) {
+    if (known?.key === key && (known.state !== 'failed' || Date.now() - known.landedAt < DEEP_FAILURE_RETRY_MS)) {
       known.updatedAt = changedAt;
       // Still the answer shown: its cache entry is in use, and outlives cleanAiCache() for a restart to find.
       touchCacheEntry(key);
@@ -2423,6 +2432,7 @@ export class GithubService {
         },
         (err: Error) => {
           deep.state = 'failed';
+          deep.landedAt = Date.now();
           if (this.deeps.get(url) === deep) this.setJudging(clone.path, false);
           console.error(`in-depth judgement failed for ${item.repo}#${item.number}:`, err.message);
         },
@@ -2486,11 +2496,8 @@ export class GithubService {
   }
 
   /**
-   * Something happened in a checkout the judge has not seen — its terminals
-   * printed, an agent wrote a status, attached an artifact or changed its list:
-   * the judge is asked again once the news has been quiet for NEWS_QUIET_MS, so
-   * a burst of it is one question. News that never stops is asked about after
-   * NEWS_MAX_WAIT_MS all the same.
+   * Recheck eligibility after checkout activity settles. An unchanged review key
+   * reuses the verdict. NEWS_MAX_WAIT_MS bounds the debounce.
    */
   private hasNews(addr: string): void {
     // A checkout with terminals has no judge to wait for: its stall check runs on its own clocks.
@@ -2501,7 +2508,6 @@ export class GithubService {
     const since = due?.since ?? Date.now();
     const timer = setTimeout(() => {
       this.newsDue.delete(addr);
-      this.news.set(addr, Date.now());
       const row = [...this.rows.values()].find((candidate) => candidate.ai && this.cloneFor(candidate, candidate.ai)?.path === addr);
       // No run came of it (nothing to judge there): no newer status is on its way.
       if (!row || !this.deepen(row, row.ai!)) this.setJudging(addr, false);
@@ -2524,7 +2530,7 @@ export class GithubService {
       const subject = deepSubject(row);
       for (const change of changes) this.applyTodo(subject, change, change.by, !change.user);
       void writeTodoList(addr, this.listOf(subject)).catch((err: Error) => console.error(`TODO list of ${addr}:`, err.message));
-      // An agent's changes leave the checklist's stamp alone, as the judge's do: they are news, and the judge looks again.
+      // Agent and judge edits leave the checklist stamp alone. A manual edit or refresh can request another review.
       this.hasNews(addr);
     }
   }
@@ -2564,7 +2570,8 @@ export class GithubService {
   addItem(subject: string, title: string): void {
     const item = title.trim();
     if (!item) throw new Error('The new TODO item is empty.');
-    if (!this.deeps.has(subject)) throw new Error('That checkout has no checklist. Reload the page.');
+    // The list is the saved one (TodoProgress), there before the judge has read the checkout, and for good where terminals keep the judge away.
+    if (![...this.rows.values()].some((row) => deepSubject(row) === subject)) throw new Error('That checkout is gone. Reload the page.');
     this.progress.add(subject, item, false);
     this.redeepen(subject);
   }
@@ -3114,6 +3121,24 @@ export class GithubService {
     if (exit === 0) await bringVsCodeForward();
   }
 
+  /** The fetch from origin each clone has running now. */
+  private fetching = new Map<string, Promise<void>>();
+
+  /**
+   * `git fetch origin` in a clone, one at a time: whoever asks while one runs
+   * waits for that one. The checkout dialog starts a fetch as it opens, and a
+   * branch clicked before it ended started a second one, which failed on the
+   * first one's ref locks ("cannot lock ref") and took the checkout down with
+   * it — most times, in a repository whose fetch takes ten seconds (2026-12-18).
+   */
+  private fetchOrigin(addr: string): Promise<void> {
+    const running = this.fetching.get(addr);
+    if (running) return running;
+    const fetch = runIn(addr, 'git', ['fetch', 'origin', '--prune', '--quiet']).then(() => undefined).finally(() => this.fetching.delete(addr));
+    this.fetching.set(addr, fetch);
+    return fetch;
+  }
+
   /**
    * Check `branch` out in a clone. Another branch is another stretch of work,
    * and what belongs to this one is asked about in two parts, each in a dialog
@@ -3132,7 +3157,7 @@ export class GithubService {
       const artifacts = await countArtifacts(addr);
       if (artifacts) return { ask: 'artifacts', sessions: [], artifacts, log: false };
     }
-    if (await hasOrigin(addr)) await runIn(addr, 'git', ['fetch', 'origin']);
+    if (await hasOrigin(addr)) await this.fetchOrigin(addr);
     await runIn(addr, 'git', ['checkout', branch]);
     // Only now, on the new branch. A fetch that timed out or a checkout git
     // refused leaves the clone where it was — with everything it had.
@@ -3156,7 +3181,7 @@ export class GithubService {
    */
   async branches(item: DashItem, fetch: boolean): Promise<CheckoutBranches> {
     const addr = this.cloneAddr(item._checkoutPath ?? '');
-    if (fetch && await hasOrigin(addr)) await runIn(addr, 'git', ['fetch', 'origin', '--prune', '--quiet']);
+    if (fetch && await hasOrigin(addr)) await this.fetchOrigin(addr);
     const refs = await runIn(addr, 'git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin']);
     const names = [...new Set(refs.split('\n').filter(Boolean).map((ref) => ref.replace(/^refs\/(heads|remotes\/origin)\//, '')))].filter((name) => name !== 'HEAD');
     const head = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
@@ -3263,6 +3288,6 @@ export const githubService = new GithubService();
 /** What each kind of answer is called, to the model that writes a rule against it. */
 const BAD_LABELS: Record<PromptId, string> = {
   prStatus: 'status', prCorrespondence: 'status', issueStatus: 'status', issueCorrespondence: 'status', deepJudge: 'status',
-  nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopUnanswered: 'refusal', stopNeeds: 'refusal', stopStalling: 'refusal', stopGaveUp: 'refusal', stopReportsAttached: 'refusal', stopCoopWrite: 'refusal', reportOneDecision: 'refusal', reportScreenshots: 'refusal', reportRules: 'refusal', reportInsight: 'refusal',
+  nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopUnanswered: 'refusal', stopNeeds: 'refusal', stopStalling: 'refusal', stopAttachmentRequired: 'refusal', stopCoopWrite: 'refusal', reportDecision: 'refusal',
   needsMe: 'notification triage', reviewReason: 'review request reason',
 };

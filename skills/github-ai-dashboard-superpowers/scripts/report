@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -14,8 +14,7 @@ const HELP = `report — build a report for the user one call at a time, then at
 A report is a change (two sides: before and after) or a decision (options to
 choose from). A change shows only the difference between its two sides: why, what
 is not verified, the choice and its alternatives go in your terminal message. You never write its JSON or HTML.
-Every argument is a named flag. Every call prints the report's outline, with
-the section ids (s1, s2…) the next calls take as --section.
+New sections print IDs for --section and --under. Use report show for the outline.
 
 START
   report new --report login-race --kind change|decision --title "…" --what-problem "…" [--summary "…"]
@@ -24,11 +23,11 @@ START
          a decision's --title is the question you ask in the prompt tool, word for word (at most 60 words),
          and its options (report option) are the prompt tool's, the same names in the same order
   report set --report login-race [--title "…"] [--what-problem "…"] [--summary "…"]
-  report option --report login-race --letter A --name 'master \`a1b2c3d\`' [--url …] [--color green|red|grey]
+  report option --report login-race --letter A --name 'master \`a1b2c3d\`' [--color green|red|grey]
          the report's sides, one call each, the same command for every kind of report:
          a change has two, A (before, default "Before", red) and B (after, default "After", green):
-         a name of at most six words, a link it may carry (a PR, a commit; side B's pull request also
-         links every line number of the code diffs to GitHub), a color for its name, arrows, outcome and bars.
+         a name of at most six words and a color for its name, arrows, outcome and bars.
+         Write URLs directly in report prose to create links.
          A decision has two to four, each with --summary "…" (what it does), one of them --recommended,
          and a color (default grey). Run it again with the same letter to change a side.
          Text in \`backticks\` is copied with a click: --name 'PR #42 \`fix-logout\`' (a branch, a commit);
@@ -80,7 +79,8 @@ CODE
   report note --report scan-timeout --section s1 --file server/scan.ts --label "Timeout raised"
          --old-line-containing "timeout = 500" --old-note "too short"
          --new-line-containing "timeout = 2000" --new-note "waits 2 s"
-         each arrow has its side's color
+         each arrow has its side's color; [--color green|red|grey] gives the label and its arrows one of their own,
+         to sort the notes of one diff into kinds: say in --summary what each color means
          [--old-last-line-containing "…"] [--new-last-line-containing "…"]   a range of lines, boxed
          [--old-match 2] [--new-match 2]   the text is on several identical lines: which one, counted from 1
          top to bottom (the refusal lists them). A range ends at the first line holding its
@@ -91,8 +91,8 @@ CODE
          report coverage counts it as explained nowhere until another report notes it.
   report code --report pick-x --file src/a.ts --option-version worktree --option-version file:/tmp/b/a.ts …
          a decision: the file in each option, one --option-version per option in their order (worktree,
-         index, a commit, or file:<path> for an option you built and saved as a file). One column per
-         option, each diffed against the first, what they share folded
+         index, a commit, or file:<path> for an option you built and saved as a file). Pairs use the standard annotated diff
+         and accept --old-version/--new-version. Three or four options use one column per option.
   report note --report pick-x --section s1 --file src/a.ts --label "Who goes first"
          --target-option 1 --target-line-containing "…" --target-note "…"   (once per option it points at)
          [--target-match 2]   the same flags on a change: option 1 is the old side, 2 the new one
@@ -127,21 +127,13 @@ FINISH
          read it before you ask; a screen drawn in characters instead of a screenshot shows here
   report show --report r          the outline, and every problem attach would refuse it for:
          the rules it breaks, then the red boxes and console errors of its page in headless Chrome
-  report attach --report r --artifact-title "Fixed: token refresh raced the logout"
-         builds it and loads it in headless Chrome first; a report that breaks a rule
-         or draws a red box is not attached, and every problem is printed
-  report ask --report pick-layout --unique-chat-id new [--artifact-title "Decide: settings layout"] [--reply "…"]
-         --unique-chat-id: new for a new decision, its chat starting empty; the id the last ask printed to ask the
-         same decision again, its chat kept
-         a decision only: attaches it like attach, asks the user on the dashboard, and returns.
-         The pick ("A: One long page", "A: One long page — keep the old button", or the user's own
-         words) reaches you through scripts/updates wait. Asking the same report again makes a new
-         version and withdraws the older one
-  report withdraw --report pick-layout
-         the decision is outdated: its page stops taking a pick
-         AI checks judge it first and may refuse it. Fix what you can; what you cannot or should not
-         (evidence that cannot be had, a cost out of proportion to the decision), answer with
-         --reply "<what, why, and what the report shows instead>": the checks weigh it next round
+  report attach --report r [--artifact-title "Headline"]   defaults to the report title
+  report ask --report pick-layout [--new-decision] [--artifact-title "Headline"]
+         One AI review per report per session. Structure and rendering checked every time.
+         Checks and attaches a decision, replacing its pending version. Read the pick with scripts/updates wait.
+         One pending decision per terminal. Wait for its answer or withdraw it before starting another.
+         Continues this decision. Use --new-decision to start with an empty chat.
+  report withdraw --report pick-layout    stop accepting picks
   report remove --report r --part s3     a section (s3) with everything under it, a mark (s3.m1),
          a file (s3.f1), a note (s3.f1.n1) or a hide (s3.f1.h1)
   report remove --report r --whole-report
@@ -172,54 +164,91 @@ const TOP = gitOk.stdout.trim();
 // In the dashboard's folder for this checkout, outside the project (scripts/checkout-dir).
 const STORE = join(execFileSync('sh', [join(HERE, 'checkout-dir')], { encoding: 'utf8' }).trim(), 'reports');
 
-/**
- * The title of another decision this terminal asked that still waits for its pick, or null. The same as the hooks'
- * waitingDecisions (hooks/context.ts): an artifact of this terminal (meta terminal_id, as scripts/artifact sets it)
- * with an `ask`, no `answer`, and its `report ask` still running. A report asked again is not "another".
- */
-/** Withdraws the report's asked version, if it still waits: its page stops taking a pick. Whether there was one. */
-function withdrawAsk(slug, why) {
-  const asking = join(dirOf(slug), 'asking');
-  const id = existsSync(asking) ? readFileSync(asking, 'utf8').trim() : '';
-  const folder = id && join(dirname(STORE), 'artifacts', id);
-  if (!folder || !existsSync(join(folder, 'ask')) || existsSync(join(folder, 'answer')) || existsSync(join(folder, 'stopped'))) return false;
+/** Withdraw only the version that is live in this terminal. */
+function withdrawAsk(slug, why, rows = terminalArtifacts(terminalId())) {
+  const folder = pendingAsk(rows, slug)?.folder;
+  if (!folder) return false;
   writeFileSync(join(folder, 'stopped'), why);
   return true;
 }
 
-function pendingAsk(slug) {
-  const terminal = process.env.TMUX
-    ? (() => { const session = execFileSync('tmux', ['display-message', '-p', '-t', process.env.TMUX_PANE ?? '', '#{session_id}'], { encoding: 'utf8' }).trim(); return `${session}@${execFileSync('tmux', ['display-message', '-p', '-t', session, '#{session_created}'], { encoding: 'utf8' }).trim()}`; })()
-    : '';
+// Read immutable artifact copies. The live report.md already contains the next draft.
+function terminalArtifacts(terminal) {
   const store = join(dirname(STORE), 'artifacts');
-  // Only a report's newest ask can wait, and none of a report answered on any version: its older asks, never
-  // closed before the `stopped` mark existed, blocked every new ask from their terminal (2026-12-16).
-  const newest = new Map();
-  const answered = new Set();
-  for (const id of (existsSync(store) ? readdirSync(store) : []).sort()) {
+  const rows = [];
+  for (const id of existsSync(store) ? readdirSync(store).sort() : []) {
     const folder = join(store, id);
-    if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'meta'))) continue;
-    const meta = Object.fromEntries(readFileSync(join(folder, 'meta'), 'utf8').split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
-    if ((meta.terminal_id ?? '') !== terminal || basename(dirname(meta.source ?? '')) === slug) continue;
-    if (existsSync(join(folder, 'answer'))) answered.add(meta.file);
-    newest.set(meta.file, { folder, title: meta.title ?? id });
+    const path = join(folder, 'meta');
+    if (!existsSync(path)) continue;
+    const meta = Object.fromEntries(readFileSync(path, 'utf8').trimEnd().split('\n').map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+    if ((meta.terminal_id ?? '') === terminal && meta.file && basename(meta.file) === meta.file) rows.push({ id, folder, meta });
   }
-  for (const [file, { folder, title }] of newest) {
-    // An ask from before picks came through `updates wait` carries the pid of the process that waited for it: gone, it waits no more.
+  return rows;
+}
+
+function decisionThread(slug, rows) {
+  const versions = [], replies = [];
+  const flat = (text) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+  for (const { id, folder, meta } of rows) {
+    const file = join(folder, 'file', meta.file);
+    if (meta.question) replies.push({ meta, file });
+    if (meta.file !== slug + '.html' || !existsSync(join(folder, 'ask'))) continue;
+    const ask = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8'));
+    const answer = join(folder, 'answer');
+    versions.push({ id, meta, file, ask, user: existsSync(answer) ? readFileSync(answer, 'utf8').trim() : '' });
+  }
+  const latest = versions.at(-1);
+  if (!latest) return null;
+  const since = latest.meta.chat_since || versions[0].meta.created;
+  const thread = latest.ask.thread;
+  const current = versions.filter(v => thread ? v.ask.thread === thread : v.meta.created >= since);
+  const posts = current.map(({ meta, file, ask, user }) => {
+    let report = ask.question;
+    if (existsSync(file)) {
+      const data = readFileSync(file, 'utf8').match(/<script type="application\/json" id="report">([\s\S]*?)<\/script>/);
+      if (data) report = markdownOf(JSON.parse(data[1]));
+    }
+    return { at: meta.created, report, user };
+  });
+  for (const { meta, file } of replies) {
+    const belongs = meta.question_id
+      ? current.some(v => meta.question_id === `chat-${v.id}`)
+      : current.some(v => v.meta.created <= meta.created && flat(v.user).includes(flat(meta.question)));
+    if (belongs && existsSync(file)) {
+      posts.push({ at: meta.created, question: meta.question, agent: readFileSync(file, 'utf8') });
+    }
+  }
+  return { since, thread, posts: posts.sort((a, b) => a.at.localeCompare(b.at)) };
+}
+
+function terminalId() {
+  return process.env.TMUX
+    ? execFileSync('tmux', ['display-message', '-p', '-t', process.env.TMUX_PANE ?? '', '#{session_id}@#{session_created}'], { encoding: 'utf8' }).trim()
+    : '';
+}
+
+// Match dashboard versioning: a previous answer settles only its own version.
+function pendingAsk(rows, only) {
+  const newest = new Map(rows.map(row => [row.meta.file, row]));
+  for (const [file, { folder, meta }] of newest) {
+    const report = basename(file, '.html');
+    if (only && only !== report) continue;
+    if (!existsSync(join(folder, 'ask')) || existsSync(join(folder, 'answer')) || existsSync(join(folder, 'stopped'))) continue;
     const { pid } = JSON.parse(readFileSync(join(folder, 'ask'), 'utf8'));
     if (pid && spawnSync('kill', ['-0', String(pid)]).status !== 0) continue;
-    // Asked, not picked and not withdrawn (stopped): it still waits for the user.
-    if (!answered.has(file) && !existsSync(join(folder, 'stopped'))) return `"${title}"`;
+    return { folder, report, title: meta.title || report };
   }
   return null;
 }
+
+const proseReminder = 'Do not restate the question in prose. The user will not read it there and the stop hook will reject it.';
 
 // ---- arguments: every one a named flag. Each command lists the flags it takes:
 // `one` once, `many` repeatable, `bool` alone. Anything else is refused, never ignored.
 const FLAGS = {
   new: { one: ['report', 'kind', 'title', 'what-problem', 'summary'] },
   set: { one: ['report', 'title', 'what-problem', 'summary'] },
-  option: { one: ['report', 'letter', 'name', 'summary', 'color', 'url'], bool: ['recommended'] },
+  option: { one: ['report', 'letter', 'name', 'summary', 'color'], bool: ['recommended'] },
   screenshots: { one: ['report', 'under', 'title', 'crop-top', 'crop-height'], many: ['image'] },
   console: { one: ['report', 'under', 'title', 'command'], many: ['output-file'] },
   mark: { one: ['report', 'section', 'label', 'position', 'ring-radius'], many: ['target-screenshot', 'target-option', 'target-x', 'target-y', 'target-note', 'target-line-containing'] },
@@ -227,7 +256,7 @@ const FLAGS = {
   'record-side': { one: ['report', 'side', 'video', 'title'] },
   step: { one: ['report', 'side', 'step'] },
   code: { one: ['report', 'under', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'], many: ['option-version'] },
-  note: { one: ['report', 'section', 'file', 'label', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note'], many: ['target-option', 'target-line-containing', 'target-note', 'target-match'] },
+  note: { one: ['report', 'section', 'file', 'label', 'color', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note'], many: ['target-option', 'target-line-containing', 'target-note', 'target-match'] },
   align: { one: ['report', 'section', 'file', 'algorithm'], many: ['keep-paired-line-containing'] },
   hide: { one: ['report', 'section', 'file', 'from-line-containing', 'to-line-containing', 'rows-around-notes'], bool: ['all-but-rows-near-notes'] },
   measure: { one: ['report', 'under', 'title', 'how', 'unit'], many: ['row-label', 'values'] },
@@ -238,7 +267,7 @@ const FLAGS = {
   show: { one: ['report'] },
   text: { one: ['report'] },
   attach: { one: ['report', 'artifact-title'] },
-  ask: { one: ['report', 'unique-chat-id', 'artifact-title', 'reply'] },
+  ask: { one: ['report', 'artifact-title'], bool: ['new-decision'] },
   list: {},
   coverage: { one: ['old-version', 'new-version'] },
 };
@@ -403,7 +432,7 @@ function pngSize(slug, name) {
   return null;
 }
 
-// ---- the outline every call prints
+// ---- the outline for report show
 function outline(slug, r) {
   const out = [`${r.kind} report "${slug}": ${r.title}`, `  problem: ${r.problem || '(none yet: report set --what-problem)'}`];
   if (r.sides) out.push(...r.sides.map((x, i) => `  ${i ? 'right' : 'left'} side: ${x.name}${x.url ? ` <${x.url}>` : ''}`));
@@ -429,17 +458,49 @@ function outline(slug, r) {
 
 // ---- code: the diff comes from git, a note finds its line by text
 function side(path, where) {
+  const file = fileOf(path, where);
+  if (!file && where.startsWith('file:')) refuse(`${path}: no file ${resolve(where.slice(5))} for "${where}"`);
+  return file ? file.toString('utf8') : '';
+}
+/** A file's bytes in one version; null when that version has no such file. */
+function fileOf(path, where) {
   // A version that is not in git: an option built and saved as a file of its own (a decision's --option-version file:<path>).
-  if (where.startsWith('file:')) {
-    const file = resolve(where.slice(5));
-    return existsSync(file) ? readFileSync(file, 'utf8') : refuse(`${path}: no file ${file} for "${where}"`);
-  }
-  if (where === 'worktree') return existsSync(join(TOP, path)) ? readFileSync(join(TOP, path), 'utf8') : '';
+  const disk = where.startsWith('file:') ? resolve(where.slice(5)) : where === 'worktree' ? join(TOP, path) : null;
+  if (disk) return existsSync(disk) && statSync(disk).isFile() ? readFileSync(disk) : null;
   if (where !== 'index' && spawnSync('git', ['rev-parse', '--verify', '--quiet', `${where}^{commit}`], { cwd: TOP }).status !== 0) refuse(`${path}: "${where}" is not a commit, nor "worktree" or "index"`);
   const ref = where === 'index' ? `:${path}` : `${where}:${path}`;
-  // Only a file missing from that side is "": cat-file -e answers just that.
-  if (spawnSync('git', ['cat-file', '-e', ref], { cwd: TOP }).status !== 0) return '';
-  return execFileSync('git', ['show', ref], { cwd: TOP, encoding: 'utf8', maxBuffer: 1 << 28 });
+  // Only a file missing from that side is null: cat-file -e answers just that.
+  if (spawnSync('git', ['cat-file', '-e', ref], { cwd: TOP }).status !== 0) return null;
+  return execFileSync('git', ['show', ref], { cwd: TOP, maxBuffer: 1 << 28 });
+}
+const PICTURE_MAX = 5 * 1024 * 1024;
+/**
+ * The pictures a Markdown file shows, in each version compared: `sides` has a key for each path as it is written, `data` each
+ * picture once. A path is read from the same version as the text, so the old picture stands next to the new one.
+ * Null for any other file, or one with no picture of its own (one on the web is the browser's to load).
+ */
+function picturesOf(versions) {
+  if (!/\.(md|markdown)$/i.test(versions.at(-1).path)) return null;
+  const data = {}, sides = versions.map(({ path, where, text }) => {
+    const found = {};
+    const paths = [...text.matchAll(/!\[[^\]]*\]\(\s*<?([^()\s<>]+)|<img\s[^>]*?\bsrc\s*=\s*["']([^"']+)|^ {0,3}\[[^\]]+\]:\s+<?([^\s>]+)/gim)].map((m) => m[1] ?? m[2] ?? m[3]);
+    for (const src of new Set(paths)) {
+      const name = src.replace(/[?#].*$/, '').replace(/(?:%[\da-f]{2})+/gi, (hex) => Buffer.from(hex.replace(/%/g, ''), 'hex').toString()), type = MIME[extname(name).toLowerCase()];
+      if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(src) || !type?.startsWith('image/')) continue;
+      const saved = where.startsWith('file:');
+      const root = saved ? dirname(resolve(where.slice(5))) : TOP;
+      const at = name.startsWith('/') ? join(root, name) : resolve(root, saved ? '.' : dirname(path), name);
+      // A picture lies in the project (for a saved file, in its folder): a path out of it is not read.
+      if (!at.startsWith(`${root}/`)) continue;
+      const bytes = fileOf(at.slice(root.length + 1), saved ? `file:${at}` : where);
+      if (!bytes || bytes.length > PICTURE_MAX) continue;
+      const key = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+      data[key] = `data:${type};base64,${bytes.toString('base64')}`;
+      found[src] = key;
+    }
+    return found;
+  });
+  return Object.keys(data).length ? { data, sides } : null;
 }
 /** git's diff of two texts. `align`: the diff algorithm and the anchors (`git diff --anchored`) that keep moved lines paired with their own. */
 function diffOf(oldText, newText, align = {}) {
@@ -570,7 +631,7 @@ function optionsFile(f) {
   const texts = f.versions.map((v) => side(f.path, v));
   if (texts.every((t) => t === texts[0])) refuse(`${f.path}: the same in every option (${f.versions.join(', ')}): nothing to compare`);
   const annotations = f.notes.map((nt) => ({
-    label: nt.label,
+    label: nt.label, color: nt.color,
     targets: nt.targets.map((t) => {
       const lines = texts[t.side].split('\n');
       const at = lines.flatMap((l, i) => (l.includes(t.at) ? [i + 1] : []));
@@ -602,7 +663,7 @@ function codeFile(f) {
       const end = lineOf(all, to, which, `${what} --${which}-last-line-containing`, { after: line });
       return end === line ? { line } : { line, to: end };
     };
-    return { label: nt.label,
+    return { label: nt.label, color: nt.color,
       left: nt.old != null ? { ...sideOf('old', nt.old, nt.oldTo, nt.oldMatch), note: nt.oldNote } : null,
       right: nt.new != null ? { ...sideOf('new', nt.new, nt.newTo, nt.newMatch), note: nt.newNote } : null };
   };
@@ -633,17 +694,26 @@ function codeFile(f) {
 }
 
 // ---- the built page
-const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.gif': 'image/gif', '.webp': 'image/webp' };
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.gif': 'image/gif', '.webp': 'image/webp', '.webm': 'video/webm', '.mp4': 'video/mp4' };
 const inline = (slug, name) => `data:${MIME[extname(name)] || 'application/octet-stream'};base64,${readFileSync(join(dirOf(slug), name)).toString('base64')}`;
-/** The report as the page reads it: diffs from git, images inlined. */
+/** The report as the page reads it: diffs from git, images and videos inlined. report.html is the whole report: a copy of that one file shows all of it. */
 function built(slug, r) {
   return {
     ...r,
     sections: r.sections.map((s) => {
-      if (s.type === 'code' && r.kind === 'decision') return { ...s, files: s.files.map(optionsFile) };
-      if (s.type === 'code') return { ...s, files: s.files.map((f) => { const { cover: _, ...page } = codeFile(f); return page; }) };
+      if (s.type === 'code') {
+        const files = s.files.map((f) => {
+          const { cover: _, ...page } = f.versions ? optionsFile(f) : codeFile(f);
+          const [from, to] = f.versions ? [] : texts(f);
+          const pictures = picturesOf(f.versions ? f.versions.map((where, i) => ({ path: f.path, where, text: page.texts[i] }))
+            : [{ path: f.oldPath || f.path, where: f.from, text: from }, { path: f.path, where: f.to, text: to }]);
+          return pictures ? { ...page, pictures } : page;
+        });
+        return { ...s, files };
+      }
       // A command's output (report console) has no picture: the page draws its text.
       if (s.type === 'shots') return { ...s, shots: s.shots.map(({ image, ...shot }) => ({ ...shot, ...(image ? { src: inline(slug, image) } : {}) })) };
+      if (s.type === 'screencast') return { ...s, sides: s.sides.map((x) => (x?.video ? { ...x, video: inline(slug, x.video) } : x)) };
       return s;
     }),
   };
@@ -743,7 +813,8 @@ function redBoxes(file) {
   const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
   const boxes = [...r.stdout.matchAll(/<div class="broken">([^<]*)/g)].map((m) => unescape(m[1]).replace(/^This is broken: /, ''));
   // Chrome writes: CONSOLE(<line>)] "<message>", source: <url> — the message may hold quotes of its own.
-  const errors = [...r.stderr.matchAll(/CONSOLE[^"]*"(.*)", source: /g)].map((m) => m[1].replace(/^Error: /, '')).filter((e) => !boxes.some((b) => e.includes(b)));
+  // A picture on the web that does not load is said on the page, in its place: no fault of the report.
+  const errors = [...r.stderr.matchAll(/CONSOLE[^"]*"(.*)", source: (\S*)/g)].filter((m) => !(m[1].startsWith('Failed to load resource') && /^https?:/.test(m[2]))).map((m) => m[1].replace(/^Error: /, '')).filter((e) => !boxes.some((b) => e.includes(b)));
   return [...boxes.map((b) => `red box: ${b}`), ...errors.map((e) => `console: ${e}`)];
 }
 
@@ -769,7 +840,10 @@ function rules(r) {
       });
     }
     if (s.type === 'steps' && s.outcomes.length !== n) out.push(`${s.id} has ${s.outcomes.length} outcomes and the report ${n} sides: remove it (report remove --report ${r.slug} --part ${s.id}) and add it again with one outcome per side`);
-    if (s.type === 'code' && r.kind !== 'decision') s.files.forEach((f, i) => { if (!f.notes.length && codeFile(f).total.hunks) out.push(`${s.id}.f${i + 1} ${f.path}: no note, so none of its lines is shown: report note --report ${r.slug} --section ${s.id} --file ${f.path} --label "…" --old-line-containing "…" --new-line-containing "…" …, or report remove --report ${r.slug} --part ${s.id}.f${i + 1}`); });
+    if (s.type === 'code') s.files.forEach((f, i) => {
+      if (r.kind === 'decision' && (f.versions?.length ?? 2) !== n) out.push(`${s.id}: rebuild code for ${n} options`);
+      if (!f.versions && !f.notes.length && codeFile(f).total.hunks) out.push(`${s.id}.f${i + 1} ${f.path}: no note, so none of its lines is shown: report note --report ${r.slug} --section ${s.id} --file ${f.path} --label "…" --old-line-containing "…" --new-line-containing "…" …, or report remove --report ${r.slug} --part ${s.id}.f${i + 1}`);
+    });
   }
   return out;
 }
@@ -807,7 +881,6 @@ const COMMANDS = {
     const key = a.one('letter');
     if (!/^[A-Z]$/.test(key || '')) refuse('--letter is one capital letter: A, B, C…');
     if (r.kind !== 'decision') return changeSide(a, r, key);
-    if (a.has('url')) refuse('--url is for a change report\'s sides (a pull request, a commit); a decision\'s option links nowhere');
     const o = { key, name: limit('--name', need('--name', a.one('name')), 12), summary: limit('--summary', need('--summary', a.one('summary')), 45), recommended: a.has('recommended'),
       color: a.has('color') ? color('--color', a.one('color')) : 'grey' };
     if (o.recommended) for (const x of r.options) x.recommended = false;
@@ -914,7 +987,8 @@ const COMMANDS = {
   },
   code(a, r) {
     const path = need('--file', a.one('file')).replace(/^\.\//, '');
-    if (r.kind === 'decision') {
+    if (r.kind === 'decision' && r.options.length !== 2) {
+      if (r.options.length < 2) refuse('Add the options before comparing files');
       // One version of the file per option, in their order: each option's column, diffed against the first.
       if (['old-version', 'new-version', 'old-file', 'algorithm'].some((x) => a.has(x))) refuse('a decision\'s code takes one --option-version per option, not --old-…/--new-…');
       const versions = a.all('option-version');
@@ -924,10 +998,13 @@ const COMMANDS = {
       if (a.has('add-to-section')) { section(r, a.one('add-to-section'), 'code').files.push(f); return; }
       return addSection(r, { type: 'code', title: a.one('title') || 'The code', files: [f] });
     }
-    if (a.has('option-version')) refuse('--option-version is for a decision; a change takes --old-version and --new-version');
+    const versions = a.all('option-version');
+    if (versions.length && (r.kind !== 'decision' || versions.length !== 2 || a.has('old-version') || a.has('new-version'))) {
+      refuse('Use --old-version and --new-version or two --option-version flags for a decision pair');
+    }
     const algorithm = a.one('algorithm');
     if (algorithm && !ALGORITHMS.includes(algorithm)) refuse(`--algorithm is ${ALGORITHMS.join(', ')}`);
-    const f = { path, from: a.one('old-version') || 'HEAD', to: a.one('new-version') || 'worktree', notes: [], hides: [], align: { algorithm, anchors: [] } };
+    const f = { path, from: versions[0] || a.one('old-version') || 'HEAD', to: versions[1] || a.one('new-version') || 'worktree', notes: [], hides: [], align: { algorithm, anchors: [] } };
     if (a.has('old-file')) f.oldPath = a.one('old-file').replace(/^\.\//, '');
     if (shownIn(r, f)) refuse(`${path} (${f.from}..${f.to}) is in ${shownIn(r, f)} already: note it there`);
     codeFile(f);
@@ -958,7 +1035,8 @@ const COMMANDS = {
 
   note(a, r) {
     const f = codeOf(a, r);
-    if (r.kind === 'decision') {
+    const own = a.has('color') ? { color: color('--color', a.one('color')) } : {};
+    if (f.versions) {
       if (['old', 'new'].some((w) => ['line-containing', 'note'].some((x) => a.has(`${w}-${x}`)))) refuse('a decision\'s code takes --target-option, --target-line-containing and --target-note, once per option the note points at');
       const targets = groups(a, ['target-option', 'target-line-containing', 'target-note'], ['target-match']).map((t, i) => {
         const side = number(`--target-option ${i + 1}`, t['target-option']) - 1;
@@ -967,7 +1045,7 @@ const COMMANDS = {
         return { side, at: t['target-line-containing'], match, note: drawn(`--target-note ${i + 1}`, t['target-note'], 6) };
       });
       if (!targets.length) refuse('a note needs at least one target: --target-option, --target-line-containing, --target-note');
-      const nt = { label: drawn('--label', need('--label', a.one('label')), 23), targets };
+      const nt = { label: drawn('--label', need('--label', a.one('label')), 23), ...own, targets };
       const resolved = optionsFile({ ...f, notes: [nt] }).annotations[0];
       f.notes.push(nt);
       say(`${f.path}: "${nt.label}" ${resolved.targets.map((t) => `${sideNames(r)[t.side].split(':')[0]} line ${t.line}`).join(', ')}`);
@@ -993,7 +1071,7 @@ const COMMANDS = {
     const old = sideOf('old'), nw = sideOf('new');
     if (!old && !nw) refuse('a note points at the old side (--old-line-containing, --old-note), the new side (--new-…), or both');
     const nt = {
-      label: drawn('--label', need('--label', a.one('label')), 23),
+      label: drawn('--label', need('--label', a.one('label')), 23), ...own,
       ...(old ? { old: old.at, oldTo: old.to, oldMatch: old.match, oldNote: old.note } : {}),
       ...(nw ? { new: nw.at, newTo: nw.to, newMatch: nw.match, newNote: nw.note } : {}),
     };
@@ -1131,15 +1209,10 @@ function sideNames(r) {
 function changeSide(a, r, key) {
   const i = ['A', 'B'].indexOf(key);
   if (i < 0) refuse('a change report has two sides: --letter A (before) and B (after)');
-  if (a.has('summary') || a.has('recommended')) refuse('a change\'s side is a name, a color and a link: --summary and --recommended are for a decision\'s options');
+  if (a.has('summary') || a.has('recommended')) refuse('a change\'s side is a name and a color: --summary and --recommended are for a decision\'s options');
   const was = r.sides[i];
-  const url = a.has('url') ? a.one('url') : was.url;
-  if (url && !/^https?:\/\/\S+$/.test(url)) refuse(`--url is a web address (https://…), not "${url}"`);
-  r.sides[i] = { name: limit('--name', a.one('name') || was.name, 6), ...(url ? { url } : {}), color: a.has('color') ? color('--color', a.one('color')) : was.color };
+  r.sides[i] = { ...was, name: limit('--name', a.one('name') || was.name, 6), color: a.has('color') ? color('--color', a.one('color')) : was.color };
   if (r.sides[0].name.toLowerCase() === r.sides[1].name.toLowerCase()) refuse('sides A and B have the same name');
-  // Side B's pull request links every line number of the code diffs to GitHub.
-  const pr = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/.exec(r.sides[1].url || '');
-  r.pr = pr ? { url: pr[0], repo: pr[1], sha: git(['rev-parse', 'HEAD']).trim() } : null;
 }
 /** The fewest pixels a screenshot of an app shows from top to bottom: a narrow strip hides where on the page the difference is. */
 const MIN_SHOT_HEIGHT = 700;
@@ -1280,7 +1353,7 @@ async function main() {
     process.exit(printCoverage(from, to, false) ? 1 : 0);
   }
   const slug = need('--report: the report\'s name (report list shows them)', a.one('report'));
-  if (command === 'new') { const r = COMMANDS.new(a); save(slug, r); say(outline(slug, r)); return; }
+  if (command === 'new') { const r = COMMANDS.new(a); save(slug, r); say(`created ${slug}`); return; }
   // Before load: a report too old to load is still removed whole.
   if (command === 'remove' && a.has('whole-report')) { COMMANDS.remove(a, null, slug); return; }
   const r = load(slug);
@@ -1295,20 +1368,18 @@ async function main() {
   }
   if (command === 'ask') {
     if (r.kind !== 'decision') refuse('report ask asks a decision: this report is a change (attach it instead)');
-    // One decision at a time per terminal, by code: another report still waiting for its pick refuses this one
-    // before the AI checks run. Asking the same report again is allowed: it replaces the open question.
-    const pending = pendingAsk(slug);
-    if (pending) refuse(`${pending} is still pending. Postpone the second ask till the user answers.`);
-    // The report's chat, by code (the user, 2026-12-16): new starts it over from this version, the id the last ask printed keeps it.
-    const chatIdFile = join(dirOf(slug), 'chat-id');
-    const chatId = need('--unique-chat-id: new for a new decision, or the id the last report ask printed to ask the same decision again', a.one('unique-chat-id'));
-    const knownChat = existsSync(chatIdFile) ? readFileSync(chatIdFile, 'utf8').trim() : '';
-    if (chatId !== 'new' && chatId !== knownChat) refuse(`--unique-chat-id ${chatId} is not this report's chat${knownChat ? ` (its chat is ${knownChat})` : ''}: give new when the report asks something else, or the id the last report ask printed`);
+    const rows = terminalArtifacts(terminalId());
+    // A revision can replace its own question. A new decision must wait even under the same name.
+    const pending = pendingAsk(rows);
+    if (pending && (pending.report !== slug || a.has('new-decision'))) {
+      refuse(`“${pending.title}” is pending. This terminal allows one pending decision. Ask again after the user answers, or discard the pending decision with report withdraw --report ${pending.report}. ${proseReminder}`);
+    }
     // One key for the report, the same for all its versions: its page sends it with the pick, and the dashboard takes no pick without it.
+    // It stays in this file, next to the page: the dashboard's artifacts server hands it to the page there, and a copy of report.html holds none.
     const keyFile = join(dirOf(slug), 'key');
     if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(24).toString('hex'));
     const key = readFileSync(keyFile, 'utf8').trim();
-    r.ask = { key };
+    r.ask = { asked: true };
     const title = a.one('artifact-title') || `Decide: ${r.title}`;
     const { out } = build(slug, r);
     const found = rules(r);
@@ -1318,26 +1389,18 @@ async function main() {
       for (const p of found) say(`  - ${p}`);
       process.exit(1);
     }
-    // The AI checks (hooks/report-check.ts), before the user is asked: one decision, real screenshots, the report rules, a choice they can make.
-    // --reply answers their last refusal: the checks weigh it in the next round. A refusal is negotiated, never given up on.
-    const judged = spawnSync(process.execPath, [join(HERE, 'hooks', 'report-check.ts'), dirOf(slug), title, a.one('reply') || ''], { encoding: 'utf8' });
+    const history = a.has('new-decision') ? null : decisionThread(slug, rows);
+    const judged = spawnSync(process.execPath, [join(HERE, 'hooks', 'report-check.ts'), dirOf(slug), title, 'stdin'], { input: JSON.stringify(history?.posts ?? []), encoding: 'utf8' });
     if (judged.status !== 0) {
       process.stderr.write(judged.stderr || '');
       say(`${slug}: NOT asked: ${judged.stdout.trim() || 'the report checks failed (above)'}`);
-      if (judged.stdout.trim()) say(`Fix what you can, then ask again. What costs more than this decision is worth, or cannot be had: answer it, and ask again with: report ask --report ${slug} --unique-chat-id ${chatId} --reply "<what you will not do, why, and what the report shows instead>"`);
+      if (judged.stdout.trim()) say(`Retry: report ask --report ${slug}${a.has('new-decision') ? ' --new-decision' : ''}`);
       process.exit(1);
     }
-    if (chatId === 'new') {
-      writeFileSync(chatIdFile, randomBytes(4).toString('hex'));
-      // In whole seconds, as the version's own `created` is: with its milliseconds it came after that version, and the
-      // chat dropped the words typed on it (2026-12-16).
-      writeFileSync(join(dirOf(slug), 'chat-since'), new Date().toISOString().replace(/\.\d+Z$/, 'Z'));
-    }
     // The older version of this decision, if still waiting, is withdrawn: only the newest takes a pick.
-    withdrawAsk(slug, 'replaced');
-    const ask = { key, question: r.title, options: (r.options || []).map((o) => ({ key: o.key, name: o.name })) };
-    // Where its chat starts: the last --unique-chat-id new (chat-since).
-    const chatSince = existsSync(join(dirOf(slug), 'chat-since')) ? readFileSync(join(dirOf(slug), 'chat-since'), 'utf8').trim() : '';
+    withdrawAsk(slug, 'replaced', rows);
+    const ask = { key, thread: history ? history.thread : randomBytes(12).toString('hex'), question: r.title, options: (r.options || []).map((o) => ({ key: o.key, name: o.name })) };
+    const chatSince = history?.since || new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     const added = spawnSync('sh', [join(HERE, 'artifact'), 'add', out, title, `${slug}.html`], { encoding: 'utf8', env: { ...process.env, ARTIFACT_ASK: JSON.stringify(ask), ARTIFACT_CHAT_SINCE: chatSince } });
     process.stderr.write(added.stderr || '');
     if (added.status !== 0) process.exit(added.status ?? 1);
@@ -1347,8 +1410,7 @@ async function main() {
     // The asked version: report withdraw and the next ask find it here.
     writeFileSync(join(dirOf(slug), 'asking'), id);
     say(`asked ${id}: ${title}`);
-    say(`chat id: ${readFileSync(chatIdFile, 'utf8').trim()} (ask this decision again with --unique-chat-id ${readFileSync(chatIdFile, 'utf8').trim()}; new when it asks something else)`);
-    say(`The pick reaches you through scripts/updates wait.`);
+    say('scripts/updates wait');
     return;
   }
   if (command === 'withdraw') {
@@ -1357,7 +1419,7 @@ async function main() {
     return;
   }
   if (command === 'attach') {
-    const title = need('--artifact-title: the headline the dashboard shows', a.one('artifact-title'));
+    const title = a.one('artifact-title') || r.title;
     const { out } = build(slug, r);
     const found = rules(r);
     if (!found.length) found.push(...redBoxes(out));
@@ -1371,7 +1433,7 @@ async function main() {
     if (added.status !== 0) process.exit(added.status ?? 1);
     // Chrome sees red boxes; it cannot see an arrow that ends on nothing. Only a look at the drawn page can.
     if (r.sections.some((s) => s.type === 'shots' && (s.annotations || []).length)) {
-      say(`\nBefore you ask about it, LOOK at the drawn page: screenshot ${out} in a browser, every section, and check each arrow ends on the element its label names, on every side. One that points at empty space or at another element: measure it again (getBoundingClientRect() on the page you screenshot), fix it with report remove + report mark, and attach again.`);
+      say(`Verify arrow targets in ${out} against getBoundingClientRect().`);
     }
     // Only when the reports agree on the change under review; otherwise `report coverage --old-version` says it.
     // A decision's code compares options, not a change: no coverage.
@@ -1386,8 +1448,8 @@ async function main() {
   if (parent) made.parent = parent.id;
   for (const s of r.sections) delete s.created;
   save(slug, r);
-  say(outline(slug, r));
-  if (made?.id) say(`\nadded ${made.id}`);
+  if (made?.id) say(`added ${made.id}`);
+  else if (!made?.say) say(`${slug}: ${command} ok`);
   if (made?.say) say(`\n${made.say}`);
 }
 

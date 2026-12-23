@@ -24,7 +24,7 @@ Log the list: `sh <superpowers>/scripts/coop log <name> "Ideas: <N>, <a few word
 
 ## 2. A report per idea
 
-Each idea is a decision report (`report new --kind decision`) of three or four options: option **A is always "Keep current behavior"**, grey, showing what the code does today; B, C and D are two or three different ways to implement the idea — different approaches, not one approach in three wordings. So the screenshots are a triage (`report screenshots` with three images) or a quartet (four), one per option, in order.
+Each idea is a decision report (`report new --kind decision`) of three or four options: option **A is always "Keep current behavior"**, showing what the code does today; B, C and D are two or three different ways to implement the idea — different approaches, not one approach in three wordings. So the screenshots are a triage (`report screenshots` with three images) or a quartet (four), one per option, in order.
 
 - **Evidence, not a pitch.** Option A shows the problem as it is: a screenshot of it, the output, the count, the time. Each implementation shows itself built and running: the same screenshot, the same command, the same measurement (`report measure` takes one number per option).
 - **Build each one to show it.** Make the implementation in the checkout, take its screenshots, output or numbers, save it as a patch next to the report (`git diff > "$(sh <superpowers dir>/scripts/checkout-dir)/reports/<name>/<letter>.patch"`), then put the code back as it was before the next one. The checkout stays at "Keep current behavior" until the user picks something else.
@@ -37,12 +37,24 @@ Each idea is a decision report (`report new --kind decision`) of three or four o
 
 Run `report show` on each and fix every rule it lists.
 
+For a quartet, define all four options first. Below, `SKILL` points to superpowers, `variants` holds saved files, and `s1` is the ID returned by `code`. For a triage omit D and renumber the note target if needed.
+
+```sh
+report() { node "$SKILL/scripts/report" "$@"; }
+report code --report retry-policy --file retry.ts --option-version worktree \
+  --option-version "file:$variants/B/retry.ts" --option-version "file:$variants/C/retry.ts" --option-version "file:$variants/D/retry.ts"
+report note --report retry-policy --section s1 --file retry.ts --label "Recovery after timeout" \
+  --target-option 1 --target-line-containing "retryNow()" --target-note "Retry immediately" \
+  --target-option 3 --target-line-containing "scheduleRetry()" --target-note "Wait before retrying"
+report hide --report retry-policy --section s1 --file retry.ts --all-but-rows-near-notes --rows-around-notes 3
+```
+
 ## 3. Walk through them, one at a time
 
 For each idea in order:
 
-1. **Attach ONE report**, titled by the idea: `report attach --report <name> --artifact-title "Idea: <the idea in a few words>"`. Make the row red: `status ask <name> "Idea: <a few words> — answer in terminal <tmux session>"`.
-2. **Ask ONE question** with `report ask`. Start it with the report's file name (`Report <name>.html.`), then the idea in plain words, word for word the report's title. Options in the report's order, with the same letters and names: **"Keep current behavior"** first, as superpowers' Decisions says, then the implementations. Mark the one you recommend "(Recommended)", wherever it is — "Keep current behavior" too, when the evidence says so. Each option reads alone, without the report.
+1. **Attach ONE report**, titled by the idea: `report attach --report <name> --artifact-title "Idea: <the idea in a few words>"`. Set the pending status with `status ask <name> "Idea: <a few words> — answer in terminal <tmux session>"`.
+2. **Ask ONE question** with `report ask`. Start it with the report's file name (`Report <name>.html.`), then the idea in plain words, word for word the report's title. Options in the report's order, with the same letters and names: **"Keep current behavior"** first, as superpowers' Decisions says, then the implementations. Use `report option --recommended` for the option you recommend — "Keep current behavior" too, when the evidence says so. Each option reads alone, without the report.
 3. **"Keep current behavior":** log it and go to the next idea. Delete nothing: the report stays as history.
 4. **An implementation picked:** apply its patch (`git apply <letter>.patch`), finish it, check it, and log it. If it changes what another idea's report shows, rebuild that report before you attach it.
 5. **A typed answer or a change to an option:** a new round. Rebuild the report with their change, attach it again under the same name, ask again.

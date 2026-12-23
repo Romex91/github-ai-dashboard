@@ -1,7 +1,7 @@
-import { runIn, gh, daysSince } from '../lib/helpers.ts';
+import { runIn, gh, daysSince, coalesce } from '../lib/helpers.ts';
 import { askClaude, askWithin, overLimit } from './claude.ts';
 import { limits, type StatusPrompt } from './limits.ts';
-import { readCacheEntry, writeCacheEntry, hashPrompt } from './ai-cache.ts';
+import { readCacheEntry, writeCacheEntry, hashPrompt, type CacheEntry } from './ai-cache.ts';
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData } from './github-api.ts';
 import { checkDivergence } from './repo-scan.ts';
 import { guarded, prompts } from './prompts.ts';
@@ -106,7 +106,7 @@ function teamsIn(pr: DashItem, me: Me): string[] {
 }
 
 /** A team paraphrased ("performance team member") is a team the user has to guess: the slug is what they search for. */
-const VERBATIM = ' Write every team exactly as its slug is given here, with the @ and the organisation (e.g. @<org>/<team>); never paraphrase it ("the performance team", "a performance team member").';
+const VERBATIM = '\n- Write every team exactly as its slug is given here, with the @ and the organisation (e.g. @<org>/<team>); never paraphrase it ("the performance team", "a performance team member").';
 
 function myTeams(pr: DashItem, d: Details, me: Me): string {
   const teams = teamsIn(pr, me);
@@ -115,9 +115,9 @@ function myTeams(pr: DashItem, d: Details, me: Me): string {
   // GitHub never counts an author's approval of their own PR: on mine, a team
   // of mine needs ANOTHER member, and "self-review via the team" is wrong advice.
   if ((d.author?.login || pr.author) === me.login) {
-    return `Me: @${me.login}, the author of this PR. I am a member of these teams: ${listed}. GitHub never counts an author's approval of their own PR, so a review required from one of these teams must come from ANOTHER member: say "needs a review from another member of @<org>/<team>", naming the team the data shows; when the data names none, every team above that could own it. Never suggest that I review or approve my own PR.${VERBATIM}`;
+    return `Me: @${me.login}, the author of this PR. I am a member of these teams: ${listed}.\n- GitHub never counts an author's approval of their own PR, so a review required from one of these teams must come from ANOTHER member: say "needs a review from another member of @<org>/<team>", naming the team the data shows; when the data names none, every team above that could own it.\n- Never suggest that I review or approve my own PR.${VERBATIM}`;
   }
-  return `Me: @${me.login}. I am a member of these teams: ${listed}, so a review asked of one of them is one I can give. Name it by the team, as "@<org>/<team> review needed", not as "your review".${VERBATIM}`;
+  return `Me: @${me.login}. I am a member of these teams: ${listed}, so a review asked of one of them is one I can give.\n- Name it by the team, as "@<org>/<team> review needed", not as "your review".${VERBATIM}`;
 }
 
 /**
@@ -326,13 +326,21 @@ function ciState(rollup: any[], failing: number): CiState {
   return running ? 'pending' : 'passing';
 }
 
+/** The questions being asked now, by cache key: two rows with the same question share one answer. */
+const asking = new Map<string, Promise<CacheEntry>>();
+
 /**
  * Judge one row: fetch its GitHub details, build the prompt, ask claude — or
  * the cache, which is keyed on the prompt so an unchanged item costs nothing —
  * and return the verdict. The ONE pipeline: the background sweep and a live
  * row request both come here.
+ *
+ * `listed` finds the row a PR has in my lists (mine, or my review asked). A
+ * checkout of that PR is judged as that row, so both ask the same question and
+ * show the same answer: asked apart, one PR read red on one row and green on
+ * the other (2026-12-23).
  */
-export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
+export async function judgeItem(item: DashItem, me: Me, listed: (url: string) => DashItem | undefined): Promise<AiVerdict> {
   const ghUsername = me.login;
   const at = Date.now();
   let divergeStatus: DivergeStatus | null | undefined;
@@ -385,30 +393,32 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
   const lastCommentAt = commentStamps.at(-1)?.at ?? null;
   const happenings = happeningsOf(details as DatedDetails, me, (details.author?.login || item.author) === me.login);
 
-  const prompt = buildPrompt(item, details, me);
+  const asked = (item.section === 'checkout' && listed(item.html_url)) || item;
+  const prompt = buildPrompt(asked, details, me);
   const model = models.of(promptIdFor(item));
   // Another model is another question: its answer is cached apart.
   const cacheKey = hashPrompt(`${model}\n${prompt}`);
-  let entry = readCacheEntry(cacheKey);
-  if (!entry) {
+  const ask = async (): Promise<CacheEntry> => {
     const limit = limits.of(promptIdFor(item));
-    const parsed = await askWithin(prompt, async (asked) => {
-      const raw = (await askClaude({ model, prompt: asked, reason: `row judgement: ${item.repo}#${item.number}` })).result ?? '';
+    const parsed = await askWithin(prompt, async (text) => {
+      const raw = (await askClaude({ model, prompt: text, reason: `row judgement: ${item.repo}#${item.number}` })).result ?? '';
       const match = raw.match(/\{[\s\S]*\}/);
       return JSON.parse(match ? match[0] : raw);
     }, (answer) => overLimit([
       ['statusText', answer.statusText],
       ...((answer.correspondence || []) as { text?: string }[]).map((entry, n): [string, string | undefined] => [`correspondence[${n}].text`, entry.text]),
     ], limit), `${item.repo}#${item.number}`, { shorten: true });
-    entry = {
+    const answered: CacheEntry = {
       statusText: parsed.statusText || 'Unknown',
       statusClass: statusClassOf(parsed.statusClass, `${item.repo}#${item.number}`),
       correspondence: parsed.correspondence || null,
       autoArchive: parsed.autoArchive === true,
       timestamp: new Date().toISOString(),
     };
-    writeCacheEntry(cacheKey, entry);
-  }
+    writeCacheEntry(cacheKey, answered);
+    return answered;
+  };
+  const entry = readCacheEntry(cacheKey) ?? await coalesce(asking, cacheKey, ask);
 
   // `RESPONDED.` wins over whatever claude said, once I have replied.
   const responded = iResponded && !entry.statusText.startsWith('RESPONDED.');
@@ -425,7 +435,7 @@ export async function judgeItem(item: DashItem, me: Me): Promise<AiVerdict> {
     commentStamps,
     happenings,
     branch, headRefOid, failing, ci, nextSteps: null, divergeStatus,
-    prContext: buildContext(item, details, me),
+    prContext: buildContext(asked, details, me),
     updatedAt: item.updated_at, days: item.days, at,
   };
 }

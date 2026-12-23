@@ -1430,8 +1430,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
   } else if (pathname === '/api/report-chat' && req.method === 'POST') {
     // Words typed in a report's chat: the decision answered with them, and the report around the frame told.
     handlePost(req, res, async (body) => {
-      const words = String(body._chatWords ?? '').trim();
-      if (!words) throw new Error('Nothing typed.');
+      const words = String(body._chatWords ?? '');
+      if (!words.trim()) throw new Error('Nothing typed.');
       await githubService.artifactsReady();
       await githubService.pick(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'), '', words);
       await sendPatches(req, res, (patch) => { patch.patchElements(reportChatSent(words)); signals(patch, { _chatWords: '' }); });

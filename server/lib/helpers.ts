@@ -246,6 +246,15 @@ export async function gh(args: string[], { reason }: { reason?: string } = {}): 
   return runCmd('gh', args, { reason, timeout });
 }
 
+/** The run in flight under `key`, or the one `start` begins now: callers that ask for the same thing share one computation. */
+export function coalesce<T>(inFlight: Map<string, Promise<T>>, key: string, start: () => Promise<T>): Promise<T> {
+  const running = inFlight.get(key);
+  if (running) return running;
+  const run = start().finally(() => { inFlight.delete(key); });
+  inFlight.set(key, run);
+  return run;
+}
+
 export function escapeHtml(str: string): string {
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }

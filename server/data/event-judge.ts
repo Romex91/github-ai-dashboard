@@ -82,7 +82,8 @@ ${context}
 
 ${guarded(rules)}
 
-Answer with JSON: "reason", one sentence that follows "Review requested because ". At most ${limit} characters: a hard limit, an answer over it is thrown away, never cut.`;
+Answer with JSON: "reason", one sentence that follows "Review requested because ".
+- At most ${limit} characters: a hard limit, an answer over it is thrown away, never cut.`;
   }
   const happened = of?.happened ?? '‹what happened: a comment with who wrote it, its address and its whole text; or who merged, closed, pushed, approved; or which checks failed›';
   return `You read one thing that happened on GitHub for me, @${username}, and decide whether it is worth a notification.
@@ -93,11 +94,13 @@ ${context}
 # What happened
 ${happened}
 
-Judge this alone. The data may show what happened after it: each of those gets a notification of its own, so what they ask of me does not make this one important.
+Judge this alone.
+- The data may show what happened after it: each of those gets a notification of its own, so what they ask of me does not make this one important.
 
 ${guarded(rules)}
 
-Answer with JSON: "important" (true or false), "reason", and "thread" — for a comment or a review the conversation it belongs to, each entry {"author", "text", "url"}; empty otherwise. The reason and each thread text at most ${limit} characters: a hard limit, an answer over it is thrown away, never cut.`;
+Answer with JSON: "important" (true or false), "reason", and "thread" — for a comment or a review the conversation it belongs to, each entry {"author", "text", "url"}; empty otherwise.
+- The reason and each thread text at most ${limit} characters: a hard limit, an answer over it is thrown away, never cut.`;
 }
 
 /** Ask `id` about the event kept under `key`. Throws when the model fails or keeps breaking the length limit. */

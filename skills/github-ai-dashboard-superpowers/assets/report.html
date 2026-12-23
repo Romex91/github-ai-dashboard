@@ -29,7 +29,7 @@
         and one below are drawn per copy: a second label on a side draws the screenshots again; each
         { "at": "above"|"below", "label", "targets": [{ "shot", "x", "y", "arrow_color", "note", "ring" }] }
       Every x, y is in that screenshot's own pixels. Every note belongs to THAT shot. Every
-      "arrow_color" is filled in from its side's color: the JSON need not carry one.
+      "arrow_color" is filled in from its side's color, or a code annotation's own "color": the JSON need not carry one.
   { "type": "code", "title", "files": [{ "path", "renamedFrom", "diff", "old", "new", "annotations": [{ "label", "left": { "line", "to", "arrow_color", "note" }, "right": { ... } }] }] }
       "to" (optional): the last line of a range; the arrow points at the middle of a box around all of it.
       "left" or "right" may be null: a new file has no old line to point at, a deleted file no new one.
@@ -80,6 +80,8 @@
   [hidden] { display: none !important; }
   /* The checkout's row, as on its terminals page, above the report: its buttons, chips and status. */
   iframe#checkoutrow { display: block; width: calc(100vw - 80px); height: 100px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 12px; }
+  /* Out of the page's flow and see-through, never hidden or of zero size: Chrome does not draw such a frame, and its page would never say its height. */
+  iframe#checkoutrow.unanswered { position: absolute; opacity: 0; pointer-events: none; }
   a.closereport { position: fixed; top: 10px; right: 14px; z-index: 20; width: 36px; height: 36px; display: grid; place-items: center; font: 26px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 50%; text-decoration: none; }
   a.closereport:hover { background: #f5f7f9; }
   /* A pick on its way: the whole page waits under it, the spinner big, until the dashboard took it or said why not. */
@@ -125,7 +127,7 @@
   .file { position: relative; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .file > .path { display: flex; gap: 12px; padding: 7px 12px; background: #f6f8fa; border-bottom: 1px solid var(--line); font: 600 13px ui-monospace, Menlo, monospace; }
   .file > .path a { margin-left: auto; font-weight: 400; }
-  .file > .sides { display: grid; grid-template-columns: 1fr 28px 1fr; padding: 3px 12px; background: #f6f8fa; border-bottom: 1px solid var(--line); color: var(--muted); font: 600 12px/1.4 system-ui, sans-serif; }
+  .file > .sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); padding: 3px 0; background: #f6f8fa; border-bottom: 1px solid var(--line); color: var(--muted); font: 600 12px/1.4 system-ui, sans-serif; }
   table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; }
   table.diff td { padding: 0 8px; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
   table.diff td.n { padding: 0 6px; text-align: right; color: #8c959f; user-select: none; }
@@ -149,13 +151,17 @@
   table.diff.md .li { display: inline-block; min-width: 1.4em; color: #57606a; }
   table.diff.md .quote { display: inline-block; padding-left: 10px; border-left: 3px solid #d0d7de; color: #57606a; }
   table.diff.md .cmt { color: #8c959f; }
-  /* A decision's code: one column per option; a band above a change leaves room for its labels. */
-  table.diff.multi td.code { border-right: 1px solid var(--line); }
+  table.diff.md .target { color: #57606a; font: 12.5px ui-monospace, Menlo, monospace; } table.diff.md .link { color: #0969da; }
+  table.diff.md .img { display: inline-block; max-width: 100%; padding: 4px; vertical-align: top; border: 1px solid #d0d7de; border-radius: 4px; }
+  table.diff.md .img img { display: block; max-width: 100%; max-height: 320px; margin-bottom: 2px; background: #fff; }
+  table.diff.md .add .img:has(mark) { border: 2px solid var(--good); } table.diff.md .del .img:has(mark) { border: 2px solid var(--bad); } table.diff.md .img.swapped { border: 2px solid #bf8700; }
+  table.diff.md kbd { padding: 0 5px; font: 12px ui-monospace, Menlo, monospace; border: 1px solid #afb8c1; border-radius: 4px; } table.diff.md sup, table.diff.md sub { line-height: 0; }
+  table.diff.md .tr { display: grid; } table.diff.md .tr > span { padding: 1px 8px; border-left: 1px solid #d0d7de; } table.diff.md .th > span { font-weight: 650; }
+  table.diff.md .hr { display: block; height: 1px; margin: 6px 0; background: #afb8c1; }
+  .file > .sides > span { padding: 0 8px; }
+  .file > .sides em { font-weight: 400; }
   table.diff tr.band td { height: 70px; background: #fff; }
-  .file > .opts { display: grid; background: #f6f8fa; border-bottom: 1px solid var(--line); font: 600 12px/1.4 system-ui, sans-serif; }
-  .file > .opts span { padding: 3px 12px; border-right: 1px solid var(--line); }
-  .file > .opts em { font-weight: 400; color: var(--muted); }
-  table.diff.multi td.ghost { text-decoration: line-through; text-decoration-color: #cf222e88; color: #57606a; }
+  table.diff td.ghost { text-decoration: line-through; text-decoration-color: #cf222e88; color: #57606a; }
   /* Every label can be dragged up and down; its arrows follow. */
   svg.overlay g.ann text, svg.overlay g.ann rect.box { pointer-events: all; cursor: grab; }
   svg.overlay g.ann:hover rect.box { stroke: #0969da; stroke-width: 1.5; }
@@ -169,9 +175,9 @@
   .section > :not(.hscroll):not(h2) { max-width: calc(100vw - 60px); }
   /* A diff keeps room for its two sides: below that it scrolls. */
   .hscroll > .file { min-width: 1100px; }
-  .hscroll > .file:has(> table.multi) { min-width: 0; width: max-content; }
+  .hscroll > .file.decision-code { min-width: 0; width: max-content; }
   /* A two-sided diff is as wide as the window: at width 100% inside the max-content sections, Chrome draws it 1,000,000 px wide. */
-  .hscroll > .file:not(:has(> table.multi)) { width: calc(100vw - 60px); }
+  .hscroll > .file:not(.decision-code) { width: calc(100vw - 60px); }
   .shotstage { position: relative; width: fit-content; }
   /* The resize handle at the right end of a row of screenshots or videos: dragged sideways, the row is drawn bigger or smaller (sizer()). */
   .shotstage .shotrow, .cast-row { position: relative; padding-right: 22px; }
@@ -248,9 +254,9 @@
 </style>
 <style id="overlay-css">
   svg.overlay text { font: 700 19px/1.2 system-ui, sans-serif; fill: #14171a; text-anchor: middle; }
+  svg.overlay text.good { fill: #1b7f3b; } svg.overlay text.bad { fill: #c8102e; } svg.overlay text.muted { fill: #6b737d; }
   svg.overlay text.sub { font-weight: 400; font-size: 16px; fill: #5b6470; }
   svg.overlay text.note { font-size: 16px; paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; }
-  svg.overlay text.note.good { fill: #1b7f3b; } svg.overlay text.note.bad { fill: #c8102e; } svg.overlay text.note.muted { fill: #6b737d; }
   svg.overlay rect.box { fill: #fff; }
   svg.overlay line { stroke-width: 2.5; fill: none; }
   svg.overlay line.good { stroke: #1b7f3b; } svg.overlay line.bad { stroke: #c8102e; } svg.overlay line.muted { stroke: #8a939d; stroke-dasharray: 6 4; }
@@ -273,31 +279,218 @@
 </main>
 <script>
   const R = JSON.parse(document.getElementById('report').textContent);
+  // A copy the browser saved ("Save page as") holds all this script drew, and the script runs in it again: it starts from the
+  // empty page, or everything is there twice, the first time with videos that are gone (2026-12-18).
+  for (const x of [...document.body.children]) if (x.tagName !== 'MAIN' && x.tagName !== 'SCRIPT') x.remove();
+  for (const x of [...document.querySelector('main').children]) if (!['head', 'choice', 'sections'].includes(x.id)) x.remove();
+  for (const id of ['head', 'choice', 'sections']) { const x = document.getElementById(id); x.textContent = ''; x.removeAttribute('style'); }
+  document.body.removeAttribute('class');
+  document.getElementById('tab-icon')?.remove();
+  // Ctrl+S or ⌘S on the dashboard downloads this one file as it was built. The browser's own save writes the page as drawn,
+  // with a folder of what the dashboard's frames hold (its row, the chat).
+  if (location.protocol.startsWith('http')) addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return;
+    e.preventDefault();
+    Object.assign(document.createElement('a'), { href: location.pathname, download: `${R.slug || 'report'}.html` }).click();
+  });
   const NS = 'http://www.w3.org/2000/svg';
   const KINDS = { change: 'Change', decision: 'Decision' };
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   /** Markdown, one line at a time: a diff keeps its rows (and the notes on them), each drawn as it reads. */
   const isMd = (path) => /\.(md|markdown)$/i.test(path);
-  function fences(lines) {
-    const inside = new Set(); let open = false;
-    lines.forEach((l, i) => { const f = /^\s*(```|~~~)/.test(l); if (open || f) inside.add(i + 1); if (f) open = !open; });
-    return inside;
+  /** What a line alone cannot tell: `kind` (pre, comment, setext heading, rule, table row, quote) by line number. `doc`: the link targets defined anywhere, and the picture a path stands for. */
+  function blocksOf(lines, doc = { refs: new Map(), picture: () => null }) {
+    const at = new Map(), n = lines.length;
+    const FENCE = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}|~{3,})(.*)$/, LIST = /^\s*(?:[-*+]|\d+[.)])(?:\s|$)/;
+    const blank = (i) => i < 0 || i >= n || !lines[i].trim();
+    let i = 0, inList = false, para = null;
+    // Front matter: settings, not prose.
+    if (lines[0] === '---') {
+      const end = lines.indexOf('---', 1);
+      if (end > 0) for (; i <= end; i++) at.set(i + 1, { kind: 'pre' });
+    }
+    while (i < n) {
+      const s = lines[i], fence = FENCE.exec(s), open = para;
+      para = null;
+      if (fence && !(fence[1][0] === '`' && fence[2].includes('`'))) {
+        const close = new RegExp(`^\\s*${fence[1][0]}{${fence[1].length},}\\s*$`);
+        at.set(++i, { kind: 'pre' });
+        while (i < n) { const last = close.test(lines[i]); at.set(++i, { kind: 'pre' }); if (last) break; }
+        continue;
+      }
+      if (/^ {0,3}>/.test(s)) {
+        const from = i;
+        while (i < n && /^ {0,3}>/.test(lines[i])) i++;
+        const inner = lines.slice(from, i).map((l) => l.replace(/^ {0,3}> ?/, ''));
+        const blocks = blocksOf(inner, doc);
+        inner.forEach((text, k) => at.set(from + k + 1, { kind: 'quote', text, blocks, line: k + 1 }));
+        inList = false;
+        continue;
+      }
+      const code = s.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, '');
+      if (code.lastIndexOf('<!--') > code.lastIndexOf('-->')) {
+        i++;
+        while (i < n) { at.set(i + 1, { kind: 'comment' }); if (lines[i++].includes('-->')) break; }
+        continue;
+      }
+      const head = s.includes('|') && lines[i + 1]?.includes('|') && cellsOf(s), rule = head && cellsOf(lines[i + 1]);
+      if (head && head.length === rule.length && rule.every((c) => /^:?-+:?$/.test(c))) {
+        const from = i;
+        i += 2;
+        while (i < n && lines[i].includes('|')) i++;
+        const rows = lines.slice(from, i).map(cellsOf);
+        const cols = head.map((_, c) => `minmax(0,${Math.max(...rows.map((r, k) => k === 1 ? 0 : (r[c] ?? '').length)) + 3}ch)`).join(' ');
+        const align = rule.map((c) => (c.endsWith(':') ? (c.startsWith(':') ? 'center' : 'right') : ''));
+        rows.forEach((cells, k) => at.set(from + k + 1, k === 1 ? { kind: 'rule' } : { kind: 'row', cells, cols, align, head: k === 0 }));
+        continue;
+      }
+      const def = /^ {0,3}\[([^\]^][^\]]*)\]:\s+<?([^\s>]+)>?/.exec(s);
+      if (def) doc.refs.set(def[1].toLowerCase(), def[2]);
+      if (LIST.test(s)) inList = true;
+      else if (/^\S/.test(s)) inList = false;
+      if (!inList && /^(?: {4}|\t)/.test(s) && s.trim() && (blank(i - 1) || at.get(i)?.kind === 'pre')) at.set(i + 1, { kind: 'pre' });
+      else if (!inList && s.trim() && !def && !/^ {0,3}#{1,6}(\s|$)/.test(s) && !MD_RULE.test(s) && /^ {0,3}(=+|-+)\s*$/.test(lines[i + 1] ?? '')) {
+        at.set(i + 1, { kind: 'heading', level: lines[i + 1].includes('=') ? 1 : 2 });
+        at.set(i + 2, { kind: 'rule' });
+        i++;
+      }
+      else if (s.trim() && !def && !MD_RULE.test(s) && !/^ {0,3}#{1,6}(\s|$)/.test(s)) {
+        const item = MD_ITEM.exec(s);
+        // An item that holds a heading, a quote or a list of its own is drawn alone; so is a footnote's text.
+        if (!(item ? /^(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s)/.test(item[5] ?? '') || !item[5] : /^ {0,3}\[\^/.test(s))) {
+          para = item || !open ? { texts: [] } : open;
+          para.texts.push(item ? item[5] : s);
+          at.set(i + 1, { kind: 'para', para, k: para.texts.length - 1, item });
+        }
+      }
+      i++;
+    }
+    return { at, doc };
   }
-  function mdInline(s) {
-    return esc(s)
-      .replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`)
-      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
-      .replace(/(^|[\s(])[*_]([^*_\s][^*_]*)[*_](?=[\s).,:;!?]|$)/g, '$1<i>$2</i>')
-      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>')
-      .replace(/&lt;!--.*?--&gt;/g, (c) => `<span class="cmt">${c}</span>`);
+  const MD_ITEM = /^(\s*)([-*+]|\d+[.)])(?:(\s+)(?:\[([ xX])\]\s+)?(.*))?$/;
+  /** A paragraph's lines, drawn as one text and cut at its line ends: what is open there is closed, and opened again on the next. */
+  function paraLines(texts, doc) {
+    const text = texts.join('\n');
+    if (texts.length === 1 || text.length > 20000) return texts.map((x) => mdInline(x, doc));
+    const open = [], out = [''];
+    for (const [part, close, tag] of mdInline(text, doc).matchAll(/<(\/?)(\w+)[^>]*>|\n|[^<\n]+/g)) {
+      if (part === '\n') {
+        out[out.length - 1] += open.map((x) => `</${x.tag}>`).reverse().join('');
+        out.push(open.map((x) => x.part).join(''));
+        continue;
+      }
+      if (tag && close) open.pop(); else if (tag && tag !== 'img') open.push({ tag, part });
+      out[out.length - 1] += part;
+    }
+    return out;
   }
-  function mdLine(s, fenced) {
-    if (fenced) return `<span class="pre">${esc(s) || ' '}</span>`;
+  function mdBullet([, indent, sign, , box]) {
+    const bullet = /\d/.test(sign) ? sign : box ? '' : '•';
+    return `${indent}<span class="li" data-source="${esc(sign)}">${[bullet, box && (box === ' ' ? '☐' : '☑')].filter(Boolean).join(' ')}</span>`;
+  }
+  const MD_RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
+  const cellsOf = (l) => l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+  // What may stand between two marks: an escaped character or a code span is stepped over whole, so a mark inside it closes nothing.
+  const mdBody = (name) => `(?<${name}>(?:[^\`\\\\]|\\\\.|\\\\$|\`[^\`]*\`|\`(?![^\`]*\`))+?)`;
+  const MD_LABEL = '(?:`[^`]*`|\\\\.|!\\[[^\\]]*\\]\\([^)]*\\)|[^\\[\\]`\\\\])';
+  const MD_TARGET = (name) => `\\(\\s*<?(?<${name}>(?:[^()\\s<>]|\\([^()\\s]*\\))*)>?(?:\\s+(?<${name}Title>"[^"]*"|'[^']*'))?\\s*\\)`;
+  const MD_INLINE = new RegExp([
+    '\\\\(?<escaped>[!-\\/:-@\\[-`{-~])',
+    '(?<!`)(?<tick>`+)(?!`)(?<code>[^]+?)(?<!`)\\k<tick>(?!`)',
+    '(?<cmt><!--(?:.*?-->|.*$))',
+    `!\\[(?<alt>[^\\]]*)\\]${MD_TARGET('src')}`,
+    '!\\[(?<refAlt>[^\\]]*)\\]\\[(?<srcRef>[^\\]]*)\\]',
+    `\\[(?<label>${MD_LABEL}+)\\]${MD_TARGET('href')}`,
+    '\\[\\^(?<foot>[^\\]\\s]+)\\]',
+    `(?<reference>\\[(?<refLabel>${MD_LABEL}+)\\](?:\\[(?<ref>[^\\]]*)\\])?)`,
+    '<(?<auto>https?:\\/\\/[^\\s<>]+|mailto:[^\\s<>]+|[\\w.+-]+@[\\w-]+\\.[\\w.-]+)>',
+    `<(?<tag>kbd|sub|sup|b|strong|i|em|u|s|del|ins)>${mdBody('tagged')}<\\/\\k<tag>>`,
+    '(?<html><\\/?[a-zA-Z][\\w-]*(?:\\s[^<>]*)?\\/?>)',
+    '(?<entity>&(?:#\\d{1,7}|#[xX][\\da-fA-F]{1,6}|[a-zA-Z][a-zA-Z\\d]{1,31});)',
+    '(?<url>(?:https?:\\/\\/|(?<![\\w.\\/])www\\.)[^\\s<>]*[^\\s<>.,:;!?\'"*_~)\\]|`])',
+    `(?<!\\*)\\*\\*(?![\\s/])${mdBody('b1')}(?<!\\s)\\*\\*(?!\\*)`,
+    `(?<!\\w)__(?!\\s)${mdBody('b2')}(?<!\\s)__(?!\\w)`,
+    `(?<![\\w*/])\\*(?![\\s*])${mdBody('i1')}(?<![\\s*])\\*(?![\\w*])`,
+    `(?<!\\w)_(?![\\s_])${mdBody('i2')}(?<![\\s_])_(?!\\w)`,
+    `(?<!~)~~(?![\\s~])${mdBody('strike')}(?<![\\s~])~~(?!~)`,
+  ].join('|'), 'g');
+  /** A picture over its name and path, which carry the marks. `data-picture` names it; the page puts it in once the rows are drawn (showPictures). */
+  function mdPicture(doc, src, caption, size = '') {
+    const found = doc.picture(src);
+    return `<span class="img${found?.swapped ? ' swapped' : ''}">${found ? `<img data-picture="${esc(found.key)}"${size}>` : ''}<span class="caption">${caption}${found ? '' : ' (no picture at this path)'}${found?.swapped ? ' (another picture, same path)' : ''}</span></span>`;
+  }
+  function mdInline(s, doc, inLink = false) {
+    let out = '', from = 0;
+    const inner = (x) => mdInline(x, doc, inLink);
+    const written = (source, html) => `<span data-source="${esc(source)}">${html}</span>`;
+    // Only a web address can be opened; any other target is there to read, on hover.
+    const link = (target, html, title = '') => {
+      if (inLink) return html;
+      const shown = `data-target="${esc(target + (title && ` ${title}`))}" title="${esc(target)}"`;
+      return /^https?:\/\//i.test(target) ? `<a href="${esc(target)}" ${shown} target="_blank" rel="noopener">${html}</a>` : `<span class="link" ${shown}>${html}</span>`;
+    };
+    for (const m of s.matchAll(MD_INLINE)) {
+      const g = m.groups;
+      out += esc(s.slice(from, m.index));
+      from = m.index + m[0].length;
+      if (g.escaped) out += written('\\', esc(g.escaped));
+      else if (g.code) out += `<code data-source="${g.tick}">${esc(g.tick.length > 1 ? g.code.replace(/^ ([^]*) $/, '$1') : g.code)}</code>`;
+      else if (g.cmt) out += `<span class="cmt">${esc(g.cmt)}</span>`;
+      else if (g.src !== undefined) out += mdPicture(doc, g.src, `${esc(g.alt || 'image')} <span class="target">${esc(g.src + (g.srcTitle ? ` ${g.srcTitle}` : ''))}</span>`);
+      else if (g.srcRef !== undefined) {
+        const src = doc.refs.get((g.srcRef || g.refAlt).toLowerCase());
+        out += src === undefined ? esc(m[0]) : mdPicture(doc, src, `${esc(g.refAlt || 'image')} <span class="target">[${esc(g.srcRef || g.refAlt)}] ${esc(src)}</span>`);
+      }
+      else if (g.label) out += link(g.href, mdInline(g.label, doc, true), g.hrefTitle);
+      else if (g.foot) out += `<sup>${esc(g.foot)}</sup>`;
+      else if (g.reference) {
+        const target = doc.refs.get((g.ref || g.refLabel).toLowerCase());
+        out += target === undefined ? `[${inner(g.refLabel)}]${g.ref === undefined ? '' : esc(`[${g.ref}]`)}` : written(`[${g.ref ?? ''}]`, link(target, mdInline(g.refLabel, doc, true)));
+      }
+      else if (g.auto) out += written('<', link(/^[a-z]+:/.test(g.auto) ? g.auto : `mailto:${g.auto}`, esc(g.auto)));
+      else if (g.tag) out += `<${g.tag} data-source="&lt;">${inner(g.tagged)}</${g.tag}>`;
+      else if (g.html) {
+        const src = /^<img\s(?:[^>]*\s)?src\s*=\s*(["'])(.*?)\1/i.exec(g.html)?.[2];
+        out += src ? mdPicture(doc, src, `<span class="target">${esc(g.html)}</span>`,
+          [...g.html.matchAll(/\s(width|height)\s*=\s*["']?(\d+%?)/gi)].map((x) => ` ${x[1].toLowerCase()}="${x[2]}"`).join('')) : `<span class="cmt">${esc(g.html)}</span>`;
+      }
+      else if (g.entity) out += written(g.entity, g.entity);
+      else if (g.url) out += link(g.url.startsWith('www.') ? `http://${g.url}` : g.url, esc(g.url));
+      else if (g.b1 ?? g.b2) out += `<b data-source="${g.b1 ? '**' : '__'}">${inner(g.b1 ?? g.b2)}</b>`;
+      else if (g.i1 ?? g.i2) out += `<i data-source="${g.i1 ? '*' : '_'}">${inner(g.i1 ?? g.i2)}</i>`;
+      else out += `<s>${inner(g.strike)}</s>`;
+    }
+    return out + esc(s.slice(from));
+  }
+  function mdLine(s, { at, doc }, line) {
+    const b = at.get(line), inline = (x) => mdInline(x, doc);
+    if (b?.kind === 'pre') return `<span class="pre">${esc(s) || ' '}</span>`;
+    if (b?.kind === 'rule') return '<span class="hr"></span>';
+    if (b?.kind === 'heading') return `<span class="h h${b.level}" data-source="underlined">${inline(s.trim())}</span>`;
+    if (b?.kind === 'comment') {
+      const end = s.includes('-->') ? s.indexOf('-->') + 3 : s.length;
+      return `<span class="cmt">${esc(s.slice(0, end)) || ' '}</span>${inline(s.slice(end))}`;
+    }
+    if (b?.kind === 'row') return `<span class="tr${b.head ? ' th' : ''}" style="grid-template-columns:${b.cols}">`
+      + b.cells.map((c, i) => `<span${b.align[i] ? ` style="text-align:${b.align[i]}"` : ''}>${inline(c)}</span>`).join('') + '</span>';
+    if (b?.kind === 'quote') {
+      const alert = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/.exec(b.text);
+      return `<span class="quote">${alert ? `<b>${alert[1]}</b>` : mdLine(b.text, b.blocks, b.line)}</span>`;
+    }
+    if (b?.kind === 'para') return (b.item ? mdBullet(b.item) : '') + ((b.para.html ??= paraLines(b.para.texts, doc))[b.k] || ' ');
+    return mdText(s, doc);
+  }
+  /** A line that needs no other line to be read, or what stands after a list item's bullet. */
+  function mdText(s, doc) {
+    if (MD_RULE.test(s)) return '<span class="hr"></span>';
     let m;
-    if ((m = /^(#{1,6})\s+(.*)$/.exec(s))) return `<span class="h h${m[1].length}">${mdInline(m[2])}</span>`;
-    if ((m = /^(\s*)([-*+]|\d+\.)\s+(.*)$/.exec(s))) return `${m[1]}<span class="li">${/\d/.test(m[2]) ? m[2] : '•'}</span>${mdInline(m[3])}`;
-    if ((m = /^>\s?(.*)$/.exec(s))) return `<span class="quote">${mdInline(m[1])}</span>`;
-    return mdInline(s) || ' ';
+    if ((m = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/.exec(s))) return `<span class="h h${m[1].length}">${mdInline(m[2] ?? '', doc) || ' '}</span>`;
+    if ((m = MD_ITEM.exec(s))) return mdBullet(m) + (m[5] ? mdText(m[5], doc) : '');
+    if ((m = /^ {0,3}> ?(.*)$/.exec(s))) return `<span class="quote">${mdText(m[1], doc)}</span>`;
+    if ((m = /^ {0,3}(\[[^\]]+\]:)\s+(.*)$/.exec(s))) return m[1][1] === '^'
+      ? `<sup>${esc(m[1].slice(2, -2))}</sup> ${mdInline(m[2], doc)}`
+      : `<span class="cmt">${esc(m[1])}</span> ${mdInline(m[2], doc)}`;
+    return mdInline(s, doc) || ' ';
   }
   /** The Raw / Formatted switch on a Markdown file's header (Formatted first): redraws the rows, then the notes on them. */
   function viewSwitch(f, head, redraw) {
@@ -317,22 +510,34 @@
   /** The sides, set once for the report: a change's two, or a decision's options. They head every screenshot and code diff. */
   const SIDES = R.kind === 'decision' ? (R.options || []).map((o) => ({ name: `${o.key}: ${o.name}`, copy: [], color: o.color })) : R.sides;
   // A side's color is the one color of everything on that side: its name, its arrows, its outcome, its bars.
+  // A note on code may have a color of its own instead: it says what kind of note it is.
   for (const x of SIDES || []) if (!TONE[x.color]) throw new Error(`side "${x.name}": "color" is "green", "red" or "grey"`);
   for (const s of R.sections || []) {
     const anns = s.type === 'code' ? (s.files || []).flatMap((f) => f.annotations || []) : (s.annotations || []);
     for (const a of anns) {
-      if (a.left) a.left.arrow_color = SIDES[0].color;
-      if (a.right) a.right.arrow_color = SIDES[1].color;
+      if (a.left) a.left.arrow_color = a.color ?? SIDES[0].color;
+      if (a.right) a.right.arrow_color = a.color ?? SIDES[1].color;
       for (const t of a.targets || []) t.arrow_color = SIDES[t.shot]?.color;
     }
   }
+  function proseLinks(text) {
+    let html = '', offset = 0;
+    for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
+      let url = match[0].replace(/[.,;:!?]+$/, '');
+      while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1);
+      html += esc(text.slice(offset, match.index));
+      html += `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`;
+      offset = match.index + url.length;
+    }
+    return html + esc(text.slice(offset));
+  }
   // Text in backticks is something to copy (a branch, a commit, a command): drawn as a chip a click copies. The rest is text.
-  const rich = (text) => String(text ?? '').split('`').map((part, i) => (i % 2 ? `<code data-copy="${esc(part)}" title="Click to copy">${esc(part)}</code>` : esc(part))).join('');
+  const rich = (text) => String(text ?? '').split('`').map((part, i) => (i % 2 ? `<code data-copy="${esc(part)}" title="Click to copy">${esc(part)}</code>` : proseLinks(part))).join('');
   // A side's name where it labels something (an outcome, a bar): its text alone; the chips to copy are in its heads.
   const sideName = (side) => esc(side.name.split('`').filter((_, i) => i % 2 === 0).join(' ').replace(/\s+/g, ' ').trim()) || rich(side.name);
   /** A side's head: its name, linked when it has a link, and the pieces of text a click copies. */
   // A side's link is its name's text; what is in backticks stays a chip beside it.
-  const sideHead = (side) => `<span class="sidehead ${TONE[side.color]}">${side.name.split('`').map((part, i) => (i % 2 ? rich(`\`${part}\``) : part.trim() && side.url ? part.replace(/\S(.*\S)?/, (text) => `<a href="${esc(side.url)}" target="_blank" rel="noopener">${esc(text)}</a>`) : esc(part))).join('')}</span>`;
+  const sideHead = (side) => `<span class="sidehead ${TONE[side.color]}">${side.name.split('`').map((part, i) => (i % 2 ? rich(`\`${part}\``) : part.trim() && side.url ? part.replace(/\S(.*\S)?/, (text) => `<a href="${esc(side.url)}" target="_blank" rel="noopener">${esc(text)}</a>`) : proseLinks(part))).join('')}</span>`;
 
   // ---- the checkout's row on top, as its terminals page draws it (the dashboard's artifacts server sends
   // /<checkout>/__terminals on to that page, one port down; `row=1` draws the row alone, and it opens no shell). Its links
@@ -347,10 +552,13 @@
       row.title = "This checkout's row";
       document.querySelector('main').prepend(row);
       // As tall as the row it shows (its page says, row-height): no empty band under it; again when the row changes.
-      addEventListener('message', (e) => { if (e.source === row.contentWindow && e.data?.ghd === 'row-height') { row.style.height = `${e.data.h + 2}px`; dispatchEvent(new Event('resize')); } });
+      // Not shown until the row's page says so: on another web server (a copy of the report) nothing answers, and neither the row nor the × appears.
+      row.classList.add('unanswered');
+      addEventListener('message', (e) => { if (e.source === row.contentWindow && e.data?.ghd === 'row-height') { row.classList.remove('unanswered'); close.hidden = false; row.style.height = `${e.data.h + 2}px`; dispatchEvent(new Event('resize')); } });
       const close = el('a', 'closereport', '×');
       close.href = terminals;
       close.title = "Close the report: back to this checkout's terminals";
+      close.hidden = true;
       document.body.append(close);
     }
   }
@@ -363,7 +571,7 @@
     if (!R.problem) throw new Error('"problem" is missing: every report says what problem it is about (report set --what-problem)');
     limit('the problem', R.problem, 45);
     head.append(el('p', 'problem', `<b>Problem:</b> ${rich(R.problem)}`));
-    head.append(el('h1', '', esc(R.title)));
+    head.append(el('h1', '', rich(R.title)));
     if (R.summary) head.append(el('p', 'summary', rich(R.summary)));
   } catch (err) { fail(head, err); }
 
@@ -398,7 +606,7 @@
   function linkNumbers(root) {
     if (!R.pr) return;
     for (const n of root.querySelectorAll('[data-path][data-line]')) {
-      lineUrl(n.dataset.path, n.dataset.side, n.dataset.line).then((url) => { if (url) n.innerHTML = `<a href="${esc(url)}" target="_blank">${n.textContent}</a>`; });
+      lineUrl(n.dataset.path, n.dataset.diffSide, n.dataset.line).then((url) => { if (url) n.innerHTML = `<a href="${esc(url)}" target="_blank">${n.textContent}</a>`; });
     }
   }
 
@@ -438,9 +646,9 @@
           x: d0.x + clamp(ev.clientX - x0, 4 - b.x, size.width - 4 - (b.x + b.width)),
           y: d0.y + clamp(ev.clientY - y0, 4 - b.y, size.height - 18 - (b.y + b.height)),
         });
-        redraw();
+        redraw(true);
       };
-      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
+      const up = () => { redraw(false); removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
       addEventListener('pointermove', move); addEventListener('pointerup', up);
       document.body.classList.add('dragging');
     });
@@ -469,8 +677,9 @@
    */
   const NOTE_MOVED = new WeakMap();
   const meets = (p, q) => p.x < q.x + q.width + 4 && q.x < p.x + p.width + 4 && p.y < q.y + q.height + 2 && q.y < p.y + p.height + 2;
-  function placeNote(g, key, t, from, ex, ey, ks, taken, redraw) {
-    const text = add(g, 'text', { class: `note ${t}` }, key.note);
+  function placeNote(g, target, t, from, ex, ey, ks, taken, redraw) {
+    const key = target.src || target;
+    const text = add(g, 'text', { class: `note ${t}` }, target.note);
     const put = (x, y) => { text.setAttribute('x', x); text.setAttribute('y', y); return text.getBBox(); };
     const spots = [...ks.map((k) => [from.x + ex * k, from.y + ey * k + 5]),
       ...[-20, 20, -40, 40].map((dy) => [from.x + ex * ks[0], from.y + ey * ks[0] + 5 + dy])];
@@ -486,8 +695,8 @@
       text.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation();
         const x0 = e.clientX, y0 = e.clientY, k0 = NOTE_MOVED.get(key) ?? 0;
-        const move = (ev) => { NOTE_MOVED.set(key, along(k0 + ((ev.clientX - x0) * ex + (ev.clientY - y0) * ey) / len2)); redraw(); };
-        const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
+        const move = (ev) => { NOTE_MOVED.set(key, along(k0 + ((ev.clientX - x0) * ex + (ev.clientY - y0) * ey) / len2)); redraw(true); };
+        const up = () => { redraw(false); removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
         addEventListener('pointermove', move); addEventListener('pointerup', up);
         document.body.classList.add('dragging');
       });
@@ -545,34 +754,169 @@
     if (!hunks.length) throw new Error('a diff with no @@ hunk');
     return hunks;
   }
-  function marked(a, b) {
+  function changedSpan(a, b) {
     let p = 0; while (p < a.length && p < b.length && a[p] === b[p]) p++;
     let s = 0; while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+    return [p, s];
+  }
+  function marked(a, b) {
+    const [p, s] = changedSpan(a, b);
     const cut = (x) => (p + s >= x.length ? esc(x) : `${esc(x.slice(0, p))}<mark>${esc(x.slice(p, x.length - s))}</mark>${esc(x.slice(x.length - s))}`);
     return [cut(a), cut(b)];
   }
-  function pairs(lines) {
+  /**
+   * Two versions of a Markdown line, each drawn as it reads, with the letters that changed marked, as in any other
+   * file: other text, or the same text in another format. Null when a change would not show, as both read the same there: the caller then shows the source.
+   */
+  function markedMarkdown(a, b) {
+    const sides = [el('div', '', a), el('div', '', b)];
+    // A link's target is not on the page. Where it changed, it is written after the link.
+    const targets = sides.map((side) => [...side.querySelectorAll('[data-target]')]);
+    const known = targets.map((links) => new Set(links.map((x) => x.dataset.target)));
+    targets.forEach((links, i) => {
+      for (const x of links) if (!known[1 - i].has(x.dataset.target) && x.textContent !== x.dataset.target) x.after(el('span', 'target', ` (${esc(x.dataset.target)})`));
+    });
+    const [left, right] = sides.map(wordsOf);
+    const [keptLeft, keptRight] = commonWords(left, right);
+    if (keptLeft.size === left.length && keptRight.size === right.length) return null;
+    // Kept words written in another way (`_a_`, `*a*`) read the same: only the source shows that change too.
+    const inOrder = (kept, list) => [...kept].sort((x, y) => x - y).map((i) => list[i].source).join('\n');
+    if (inOrder(keptLeft, left) !== inOrder(keptRight, right)) return null;
+    markLetters(left, keptLeft, right, keptRight);
+    return sides.map((side) => side.innerHTML);
+  }
+  /** The words of a drawn line, in order: the text node each is in, and its text with the format around it. */
+  function wordsOf(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      let format = '', source = '';
+      for (let x = node.parentElement; x !== root; x = x.parentElement) {
+        if (x.className || !x.matches('span')) format += `${x.tagName}.${x.className} `;
+        source += `${x.dataset.source ?? ''} `;
+      }
+      for (const [text] of node.data.matchAll(/\s+|[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu)) found.push({ node, text, format, source, key: `${format}\n${text}` });
+    }
+    return found;
+  }
+  /** The indexes of the words both lines have, in the same order. */
+  function commonWords(a, b) {
+    const [start, end] = changedSpan(a.map((w) => w.key), b.map((w) => w.key));
+    const n = a.length - start - end, m = b.length - start - end;
+    const kept = [new Set(), new Set()];
+    const keep = (i, j) => { kept[0].add(i); kept[1].add(j); };
+    for (let k = 0; k < start; k++) keep(k, k);
+    for (let k = 1; k <= end; k++) keep(a.length - k, b.length - k);
+    if (n * m > 1e6) return kept;
+    const best = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+      best[i][j] = a[start + i].key === b[start + j].key ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+    }
+    const middle = [];
+    for (let i = 0, j = 0; i < n && j < m;) {
+      if (a[start + i].key === b[start + j].key) middle.push([start + i++, start + j++]);
+      else if (best[i + 1][j] >= best[i][j + 1]) i++; else j++;
+    }
+    // Two sentences that share a few small words are a rewrite: marked whole, not in specks.
+    const letters = (list) => list.reduce((sum, w) => sum + w.text.trim().length, 0);
+    const shared = letters(middle.map(([i]) => a[i]));
+    if (shared * 3 >= Math.min(letters(a.slice(start, start + n)), letters(b.slice(start, start + m)))) for (const [i, j] of middle) keep(i, j);
+    return kept;
+  }
+  /** Marks, between the words both lines have, the letters that differ: `500` and `2000` share their last two. */
+  function markLetters(left, keptLeft, right, keptRight) {
+    const order = (kept, list) => [...[...kept].sort((x, y) => x - y), list.length];
+    const ends = [order(keptLeft, left), order(keptRight, right)];
+    let i = 0, j = 0;
+    ends[0].forEach((end, k) => {
+      const letters = [left.slice(i, end), right.slice(j, ends[1][k])].map((words) => words.flatMap((w) => [...w.text].map((letter) => ({ w, letter, key: `${w.format}\n${letter}` }))));
+      const [start, same] = changedSpan(...letters.map((side) => side.map((x) => x.key)));
+      for (const side of letters) side.forEach((x, n) => (x.w.letters ??= []).push({ letter: x.letter, changed: n >= start && n < side.length - same }));
+      i = end + 1; j = ends[1][k] + 1;
+    });
+    for (const list of [left, right]) {
+      const all = list.flatMap((w) => (w.letters ?? [...w.text].map((letter) => ({ letter, changed: false }))).map((x) => ({ ...x, node: w.node })));
+      const parts = [];
+      all.forEach((x, n) => {
+        const last = parts.at(-1);
+        if (last?.node === x.node && last.changed === x.changed) last.text += x.letter;
+        else parts.push({ node: x.node, changed: x.changed, text: x.letter, after: all[n - 1]?.changed });
+      });
+      const shown = new Map();
+      parts.forEach((part, n) => {
+        if (!shown.has(part.node)) shown.set(part.node, []);
+        if (!part.changed) { shown.get(part.node).push(part.text); return; }
+        const mark = document.createElement('mark');
+        // Spaces alone would be an empty mark: signs, unless changed letters stand next to them.
+        mark.textContent = part.text.trim() || part.after || parts[n + 1]?.changed ? part.text : spaceSigns(part.text);
+        shown.get(part.node).push(mark);
+      });
+      for (const [node, pieces] of shown) node.replaceWith(...pieces);
+    }
+  }
+  /** A changed space or tab, which would be an empty mark or none at all. */
+  const spaceSigns = (s) => s.replace(/ /g, '·').replace(/\t/g, '→');
+  /** Two sources as they are written, with the letters that changed marked. */
+  function markedSource(a, b) {
+    const sides = [a, b].map((s) => el('div', '', `<span class="pre">${esc(s)}</span>`));
+    const words = sides.map(wordsOf), kept = commonWords(...words);
+    markLetters(words[0], kept[0], words[1], kept[1]);
+    return sides.map((side) => side.innerHTML);
+  }
+  /**
+   * Which removed line became which added one, when some of them are only removed or only added: the pairs, in order,
+   * that share the most words. Null where the counts match, or there are too many: line by line then.
+   */
+  function alikePairs(del, addl) {
+    if (!del.length || !addl.length || del.length === addl.length || del.length * addl.length > 40000) return null;
+    // Signs count only in a line of nothing else (a table's `|---|`): two rows with other words share all of theirs.
+    const words = (l) => l.s.match(/[\p{L}\p{N}_]+/gu) ?? l.s.match(/\S/g) ?? [];
+    const right = addl.map(words);
+    const alike = del.map((l) => {
+      const left = words(l);
+      return right.map((other) => {
+        const rest = new Map();
+        for (const w of left) rest.set(w, (rest.get(w) ?? 0) + 1);
+        let shared = 0;
+        for (const w of other) if (rest.get(w)) { rest.set(w, rest.get(w) - 1); shared++; }
+        const score = 2 * shared / (left.length + other.length || 1);
+        return score >= 0.4 ? score : 0;
+      });
+    });
+    const best = Array.from({ length: del.length + 1 }, () => new Float64Array(addl.length + 1));
+    for (let i = del.length - 1; i >= 0; i--) for (let j = addl.length - 1; j >= 0; j--) {
+      best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], alike[i][j] ? alike[i][j] + best[i + 1][j + 1] : 0);
+    }
+    const found = [];
+    for (let i = 0, j = 0; i < del.length && j < addl.length;) {
+      if (alike[i][j] && best[i][j] === alike[i][j] + best[i + 1][j + 1]) found.push([i++, j++]);
+      else if (best[i][j] === best[i + 1][j]) i++; else j++;
+    }
+    return found;
+  }
+  function pairs(lines, byWords = false) {
     const rows = [];
     for (let i = 0; i < lines.length;) {
       if (lines[i].t === ' ') { rows.push([lines[i], lines[i]]); i++; continue; }
       const del = [], addl = [];
       while (i < lines.length && lines[i].t === '-') del.push(lines[i++]);
       while (i < lines.length && lines[i].t === '+') addl.push(lines[i++]);
-      for (let k = 0; k < Math.max(del.length, addl.length); k++) rows.push([del[k] || null, addl[k] || null]);
+      const alike = byWords ? alikePairs(del, addl) : null;
+      if (!alike) { for (let k = 0; k < Math.max(del.length, addl.length); k++) rows.push([del[k] || null, addl[k] || null]); continue; }
+      let a = 0, b = 0;
+      for (const [x, y] of [...alike, [del.length, addl.length]]) {
+        while (a < x) rows.push([del[a++], null]);
+        while (b < y) rows.push([null, addl[b++]]);
+        if (x < del.length) rows.push([del[a++], addl[b++]]);
+      }
     }
     return rows;
   }
-  /** The width of the gap between the two sides: they stand together, and each label sits in a band over the lines it points at. */
-  const GAP = 28;
-  function fileBox(f) {
-    f.md ??= isMd(f.path);
-    const box = el('div', 'file');
-    if (!f.diff && !f.renamedFrom) throw new Error(`${f.path}: an empty "diff": only a moved file ("renamedFrom") may have the same content`);
+  // Git patches and saved file versions have different alignment data. Both
+  // produce the same rows, folds and annotation targets for the renderer.
+  function patchRows(f) {
+    if (!f.diff && !f.renamedFrom) throw new Error(`${f.path}: an empty diff requires a renamed file`);
     const hunks = f.diff ? parse(f.diff) : [];
-    // A moved file with the same content: no hunk, the whole file folded, opened like any hidden lines.
-    const headEl = el('div', 'path', (f.renamedFrom ? `${esc(f.renamedFrom)} → ${esc(f.path)}` : esc(f.path)) + (hunks.length ? '' : ' <span class="same">moved, same content</span>'));
-    box.append(headEl);
-    box.append(el('div', 'sides', `<span>${sideHead(SIDES[0])}</span><span></span><span>${sideHead(SIDES[1])}</span>`));
     const shown = { left: new Set(hunks.flatMap((h) => h.lines.filter((l) => l.o != null).map((l) => l.o))), right: new Set(hunks.flatMap((h) => h.lines.filter((l) => l.n != null).map((l) => l.n))) };
     const anns = (f.annotations || []).map((a, i) => {
       const what = `annotation ${i + 1} on ${f.path}`;
@@ -585,25 +929,37 @@
       }
       return a;
     });
-    if (R.pr) lineUrl(f.path, '+', hunks[0]?.lines.find((l) => l.n)?.n ?? 1).then((url) => { if (!url) return; const a = el('a', '', 'on GitHub'); a.href = url; a.target = '_blank'; headEl.append(a); });
-    const table = el('table', 'diff split');
     const gaps = hidden(f, hunks);
-    const fill = () => { table.classList.toggle('md', !!f.md); table.innerHTML = split(f, hunks, gaps, anns); linkNumbers(table); };
-    viewSwitch(f, headEl, () => { fill(); box.draw(); });
-    fill();
-    table.addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-gap]');
-      if (!b) return;
-      const g = gaps[b.dataset.gap];
-      if (b.dataset.all) { g.top = g.rows.length; } else { if (g.after) g.top += g.before ? 10 : 20; if (g.before) g.bottom += g.after ? 10 : 20; }
-      if (g.foreign) anns.push(...foreignNotes(g.rows));
-      fill();
-      box.draw();
-    });
-    box.append(table);
-    box.draw = () => drawCode(box, table, anns);
-    return box;
+    const rows = hunks.flatMap(h => [
+      { gap: h.gapBefore }, ...pairs(h.lines, isMd(f.path)).map(pairRow),
+    ]);
+    rows.push({ gap: hunks.end });
+    for (const gap of gaps) if (gap.rows) {
+      if (gap.foreign) gap.annotations = foreignNotes(gap.rows).map(patchNote);
+      gap.rows = gap.rows.map(pairRow);
+    }
+    return { rows, gaps, annotations: anns.map(patchNote), files: [f.old, f.new], patch: true };
   }
+
+  function patchNote(a) {
+    const targets = ['left', 'right'].flatMap((key, side) => a[key]
+      ? [{ ...a[key], side, line: Number(a[key].line), src: a[key] }] : []);
+    return { label: a.note ? `${a.label}\n${a.note}` : a.label, color: a.color, src: a, targets };
+  }
+
+  function pairRow([a, b]) {
+    const same = a && a === b;
+    const left = a && { s: a.s, line: a.o, side: 0, kind: same ? ' ' : '-' };
+    const right = b && { s: b.s, line: b.n, side: 1, kind: same ? ' ' : '+' };
+    if (left && right && !same) linkReplacement(left, right);
+    return { cells: [left, right] };
+  }
+
+  function linkReplacement(left, right) {
+    left.replacement = right;
+    right.replacement = left;
+  }
+
   function hidden(f, hunks) {
     // A big file comes without its whole text: each gap says which lines it holds, and cannot open.
     if (f.old === undefined && f.new === undefined) return gapsOnly(f, hunks);
@@ -619,7 +975,7 @@
     const gaps = [];
     const addGap = (o0, o1, n0, n1, after, before, title) => {
       if (o1 < o0 && n1 < n0) return null;
-      const rows = pairs(lineDiff(old, neu, o0, o1, n0, n1));
+      const rows = pairs(lineDiff(old, neu, o0, o1, n0, n1), isMd(f.path));
       // Edits in it are another decision's: closed until the reader opens all of it, and then marked as such.
       const foreign = rows.some(([a, b]) => !(a && b && a === b));
       gaps.push({ rows, after, before, title, o0, o1, n0, n1, foreign, top: after && !foreign ? 10 : 0, bottom: before && !foreign ? 10 : 0 });
@@ -689,82 +1045,8 @@
     a.slice(a.length - q).forEach(same);
     return out;
   }
-  const num = (f, side, n) => (n == null ? '<td class="n"></td>' : `<td class="n" data-path="${esc(f.path)}" data-side="${side}" data-line="${n}">${n}</td>`);
-  function split(f, hunks, gaps, anns) {
-    const gap = '<td class="gap"></td>';
-    // A band above the first row each label points into, for the label to sit in (as a decision's code has).
-    const banded = new Set();
-    const bandsOver = (a, b) => anns.map((ann, i) => {
-      if (banded.has(ann) || !((ann.left && a && a.o === Number(ann.left.line)) || (ann.right && b && b.n === Number(ann.right.line)))) return '';
-      banded.add(ann);
-      return `<tr class="band" data-band="${i}"><td colspan="7"></td></tr>`;
-    }).join('');
-    const code = f.md && [fences(typeof f.old === 'string' ? f.old.split('\n') : []), fences(typeof f.new === 'string' ? f.new.split('\n') : [])];
-    const row = ([a, b]) => {
-      const same = a && b && a === b;
-      const [ma, mb] = f.md ? [a && mdLine(a.s, code[0].has(a.o)), b && mdLine(b.s, code[1].has(b.n))]
-        : a && b && !same ? marked(a.s, b.s) : [a && esc(a.s), b && esc(b.s)];
-      const left = a ? `${num(f, '-', a.o)}<td class="sign">${same ? '' : '-'}</td><td class="${same ? '' : 'del'}" data-left="${a.o}">${ma}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
-      const right = b ? `${num(f, '+', b.n)}<td class="sign">${same ? '' : '+'}</td><td class="${same ? '' : 'add'}" data-right="${b.n}">${mb}</td>` : '<td class="n empty"></td><td class="sign empty"></td><td class="empty"></td>';
-      return `${bandsOver(a, b)}<tr>${left}${gap}${right}</tr>`;
-    };
-    const stretch = (i) => {
-      if (i == null) return '';
-      const g = gaps[i];
-      if (!g.rows) {
-        const range = (a, b) => (b < a ? 'none' : a === b ? `${a}` : `${a}–${b}`);
-        return `<tr class="more"><td colspan="7">Hidden, not this decision: old lines ${range(g.o0, g.o1)}, new lines ${range(g.n0, g.n1)}${g.title ? ` <span>${esc(g.title)}</span>` : ''}</td></tr>`;
-      }
-      const size = g.rows.length;
-      if (g.top + g.bottom >= size) return g.rows.map(row).join('');
-      if (g.foreign) {
-        const range = (a, b) => (b < a ? 'none' : a === b ? `${a}` : `${a}–${b}`);
-        return `<tr class="more"><td colspan="7"><button data-gap="${i}" data-all="1">Hidden, not this decision: old lines ${range(g.o0, g.o1)}, new lines ${range(g.n0, g.n1)}</button>${g.title ? `<span>${esc(g.title)}</span>` : ''}</td></tr>`;
-      }
-      const left = size - g.top - g.bottom;
-      const more = left > 20 ? `<button data-gap="${i}">Show 20 more</button>` : '';
-      return g.rows.slice(0, g.top).map(row).join('')
-        + `<tr class="more"><td colspan="7">${more}<button data-gap="${i}" data-all="1">Show all ${left} hidden lines</button>${g.title ? `<span>${esc(g.title)}</span>` : ''}</td></tr>`
-        + g.rows.slice(size - g.bottom).map(row).join('');
-    };
-    return `<colgroup><col style="width:48px"><col style="width:16px"><col><col style="width:${GAP}px"><col style="width:48px"><col style="width:16px"><col></colgroup>`
-      + hunks.map((h) => stretch(h.gapBefore) + pairs(h.lines).map(row).join('')).join('') + stretch(hunks.end);
-  }
-  /** A change's code notes: each label in the band over the first line it points at, an arrow to each side's line or range. */
-  function drawCode(box, table, anns) {
-    for (const cell of box.querySelectorAll('.aimed')) cell.classList.remove('aimed');
-    box.querySelector(':scope > svg.overlay')?.remove();
-    if (!anns.length) return;
-    const bx = box.getBoundingClientRect();
-    const svg = overlay(box, bx.width, bx.height);
-    // Each label sits in its band, centered over the table, an arrow to each of its sides; dragged, it moves.
-    const entries = anns.map((a, i) => {
-      const band = table.querySelector(`tr.band[data-band="${i}"]`).getBoundingClientRect();
-      return { at: 'above', label: a.note ? `${a.label}\n${a.note}` : a.label, src: a, y: band.top - bx.top + band.height / 2 - 6,
-        targets: ['left', 'right'].filter((side) => a[side]).map((side) => ({ ...a[side], side })) };
-    });
-    bands(svg, table.getBoundingClientRect(), bx, entries, (t) => {
-      const from = Number(t.line), to = t.to == null ? from : Number(t.to);
-      const cell = table.querySelector(`td[data-${t.side}="${from}"]`);
-      const first = cell.getBoundingClientRect(), last = table.querySelector(`td[data-${t.side}="${to}"]`).getBoundingClientRect();
-      // One line is outlined in its cell; a range gets one box around all its lines.
-      if (to === from) {
-        cell.classList.add('aimed');
-        cell.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[t.arrow_color]);
-      } else add(svg, 'rect', { class: `range ${TONE[t.arrow_color]}`, x: first.left - bx.left + 1, y: first.top - bx.top + 1, width: first.width - 2, height: last.bottom - first.top - 2, rx: 2 });
-      return { x: first.left - bx.left + Math.min(60, first.width / 2), y: first.top - bx.top };
-    }, 0.5, box.draw);
-  }
-
-  // ---- a decision's code: one column per option, each diffed against the first
-  /**
-   * Rows of the options side by side. Every option is diffed against the
-   * first (lineDiff); a stretch any option changes is a region, drawn with each
-   * option's own lines; the lines all of them share are folded between regions
-   * like a pair's, "show more" opening them.
-   */
-  function optionsBox(f) {
-    f.md ??= isMd(f.path);
+  // Align each variant to the base file, then merge changed stretches.
+  function variantRows(f) {
     const n = SIDES.length;
     if ((f.texts || []).length !== n) throw new Error(`${f.path}: ${(f.texts || []).length} versions, and the report has ${n} options: one per option`);
     const T = f.texts.map((t) => (t === '' ? [] : t.replace(/\n$/, '').split('\n')));
@@ -819,7 +1101,7 @@
     const anchors = (f.annotations || []).flatMap((a) => a.targets).map((t) => {
       for (let x = 1; x <= N; x++) if (maps[t.side][x] === t.line) return [x, x];
       const r = regions.find((g) => (maps[t.side][g.s0 - 1] ?? 0) < t.line && t.line < (maps[t.side][g.e + 1] ?? Infinity));
-      return r ? [r.s0, r.e] : null;
+      return r ? [r.s0, Math.max(r.s0, r.e)] : null;
     }).filter(Boolean);
     const ranges = (f.hides || []).filter((h) => h.from !== undefined).map((h) => {
       const lo = A.findIndex((l) => l.includes(h.from)) + 1, hi = lo + A.slice(lo - 1).findIndex((l) => l.includes(h.to));
@@ -827,32 +1109,18 @@
       return [lo, hi];
     });
     const near = (f.hides || []).filter((h) => h.context != null).map((h) => h.context);
-    const folded = ({ s0, e }) => ranges.some(([lo, hi]) => s0 >= lo && e <= hi)
-      || near.some((c) => !anchors.some(([lo, hi]) => s0 - c <= hi && lo <= e + c));
+    const folded = ({ s0, e }) => !anchors.some(([lo, hi]) => s0 <= hi && lo <= Math.max(s0, e))
+      && (ranges.some(([lo, hi]) => s0 >= lo && e <= hi)
+        || near.some((c) => !anchors.some(([lo, hi]) => s0 - c <= hi && lo <= Math.max(s0, e) + c)));
     let prev = 0, shown = false;
     for (const region of regions) {
       const { s0, e } = region;
       // A folded change keeps no context of its own: the lines around it fold with it.
       stretch(prev + 1, s0 - 1, prev > 0 && shown, !folded(region));
-      // A is today's file, drawn plain. Every other option shows its own change to it: its new
-      // lines green, and A's lines it drops as struck-out ghosts, so red is always where the removing happens.
-      const cols = T.map((X, i) => {
-        const from = s0 - 1 === 0 ? 1 : maps[i][s0 - 1] + 1;
-        const to = (maps[i][e + 1] ?? X.length + 1) - 1;
-        if (i === 0) { const out = []; for (let x = s0; x <= e; x++) out.push({ line: x, s: A[x - 1], kind: ' ' }); return out; }
-        const out = lineDiff(A.slice(s0 - 1, e), X.slice(from - 1, to), 1, e - s0 + 1, 1, to - from + 1)
-          .map((l) => (l.t === '-' ? { line: '', s: A[s0 + l.o - 2], kind: '-' } : { line: from + l.n - 1, s: X[from + l.n - 2], kind: l.t }));
-        // A run of ghosts right before a run of new lines is a line rewritten: its changed words are marked on both.
-        for (let r = 0; r < out.length;) {
-          let m = r; while (m < out.length && out[m].kind === '-') m++;
-          let q = m; while (q < out.length && out[q].kind === '+') q++;
-          for (let k = 0; k < Math.min(m - r, q - m); k++) [out[r + k].html, out[m + k].html] = marked(out[r + k].s, out[m + k].s);
-          r = Math.max(q, r + 1);
-        }
-        return out;
-      });
-      const height = Math.max(...cols.map((c) => c.length));
-      const changed = Array.from({ length: height }, (_, r) => ({ cells: cols.map((c) => c[r] || null) }));
+      // For three or four options, each variant shows the lines it drops from A as ghosts.
+      const changed = n === 2
+        ? pairs(lineDiff(A, T[1], s0, e, (maps[1][s0 - 1] ?? 0) + 1, maps[1][e + 1] - 1), isMd(f.path)).map(pairRow)
+        : variantRegion(T, maps, s0, e, isMd(f.path));
       shown = !folded(region);
       if (shown) rows.push(...changed);
       else { gaps.push({ rows: changed, after: false, before: false, top: 0, bottom: 0 }); rows.push({ gap: gaps.length - 1 }); }
@@ -866,84 +1134,219 @@
       a.rows.push(...b.rows); a.before = b.before; a.bottom = b.bottom;
       rows.splice(r, 1);
     }
-    (f.annotations || []).forEach((a, i) => {
-      limit(`annotation ${i + 1} on ${f.path}`, a.label.replace(/\n/g, ' '), 23);
-      for (const t of a.targets) {
-        if (!(t.side >= 0 && t.side < n)) throw new Error(`annotation ${i + 1} on ${f.path} names option ${t.side + 1}; there are ${n}`);
-        limit(`annotation ${i + 1}'s note`, t.note, 6);
-        t.arrow_color = SIDES[t.side].color;
-      }
+    const annotations = (f.annotations || []).map((a, i) => {
+      const what = `annotation ${i + 1} on ${f.path}`;
+      limit(what, a.label, 23);
+      const targets = a.targets.map(t => {
+        if (!Number.isInteger(t.side) || !T[t.side] || !Number.isInteger(t.line) || t.line < 1 || t.line > T[t.side].length) {
+          throw new Error(`${what} points at an unavailable line in option ${t.side + 1}`);
+        }
+        limit(`${what}'s note`, t.note, 6);
+        return { ...t, src: t, arrow_color: a.color ?? SIDES[t.side].color };
+      });
+      return { label: a.label, color: a.color, src: a, targets };
     });
+    return { rows, gaps, annotations, files: f.texts, patch: false };
+  }
 
-    const box = el('div', 'file');
-    const pathEl = el('div', 'path', esc(f.path));
-    box.append(pathEl);
-    const code = T.map(fences);
-    // The decision's columns, as wide and as far apart as in every other section: an option reads top to bottom.
-    const head = el('div', 'opts', SIDES.map((x, i) => `<span data-side="${i}">${sideHead(x)}${i ? ' <em>· its change to A</em>' : ' <em>· the file today</em>'}</span>`).join(''));
-    head.style.gridTemplateColumns = `repeat(${n}, var(--col))`;
-    head.style.columnGap = 'var(--gap)';
-    box.append(head);
-    const table = el('table', 'diff multi');
-    const cell = (c, i) => {
-      if (!c) return `<td class="n empty" data-side="${i}"></td><td class="code empty" data-side="${i}"></td>`;
-      const text = f.md ? mdLine(c.s, c.kind !== '-' && code[i].has(c.line)) : c.html ?? esc(c.s);
-      if (c.kind === '-') return `<td class="n" data-side="${i}">−</td><td class="code del ghost" data-side="${i}">${text}</td>`;
-      return `<td class="n" data-side="${i}">${c.line}</td><td class="code ${c.kind === '+' ? 'add' : ''}" data-side="${i}" data-col="${i}" data-line="${c.line}">${text}</td>`;
-    };
-    // An empty cell between two options: the gap every section keeps between its columns.
-    const line = (r) => `<tr>${r.cells.map(cell).join('<td class="sp"></td>')}</tr>`;
-    const fill = () => {
-      // A band above the first row each label points into, for the label to sit in.
-      const html = [];
-      const banded = new Set();
-      const bandFor = (r) => (f.annotations || []).filter((a) => !banded.has(a) && a.targets.some((t) => r.cells?.[t.side]?.line === t.line));
-      const push = (r) => {
-        for (const a of bandFor(r)) { banded.add(a); html.push(`<tr class="band" data-band="${f.annotations.indexOf(a)}"><td colspan="${n * 3 - 1}"></td></tr>`); }
-        html.push(line(r));
-      };
-      for (const r of rows) {
-        if (r.gap == null) { push(r); continue; }
-        const g = gaps[r.gap], size = g.rows.length;
-        if (g.top + g.bottom >= size) { g.rows.forEach(push); continue; }
-        g.rows.slice(0, g.top).forEach(push);
-        const left = size - g.top - g.bottom;
-        html.push(`<tr class="more"><td colspan="${n * 3 - 1}">${left > 20 ? `<button data-gap="${r.gap}">Show 20 more</button>` : ''}<button data-gap="${r.gap}" data-all="1">Show all ${left} hidden lines</button></td></tr>`);
-        g.rows.slice(size - g.bottom).forEach(push);
+  function variantRegion(files, maps, start, end, byWords) {
+    const base = files[0];
+    const columns = files.map((lines, side) => {
+      if (side === 0) return base.slice(start - 1, end).map((s, i) => ({ line: start + i, s, kind: ' ' }));
+      const from = (maps[side][start - 1] ?? 0) + 1;
+      const to = maps[side][end + 1] - 1;
+      const changes = lineDiff(base, lines, start, end, from, to);
+      const cells = new Map(changes.map(l => [l, l.t === '-'
+        ? { line: l.o, side: 0, s: l.s, kind: '-', ghost: true }
+        : { line: l.n, side, s: l.s, kind: l.t }]));
+      for (const [old, next] of pairs(changes, byWords)) {
+        if (old && next && old !== next) linkReplacement(cells.get(old), cells.get(next));
       }
-      table.innerHTML = `<colgroup>${SIDES.map(() => '<col style="width:44px"><col style="width:calc(var(--col) - 44px)">').join('<col style="width:var(--gap)">')}</colgroup>${html.join('')}`;
-      table.style.width = `calc(${n} * var(--col) + ${n - 1} * var(--gap))`;
-      table.style.tableLayout = 'fixed';
+      return [...cells.values()];
+    });
+    return Array.from({ length: Math.max(...columns.map(c => c.length)) }, (_, row) => ({
+      cells: columns.map(c => c[row] || null),
+    }));
+  }
+
+  /** The picture a path stands for on one side: one the report holds, or one on the web. `swapped`: the same path holds another picture on the side it is compared with. */
+  function pictureOf(f, side, src) {
+    if (/^(https?:|data:image\/)/i.test(src)) return { key: src };
+    const key = f.pictures?.sides[side]?.[src], other = f.pictures?.sides[side ? 0 : f.pictures.sides.length === 2 ? 1 : 0]?.[src];
+    return key === undefined ? null : { key, swapped: other !== undefined && other !== key };
+  }
+  /** Puts the pictures into the drawn rows. Each one makes its row taller, so the notes' arrows are drawn again. */
+  function showPictures(f, table, box) {
+    for (const img of table.querySelectorAll('img[data-picture]')) {
+      const key = img.dataset.picture;
+      img.referrerPolicy = 'no-referrer';
+      img.onload = () => { if (!box.closest('.section.folded')) box.draw(); };
+      img.onerror = () => img.replaceWith(el('span', 'cmt', 'This picture did not load. '));
+      img.src = f.pictures?.data[key] ?? key;
+    }
+  }
+
+  function codeBox(f) {
+    f.md ??= isMd(f.path);
+    const { rows, gaps, annotations, files, patch } = f.texts ? variantRows(f) : patchRows(f);
+    const cols = SIDES.length, decision = R.kind === 'decision', colspan = cols * 4 - 1;
+    const path = f.renamedFrom ? `${f.renamedFrom} → ${f.path}` : f.path;
+    const box = el('div', decision ? 'file decision-code' : 'file');
+    const head = el('div', 'path', esc(path) + (patch && !f.diff ? ' <span class="same">moved, same content</span>' : ''));
+    const sideAttr = (side) => decision ? ` data-side="${side}"` : '';
+    const titles = el('div', 'sides', SIDES.map((side, i) => {
+      const caption = cols > 2 ? (i ? ' <em>· its change to A</em>' : ' <em>· the file today</em>') : '';
+      return `<span${sideAttr(i)}>${sideHead(side)}${caption}</span>`;
+    }).join(''));
+    if (decision) titles.style.gridTemplateColumns = `repeat(${cols}, var(--col))`;
+    box.append(head, titles);
+    const table = el('table', 'diff');
+    if (decision) table.style.width = `calc(${cols} * var(--col) + ${cols - 1} * var(--gap))`;
+    const blocks = files.map((file, side) => blocksOf(file?.split('\n') ?? [], { refs: new Map(), picture: (src) => pictureOf(f, side, src) }));
+    const text = (c, i, formatted) => formatted ? mdLine(c.s, blocks[c.side ?? i], c.line) : esc(c.s);
+    const content = (c, i) => {
+      if (!c.replacement) return text(c, i, f.md);
+      const [left, right] = c.kind === '-' ? [c, c.replacement] : [c.replacement, c];
+      const result = f.md
+        ? markedMarkdown(text(left, i, true), text(right, i, true)) ?? markedSource(left.s, right.s)
+        : marked(left.s, right.s);
+      return result[c.kind === '-' ? 0 : 1];
+    };
+    const cell = (c, i) => {
+      const side = sideAttr(i);
+      if (!c) return `<td class="n empty"${side}></td><td class="sign empty"${side}></td><td class="code empty"${side}></td>`;
+      const tone = c.kind === '-' ? 'del' : c.kind === '+' ? 'add' : '';
+      const coords = c.ghost ? '' : ` data-col="${i}" data-line="${c.line}"`;
+      const link = patch && !c.ghost ? ` data-path="${esc(f.path)}" data-diff-side="${i ? '+' : '-'}" data-line="${c.line}"` : '';
+      return `<td class="n"${side}${link}>${c.ghost ? '' : c.line}</td><td class="sign"${side}>${c.kind.trim()}</td><td class="code ${tone}${c.ghost ? ' ghost' : ''}"${side}${coords}>${content(c, i)}</td>`;
+    };
+    const gapColumn = '<col style="width:var(--gap)">';
+    const column = '<col style="width:48px"><col style="width:16px">' + (decision ? '<col style="width:calc(var(--col) - 64px)">' : '<col>');
+    const colgroup = `<colgroup>${SIDES.map(() => column).join(gapColumn)}</colgroup>`;
+    const fill = () => {
+      const banded = new Set();
+      const byCell = new Map();
+      for (const [i, annotation] of annotations.entries()) for (const target of annotation.targets) {
+        const key = `${target.side}:${target.line}`;
+        const list = byCell.get(key) ?? [];
+        list.push(i);
+        byCell.set(key, list);
+      }
+      const row = ({ cells }) => {
+        const labels = cells.flatMap((c, i) => c && !c.ghost ? byCell.get(`${i}:${c.line}`) ?? [] : []);
+        const bands = labels.sort((a, b) => a - b).map(i => {
+          if (banded.has(i)) return '';
+          banded.add(i);
+          return `<tr class="band" data-band="${i}"><td colspan="${colspan}"></td></tr>`;
+        }).join('');
+        return bands + `<tr>${cells.map(cell).join('<td class="gap"></td>')}</tr>`;
+      };
       table.classList.toggle('md', !!f.md);
+      table.innerHTML = colgroup + rows.map(data => {
+        if (data.cells) return row(data);
+        if (data.gap == null) return '';
+        const g = gaps[data.gap];
+        const more = (html) => `<tr class="more"><td colspan="${colspan}">${html}</td></tr>`;
+        const title = g.title ? ` <span>${esc(g.title)}</span>` : '';
+        const range = (a, b) => b < a ? 'none' : a === b ? a : `${a}–${b}`;
+        const hidden = `Hidden, not this decision: old lines ${range(g.o0, g.o1)}, new lines ${range(g.n0, g.n1)}`;
+        if (!g.rows) return more(hidden + title);
+        if (g.top + g.bottom >= g.rows.length) return g.rows.map(row).join('');
+        if (g.foreign) return more(`<button data-gap="${data.gap}" data-all="1">${hidden}</button>${title}`);
+        const left = g.rows.length - g.top - g.bottom;
+        return g.rows.slice(0, g.top).map(row).join('')
+          + more((left > 20 ? `<button data-gap="${data.gap}">Show 20 more</button>` : '')
+            + `<button data-gap="${data.gap}" data-all="1">Show all ${left} hidden lines</button>${title}`)
+          + g.rows.slice(g.rows.length - g.bottom).map(row).join('');
+      }).join('');
+      linkNumbers(table);
+      showPictures(f, table, box);
+    };
+    const redraw = () => { fill(); box.draw(); };
+    viewSwitch(f, head, redraw);
+    table.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-gap]');
+      if (!button) return;
+      const gap = gaps[button.dataset.gap];
+      if (button.dataset.all) gap.top = gap.rows.length;
+      else {
+        if (gap.after) gap.top += gap.before ? 10 : 20;
+        if (gap.before) gap.bottom += gap.after ? 10 : 20;
+      }
+      if (gap.annotations) {
+        annotations.push(...gap.annotations);
+        gap.annotations = null;
+      }
+      redraw();
+    });
+    /** Where the notes' lines are now. Read in one go: written to in between, the browser lays the whole table out again for each note. */
+    const measure = () => {
+      const bounds = box.getBoundingClientRect(), places = new Map();
+      const ys = annotations.map((a, i) => {
+        const band = table.querySelector(`tr.band[data-band="${i}"]`);
+        if (!band) throw new Error(`Annotation "${a.label}" is hidden in ${f.path}`);
+        return band.getBoundingClientRect().top - bounds.top + band.offsetHeight / 2 - 6;
+      });
+      for (const target of annotations.flatMap((a) => a.targets)) {
+        const find = (line) => table.querySelector(`td[data-col="${target.side}"][data-line="${line}"]`);
+        const first = find(target.line), last = find(target.to ?? target.line);
+        if (!first || !last) throw new Error(`Annotation target is hidden in ${f.path}`);
+        const rect = first.getBoundingClientRect(), x = rect.left - bounds.left, y = rect.top - bounds.top;
+        places.set(target, { x: x + Math.min(60, rect.width / 2), y, cell: first === last ? first : null,
+          range: first === last ? null : { x: x + 1, y: y + 1, width: rect.width - 2, height: last.getBoundingClientRect().bottom - rect.top - 2, rx: 2 } });
+      }
+      return { bounds, row: table.getBoundingClientRect(), ys, places };
+    };
+    let at, svg, labels;
+    /** Draws label `i`, clear of the texts of those before it. */
+    const paintLabel = (i, point) => {
+      const taken = labels.slice(0, i).flatMap((l) => l.taken);
+      TAKEN.set(svg, [...taken]);
+      const [g] = bands(svg, at.row, at.bounds, [{ ...annotations[i], at: 'above', y: at.ys[i] }], point, 0.5, (dragging) => drag(i, dragging));
+      labels[i] = { g, taken: TAKEN.get(svg).slice(taken.length) };
+    };
+    const paint = () => {
+      svg = overlay(box, at.bounds.width, at.bounds.height);
+      labels = [];
+      annotations.forEach((_, i) => paintLabel(i, (target) => {
+        const place = at.places.get(target);
+        if (place.range) add(svg, 'rect', { class: `range ${TONE[target.arrow_color]}`, ...place.range });
+        return place;
+      }));
+    };
+    // The lines stay where they are and so do the other labels: a drag draws its own label, once a frame. Let go, all
+    // are drawn again, as the notes of the others keep clear of where it is now.
+    let queued = 0;
+    const drag = (i, dragging) => {
+      cancelAnimationFrame(queued);
+      queued = requestAnimationFrame(() => {
+        if (!dragging) { paint(); return; }
+        const old = labels[i].g;
+        paintLabel(i, (target) => at.places.get(target));
+        old.replaceWith(labels[i].g);
+      });
+    };
+    box.draw = () => {
+      at = measure();
+      for (const c of table.querySelectorAll('.aimed')) c.classList.remove('aimed');
+      for (const [target, { cell }] of at.places) {
+        cell?.classList.add('aimed');
+        cell?.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[target.arrow_color]);
+      }
+      paint();
     };
     fill();
-    viewSwitch(f, pathEl, () => { fill(); box.draw(); });
-    table.addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-gap]');
-      if (!b) return;
-      const g = gaps[b.dataset.gap];
-      if (b.dataset.all) g.top = g.rows.length; else { if (g.after) g.top += g.before ? 10 : 20; if (g.before) g.bottom += g.after ? 10 : 20; }
-      fill(); box.draw();
-    });
     box.append(table);
-    // Each label sits in its band, centered over the table, an arrow to each of its lines; dragged, it moves up or down.
-    box.draw = () => {
-      for (const c of box.querySelectorAll('.aimed')) c.classList.remove('aimed');
-      const bx = box.getBoundingClientRect();
-      const svg = overlay(box, bx.width, bx.height);
-      const tb = table.getBoundingClientRect();
-      const anns = (f.annotations || []).map((a, i) => {
-        const band = table.querySelector(`tr.band[data-band="${i}"]`).getBoundingClientRect();
-        return { at: 'above', label: a.label, src: a, y: band.top - bx.top + band.height / 2 - 6, targets: a.targets };
+    if (patch && R.pr) {
+      const line = rows.find(r => r.cells?.[1])?.cells[1].line ?? 1;
+      lineUrl(f.path, '+', line).then(url => {
+        if (!url) return;
+        const link = el('a', '', 'on GitHub');
+        link.href = url;
+        link.target = '_blank';
+        head.append(link);
       });
-      bands(svg, tb, bx, anns, (t) => {
-        const c = table.querySelector(`td[data-col="${t.side}"][data-line="${t.line}"]`);
-        c.classList.add('aimed');
-        c.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[t.arrow_color]);
-        const r = c.getBoundingClientRect();
-        return { x: r.left - bx.left + Math.min(60, r.width / 2), y: r.top - bx.top };
-      }, 0.5, box.draw);
-    };
+    }
     return box;
   }
 
@@ -1150,8 +1553,9 @@
     const n = Math.max(1, above.length, below.length);
     return Array.from({ length: n }, (_, k) => ({ ...s, annotations: [above[k], below[k]].filter(Boolean) }));
   }
+  /** Draws each label with its arrows, and gives their groups back. `redraw(dragging)`: the label is being dragged, or was let go. */
   function bands(svg, rowBox, size, anns, point, noteAt = 0.6, redraw) {
-    for (const a of anns) {
+    return anns.map((a) => {
       const g = add(svg, 'g', {});
       const d = moved(a.src || a);
       const cx = rowBox.left - size.left + rowBox.width / 2 + d.x;
@@ -1159,7 +1563,7 @@
       const from = { x: cx, y: a.at === 'above' ? ly + 14 : ly - 22 };
       const texts = [];
       const lines = a.label.split('\n');
-      const label = add(g, 'text', { x: cx, y: ly - (lines.length - 1) * 20 + 6 });
+      const label = add(g, 'text', { ...(a.color ? { class: TONE[a.color] } : {}), x: cx, y: ly - (lines.length - 1) * 20 + 6 });
       lines.forEach((line, i) => add(label, 'tspan', { x: cx, dy: i ? 20 : 0 }, line));
       texts.push(label);
       if (redraw) texts.push(hintFor(g, label));
@@ -1173,7 +1577,8 @@
       }
       boxed(g, texts);
       if (redraw) draggable(g, a.src || a, label, redraw);
-    }
+      return g;
+    });
   }
   /** How to see it yourself, then what each side shows after the last step. */
   function repro(st) {
@@ -1220,8 +1625,11 @@
       const col = el('div', 'cast-side');
       col.dataset.side = i;
       const video = el('video');
-      Object.assign(video, { muted: true, preload: 'auto', playsInline: true, src: x.video });
-      video.onerror = () => fail(col, new Error(`${SIDES[i].name}'s video ${x.video} does not load`));
+      // The video is in the page (a data: URL). Played from a blob of its bytes, which seeks; a file name (a report built before) plays as it is.
+      const inlined = /^data:([^;,]+);base64,(.*)$/s.exec(x.video);
+      const src = inlined ? URL.createObjectURL(new Blob([Uint8Array.from(atob(inlined[2]), (c) => c.charCodeAt(0))], { type: inlined[1] })) : x.video;
+      Object.assign(video, { muted: true, preload: 'auto', playsInline: true, src });
+      video.onerror = () => fail(col, new Error(`${SIDES[i].name}'s video does not load`));
       const cap = el('div', 'cast-cap');
       col.append(el('div', `cast-name floats ${TONE[SIDES[i].color]}`, sideName(SIDES[i])), video, cap);
       row.append(col);
@@ -1377,7 +1785,7 @@
     card.append(head);
     try {
       // A diff or a row of screenshots wider than the page scrolls sideways instead of shrinking past reading.
-      if (s.type === 'code') for (const f of s.files || []) { const box = f.texts ? optionsBox(f) : fileBox(f); drawn.push(box); card.append(scroller(box)); }
+      if (s.type === 'code') for (const f of s.files || []) { const box = codeBox(f); drawn.push(box); card.append(scroller(box)); }
       else if (s.type === 'shots') {
         copies(s).forEach((one, k) => {
           if (k) card.append(el('div', 'same', 'Same image, more marks'));
@@ -1418,18 +1826,33 @@
 
   // ---- a decision asked with `report ask`: pick a column, Pick, or say something in "Chat about it".
   // Only on the dashboard's artifacts server (/<checkout>/<artifact id>/<file>): the dashboard is one port down,
-  // and it takes a pick only with this report's key (R.ask.key), which the skill wrote into the page.
+  // and it takes a pick only with this report's key, a file next to this page that only that server hands out.
+  // The page holds none of it: a copy of this file, opened anywhere else, is the report alone, with no pick, no chat and no word of either.
   const [, askCheckout = '', askId = ''] = location.protocol.startsWith('http') ? location.pathname.split('/') : [];
-  if (R.ask?.key && askCheckout && askId) {
+  /** The report alone, as a copy of it is: the chat's column given back, nothing of the decision drawn. */
+  let alone = false;
+  const leaveAlone = () => {
+    alone = true;
+    chatColumns = 0;
+    document.getElementById('sections').style.marginLeft = '';
+    document.getElementById('chat')?.remove();
+    document.getElementById('colband')?.remove();
+    const cards = document.querySelector('.options.cols');
+    if (cards) cards.style.marginLeft = '';
+    drawAll();
+  };
+  const ask = (askKey) => {
     const dash = `${location.protocol}//${location.hostname}:${Number(location.port) - 1}`;
-    const who = { checkout: askCheckout, id: askId, key: R.ask.key };
+    const who = { checkout: askCheckout, id: askId, key: askKey };
     // Everything that goes wrong talking to the dashboard ends here: one line on top of the page, and the console. The report
     // stays readable; the line goes once the dashboard answers again. Its streams reconnect by themselves (EventSource).
     const troubleLine = el('div', 'askstate');
     troubleLine.id = 'trouble';
     troubleLine.hidden = true;
     document.body.append(troubleLine);
-    const trouble = (text) => { if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
+    // Silent until the dashboard answered once, and after the page was left alone: a copy on another web server has no dashboard to miss.
+    let reached = false;
+    const trouble = (text) => { if (text && (!reached || alone)) return; if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
     const answered = (res) => (res.ok ? res : res.text().then((why) => { throw new Error(why || `${res.status}`); }));
     const send = (pick, note) => fetch(`${dash}/api/pick`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...who, pick, note }) })
       .then(answered, () => { throw Object.assign(new Error('the dashboard is offline'), { offline: true }); });
@@ -1466,8 +1889,9 @@
     /** A stream from the dashboard: offline, it says so and reconnects; refused for good, it says to reload. */
     const listen = (path, onMessage) => {
       const stream = new EventSource(`${dash}${path}?${new URLSearchParams(who)}`);
-      stream.onopen = () => trouble('');
-      stream.onerror = () => trouble(stream.readyState === EventSource.CLOSED ? 'The dashboard did not answer this page: reload it.' : 'The dashboard is offline: reconnecting…');
+      stream.onopen = () => { reached = true; trouble(''); };
+      // Never reached: no dashboard is there (a copy of the report on another web server). The report alone, and no more tries.
+      stream.onerror = () => !reached ? (stream.close(), leaveAlone()) : trouble(stream.readyState === EventSource.CLOSED ? 'The dashboard did not answer this page: reload it.' : 'The dashboard is offline: reconnecting…');
       stream.onmessage = (e) => { trouble(''); onMessage(JSON.parse(e.data), stream); };
       return stream;
     };
@@ -1500,8 +1924,7 @@
     // sending: this page is sending a pick or words; the state stream's "answered", which may come first, then redraws nothing.
     // The chat's column, from the first paint: the dashboard's answer fills it, and nothing on the page moves then.
     // (drawAll, on the next frame, already leaves its room.)
-    chatColumns = 1;
-    document.getElementById('sections').style.marginLeft = `${CHAT_W + CHAT_GAP}px`;
+    // (Its room is taken below, before the key is asked for.)
     // The dashboard's own conversation view, the one a question's dialog shows: earlier words and answers, and the box to write in.
     const chat = el('div', '', '<div class="inner"><h3>Chat about it</h3><iframe class="thread" scrolling="no"></iframe></div>');
     chat.id = 'chat';
@@ -1524,6 +1947,7 @@
     let picked = null;
     // The columns' place on the page: from the option cards to the bottom of the last section, at the x the cards are scrolled to.
     const place = () => {
+      if (alone) return;
       // The cards stand right above the sections' columns: shifted by what the section boxes add on their left.
       // No section with a column per option (a pair, a chart): above the sections' left edge, right of the chat.
       const row = document.querySelector('.options.cols'), first = document.querySelector('#sections [data-side="0"]') || document.getElementById('sections');
@@ -1551,13 +1975,19 @@
     const bar = el('div', '', '<button disabled title="Enter">Pick ⏎</button>');
     bar.id = 'pickbar';
     requestAnimationFrame(() => requestAnimationFrame(place));
-    let built = false, sending = false;
-    listen('/api/pick-state', (st) => {
+    let built = false, sending = false, previousState, questionPending;
+    listen('/api/pick-state', (st, stream) => {
+      // Withdrawn (its agent stopped waiting): nobody asks any more. The report alone, as a copy of it is.
+      if (st.state === 'stopped') { stream.close(); leaveAlone(); return; }
       pendingHere = st.pendingHere;
       tabIcon(st.status);
       for (const b of document.querySelectorAll('button.next')) b.hidden = pendingHere > 0;
       // Still asking here, and it stopped taking a pick: drawn again from the top, read-only.
-      if (!built) { built = true; build(st); } else if (st.state !== 'pending' && !sending) location.reload();
+      if (!built) { built = true; build(st); }
+      else if (previousState === 'pending' && st.state !== 'pending' && !sending) location.reload();
+      else if (questionPending !== st.questionPending) thread.src = thread.src;
+      previousState = st.state;
+      questionPending = st.questionPending;
     });
     const build = (st) => {
       // Read-only: answered, replaced, its terminal ended, or its agent stopped waiting.
@@ -1643,7 +2073,7 @@
         const shade = el('div', '', `<div class="spin"></div><p>Sending <b>${esc(what)}</b>…</p><p class="retry"></p>`);
         shade.id = 'sending';
         document.body.append(shade);
-        const attempt = (retry) => send(pick, words).then(() => { shade.remove(); after(); done(what); }, (err) => {
+        const attempt = (retry) => send(pick, words).then(() => { shade.remove(); after(); if (words.trim()) location.reload(); else done(what); }, (err) => {
           if (err.offline && retry < RETRIES) {
             shade.querySelector('.retry').textContent = `The dashboard does not answer. Retry ${retry + 1}/${RETRIES}`;
             setTimeout(() => attempt(retry + 1), RETRY_MS);
@@ -1662,9 +2092,16 @@
       addEventListener('message', (e) => {
         if (e.source !== thread.contentWindow) return;
         if (e.data?.ghd === 'chat-sending') sending = true;
-        if (e.data?.ghd === 'chat-sent') done('your words');
+        if (e.data?.ghd === 'chat-sent') location.reload();
       });
     };
+  };
+  if (R.ask && askCheckout && askId) {
+    // The chat's room, from the first paint: on the dashboard nothing moves when its answer fills it.
+    chatColumns = 1;
+    document.getElementById('sections').style.marginLeft = `${CHAT_W + CHAT_GAP}px`;
+    // The key, from the file next to this page. No such file (a copy on another web server): the report alone.
+    fetch('key').then((res) => (res.ok ? res.text() : ''), () => '').then((key) => (/^[0-9a-f]{48}\s*$/.test(key) ? ask(key.trim()) : leaveAlone()));
   }
 
   // ---- text in backticks: a click copies it

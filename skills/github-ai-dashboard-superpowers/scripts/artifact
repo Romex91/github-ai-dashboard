@@ -4,7 +4,7 @@
 # The GitHub AI Dashboard lists a checkout's artifacts next to its row.
 #
 #   artifact add <path> "<title>"            attach a file, by its path
-#   artifact add - "<title>" [name.ext]      attach what is piped in (default name: note.md)
+#   artifact add - "<title>" <name.ext>      attach what is piped in, as a file of that name
 #   artifact list                            what is attached to this checkout
 #   artifact url <id>                        its link on the dashboard: put it in your message
 #   artifact rm <id>                         take one back
@@ -26,7 +26,6 @@
 # An artifact is a directory under artifacts/<id>/ of the dashboard's folder for
 # this checkout (checkout-dir):
 #   meta              title, file, open, source, created, commit, branch, seen, terminal, terminal_id — one key=value per line;
-#                     and question, for an answer to the user's question (scripts/question sets ARTIFACT_QUESTION)
 #   hidden            present once the user pressed "hide" on the dashboard
 #   file/<name>       a copy of the file, as it was when attached
 #   dir               a link to the folder the file is in (not for piped input)
@@ -128,7 +127,7 @@ case "$cmd" in
     name=${3:-}
     [ -n "$title" ] || { echo "artifact: the title is empty" >&2; exit 2; }
     if [ "$src" = - ]; then
-      [ -n "$name" ] || name=note.md
+      [ -n "$name" ] || { echo "artifact: piped input needs a file name: artifact add - \"$title\" login-fix.diff. The same name again is its next version" >&2; exit 2; }
     else
       [ -f "$src" ] || { echo "artifact: no such file: $src" >&2; exit 1; }
       [ -n "$name" ] || name=$(basename "$src")
@@ -167,7 +166,6 @@ case "$cmd" in
       printf 'commit=%s\n' "$(git rev-parse HEAD 2>/dev/null || echo none)"
       printf 'branch=%s\n' "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo none)"
       [ -n "${ARTIFACT_CHAT_SINCE:-}" ] && printf 'chat_since=%s\n' "$ARTIFACT_CHAT_SINCE"
-      [ -n "${ARTIFACT_QUESTION:-}" ] && printf 'question=%s\n' "$(printf %s "$ARTIFACT_QUESTION" | tr '\n\r' '  ')"
       if [ -n "$session" ]; then
         typed=$(last_typed "$session")
         [ -n "$typed" ] && printf 'seen=%s\n' "$(date -u -r "$typed" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$typed" +%Y-%m-%dT%H:%M:%SZ)"
