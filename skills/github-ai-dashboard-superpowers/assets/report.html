@@ -645,9 +645,9 @@
           x: d0.x + clamp(ev.clientX - x0, 4 - b.x, size.width - 4 - (b.x + b.width)),
           y: d0.y + clamp(ev.clientY - y0, 4 - b.y, size.height - 18 - (b.y + b.height)),
         });
-        redraw();
+        redraw(true);
       };
-      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
+      const up = () => { redraw(false); removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
       addEventListener('pointermove', move); addEventListener('pointerup', up);
       document.body.classList.add('dragging');
     });
@@ -694,8 +694,8 @@
       text.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation();
         const x0 = e.clientX, y0 = e.clientY, k0 = NOTE_MOVED.get(key) ?? 0;
-        const move = (ev) => { NOTE_MOVED.set(key, along(k0 + ((ev.clientX - x0) * ex + (ev.clientY - y0) * ey) / len2)); redraw(); };
-        const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
+        const move = (ev) => { NOTE_MOVED.set(key, along(k0 + ((ev.clientX - x0) * ex + (ev.clientY - y0) * ey) / len2)); redraw(true); };
+        const up = () => { redraw(false); removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('dragging'); };
         addEventListener('pointermove', move); addEventListener('pointerup', up);
         document.body.classList.add('dragging');
       });
@@ -1265,29 +1265,61 @@
       }
       redraw();
     });
-    box.draw = () => {
-      for (const c of table.querySelectorAll('.aimed')) c.classList.remove('aimed');
-      const bounds = box.getBoundingClientRect();
-      const svg = overlay(box, bounds.width, bounds.height);
-      const entries = annotations.map((a, i) => {
+    /** Where the notes' lines are now. Read in one go: written to in between, the browser lays the whole table out again for each note. */
+    const measure = () => {
+      const bounds = box.getBoundingClientRect(), places = new Map();
+      const ys = annotations.map((a, i) => {
         const band = table.querySelector(`tr.band[data-band="${i}"]`);
         if (!band) throw new Error(`Annotation "${a.label}" is hidden in ${f.path}`);
-        return { ...a, at: 'above', y: band.getBoundingClientRect().top - bounds.top + band.offsetHeight / 2 - 6 };
+        return band.getBoundingClientRect().top - bounds.top + band.offsetHeight / 2 - 6;
       });
-      bands(svg, table.getBoundingClientRect(), bounds, entries, (target) => {
+      for (const target of annotations.flatMap((a) => a.targets)) {
         const find = (line) => table.querySelector(`td[data-col="${target.side}"][data-line="${line}"]`);
         const first = find(target.line), last = find(target.to ?? target.line);
         if (!first || !last) throw new Error(`Annotation target is hidden in ${f.path}`);
-        const rect = first.getBoundingClientRect();
-        if (first === last) {
-          first.classList.add('aimed');
-          first.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[target.arrow_color]);
-        } else {
-          add(svg, 'rect', { class: `range ${TONE[target.arrow_color]}`, x: rect.left - bounds.left + 1,
-            y: rect.top - bounds.top + 1, width: rect.width - 2, height: last.getBoundingClientRect().bottom - rect.top - 2, rx: 2 });
-        }
-        return { x: rect.left - bounds.left + Math.min(60, rect.width / 2), y: rect.top - bounds.top };
-      }, 0.5, box.draw);
+        const rect = first.getBoundingClientRect(), x = rect.left - bounds.left, y = rect.top - bounds.top;
+        places.set(target, { x: x + Math.min(60, rect.width / 2), y, cell: first === last ? first : null,
+          range: first === last ? null : { x: x + 1, y: y + 1, width: rect.width - 2, height: last.getBoundingClientRect().bottom - rect.top - 2, rx: 2 } });
+      }
+      return { bounds, row: table.getBoundingClientRect(), ys, places };
+    };
+    let at, svg, labels;
+    /** Draws label `i`, clear of the texts of those before it. */
+    const paintLabel = (i, point) => {
+      const taken = labels.slice(0, i).flatMap((l) => l.taken);
+      TAKEN.set(svg, [...taken]);
+      const [g] = bands(svg, at.row, at.bounds, [{ ...annotations[i], at: 'above', y: at.ys[i] }], point, 0.5, (dragging) => drag(i, dragging));
+      labels[i] = { g, taken: TAKEN.get(svg).slice(taken.length) };
+    };
+    const paint = () => {
+      svg = overlay(box, at.bounds.width, at.bounds.height);
+      labels = [];
+      annotations.forEach((_, i) => paintLabel(i, (target) => {
+        const place = at.places.get(target);
+        if (place.range) add(svg, 'rect', { class: `range ${TONE[target.arrow_color]}`, ...place.range });
+        return place;
+      }));
+    };
+    // The lines stay where they are and so do the other labels: a drag draws its own label, once a frame. Let go, all
+    // are drawn again, as the notes of the others keep clear of where it is now.
+    let queued = 0;
+    const drag = (i, dragging) => {
+      cancelAnimationFrame(queued);
+      queued = requestAnimationFrame(() => {
+        if (!dragging) { paint(); return; }
+        const old = labels[i].g;
+        paintLabel(i, (target) => at.places.get(target));
+        old.replaceWith(labels[i].g);
+      });
+    };
+    box.draw = () => {
+      at = measure();
+      for (const c of table.querySelectorAll('.aimed')) c.classList.remove('aimed');
+      for (const [target, { cell }] of at.places) {
+        cell?.classList.add('aimed');
+        cell?.style.setProperty('--aim', { green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[target.arrow_color]);
+      }
+      paint();
     };
     fill();
     box.append(table);
@@ -1507,8 +1539,9 @@
     const n = Math.max(1, above.length, below.length);
     return Array.from({ length: n }, (_, k) => ({ ...s, annotations: [above[k], below[k]].filter(Boolean) }));
   }
+  /** Draws each label with its arrows, and gives their groups back. `redraw(dragging)`: the label is being dragged, or was let go. */
   function bands(svg, rowBox, size, anns, point, noteAt = 0.6, redraw) {
-    for (const a of anns) {
+    return anns.map((a) => {
       const g = add(svg, 'g', {});
       const d = moved(a.src || a);
       const cx = rowBox.left - size.left + rowBox.width / 2 + d.x;
@@ -1530,7 +1563,8 @@
       }
       boxed(g, texts);
       if (redraw) draggable(g, a.src || a, label, redraw);
-    }
+      return g;
+    });
   }
   /** How to see it yourself, then what each side shows after the last step. */
   function repro(st) {
