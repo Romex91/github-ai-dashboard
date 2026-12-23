@@ -9,6 +9,7 @@ const text = input.prompt ?? '';
 const where = text.trim() && !text.startsWith('<task-notification>') ? terminalOf(input) : null;
 if (where) {
   const questions = await registerPrompt(where, text);
+  if (!questions.length) process.exit(0);
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: responseFormat(questions) },
   }));

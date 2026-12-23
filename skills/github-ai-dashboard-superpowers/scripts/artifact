@@ -4,7 +4,7 @@
 # The GitHub AI Dashboard lists a checkout's artifacts next to its row.
 #
 #   artifact add <path> "<title>"            attach a file, by its path
-#   artifact add - "<title>" [name.ext]      attach what is piped in (default name: note.md)
+#   artifact add - "<title>" <name.ext>      attach what is piped in, as a file of that name
 #   artifact list                            what is attached to this checkout
 #   artifact url <id>                        its link on the dashboard: put it in your message
 #   artifact rm <id>                         take one back
@@ -127,7 +127,7 @@ case "$cmd" in
     name=${3:-}
     [ -n "$title" ] || { echo "artifact: the title is empty" >&2; exit 2; }
     if [ "$src" = - ]; then
-      [ -n "$name" ] || name=note.md
+      [ -n "$name" ] || { echo "artifact: piped input needs a file name: artifact add - \"$title\" login-fix.diff. The same name again is its next version" >&2; exit 2; }
     else
       [ -f "$src" ] || { echo "artifact: no such file: $src" >&2; exit 1; }
       [ -n "$name" ] || name=$(basename "$src")

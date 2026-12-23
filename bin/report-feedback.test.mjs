@@ -9,7 +9,7 @@ test('one AI verdict per report and agent session', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'report-review-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const skill = new URL('../skills/github-ai-dashboard-superpowers/', import.meta.url);
-  for (const path of ['scripts/hooks', 'rules/report']) cpSync(new URL(path, skill), join(dir, path), { recursive: true });
+  for (const path of ['scripts', 'rules/report']) cpSync(new URL(path, skill), join(dir, path), { recursive: true });
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
     import { appendFileSync } from 'node:fs';
     export async function askJson() {
@@ -40,7 +40,11 @@ test('one review uses the active thread and a reset excludes earlier discussions
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const skill = new URL('../skills/github-ai-dashboard-superpowers/', import.meta.url);
   for (const path of ['scripts', 'rules', 'assets']) cpSync(new URL(path, skill), join(dir, path), { recursive: true });
-  const env = { ...process.env, REPORT_TEST_STATE: join(dir, 'state'), TMUX: '', CLAUDE_CODE_SESSION_ID: 'one', CHROME: join(dir, 'chrome') };
+  const machine = join(dir, 'home/.local/state/github-ai-dashboard');
+  mkdirSync(machine, { recursive: true });
+  writeFileSync(join(machine, 'dashboard.json'), '{"machine":"test","artifactsPort":7778}');
+  writeFileSync(join(machine, 'ports.md'), '3000\tme\t1\n');
+  const env = { ...process.env, HOME: join(dir, 'home'), REPORT_TEST_STATE: join(dir, 'state'), TMUX: '', CLAUDE_CODE_SESSION_ID: 'one', CHROME: join(dir, 'chrome') };
   writeFileSync(env.CHROME, '#!/bin/sh\necho ok\n', { mode: 0o755 });
   writeFileSync(join(dir, 'scripts/checkout-dir'), 'echo "$REPORT_TEST_STATE"\n');
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
@@ -72,6 +76,7 @@ test('one review uses the active thread and a reset excludes earlier discussions
   report('set', ['--title', 'Wait for tests?']);
   report('ask');
   assert.equal(calls().length, 1);
+  assert.match(calls()[0].prompt, /\nForwarded ports: 7777, 7778, 3000\n/);
   env.CLAUDE_CODE_SESSION_ID = 'two';
   report('set', ['--title', 'Theme', '--what-problem', 'Contrast']);
   const prior = latest();

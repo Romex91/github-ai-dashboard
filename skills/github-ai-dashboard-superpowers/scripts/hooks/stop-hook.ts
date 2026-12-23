@@ -4,7 +4,7 @@
 // the cooperation log in another, at the same time. The
 // turn does not end while a check finds something; each refusal says what to run.
 //
-// Exact answers are published at every stop. Only questions still pending block the turn. "Needs the user"
+// Publish any outstanding replies before the turn ends. Only questions still pending block it. "Needs the user"
 // judges wording, so a second refusal of it could go on forever: once the hook
 // sent the agent back, it is judged again only after the user spoke.
 import { spawnSync } from 'node:child_process';
@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
 import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
 import { CHECKS, judgePrompt, TURN_CHECKS, TURN_SCHEMA, turnPrompt, turnText, type CheckName } from './checks.ts';
-import { pendingQuestions, publishAnswers, responseFormat } from './questions.ts';
+import { publishTranscriptAnswers, responseFormat } from './questions.ts';
 import { readCheck, refusal } from './rules.ts';
 import { writeTurnState } from './turn-state.ts';
 
@@ -29,19 +29,16 @@ for (let waited = 0; input.last_assistant_message === undefined && !readTranscri
 }
 context = loadContext(input)!;
 const transcript = readTranscript(input.transcript_path);
-const pending = pendingQuestions(context);
-const response = input.last_assistant_message ?? transcript.lastMessage;
-const responseAt = response.trim() === transcript.lastMessage ? transcript.lastMessageAt : 0;
-const done = publishAnswers({ ...context, name: context.terminal }, input.cwd, response,
-  pending.filter(q => !responseAt || q.at <= responseAt));
-const unanswered = pending.filter(q => !done.has(q.id));
+const final = input.last_assistant_message;
+const unanswered = publishTranscriptAnswers({ ...context, name: context.terminal }, input.cwd, input.transcript_path,
+  final?.trim() === transcript.lastMessage ? undefined : final);
 if (unanswered.length) {
   writeTurnState(input, 'working');
   process.stdout.write(JSON.stringify({ decision: 'block', reason: responseFormat(unanswered) }));
   process.exit(0);
 }
 // A `report ask` still waiting is the need, asked: the turn may end on it.
-const judgeNeeds = (!input.stop_hook_active || readTranscript(input.transcript_path).heard) && !context.artifacts.some((a) => a.waiting);
+const judgeNeeds = (!input.stop_hook_active || transcript.heard) && !context.artifacts.some((a) => a.waiting);
 
 const SCRIPTS = join(dirname(new URL(import.meta.url).pathname), '..');
 /** What a refusal's {placeholders} take, from what its check found. */
@@ -52,7 +49,7 @@ const fill: Partial<Record<CheckName, (found: string[]) => Record<string, string
   // Each finding is its own fix (the Responses of its rule's BAD examples): one a line.
   'reports-attached': (found) => ({ found: found.join('\n') }),
   // One line per action, in the user's words (2026-12-15).
-  'coop-write': (found) => ({ found: found.map((action) => `${action.replace(/\.?$/, '.')} I think it should be logged with \`coop log <your name> "…"\`.`).join('\n') }),
+  'coop-write': (found) => ({ found: found.join('\n') }),
 };
 
 const turn = context;
@@ -69,7 +66,14 @@ async function judgeTurn(): Promise<{ name: CheckName; found: string[] }[]> {
 async function judgeLog(): Promise<{ name: CheckName; found: string[] }[]> {
   const parsed = await askJson(judgePrompt('coop-write', readCheck('coop-write').says, turnText(turn, CHECKS['coop-write'].reads)), SYSTEM, 'stop coop-write');
   const short = (command: string) => (command.length > 120 ? `${command.slice(0, 120)}…` : command);
-  return [{ name: 'coop-write', found: [...((parsed.edited as unknown[] | undefined) ?? []).map((file) => `You edited ${String(file)}`), ...((parsed.ran as unknown[] | undefined) ?? []).map((command) => `You ran \`${short(String(command))}\``)] }];
+  const listed = (key: string): string[] => ((parsed[key] as unknown[] | undefined) ?? []).map(String);
+  const log = 'I think it should be logged with `coop log <your name> "…"`.';
+  return [{ name: 'coop-write', found: [
+    ...listed('edited').map((file) => `You edited ${file}. ${log}`),
+    ...listed('ran').map((command) => `You ran \`${short(command)}\`. ${log}`),
+    // The user, 2026-12-23.
+    ...listed('started').map((command) => `You started \`${short(command)}\`. Log its PID with \`coop log <your name> "… PID <pid>"\`, so another agent can kill it.`),
+  ] }];
 }
 
 // 'Cooperation log written' judges what the agent did since it last logged: with nothing done, no call.

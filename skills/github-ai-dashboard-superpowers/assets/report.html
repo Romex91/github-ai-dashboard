@@ -29,7 +29,7 @@
         and one below are drawn per copy: a second label on a side draws the screenshots again; each
         { "at": "above"|"below", "label", "targets": [{ "shot", "x", "y", "arrow_color", "note", "ring" }] }
       Every x, y is in that screenshot's own pixels. Every note belongs to THAT shot. Every
-      "arrow_color" is filled in from its side's color: the JSON need not carry one.
+      "arrow_color" is filled in from its side's color, or a code annotation's own "color": the JSON need not carry one.
   { "type": "code", "title", "files": [{ "path", "renamedFrom", "diff", "old", "new", "annotations": [{ "label", "left": { "line", "to", "arrow_color", "note" }, "right": { ... } }] }] }
       "to" (optional): the last line of a range; the arrow points at the middle of a box around all of it.
       "left" or "right" may be null: a new file has no old line to point at, a deleted file no new one.
@@ -254,9 +254,9 @@
 </style>
 <style id="overlay-css">
   svg.overlay text { font: 700 19px/1.2 system-ui, sans-serif; fill: #14171a; text-anchor: middle; }
+  svg.overlay text.good { fill: #1b7f3b; } svg.overlay text.bad { fill: #c8102e; } svg.overlay text.muted { fill: #6b737d; }
   svg.overlay text.sub { font-weight: 400; font-size: 16px; fill: #5b6470; }
   svg.overlay text.note { font-size: 16px; paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; }
-  svg.overlay text.note.good { fill: #1b7f3b; } svg.overlay text.note.bad { fill: #c8102e; } svg.overlay text.note.muted { fill: #6b737d; }
   svg.overlay rect.box { fill: #fff; }
   svg.overlay line { stroke-width: 2.5; fill: none; }
   svg.overlay line.good { stroke: #1b7f3b; } svg.overlay line.bad { stroke: #c8102e; } svg.overlay line.muted { stroke: #8a939d; stroke-dasharray: 6 4; }
@@ -510,12 +510,13 @@
   /** The sides, set once for the report: a change's two, or a decision's options. They head every screenshot and code diff. */
   const SIDES = R.kind === 'decision' ? (R.options || []).map((o) => ({ name: `${o.key}: ${o.name}`, copy: [], color: o.color })) : R.sides;
   // A side's color is the one color of everything on that side: its name, its arrows, its outcome, its bars.
+  // A note on code may have a color of its own instead: it says what kind of note it is.
   for (const x of SIDES || []) if (!TONE[x.color]) throw new Error(`side "${x.name}": "color" is "green", "red" or "grey"`);
   for (const s of R.sections || []) {
     const anns = s.type === 'code' ? (s.files || []).flatMap((f) => f.annotations || []) : (s.annotations || []);
     for (const a of anns) {
-      if (a.left) a.left.arrow_color = SIDES[0].color;
-      if (a.right) a.right.arrow_color = SIDES[1].color;
+      if (a.left) a.left.arrow_color = a.color ?? SIDES[0].color;
+      if (a.right) a.right.arrow_color = a.color ?? SIDES[1].color;
       for (const t of a.targets || []) t.arrow_color = SIDES[t.shot]?.color;
     }
   }
@@ -943,7 +944,7 @@
   function patchNote(a) {
     const targets = ['left', 'right'].flatMap((key, side) => a[key]
       ? [{ ...a[key], side, line: Number(a[key].line), src: a[key] }] : []);
-    return { label: a.note ? `${a.label}\n${a.note}` : a.label, src: a, targets };
+    return { label: a.note ? `${a.label}\n${a.note}` : a.label, color: a.color, src: a, targets };
   }
 
   function pairRow([a, b]) {
@@ -1141,9 +1142,9 @@
           throw new Error(`${what} points at an unavailable line in option ${t.side + 1}`);
         }
         limit(`${what}'s note`, t.note, 6);
-        return { ...t, src: t, arrow_color: SIDES[t.side].color };
+        return { ...t, src: t, arrow_color: a.color ?? SIDES[t.side].color };
       });
-      return { label: a.label, src: a, targets };
+      return { label: a.label, color: a.color, src: a, targets };
     });
     return { rows, gaps, annotations, files: f.texts, patch: false };
   }
@@ -1562,7 +1563,7 @@
       const from = { x: cx, y: a.at === 'above' ? ly + 14 : ly - 22 };
       const texts = [];
       const lines = a.label.split('\n');
-      const label = add(g, 'text', { x: cx, y: ly - (lines.length - 1) * 20 + 6 });
+      const label = add(g, 'text', { ...(a.color ? { class: TONE[a.color] } : {}), x: cx, y: ly - (lines.length - 1) * 20 + 6 });
       lines.forEach((line, i) => add(label, 'tspan', { x: cx, dy: i ? 20 : 0 }, line));
       texts.push(label);
       if (redraw) texts.push(hintFor(g, label));

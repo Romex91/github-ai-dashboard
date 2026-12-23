@@ -48,7 +48,7 @@ export const CHECKS = {
   // Its actions since it last logged, read-only tools dropped (the user's pick, 2026-12-15): the last message missed a change it left out.
   'coop-write': { id: 'stopCoopWrite', title: 'Cooperation log written', reads: ['unlogged-actions'], finds: '<the action>', level: 'stop',
     // Files and commands, no words: the stop hook words the refusal (the user, 2026-12-16: "the API should auto-format the refusal message without AI involvement").
-    answers: '{"edited": ["<the file\'s path>", …], "ran": ["<the command, as listed>", …]}\nEach [] when the rule finds nothing there.' },
+    answers: '{"edited": ["<the file\'s path>", …], "ran": ["<the command, as listed>", …], "started": ["<the command, as listed>", …]}\nEach [] when the rule finds nothing there.' },
   decision: { id: 'reportDecision', title: 'Can the user choose?', reads: [], finds: 'blocker and smallest fix', level: 'report' },
 } as const satisfies Record<string, Check>;
 

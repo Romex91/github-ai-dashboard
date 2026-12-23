@@ -79,7 +79,8 @@ CODE
   report note --report scan-timeout --section s1 --file server/scan.ts --label "Timeout raised"
          --old-line-containing "timeout = 500" --old-note "too short"
          --new-line-containing "timeout = 2000" --new-note "waits 2 s"
-         each arrow has its side's color
+         each arrow has its side's color; [--color green|red|grey] gives the label and its arrows one of their own,
+         to sort the notes of one diff into kinds: say in --summary what each color means
          [--old-last-line-containing "…"] [--new-last-line-containing "…"]   a range of lines, boxed
          [--old-match 2] [--new-match 2]   the text is on several identical lines: which one, counted from 1
          top to bottom (the refusal lists them). A range ends at the first line holding its
@@ -255,7 +256,7 @@ const FLAGS = {
   'record-side': { one: ['report', 'side', 'video', 'title'] },
   step: { one: ['report', 'side', 'step'] },
   code: { one: ['report', 'under', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'], many: ['option-version'] },
-  note: { one: ['report', 'section', 'file', 'label', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note'], many: ['target-option', 'target-line-containing', 'target-note', 'target-match'] },
+  note: { one: ['report', 'section', 'file', 'label', 'color', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note'], many: ['target-option', 'target-line-containing', 'target-note', 'target-match'] },
   align: { one: ['report', 'section', 'file', 'algorithm'], many: ['keep-paired-line-containing'] },
   hide: { one: ['report', 'section', 'file', 'from-line-containing', 'to-line-containing', 'rows-around-notes'], bool: ['all-but-rows-near-notes'] },
   measure: { one: ['report', 'under', 'title', 'how', 'unit'], many: ['row-label', 'values'] },
@@ -630,7 +631,7 @@ function optionsFile(f) {
   const texts = f.versions.map((v) => side(f.path, v));
   if (texts.every((t) => t === texts[0])) refuse(`${f.path}: the same in every option (${f.versions.join(', ')}): nothing to compare`);
   const annotations = f.notes.map((nt) => ({
-    label: nt.label,
+    label: nt.label, color: nt.color,
     targets: nt.targets.map((t) => {
       const lines = texts[t.side].split('\n');
       const at = lines.flatMap((l, i) => (l.includes(t.at) ? [i + 1] : []));
@@ -662,7 +663,7 @@ function codeFile(f) {
       const end = lineOf(all, to, which, `${what} --${which}-last-line-containing`, { after: line });
       return end === line ? { line } : { line, to: end };
     };
-    return { label: nt.label,
+    return { label: nt.label, color: nt.color,
       left: nt.old != null ? { ...sideOf('old', nt.old, nt.oldTo, nt.oldMatch), note: nt.oldNote } : null,
       right: nt.new != null ? { ...sideOf('new', nt.new, nt.newTo, nt.newMatch), note: nt.newNote } : null };
   };
@@ -1034,6 +1035,7 @@ const COMMANDS = {
 
   note(a, r) {
     const f = codeOf(a, r);
+    const own = a.has('color') ? { color: color('--color', a.one('color')) } : {};
     if (f.versions) {
       if (['old', 'new'].some((w) => ['line-containing', 'note'].some((x) => a.has(`${w}-${x}`)))) refuse('a decision\'s code takes --target-option, --target-line-containing and --target-note, once per option the note points at');
       const targets = groups(a, ['target-option', 'target-line-containing', 'target-note'], ['target-match']).map((t, i) => {
@@ -1043,7 +1045,7 @@ const COMMANDS = {
         return { side, at: t['target-line-containing'], match, note: drawn(`--target-note ${i + 1}`, t['target-note'], 6) };
       });
       if (!targets.length) refuse('a note needs at least one target: --target-option, --target-line-containing, --target-note');
-      const nt = { label: drawn('--label', need('--label', a.one('label')), 23), targets };
+      const nt = { label: drawn('--label', need('--label', a.one('label')), 23), ...own, targets };
       const resolved = optionsFile({ ...f, notes: [nt] }).annotations[0];
       f.notes.push(nt);
       say(`${f.path}: "${nt.label}" ${resolved.targets.map((t) => `${sideNames(r)[t.side].split(':')[0]} line ${t.line}`).join(', ')}`);
@@ -1069,7 +1071,7 @@ const COMMANDS = {
     const old = sideOf('old'), nw = sideOf('new');
     if (!old && !nw) refuse('a note points at the old side (--old-line-containing, --old-note), the new side (--new-…), or both');
     const nt = {
-      label: drawn('--label', need('--label', a.one('label')), 23),
+      label: drawn('--label', need('--label', a.one('label')), 23), ...own,
       ...(old ? { old: old.at, oldTo: old.to, oldMatch: old.match, oldNote: old.note } : {}),
       ...(nw ? { new: nw.at, newTo: nw.to, newMatch: nw.match, newNote: nw.note } : {}),
     };

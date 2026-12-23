@@ -1,4 +1,5 @@
 // A completed verdict consumes this session's review, including a refusal.
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,12 +31,20 @@ try {
 
 await review().finally(() => rmSync(lock, { force: true }));
 
+/** The ports the user can open from their own machine: the dashboard's two, and those asked for with scripts/ports. */
+function openPorts(): string {
+  const conf = join(env.HOME ?? '', '.local/state/github-ai-dashboard/dashboard.json');
+  const artifacts: number[] = existsSync(conf) ? [JSON.parse(readFileSync(conf, 'utf8')).artifactsPort] : [];
+  const asked = execFileSync('sh', [join(import.meta.dirname, '../ports'), 'list'], { encoding: 'utf8' }).matchAll(/^(\d+)\t/gm);
+  return [...artifacts.flatMap((port) => [port - 1, port]), ...[...asked].map(([, port]) => port)].join(', ') || 'none';
+}
+
 async function review(): Promise<void> {
   if (existsSync(done)) return;
   const rule = readCheck('decision');
   const report = `### ${title}\n${readFileSync(join(dir, 'report.md'), 'utf8')}`;
   const data = history === '[]' ? report : `Previous versions and discussion:\n${history}\nCurrent decision:\n${report}`;
-  const { found } = await askJson(judgePrompt('decision', rule.says, data), 'Review one dashboard decision.', 'report decision', { retryTimeout: false });
+  const { found } = await askJson(judgePrompt('decision', rule.says, `Forwarded ports: ${openPorts()}\n\n${data}`), 'Review one dashboard decision.', 'report decision', { retryTimeout: false });
   if (!Array.isArray(found) || !found.every(item => typeof item === 'string')) throw new Error('Expected a list of report findings');
   const issues = found.map(item => item.trim()).filter(Boolean);
   writeFileSync(done, '');

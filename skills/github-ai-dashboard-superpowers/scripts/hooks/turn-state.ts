@@ -22,13 +22,15 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { terminalOf, type HookInput } from './context.ts';
+import { publishTranscriptAnswers } from './questions.ts';
 
 export type TurnState = 'working' | 'ended';
 
 /** Write the terminal's turn state, or take it away (null). Nothing outside a dashboard terminal. */
-export function writeTurnState(input: Pick<HookInput, 'session_id' | 'cwd'>, state: TurnState | null): void {
+export function writeTurnState(input: Pick<HookInput, 'session_id' | 'cwd'> & Partial<Pick<HookInput, 'transcript_path'>>, state: TurnState | null, collectAnswers = false): void {
   const where = terminalOf(input);
   if (!where) return;
+  if (collectAnswers && input.transcript_path) publishTranscriptAnswers(where, input.cwd, input.transcript_path);
   const file = join(where.dir, 'sessions', where.terminalId);
   if (!state) { rmSync(file, { force: true }); return; }
   if (existsSync(file) && readFileSync(file, 'utf8').startsWith(`${state}\t`)) return;
@@ -42,8 +44,8 @@ if (import.meta.url === `file://${process.argv[1]}` && !process.env.GHD_STOP_HOO
   // Interrupt's input may carry only its own fields: the terminal is then found from where the hook runs.
   Object.assign(input, { cwd: input.cwd ?? process.cwd(), session_id: input.session_id ?? '' });
   const event = input.hook_event_name;
-  if (event === 'UserPromptSubmit' || event === 'PreToolUse') writeTurnState(input, 'working');
+  if (event === 'UserPromptSubmit' || event === 'PreToolUse') writeTurnState(input, 'working', event === 'PreToolUse');
   // A session just started waits for its first prompt: idle, and alive, so a reply to an answer may be typed into it.
-  else if (event === 'SessionStart' || event === 'Interrupt' || (event === 'Notification' && input.notification_type === 'idle_prompt')) writeTurnState(input, 'ended');
+  else if (event === 'SessionStart' || event === 'Interrupt' || (event === 'Notification' && input.notification_type === 'idle_prompt')) writeTurnState(input, 'ended', event === 'Interrupt');
   else if (event === 'SessionEnd') writeTurnState(input, null);
 }

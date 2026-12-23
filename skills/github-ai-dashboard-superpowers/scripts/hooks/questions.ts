@@ -1,7 +1,7 @@
 // Internal question registration, exact response parsing and answer publication.
-import { createHash, randomInt } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
 import { judgePrompt } from './checks.ts';
@@ -20,9 +20,9 @@ const listPath = (where: Where) => join(where.dir, 'questions', where.terminalId
 const listed = (where: Where): Registered[] => JSON.parse(read(listPath(where)) || '{"questions":[]}').questions;
 
 export function responseFormat(questions: Question[]): string {
-  const intro = 'In your final response, answer each question in this exact format. Copy the question byte for byte, including spelling, punctuation and line breaks. Put the answer after A: and leave a blank line between answers.';
-  if (questions.length) return intro + '\n\n' + questions.map(q => `Q: ${q.text}\nA: <your answer>`).join('\n\n');
-  return intro + '\n\nQ: <exact user question>\nA: <your answer>';
+  if (!questions.length) return '';
+  return 'Copy each question byte for byte (spelling, punctuation, line breaks).\n\n'
+    + questions.map(q => `Q: ${q.text}\nA: <your answer>`).join('\n\n');
 }
 
 export async function registerPrompt(where: Where, text: string): Promise<Question[]> {
@@ -55,9 +55,7 @@ function terminalArtifacts(where: Where) {
   });
 }
 
-export function pendingQuestions(where: Where): Question[] {
-  const artifacts = terminalArtifacts(where);
-  const answered = new Set(artifacts.map(a => a.meta.question_id).filter(Boolean));
+function registeredQuestions(where: Where, artifacts: ReturnType<typeof terminalArtifacts>): Question[] {
   const oldAnswers = artifacts.filter(a => a.meta.question && !a.meta.question_id);
   const legacyAnswer = (title: string, at: number) => oldAnswers.some(a => a.meta.question === title && Date.parse(a.meta.created ?? '') >= Math.floor(at / 1000) * 1000);
   const prompts = listed(where).flatMap((q, i) => {
@@ -88,7 +86,13 @@ export function pendingQuestions(where: Where): Question[] {
     }
     return replies;
   });
-  return [...prompts, ...dashboard].filter(q => q.text.trim() && !answered.has(q.id)).sort((a,b) => a.at - b.at);
+  return [...prompts, ...dashboard].filter(q => q.text.trim()).sort((a,b) => a.at - b.at);
+}
+
+export function pendingQuestions(where: Where): Question[] {
+  const artifacts = terminalArtifacts(where);
+  const answered = new Set(artifacts.map(a => a.meta.question_id));
+  return registeredQuestions(where, artifacts).filter(q => !answered.has(q.id));
 }
 
 /** Match complete Q lines against registered bytes, including multiline questions. */
@@ -114,23 +118,65 @@ export function responses(text: string, questions: Question[]): { question: Ques
   return parsed;
 }
 
-export function publishAnswers(where: Where & { name: string }, cwd: string, text: string, questions: Question[]): Set<string> {
+type Terminal = Where & { name: string };
+
+/** Publish completed replies from assistant messages in order, including messages followed by a tool call. */
+export function publishTranscriptAnswers(where: Terminal, cwd: string, transcript: string, final?: string): Question[] {
+  const artifacts = terminalArtifacts(where);
+  const questions = registeredQuestions(where, artifacts);
+  const published = new Map(artifacts.map(a => [a.meta.question_id, a.meta.answer_source]));
+  const pending = () => questions.filter(q => !published.has(q.id));
+  if (!pending().length) return [];
+  const message = (text: string, at: number) => {
+    const source = digest(JSON.stringify([at, text]));
+    // Replaying this message must match its earlier Q/A blocks to the same questions.
+    const eligible = questions.filter(q => q.at <= at && (!published.has(q.id) || published.get(q.id) === source));
+    for (const id of publishAnswers(where, cwd, text, eligible, at, source)) published.set(id, source);
+  };
+  for (const line of read(transcript).split('\n')) {
+    if (!line.includes('Q: ')) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; } // The transcript may still be receiving this line.
+    if (entry.type !== 'assistant' || !Array.isArray(entry.message?.content)) continue;
+    const text = entry.message.content.filter((part: { type: string }) => part.type === 'text').map((part: { text: string }) => part.text).join('\n');
+    message(text, Date.parse(entry.timestamp));
+    if (!pending().length) return [];
+  }
+  // Stop may supply the final message before it appears in the transcript.
+  if (final !== undefined) message(final, Date.now());
+  return pending();
+}
+
+export function publishAnswers(where: Terminal, cwd: string, text: string, questions: Question[], at = Date.now(), source = ''): Set<string> {
   const done = new Set<string>();
+  const replies = responses(text, questions);
+  if (!replies.length) return done;
   const existing = terminalArtifacts(where);
-  for (const { question, answer } of responses(text, questions)) {
-    const created = new Date().toISOString();
-    const id = created.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + created.slice(20, 23) + randomInt(10000, 100000);
-    const folder = join(storeOf(where), id);
+  const answered = new Set(existing.map(a => a.meta.question_id));
+  for (const { question, answer } of replies) {
+    done.add(question.id);
+    if (answered.has(question.id)) continue;
+    const created = new Date(at).toISOString();
+    // Hooks seeing the same assistant message publish the same artifact ID.
+    const key = BigInt(`0x${digest(`${where.terminalId}/${question.id}`)}`);
+    const id = created.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + created.slice(20, 23) + key;
     const title = question.thread?.title ?? question.text.replace(/[\r\n]/g, ' ');
     const file = question.thread?.file ?? existing.find(a => a.meta.question === title)?.meta.file ?? `q-${digest(title)}.md`;
-    mkdirSync(join(folder, 'file'), { recursive: true });
-    writeFileSync(join(folder, 'file', file), answer + '\n');
     const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
     const meta = { title, file, open: `file/${file}`, source: file, created, commit: git(['rev-parse', 'HEAD']),
-      branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), terminal: where.name, terminal_id: where.terminalId, question: title, question_id: question.id };
-    writeFileSync(join(folder, 'meta.part'), Object.entries(meta).map(([k,v]) => `${k}=${v}\n`).join(''));
-    renameSync(join(folder, 'meta.part'), join(folder, 'meta'));
-    done.add(question.id);
+      branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), terminal: where.name, terminal_id: where.terminalId, question: title, question_id: question.id, answer_source: source };
+    const draft = mkdtempSync(join(where.dir, 'answer-'));
+    try {
+      mkdirSync(join(draft, 'file'));
+      writeFileSync(join(draft, 'file', file), answer + '\n');
+      writeFileSync(join(draft, 'meta'), Object.entries(meta).map(([k,v]) => `${k}=${v}\n`).join(''));
+      mkdirSync(storeOf(where), { recursive: true });
+      const folder = join(storeOf(where), id);
+      try { renameSync(draft, folder); }
+      catch (error) { if (!existsSync(join(folder, 'meta'))) throw error; }
+    } finally {
+      rmSync(draft, { recursive: true, force: true });
+    }
   }
   return done;
 }
@@ -144,5 +190,5 @@ export function takeUpdates(where: Where): string {
   });
   const questions = pendingQuestions(where).filter(q => q.notice && !existsSync(q.notice));
   for (const q of questions) writeFileSync(q.notice!, '');
-  return picks.length || questions.length ? [...picks, responseFormat(questions)].join('\n\n') : '';
+  return [...picks, responseFormat(questions)].filter(Boolean).join('\n\n');
 }

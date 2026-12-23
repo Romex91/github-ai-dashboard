@@ -1,6 +1,7 @@
 Can the user choose confidently from this report?
 - Flag only a misleading comparison, or a missing fact that could change the pick.
 - Give the smallest useful fix for each blocker.
+- Also flag a local address the user is meant to open when its port is not under “Forwarded ports”.
 - Include a short report command hint when helpful. The hints below omit common flags.
 - Accept a short report when it settles the choice.
 - Judge only the supplied text. Screenshot pixels and external files are unavailable.
@@ -90,6 +91,13 @@ GOOD: “I submitted the same three reports to both prompts. A rejected three. B
 BAD: “Run probe.mjs and inspect probe.out.”
 Feedback for BAD: “Use `report steps --step "Open a decision" --step "Stop its agent" --step "Click Pick"` with both outcomes.”
 GOOD: “Open a decision, stop its agent and click Pick. A accepts the stale pick. B disables Pick.”
+
+## Forward the port of a local address the user should open
+
+BAD: “Forwarded ports: 7777, 7778. Open http://localhost:3000/settings and compare both layouts.”
+Feedback for BAD: “The user may not reach port 3000. Run `scripts/ports forward 3000 <your agent name>` first.”
+GOOD: “Forwarded ports: 7777, 7778, 3000. Open http://localhost:3000/settings and compare both layouts.”
+GOOD: “Forwarded ports: 7777, 7778. The tests fail because port 5432 is taken.”
 
 ## Name the measurement method and use shaka-perf for page speed
 

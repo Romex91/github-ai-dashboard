@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -26,6 +26,7 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
     export async function askJson(prompt, system, what) {
       if (what === 'stop turn') return {stalled: [], needs: [], 'reports-attached': []};
+      if (what === 'start questions' && prompt.endsWith('Again? Again?')) return {found: ['Again?', 'Again?']};
       return {found: what === 'start questions' ? ['ChatGBT, where is my glasses', 'Second  question?'] : []};
     }
   `);
@@ -37,15 +38,27 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   const start = JSON.parse(run(process.execPath, ['scripts/hooks/prompt-questions.ts'], JSON.stringify({ ...hook, prompt: message })));
   assert.match(start.hookSpecificOutput.additionalContext, /Q: ChatGBT, where is my glasses\nA: <your answer>/);
   assert.match(start.hookSpecificOutput.additionalContext, /Q: Second  question\?/);
+  assert.doesNotMatch(start.hookSpecificOutput.additionalContext, /final response/);
+  const assistant = text => ({ type: 'assistant', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text }] } });
+  const writeTranscript = (...entries) => writeFileSync(transcript, entries.map(entry => JSON.stringify(entry)).join('\n'));
+  const toolEvent = (script, event) => run(process.execPath, [`scripts/hooks/${script}.ts`], JSON.stringify({ ...hook, hook_event_name: event }));
   function stop(text) {
-    const assistant = { type: 'assistant', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text }] } };
-    writeFileSync(transcript, JSON.stringify(assistant));
+    writeTranscript(assistant(text));
     const output = run(process.execPath, ['scripts/hooks/stop-hook.ts'], JSON.stringify({ ...hook, last_assistant_message: text, stop_hook_active: true }));
     return output ? JSON.parse(output) : null;
   }
   const malformed = stop('Q: ChatGPT, where are my glasses?\nA: In the bag.');
   assert.match(malformed.reason, /Q: ChatGBT, where is my glasses/);
-  const partial = stop('Q: ChatGBT, where is my glasses\nA: On the shelf.');
+  const old = { ...assistant('Q: ChatGBT, where is my glasses\nA: Last month.'), timestamp: '2000-01-01T00:00:00Z' };
+  writeTranscript(old, { type: 'user', message: { content: 'Q: ChatGBT, where is my glasses\nA: This was typed by the user.' } });
+  toolEvent('notices', 'PostToolUse');
+  assert.ok(!existsSync(join(state, 'artifacts')), 'History and user text must not answer a new question');
+  writeTranscript(old, assistant('Q: ChatGBT, where is my glasses\nA: On the shelf.'));
+  toolEvent('turn-state', 'PreToolUse');
+  assert.equal(readdirSync(join(state, 'artifacts')).length, 1, 'The answer appears before the tool runs');
+  toolEvent('notices', 'PostToolUse');
+  assert.equal(readdirSync(join(state, 'artifacts')).length, 1, 'Repeated hook reads publish once');
+  const partial = stop('I am still checking.');
   assert.match(partial.reason, /Q: Second  question\?/);
   assert.doesNotMatch(partial.reason, /ChatGBT/);
   mkdirSync(join(state, 'updates'), { recursive: true });
@@ -97,4 +110,18 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   assert.ok(!visible.some(row => row.artifact.replied));
   assert.ok(visible.some(row => row.artifact.questionId === 'chat-20260101-010101-500'));
   assert.equal((await api.replies(dir, [artifact])).length, 2);
+
+  run(process.execPath, ['scripts/hooks/prompt-questions.ts'], JSON.stringify({ ...hook, prompt: 'Again? Again?' }));
+  const first = assistant('Q: Again?\nA: First answer.');
+  writeTranscript(first);
+  toolEvent('notices', 'PostToolUse');
+  toolEvent('notices', 'PostToolUse');
+  visible = await api.overview(null, [dir]);
+  assert.equal(visible.filter(row => row.artifact.question === 'Again?').length, 1);
+  writeTranscript(first, assistant('Q: Again?\nA: Second answer.'), assistant('Finished.'));
+  writeFileSync(join(state, 'updates', '_1@1'), String(process.pid));
+  assert.equal(run(process.execPath, ['scripts/hooks/stop-hook.ts'],
+    JSON.stringify({ ...hook, last_assistant_message: 'Finished.', stop_hook_active: true })), '');
+  visible = await api.overview(null, [dir]);
+  assert.equal(visible.filter(row => row.artifact.question === 'Again?').length, 2);
 });

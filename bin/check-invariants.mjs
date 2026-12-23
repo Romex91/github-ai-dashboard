@@ -949,9 +949,10 @@ check('the installer appends one line to each present agent\'s global instructio
     // A move is declared, never faked: each moved file is a code file diffed against its old path, one with the
     // same content folded; no section of its own. Every outcome has its color.
     && /move\(a, r\) \{/.test(cli) && /if \(!all\.length && !f\.oldPath\) refuse/.test(cli) && !/'moves'/.test(cli) && !/function moves\(/.test(page)
-    // One color per side, everywhere: no mark, note, outcome or bar has its own; the page fills arrows from the sides.
+    // One color per side: no mark, outcome or bar has its own; the page fills arrows from the sides. A note on code may
+    // have its own (the user, 2026-12-23: annotation colors that sort a diff's deletions into fine and lost).
  && /color: a\.has\('color'\) \? color\('--color', a\.one\('color'\)\) : was\.color/.test(cli) && !/'outcome-colors'|'left-color'|'target-color'|'old-color'|'higher-is-better'/.test(cli)
-    && /if \(a\.left\) a\.left\.arrow_color = SIDES\[0\]\.color;/.test(page) && /class="\$\{TONE\[SIDES\[i\]\.color\]\}"/.test(page)
+    && /if \(a\.left\) a\.left\.arrow_color = a\.color \?\? SIDES\[0\]\.color;/.test(page) && /t\.arrow_color = SIDES\[t\.shot\]\?\.color;/.test(page) && /class="\$\{TONE\[SIDES\[i\]\.color\]\}"/.test(page)
     // A hunk no note points into is left out, and coverage counts it as explained nowhere.
     && /const unrelated = all\.filter\(\(h\) => !annotations\.some/.test(cli) && !/'Not this decision'/.test(cli)
     // Identical lines can be told apart: --old-match/--new-match, and a range's end is looked for from its start.
@@ -968,13 +969,12 @@ check('the installer appends one line to each present agent\'s global instructio
 {
   const installer = read('server/data/skill-install.ts');
   const listed = [...installer.matchAll(/name: '([a-z-]+)', files: \[([^\]]*)\]/g)].map((m) => [m[1], [...m[2].matchAll(/'([^']+)'/g)].map((f) => f[1])]);
-  check('the deep review and suggest-improvements skills are installed next to superpowers, and superpowers points agents at them',
+  check('the deep review and suggest-improvements skills are installed next to superpowers, and their descriptions say when to use them',
     listed.some(([name]) => name === 'github-ai-dashboard-deep-review')
     && listed.some(([name]) => name === 'github-ai-dashboard-suggest-improvements')
-    && /\n# Ideas\n[\s\S]*github-ai-dashboard-suggest-improvements/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
+    && /^description: Use when the user asks .*without settling its details/m.test(read('skills/github-ai-dashboard-suggest-improvements/SKILL.md'))
     && listed.every(([name, files]) => files.every((file) => existsSync(new URL(`../skills/${name}/${file}`, import.meta.url))))
-    && /\n# Code review\n[\s\S]*github-ai-dashboard-deep-review/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
-    && /ask once, with `report ask`, whether they want to review the code that way/.test(read('skills/github-ai-dashboard-superpowers/SKILL.md'))
+    && /^description: Use whenever the user wants to review something/m.test(read('skills/github-ai-dashboard-deep-review/SKILL.md'))
     && /watch\(dir, \{ recursive: true \}/.test(installer) && /new URL\('\.\.\/\.\.\/skills', import\.meta\.url\)/.test(installer),
     'a skill that never reaches the machines, or one no agent is told to use');
 }
@@ -1528,7 +1528,8 @@ check('the A/B containers can only "ssh" to the fake host',
   check('the start hook registers exact questions and the stop hook records replies before running other checks',
     /registerPrompt\(where, text\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/prompt-questions.ts'))
       && /responseFormat\(questions\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/prompt-questions.ts'))
-      && /publishAnswers[\s\S]*?if \(unanswered.length\)[\s\S]*?process.exit\(0\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
+      && /publishTranscriptAnswers[\s\S]*?if \(unanswered.length\)[\s\S]*?process.exit\(0\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
+      && /publishTranscriptAnswers\(where, input.cwd, input.transcript_path\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/notices.ts')),
     'an answered question is repeated, or skipped while other stop checks run');
   // The 'stalling' check reads no artifacts but the decisions waiting for the user, plus the background shells still
   // running (the user, 2026-12-15): ~100 old artifact titles were 11,000 of its 13,000 characters, and it could not see a shell.
@@ -1614,7 +1615,7 @@ check('the A/B containers can only "ssh" to the fake host',
   const turnState = read('skills/github-ai-dashboard-superpowers/scripts/hooks/turn-state.ts');
   check('each agent\'s turn is told by its hooks: working on a prompt or a tool call, ended when the stop hook lets the turn end, on an interrupt or a minute idle; one status for the checkout: Working... while any works, its stall verdict once all are done',
     /writeTurnState\(input, reasons\.length \? 'working' : 'ended'\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
-      && /if \(event === 'UserPromptSubmit' \|\| event === 'PreToolUse'\) writeTurnState\(input, 'working'\);/.test(turnState)
+      && /if \(event === 'UserPromptSubmit' \|\| event === 'PreToolUse'\) writeTurnState\(input, 'working', event === 'PreToolUse'\);/.test(turnState)
       && /event === 'Interrupt' \|\| \(event === 'Notification' && input\.notification_type === 'idle_prompt'\)/.test(turnState)
       && /!process\.env\.GHD_STOP_HOOK/.test(turnState)
       && /\['UserPromptSubmit'\], \['PreToolUse'\], \['Interrupt'\], \['Notification', 'idle_prompt'\], \['SessionEnd'\]/.test(read('server/data/skill-install.ts'))
@@ -2036,7 +2037,7 @@ check('an attached artifact reaches an open page: the watches report it, and the
 // By any path: `$S/coop log` through a variable counts too (roman-cc, 2026-12-16: an agent was told six times to log what it had logged).
 check('a coop command, by any path, is never an unlogged action',
   /if \(\/\\\/coop log\\b\/\.test\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')) &&
-  /else if \(!\/\\\/coop\\b\/\.test\(String\(input\.command \?\? ''\)\.replace\(HEREDOC, ''\)\)\) unlogged\.push\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
+  /else if \(!\/\\\/coop\\b\/\.test\(ran\)\) calls\.push\(call\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
   'an agent that read the log is told to log that it read it');
 // A check whose BAD examples carry their own refusals has no Refusal: line: its findings are the message, never an
 // empty one (the user, 2026-12-16; an empty Refusal blocked every agent with a blank "Blocked by hook" that morning).
@@ -2235,7 +2236,7 @@ check('the settings gist is secret, and an A/B container never syncs',
       && /rule\(readRules\('ask'\), 'Prompt tools are prohibited'\)/.test(ask)
       && /if \(process\.env\.GHD_STOP_HOOK\) process\.exit\(0\);/.test(stop)
       // and the hook does not loop on a decision it judged: after a block, "needs the user" is judged again only once the user spoke.
-      && /const judgeNeeds = \(!input\.stop_hook_active \|\| readTranscript\(input\.transcript_path\)\.heard\) && !context\.artifacts\.some\(\(a\) => a\.waiting\);/.test(stop)
+      && /const judgeNeeds = \(!input\.stop_hook_active \|\| transcript\.heard\) && !context\.artifacts\.some\(\(a\) => a\.waiting\);/.test(stop)
       // a decision still waiting for its pick is the need, asked: the hook does not send the agent back to ask it again
       && /if \(!existsSync\(join\(folder, 'ask'\)\) \|\| existsSync\(join\(folder, 'answer'\)\) \|\| existsSync\(join\(folder, 'stopped'\)\)\) return false;/.test(context),
     'an agent asks a follow-up "quick clarification" with no report, or ends on a recommendation after the user answered, and nothing stops it');
@@ -2297,10 +2298,11 @@ check('a new decision skips prior discussion and isolates dashboard answers',
 
 // The coop-write check answers files and commands, and the stop hook words the refusal (the user, 2026-12-16:
 // "the API should auto-format the refusal message without AI involvement").
-check('the coop-write check answers edited and ran, and code words the refusal',
+check('the coop-write check answers edited, ran and started, and code words the refusal: a command left running is logged with its PID',
   /answers: '\{"edited": \[/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts'))
-    && /async function judgeLog\(\)[\s\S]*?parsed\.edited/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
-    && /You edited \$\{String\(file\)\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
+    && /async function judgeLog\(\)[\s\S]*?listed\('edited'\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
+    && /You edited \$\{file\}[\s\S]*?listed\('started'\)[\s\S]*?Log its PID/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
+    && /over\.has\(one\.id\) \? ' \(in the background, ended\)' : ' \(in the background\)'/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
   'the AI writes the coop-write refusal in its own words again');
 
 // Earlier answers do not settle a newer question. Exercise the CLI in report-feedback.test.mjs.

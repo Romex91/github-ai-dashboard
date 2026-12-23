@@ -218,7 +218,7 @@ export interface Transcript {
   heard: boolean;
   /** The background shells this session started and that have not ended yet: what each was started to do. */
   running: string[];
-  /** The agent's tool calls since its last `coop log` (all of them when it never logged), one line each. */
+  /** The agent's tool calls since its last `coop log` (all of them when it never logged), one line each, and those before it still running with no PID logged. */
   unlogged: string[];
   /** Whether the latest `updates wait` was sent off with `&` inside a command: alive, but its end wakes no one. */
   waitSentOff: boolean;
@@ -228,6 +228,17 @@ export interface Transcript {
 
 /** A shell command that sends something off with `&`: not `&&`, `2>&1`, `&>` or `|&`. */
 const sendsOff = (command: string): boolean => /&(\s|$)/.test(command.replace(/&&|[0-9]?>&[0-9]?|&>|\|&/g, ''));
+
+/** How many PIDs a log line names: "PID 42", "PID $!", "PIDs 42, 43 and 44". What stands in brackets is about one of them. */
+function pidsIn(line: string): number {
+  const pid = /\$\([^)]*\)|\$!|\$\{?\w+\}?|\b\d{2,}\b/g;
+  return [...line.replace(/(?<!\$)\([^()]*\)/g, '').matchAll(/\bPID(s?)\b((?:(?!\bPID)[^.;])*)/gi)]
+    .reduce((sum, [, many, after]) => sum + (many ? after!.match(pid)?.length ?? 0 : Number(/^[\s:=#]*(\$|\d{2,})/.test(after!))), 0);
+}
+/** A command up to where it waits for its own `&` jobs or kills them: those have ended when it returns. */
+const ENDS_JOBS = /^[\s\S]*(?:^|[;&|(\n])\s*(?:wait|kill(?! -0))\b/;
+/** Left running, but nothing another agent would kill. */
+const LISTENS = /scripts\/updates wait\b|\breport ask\b|\/coop monitor\b|^\s*(sleep|tail)\b/;
 
 const pick = ({ said, goal, lastMessage, running, unlogged, asking, waitSentOff }: Transcript): Pick<HookContext, 'said' | 'goal' | 'lastMessage' | 'running' | 'unlogged' | 'asking' | 'waitSentOff'> => ({ said, goal, lastMessage, running, unlogged, asking, waitSentOff });
 
@@ -244,7 +255,11 @@ export function readTranscript(transcript: string): Transcript {
   /** Background `report ask` calls: tool call id -> title, then task id -> title until they end. */
   const askTitles = new Map<string, string>();
   const asking = new Map<string, string>();
-  let unlogged: string[] = [];
+  /** `left`: it was left running, in the background or with `&`; `logged`: a later log line named no PID. */
+  let calls: { id: string; tool: string; text: string; left: boolean; logged?: boolean }[] = [];
+  /** Background shells: task id -> tool call id, and the calls whose shell has ended. */
+  const callOf = new Map<string, string>();
+  const over = new Set<string>();
   let waitSentOff = false;
   const spoke = (one: Omit<Said, 'at'>, at: string): void => {
     said.push({ ...one, at: Date.parse(at) }); lastMessage = ''; heard = true;
@@ -263,11 +278,12 @@ export function readTranscript(transcript: string): Transcript {
         if (part.type !== 'tool_result') continue;
         const answer = typeof part.content === 'string' ? part.content : (part.content ?? []).map((one: { text?: string }) => one.text ?? '').join('\n');
         const started = /^Command running in background with ID: (\w+)/.exec(answer);
+        if (started) callOf.set(started[1]!, part.tool_use_id);
         if (started) running.set(started[1]!, described.get(part.tool_use_id) ?? 'a background shell');
         if (started && askTitles.has(part.tool_use_id)) asking.set(started[1]!, askTitles.get(part.tool_use_id)!);
         // Stopped by the agent: no end notice follows.
         const stopped = /Successfully stopped task: (\w+)/.exec(answer);
-        if (stopped) { running.delete(stopped[1]!); asking.delete(stopped[1]!); }
+        if (stopped) { running.delete(stopped[1]!); asking.delete(stopped[1]!); over.add(callOf.get(stopped[1]!) ?? ''); }
       }
     }
     // Typed while the agent was working: Claude Code hands it over mid-turn, as an attachment.
@@ -279,7 +295,7 @@ export function readTranscript(transcript: string): Transcript {
       ended = false;
     }
     // A background shell's end notice, queued the moment it ends (it reaches the agent later, as a user entry).
-    if (entry.type === 'queue-operation' || entry.type === 'user') for (const [, id] of String(entry.content ?? (typeof content === 'string' ? content : '')).matchAll(/<task-id>(\w+)<\/task-id>/g)) { running.delete(id!); asking.delete(id!); }
+    if (entry.type === 'queue-operation' || entry.type === 'user') for (const [, id] of String(entry.content ?? (typeof content === 'string' ? content : '')).matchAll(/<task-id>(\w+)<\/task-id>/g)) { running.delete(id!); asking.delete(id!); over.add(callOf.get(id!) ?? ''); }
     // A `/goal` is no message of the user's: Claude Code writes it down, and each verdict on it, as an attachment.
     if (entry.type === 'attachment' && entry.attachment?.type === 'goal_status') goal = entry.attachment.met || entry.attachment.failed ? '' : entry.attachment.condition;
     if (entry.type === 'attachment' && entry.attachment?.type === 'hook_blocking_error' && entry.attachment.hookEvent === 'Stop') heard = false;
@@ -299,15 +315,25 @@ export function readTranscript(transcript: string): Transcript {
           const input = part.input ?? {};
           // A command that logs covers what it does, and everything before it; a heredoc that mentions `coop log` does not log.
           // The script by any path: `scripts/coop log`, `$S/coop log` (a log through a variable went unseen, roman-cc 2026-12-16).
-          if (/\/coop log\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged = [];
+          const ran = String(input.command ?? '').replace(HEREDOC, '');
+          const call = { id: String(part.id), tool: String(part.name), text: String(input.command ?? input.file_path ?? JSON.stringify(input)).replace(/\s+/g, ' '),
+            left: input.run_in_background === true || sendsOff(ran.replace(/"[^"]*"|'[^']*'/g, '').replace(ENDS_JOBS, '')) };
+          if (/\/coop log\b/.test(ran)) {
+            // But what is still running stays until its PID is logged, so another agent can kill it (the user, 2026-12-23).
+            // Each needs its own: a line that names fewer settles the latest started.
+            const left = [...calls, call].filter((one) => one.left && !over.has(one.id) && !LISTENS.test(one.text));
+            calls = left.slice(0, Math.max(0, left.length - pidsIn(ran.slice(ran.search(/\/coop log\b/))))).map((one) => ({ ...one, logged: true }));
+          }
           // Reading the log (`coop new`, `read`) never counts as a change (the user, 2026-12-15).
-          else if (!/\/coop\b/.test(String(input.command ?? '').replace(HEREDOC, ''))) unlogged.push(`${part.name}: ${String(input.command ?? input.file_path ?? JSON.stringify(input)).replace(/\s+/g, ' ')}`);
+          else if (!/\/coop\b/.test(ran)) calls.push(call);
         }
         const command = part.type === 'tool_use' && part.name === 'Bash' ? String(part.input?.command ?? '').replace(HEREDOC, '') : '';
         if (/scripts\/updates wait\b/.test(command)) waitSentOff = sendsOff(command) && part.input?.run_in_background !== true;
       }
     }
   }
+  const unlogged = calls.filter((one) => !(one.logged && over.has(one.id)))
+    .map((one) => `${one.tool}${!one.left ? '' : over.has(one.id) ? ' (in the background, ended)' : ' (in the background)'}: ${one.text}`);
   return { said, goal, lastMessage, lastMessageAt, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
 }
 
