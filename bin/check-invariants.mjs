@@ -2333,7 +2333,7 @@ check('a queued decision reaches no page, and one left unanswered for 10 seconds
 // The user, 2026-12-23: "no 10-sec timeout, we should be waiting on the answer": with no other decision queued too, and for a note with a pick.
 // The dashboard draws the list the start hook writes, before the model has read the message; an ended terminal answers nothing more.
 check('a question typed in a terminal shows in the Questions column at once, waiting for the agent',
-  /list\(where, \[\.\.\.listed\(where\), \{ text, at, id: reading, reading: true \}\]\);[\s\S]*?await askJson/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
+  /list\(where, \[\.\.\.listed\(where\), \{ text, at, id: reading, reading: true, pid: process\.pid \}\]\);[\s\S]*?await askJson/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
     && /questions\/\*\.json/.test(read('server/data/host-watch.ts')) && /inside === 'questions'/.test(read('server/data/home-watch.ts'))
     && /this\.unanswered\.map\(\(row\) => this\.grouped\(row\)\)\.filter\(\(row\) => row\.group && !row\.terminated\)/.test(read('server/data/github-service.ts'))
     && /const ARTIFACT_PARTS = \['artifacts', 'reports', 'questions'\];/.test(read('server/data/checkout-dir.ts')),

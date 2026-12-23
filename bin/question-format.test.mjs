@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 test('hooks and dashboard preserve exact questions and settle replies individually', async (t) => {
@@ -28,6 +30,7 @@ test('hooks and dashboard preserve exact questions and settle replies individual
     export async function askJson(prompt, system, what) {
       if (what === 'stop turn') return {stalled: [], needs: [], 'attachment-required': []};
       if (what === 'start questions') writeFileSync(${JSON.stringify(join(dir, 'during'))}, readFileSync(${JSON.stringify(join(state, 'questions', terminalId + '.json'))}));
+      if (what === 'start questions' && prompt.endsWith('Dude!')) await new Promise(resolve => setTimeout(resolve, 60_000));
       if (what === 'start questions' && prompt.endsWith('Again? Again?')) return {found: ['Again?', 'Again?']};
       return {found: what === 'start questions' ? ['ChatGBT, where is my glasses', 'Second  question?'] : []};
     }
@@ -134,6 +137,18 @@ test('hooks and dashboard preserve exact questions and settle replies individual
     JSON.stringify({ ...hook, last_assistant_message: 'Finished.', stop_hook_active: true })), '');
   visible = await api.overview(null, [dir]);
   assert.deepEqual(again(), [false, false]);
+
+  // Esc kills the start hook while the model reads the message: it is still unanswered, and the agent is told so.
+  const reader = spawn(process.execPath, ['scripts/hooks/prompt-questions.ts'], { cwd: dir, env });
+  t.after(() => reader.kill('SIGKILL'));
+  reader.stdin.end(JSON.stringify({ ...hook, prompt: 'Dude!' }));
+  for (let i = 0; i < 100 && !listed(join(state, 'questions', terminalId + '.json')).includes('Dude!'); i++) await sleep(50);
+  assert.ok(listed(join(state, 'questions', terminalId + '.json')).includes('Dude!'));
+  assert.equal(stop('Finished.'), null, 'Still being read: the agent gets the message itself');
+  reader.kill('SIGKILL');
+  await once(reader, 'exit');
+  assert.match(stop('Finished.').reason, /Q: Dude!\nA: <your answer>/);
+  assert.equal(stop('Q: Dude!\nA: Sorry.'), null);
 
   // The agent said it needs time: its turn ends while something of it still runs, and not once it forgot.
   writeFileSync(join(decision, 'held'), 'Taking screenshots');

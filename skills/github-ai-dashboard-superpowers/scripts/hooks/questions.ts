@@ -11,10 +11,16 @@ import { readCheck } from './rules.ts';
 type Where = { dir: string; terminalId: string };
 type Thread = { title: string; file?: string };
 export type Question = { id: string; text: string; at: number; thread?: Thread; notice?: string };
-/** `reading`: the user's whole message, on the list while the model finds the questions in it. */
-type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null; reading?: true };
-/** The start hook's timeout (skill-install.ts): a message still `reading` after it was never read, and is a question as it stands. */
+/** `reading`: the user's whole message, on the list while the hook process `pid` has a model find the questions in it. */
+type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null; reading?: true; pid?: number };
+/** The start hook's timeout (skill-install.ts): its process id may be another program's after it. */
 const READING_MS = 240_000;
+/** Its hook still runs, and gives the agent the message itself. One that died (the user pressed Esc) left the message unanswered: a question as it stands. */
+function beingRead({ reading, pid, at }: Registered): boolean {
+  if (!reading || !pid || Date.now() - at >= READING_MS) return false;
+  try { return process.kill(pid, 0); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; return false; }
+}
 const digest = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
 const read = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : '';
 const folders = (path: string) => existsSync(path) ? readdirSync(path).sort() : [];
@@ -42,7 +48,7 @@ export async function registerPrompt(where: Where, text: string): Promise<Questi
   const idOf = (text: string, index: number) => 'prompt-' + digest(JSON.stringify([at, process.pid, index, text]));
   // Before the model, which takes seconds: the user sees at once that their words arrived.
   const reading = idOf(text, -1);
-  list(where, [...listed(where), { text, at, id: reading, reading: true }]);
+  list(where, [...listed(where), { text, at, id: reading, reading: true, pid: process.pid }]);
   const rule = readCheck('unanswered');
   const result = await askJson(judgePrompt('unanswered', rule.says, text), 'Identify verbatim questions in the user message.', 'start questions', { retryTimeout: false })
     .catch((error: unknown) => {
@@ -76,7 +82,7 @@ function registeredQuestions(where: Where, artifacts: ReturnType<typeof terminal
   const legacyAnswer = (title: string, at: number) => oldAnswers.some(a => a.meta.question === title && Date.parse(a.meta.created ?? '') >= Math.floor(at / 1000) * 1000);
   const prompts = listed(where).flatMap((q, i) => {
     const at = q.typed ?? q.at;
-    if (q.answeredBy || (q.reading && Date.now() - q.at < READING_MS) || (!q.id && legacyAnswer(q.text.replace(/[\r\n]/g, ' '), at))) return [];
+    if (q.answeredBy || beingRead(q) || (!q.id && legacyAnswer(q.text.replace(/[\r\n]/g, ' '), at))) return [];
     return [{ text: q.text, at, id: q.id || 'legacy-' + digest(JSON.stringify([i, at, q.text])) }];
   });
   const dashboard = artifacts.flatMap(({ id, folder, meta }): Question[] => {
