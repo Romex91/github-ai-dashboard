@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { escapeHtml, daysClass } from '../lib/helpers.ts';
 import { checkoutActions } from './checkout-actions-view.ts';
-import { MODELS, parseCheckoutId, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnLayout, type ColumnLayouts, type ColumnWidthMap, type DashItem, type RowKind, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type StackPlace, type TerminalActivities } from '../../shared/types.ts';
+import { CLEAN_MAIN, MODELS, parseCheckoutId, parseCloneAddr, rowKey, type ModelPick, type ChipColors, type ChipTone, type ColumnLayout, type ColumnLayouts, type ColumnWidthMap, type DashItem, type RowKind, type DivergeStatus, type FailingCheck, type CorrespondenceEntry, type RowClone, type StackPlace, type TerminalActivities } from '../../shared/types.ts';
 import { hostClass } from './host-view.ts';
 
 /**
@@ -433,6 +433,8 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
   const textCls = isFailed || ai?.statusText ? 'status-text' : 'status-text loading';
   // A newer status is on its way: the words so far stay, and a spinner after them says so.
   const judging = !isFailed && ai?.statusText && ai.judging ? ' <span class="status-judging" data-testid="status-judging"></span>' : '';
+  // No AI wrote this one: there is no prompt behind it to open.
+  const gear = !isFailed && ai?.statusText === CLEAN_MAIN ? '' : promptGear({ key }, query);
   const isCorrespondence = CORRESPONDENCE_SECTIONS.includes(item.section);
   // Control enables ARCHIVE once the row HAS an answer; a judged row is already in that state.
   const canArchive = !!ai && !failed;
@@ -448,7 +450,7 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
     `<td class="status-col${attr(cls)}" id="status-${i}" data-testid="status">`
       // What the plugins say of a checkout (plugins.ts), each with its tooltip.
       + (item._pluginChips ?? []).map((plugin) => `<span data-testid="plugin-chip" title="${attr(plugin.title)}">${chip(escapeHtml(plugin.text), 'blue')}</span> `).join('')
-      + `<span class="${attr(textCls)}" data-testid="status-text"${attrs({ 'data-ghd-error': isFailed, title: isFailed ? 'Click to copy' : undefined })}>${escapeHtml(text)}</span>${judging}${promptGear({ key }, query)}`
+      + `<span class="${attr(textCls)}" data-testid="status-text"${attrs({ 'data-ghd-error': isFailed, title: isFailed ? 'Click to copy' : undefined })}>${escapeHtml(text)}</span>${judging}${gear}`
       + (isCorrespondence ? citations(i, ai?.correspondence) : '')
       + `<br/>`
       + `<span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span> `

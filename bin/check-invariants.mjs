@@ -752,7 +752,7 @@ check('a TODO\'s whole checklist folds behind its count: the click flips a page-
   && /todo: githubService\.checkoutTodo\(\{ addr \}\),/.test(srv)
   && /items: this\.progressOf\(subject\)\.checklist/.test(svc)
   // Right after a start too: the list is saved, so the button does not wait for the judge's first pass.
-  && /The judge has not reached the checkout since the start[\s\S]{0,600}state: 'loading', verdict: null/.test(svc),
+  && /The judge has not reached the checkout since the start[\s\S]{0,900}state: 'loading', verdict: null/.test(svc),
   'a list that opens with a request per click, or an add box shown with the list folded');
 
 // editable texts are only ever placed INSIDE a frame the code writes.
@@ -1475,7 +1475,7 @@ const repoScan = read('server/data/repo-scan.ts');
 // Every git command a host is sent is in the part the walk and the per-repo refresh share.
 const walkScript = repoScan.match(/const HOST_RECORDS = `[\s\S]*?done`;/)?.[0] ?? '';
 check('the walk of an ssh host is read-only',
-  /--no-optional-locks status/.test(walkScript) && !/git -C "\$d" (?!config --get|symbolic-ref|rev-parse|log -1 --format=%ct|--no-optional-locks status)/.test(walkScript)
+  /--no-optional-locks status/.test(walkScript) && !/git -C "\$d" (?!config --get|symbolic-ref|rev-parse|rev-list -n 1 |log -1 --format=%ct|--no-optional-locks status)/.test(walkScript)
   && /\| \$\{HOST_RECORDS\}\n`;/.test(repoScan) && !/\bgit\b/.test(repoScan.match(/export const hostFindGits = \(\): string => \{\n[\s\S]*?\n\};/)?.[0].replace(/-name \.git/, '') ?? 'git'),
   'a plain `git status` refreshes the index of a machine that was only asked to be looked at');
 // Sorting moves rows the server drew; the choice lives in one declared signal
@@ -1705,7 +1705,7 @@ check('the A/B containers can only "ssh" to the fake host',
     && /if \(due\) clearTimeout\(due\.timer\);/.test(svc) && /Math\.min\(NEWS_QUIET_MS, since \+ NEWS_MAX_WAIT_MS - Date\.now\(\)\)/.test(svc)
     && !/this\.hasNews\(addr\);\s*(await )?this\.deepen\(/.test(svc) && !/followLive|liveRun/.test(svc)
     && /deepKey\(item, ai, clone, progress\.stamp, review\)/.test(svc)
-    && /if \(!item\.html_url && !clone\.dirty && inSync && \['main', 'master'\]/.test(svc)
+    && /!row\.html_url && !clone\.dirty && !clone\.unpushed && \['main', 'master'\]/.test(svc) && /if \(cleanMain\(item, clone\)\) return;/.test(svc)
     && /readDeepVerdict\(subject, clone\.path, key\)/.test(deepSrc)
     && !/askClaude|updateStatus|writeStatus/.test(cs + svc.match(/import .* from '\.\/checkout-status\.ts';/)[0]),
     'a checkout status written by a second prompt that ignores the user\'s rules, opus run on a terminal that printed nothing, or once per line of a burst of news');

@@ -189,6 +189,10 @@ async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clon
   const committed = Number(await runCmd('git', ['log', '-1', '--format=%ct', '--branches'], { cwd: dir, reason: `last commit: ${remoteRepo}` })) * 1000;
   // A renamed file reads `old -> new`; one whose name git had to quote is not found, and does not count.
   const saved = changedFiles.slice(0, EDITED_FILES).map((line) => statSync(join(dir, line.slice(3).split(' -> ').pop()!), { throwIfNoEntry: false })?.mtimeMs ?? 0);
+  const localHead = currentBranch ? readRef(gitDir, `refs/heads/${currentBranch}`) : null;
+  const trackingHead = currentBranch ? readRef(gitDir, `refs/remotes/origin/${currentBranch}`) : null;
+  const unpushed = !!localHead && !!trackingHead && localHead !== trackingHead
+    && !!await runCmd('git', ['rev-list', '-n', '1', `${trackingHead}..${localHead}`], { cwd: dir, reason: `unpushed commits: ${remoteRepo}` });
   const clone: Clone = {
     path: dir,
     shown: shownPath(machineName(), homedir(), dir),
@@ -197,8 +201,9 @@ async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clon
     dirty: !!status,
     changedFiles,
     lastEditAt: Math.max(committed, ...saved) || null,
-    localHead: currentBranch ? readRef(gitDir, `refs/heads/${currentBranch}`) : null,
-    trackingHead: currentBranch ? readRef(gitDir, `refs/remotes/origin/${currentBranch}`) : null,
+    localHead,
+    trackingHead,
+    unpushed,
   };
   return { remoteRepo, clone };
 }
@@ -294,14 +299,17 @@ const HOST_RECORDS = `while IFS= read -r d; do
       [ -e "$d/.git" ] || continue
       url=$(git -C "$d" config --get remote.origin.url 2>/dev/null)
       branch=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null)
-      head=; tracking=
+      head=; tracking=; unpushed=
       if [ -n "$branch" ]; then
         head=$(git -C "$d" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)
         tracking=$(git -C "$d" rev-parse -q --verify "refs/remotes/origin/$branch" 2>/dev/null)
       fi
+      if [ -n "$head" ] && [ -n "$tracking" ] && [ "$head" != "$tracking" ]; then
+        unpushed=$(git -C "$d" rev-list -n 1 "$tracking..$head") || exit 1
+      fi
       status=$(git -C "$d" --no-optional-locks status --porcelain) || exit 1
       edited=$({ git -C "$d" log -1 --format=%ct --branches 2>/dev/null; printf '%s\\n' "$status" | cut -c4- | head -n ${EDITED_FILES} | while IFS= read -r f; do date -r "$d/\${f##* -> }" +%s 2>/dev/null; done; } | sort -n | tail -n 1)
-      printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$branch" "$head" "$tracking" "$edited" "$status"
+      printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$branch" "$head" "$tracking" "$unpushed" "$edited" "$status"
     done`;
 
 // First the home directory and the machine's name, then a record per checkout.
@@ -324,7 +332,7 @@ function parseHostRecords(host: string, out: string): { home: string; name: stri
   const [home = '', name = ''] = head.split('\x1f').map((part) => part.trim());
   const index: CloneIndex = new Map();
   for (const record of records) {
-    const [dir = '', originUrl = '', branch = '', head = '', tracking = '', edited = '', status = ''] = record.split('\x1f');
+    const [dir = '', originUrl = '', branch = '', head = '', tracking = '', unpushed = '', edited = '', status = ''] = record.split('\x1f');
     const remoteRepo = listedUnder(originUrl, dir);
     const changedFiles = status.split('\n').filter(Boolean);
     addClone(index, remoteRepo, {
@@ -336,6 +344,7 @@ function parseHostRecords(host: string, out: string): { home: string; name: stri
       changedFiles,
       localHead: head || null,
       trackingHead: tracking || null,
+      unpushed: !!unpushed,
       lastEditAt: Number(edited) * 1000 || null,
     }, name);
   }

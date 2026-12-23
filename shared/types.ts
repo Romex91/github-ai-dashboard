@@ -110,6 +110,9 @@ export interface Attention {
   focus: { projects: { repo: string; checkouts: number; watched: boolean }[]; all: boolean };
 }
 
+/** The whole status of a main or master checkout with no work in it (cleanMain in github-service.ts): written by code, so its row has no prompt to open. */
+export const CLEAN_MAIN = 'clean master/main checkout';
+
 export interface AiVerdict {
   statusText: string;
   /** Green: no action needed from me now, it's cooking. Red: it needs my action. */
@@ -294,6 +297,8 @@ export interface Clone {
   changedFiles: string[];
   localHead: string | null;
   trackingHead: string | null;
+  /** Whether the branch has commits its `origin/<branch>` does not. Merely behind it is no work of mine. False when origin has no such branch. */
+  unpushed: boolean;
   /** When the checkout was last worked on, in ms: its newest commit, or a changed file saved after it. Null for a clone with no commit. */
   lastEditAt: number | null;
 }

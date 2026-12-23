@@ -58,7 +58,7 @@ import { loadRepoNicknames, updateRepoNicknames, type RepoNicknames } from './re
 import { Voice } from './voice.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow, type Attention,
-  checkoutId, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type QuestionThread, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  checkoutId, CLEAN_MAIN, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type QuestionThread, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type ModelPick, type PeriodValue, type PortForward, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StatusClass, type PickState, type ReportChat, type NextAsk, type Artifact, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
   type AgentSetupView,
 } from '../../shared/types.ts';
@@ -301,6 +301,10 @@ function applyDeep(ai: AiVerdict, deep: DeepVerdict, steps: NextStep[]): void {
   ai.statusAt = deep.at;
   ai.nextSteps = steps;
 }
+
+/** A checkout on main or master with no work of mine in it: nothing uncommitted, no commit origin lacks. Behind origin counts too. */
+const cleanMain = (row: DashItem, clone: Clone): boolean =>
+  !row.html_url && !clone.dirty && !clone.unpushed && ['main', 'master'].includes(clone.currentBranch ?? '');
 
 /** When a checkout was last worked on, or undefined for none and for one with no commit. */
 const editAt = (clone?: Clone): number | undefined => clone?.lastEditAt ?? undefined;
@@ -885,10 +889,24 @@ export class GithubService {
     if (seen === this.checkoutsSeen) return;
     this.checkoutsSeen = seen;
     this.checkoutsAt = Date.now();
+    this.followCleanMains();
     // A push moved a PR's head: its checks are the new commit's now, and the old failures go with the next verdict.
     for (const row of new Set([...this.checkoutRows(this.allHosts), ...this.listedRows()])) {
       // A row that failed waits for the sweep's retry, not for every change of a checkout.
       if (!row.aiFailed && this.pushDue(row)) this.judge(row).catch((err: Error) => console.error(`judging ${row.repo}#${row.number} after a push failed:`, err.message));
+    }
+  }
+
+  /** A checkout whose work came or went since its status was written (or since a restart, for a saved one): only a clean main reads CLEAN_MAIN. */
+  private followCleanMains(): void {
+    for (const row of this.checkoutRows(this.allHosts)) {
+      const clone = row.ai && this.cloneFor(row, row.ai);
+      if (!row.ai || !clone) continue;
+      const clean = cleanMain(row, clone);
+      if (clean === (row.ai.statusText === CLEAN_MAIN)) continue;
+      if (clean) this.deeps.delete(deepSubject(row));
+      else { row.ai.statusText = ''; this.hasNews(clone.path); }
+      this.restateAt(clone.path);
     }
   }
 
@@ -1495,8 +1513,16 @@ export class GithubService {
   private restate(row: DashItem): void {
     this.attentionMoved();
     const ai = row.ai!;
-    const addr = this.cloneFor(row, ai)?.path;
+    const clone = this.cloneFor(row, ai);
+    const addr = clone?.path;
+    if (clone && cleanMain(row, clone)) { ai.nextSteps = null; ai.judging = false; }
     if (addr && this.withTerminals.has(addr)) { this.restateWorking(ai, addr); return; }
+    if (clone && cleanMain(row, clone)) {
+      if (ai.statusText !== CLEAN_MAIN) ai.statusAt = Date.now();
+      ai.statusText = CLEAN_MAIN;
+      ai.statusClass = 'good';
+      return;
+    }
     const line = addr ? this.statuses.get(addr)?.at(-1) : undefined;
     // The answer's own time, not when it landed here: one read back from the cache after a restart is as old as it was.
     const judgedAt = this.deeps.get(deepSubject(row))?.verdict?.at ?? 0;
@@ -1518,6 +1544,7 @@ export class GithubService {
    * - a decision pending: that decision, red;
    * - its agents, one line each, as their hooks tell (agentsLine): "Working...", or a turn over and what its
    *   stall check found — "Stalled... Proposed next step: …", red, and so in the Decisions queue;
+   * - no agent's session there, on a main or master with no work in it: CLEAN_MAIN;
    * - no agent's session there (a shell, a script): nothing is told of the terminals, only what was written
    *   to the checkout's status. Their screens are not read for it (2026-12-15, the user: "stop tracking the
    *   changes in output").
@@ -1540,6 +1567,9 @@ export class GithubService {
     if (decision) return { text: decision.title, cls: 'bad', at: Date.parse(decision.created) };
     if (line && this.pending(addr)) return { text: line.text, cls: 'bad', at: line.at };
     if (agents.length) return this.agentsLine(addr, agents);
+    const row = this.checkoutRow(addr);
+    const clone = row?.ai && this.cloneFor(row, row.ai);
+    if (row && clone && cleanMain(row, clone)) return { text: CLEAN_MAIN, cls: 'good', at: now };
     return { text: line?.text ?? 'No agent running', cls: 'good', at: line?.at ?? now };
   }
 
@@ -2458,8 +2488,9 @@ export class GithubService {
    * same PR, and ask the same question.
    *
    * A checkout without a PR is judged too, one per checkout — a branch nobody
-   * opened a PR for, a default branch, a detached HEAD: the checkout is all
-   * there is to go on, and "no PR" says nothing about what is in it.
+   * opened a PR for, a detached HEAD: the checkout is all there is to go on,
+   * and "no PR" says nothing about what is in it. Not a clean main or master:
+   * there is nothing in it to judge (cleanMain).
    */
   private deepen(item: DashItem, ai: AiVerdict): Promise<void> | undefined {
     const url = deepSubject(item);
@@ -2467,8 +2498,7 @@ export class GithubService {
     const clone = this.cloneFor(item, ai);
     // A checkout with terminals gets its agents' stall checks, and nothing more (checkEndedTurns).
     if (!clone || this.withTerminals.has(clone.path)) return;
-    const inSync = clone.localHead && clone.localHead === clone.trackingHead;
-    if (!item.html_url && !clone.dirty && inSync && ['main', 'master'].includes(clone.currentBranch ?? '')) return;
+    if (cleanMain(item, clone)) return;
     const progress = this.progressOf(url);
     const review = this.isReview(url);
     const key = deepKey(item, ai, clone, progress.stamp, review);
@@ -2850,6 +2880,9 @@ export class GithubService {
     const row = DEEP_JUDGE ? rows.find((each) => !each.isIssue && ('addr' in where ? each._checkoutPath === where.addr : deepSubject(each) === where.subject)) : undefined;
     const saved = row && deepSubject(row);
     if (!row?._checkoutPath || !saved) return undefined;
+    // No work there, so no list: what is saved of it shows again with the first change.
+    const clone = row.ai && this.cloneFor(row, row.ai);
+    if (clone && cleanMain(row, clone)) return undefined;
     return this.deepTodo('mine', saved, {
       key: '', clone: row._checkoutPath, repo: row.repo, number: row.number, title: row.title, url: row.html_url ?? '',
       updatedAt: '', state: 'loading', verdict: null, landedAt: 0, detailFor: '',
