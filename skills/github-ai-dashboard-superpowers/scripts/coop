@@ -105,7 +105,7 @@ case "$cmd" in
     n=$(others "$from" | wc -l | tr -d ' ')
     wc -l < "$log" | tr -d ' ' > "$marks.told"
     [ "$n" -gt 0 ] && [ ! -f "$marks.since" ] && echo "$from" > "$marks.since"
-    [ "$n" -gt 0 ] && echo "New messages from other agents ($n) in the cooperation log: sh $0 new"
+    [ "$n" -gt 0 ] && echo "New messages from other agents ($n): sh $0 new"
     exit 0
     ;;
   path)
