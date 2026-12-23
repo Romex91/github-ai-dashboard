@@ -4,11 +4,11 @@ Content delivered to the scripted main agent and prompts supplied by the dashboa
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 11 | 22 | 16710 | 17292 | 1688 | $0.0793 |
+| 11 | 22 | 16710 | 17292 | 1809 | $0.0803 |
 
 ## Dashboard startup
 
-### dashboard-startup-haiku-4.129k-input-tokens-0.452k-output-tokens
+### dashboard-startup-haiku-4.129k-input-tokens-0.466k-output-tokens
 
 Effort `low`
 
@@ -399,7 +399,7 @@ Yes. A saved link opens the attached report.
 ```json
 {
   "decision": "block",
-  "reason": "Start `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
+  "reason": "Before stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
 }
 ```
 
@@ -475,7 +475,7 @@ added s1
 }
 ```
 
-#### report-ask-sonnet-3.631k-input-tokens-0.357k-output-tokens
+#### report-ask-sonnet-3.631k-input-tokens-0.424k-output-tokens
 
 **System prompt**
 
@@ -651,7 +651,7 @@ How long does the smoke check take?
 
 #### UserPromptSubmit → `prompt-questions`
 
-##### prompt-questions-sonnet-1.112k-input-tokens-0.02k-output-tokens
+##### prompt-questions-sonnet-1.112k-input-tokens-0.061k-output-tokens
 
 **System prompt**
 
@@ -686,7 +686,7 @@ How long does the smoke check take?
 **Model reply**
 
 ```text
-{"found":["How long does the smoke check take?"]}
+{"found": ["How long does the smoke check take?"]}
 ```
 
 **Hook output**
@@ -821,7 +821,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.343k-input-tokens-0.054k-output-tokens
+##### stop-hook-sonnet-2.343k-input-tokens-0.065k-output-tokens
 
 **System prompt**
 
@@ -892,7 +892,7 @@ Bash: report ask --report second
 {"edited": [], "ran": []}
 ```
 
-##### stop-hook-sonnet-4.487k-input-tokens-0.229k-output-tokens
+##### stop-hook-sonnet-4.487k-input-tokens-0.231k-output-tokens
 
 **System prompt**
 
@@ -1103,7 +1103,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 ```json
 {
   "decision": "block",
-  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:65406/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nStart `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:50619/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nBefore stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
 }
 ```
 
@@ -1368,7 +1368,7 @@ A: Yes, reopen the same link.
 }
 ```
 
-##### stop-hook-sonnet-2.373k-input-tokens-0.123k-output-tokens
+##### stop-hook-sonnet-2.373k-input-tokens-0.119k-output-tokens
 
 **System prompt**
 
@@ -1446,7 +1446,7 @@ Bash: sh scripts/updates wait
 ```json
 {
   "decision": "block",
-  "reason": "Start `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
+  "reason": "Before stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
 }
 ```
 
@@ -1713,7 +1713,7 @@ A: Yes. The full suite can run after the smoke check.
 }
 ```
 
-##### stop-hook-sonnet-2.433k-input-tokens-0.118k-output-tokens
+##### stop-hook-sonnet-2.433k-input-tokens-0.108k-output-tokens
 
 **System prompt**
 
@@ -1794,7 +1794,7 @@ Bash: sh scripts/updates wait
 ```json
 {
   "decision": "block",
-  "reason": "Start `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true."
+  "reason": "Before stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
 }
 ```
 

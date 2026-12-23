@@ -93,7 +93,7 @@ if (context.waitSentOff) {
   // Alive, so the pid check passes, but a process sent off with `&` ends without waking the agent (the user, 2026-12-15).
   reasons.push(`\`updates wait\` was started with \`&\`: its end never wakes you. Stop it (\`pkill -f "scripts/updates wait"\`), then start \`sh ${join(SCRIPTS, 'updates')} wait\` with run_in_background: true.`);
 } else if (!pid || spawnSync('kill', ['-0', pid]).status !== 0) {
-  reasons.push(`Start \`sh ${join(SCRIPTS, 'updates')} wait\` with run_in_background: true.`);
+  reasons.push(`Before stopping, make sure you run \`sh ${join(SCRIPTS, 'updates')} wait\` with run_in_background: true`);
 }
 // The status line hears it: a turn sent back goes on, one let through is over (turn-state.ts).
 writeTurnState(input, reasons.length ? 'working' : 'ended');
