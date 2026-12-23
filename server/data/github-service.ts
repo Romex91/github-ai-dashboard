@@ -3093,6 +3093,24 @@ export class GithubService {
     if (exit === 0) await bringVsCodeForward();
   }
 
+  /** The fetch from origin each clone has running now. */
+  private fetching = new Map<string, Promise<void>>();
+
+  /**
+   * `git fetch origin` in a clone, one at a time: whoever asks while one runs
+   * waits for that one. The checkout dialog starts a fetch as it opens, and a
+   * branch clicked before it ended started a second one, which failed on the
+   * first one's ref locks ("cannot lock ref") and took the checkout down with
+   * it — most times, in a repository whose fetch takes ten seconds (2026-12-18).
+   */
+  private fetchOrigin(addr: string): Promise<void> {
+    const running = this.fetching.get(addr);
+    if (running) return running;
+    const fetch = runIn(addr, 'git', ['fetch', 'origin', '--prune', '--quiet']).then(() => undefined).finally(() => this.fetching.delete(addr));
+    this.fetching.set(addr, fetch);
+    return fetch;
+  }
+
   /**
    * Check `branch` out in a clone. Another branch is another stretch of work,
    * and what belongs to this one is asked about in two parts, each in a dialog
@@ -3111,7 +3129,7 @@ export class GithubService {
       const artifacts = await countArtifacts(addr);
       if (artifacts) return { ask: 'artifacts', sessions: [], artifacts, log: false };
     }
-    if (await hasOrigin(addr)) await runIn(addr, 'git', ['fetch', 'origin']);
+    if (await hasOrigin(addr)) await this.fetchOrigin(addr);
     await runIn(addr, 'git', ['checkout', branch]);
     // Only now, on the new branch. A fetch that timed out or a checkout git
     // refused leaves the clone where it was — with everything it had.
@@ -3135,7 +3153,7 @@ export class GithubService {
    */
   async branches(item: DashItem, fetch: boolean): Promise<CheckoutBranches> {
     const addr = this.cloneAddr(item._checkoutPath ?? '');
-    if (fetch && await hasOrigin(addr)) await runIn(addr, 'git', ['fetch', 'origin', '--prune', '--quiet']);
+    if (fetch && await hasOrigin(addr)) await this.fetchOrigin(addr);
     const refs = await runIn(addr, 'git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin']);
     const names = [...new Set(refs.split('\n').filter(Boolean).map((ref) => ref.replace(/^refs\/(heads|remotes\/origin)\//, '')))].filter((name) => name !== 'HEAD');
     const head = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();

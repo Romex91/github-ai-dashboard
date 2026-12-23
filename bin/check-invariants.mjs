@@ -1971,6 +1971,13 @@ check('artifacts are a column of links in the Checkouts table, read with one com
   && /'questions-col': questionsCell,/.test(rowRender)
   && !/artifacts-action|navTab\('artifacts'|_artOlder/.test(dashboard + rowRender + artView),
   'the column lost its links or its "older artifacts" button, or the removed tab or row button is back');
+// The checkout dialog fetches from origin as it opens, and a branch clicked before that ended started a second fetch in
+// the same clone: git refused it ("cannot lock ref") and the checkout failed, most times in a big repository (2026-12-18).
+check('one `git fetch origin` per clone at a time: the checkout waits for the one its dialog started',
+  /private fetchOrigin\(addr: string\): Promise<void> \{\s+const running = this\.fetching\.get\(addr\);\s+if \(running\) return running;/.test(svc)
+    && (svc.match(/await this\.fetchOrigin\(addr\)/g) || []).length === 2
+    && !/runIn\(addr, 'git', \['fetch', 'origin'\]\)/.test(svc) && (svc.match(/'fetch', 'origin', '--prune', '--quiet'/g) || []).length === 1,
+  'a checkout that fails with "cannot lock ref" whenever a branch is clicked while the dialog still fetches');
 // An artifact opens as a page of its own, in place of the dashboard (Back
 // returns): no frame, which took the keyboard away from the dashboard, and no
 // script added to the artifact. Opening it is the one moment of work reported:
