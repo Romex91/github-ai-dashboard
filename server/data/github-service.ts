@@ -43,7 +43,7 @@ import type { MainPort } from './peer.ts';
 import { SAMPLE_MS, TerminalActivity } from './terminal-activity.ts';
 import { forget as forgetCooperation, held as heldCooperation, leftTheRoom, logLines, named as namedAgents, userEntered, type Agent } from './cooperation.ts';
 import { clearArtifacts, clearWork } from './checkout-dir.ts';
-import { cleanAiCache } from './ai-cache.ts';
+import { cleanAiCache, touchCacheEntry } from './ai-cache.ts';
 import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { AgentSetup } from './agent-setup.ts';
@@ -2477,6 +2477,8 @@ export class GithubService {
     const known = this.deeps.get(url);
     if (known?.key === key && (known.state !== 'failed' || Date.now() - known.landedAt < DEEP_FAILURE_RETRY_MS)) {
       known.updatedAt = changedAt;
+      // Still the answer shown: its cache entry is in use, and outlives cleanAiCache() for a restart to find.
+      touchCacheEntry(key);
       if (known.state === 'ready') applyDeep(ai, known.verdict!, this.stepsLeft(url));
       return;
     }

@@ -180,7 +180,8 @@ async function session({ smoke, root, home, server, query, bashPane, begin, note
   await row('pull-request-to-review', review, 'Review requested from me');
   await row('pull-request-mentioning-me', mentioned, 'Mentioned in this PR');
   await row('issue-assigned-to-me', assigned, 'Assigned to me');
-  const [, again] = await helper('issue-mentioning-me', about(asked, 'Mentioned in this issue'), swept);
+  const [, again] = await helper('issue-mentioning-me',
+    input => about(asked, 'Mentioned in this issue')(input) || input.startsWith('You gave the answer below.'), swept);
   assert.ok(again, 'An answer over the length limit was not asked for again');
 
   // What each pull request's two rows were told, as kept for the `bad` button: the same question, the same answer.

@@ -424,7 +424,7 @@ export async function judgeItem(item: DashItem, me: Me, listed: (url: string) =>
     const parsed = await askWithin(prompt, (text) => askJson<StatusAnswer>({ model, prompt: text, schema, reason: `row judgement: ${item.repo}#${item.number}` }), (answer) => overLimit([
       ['statusText', answer.statusText],
       ...(answer.correspondence ?? []).map((entry, n): [string, string | undefined] => [`correspondence[${n}].text`, entry.text]),
-    ], limit), `${item.repo}#${item.number}`);
+    ], limit), `${item.repo}#${item.number}`, { shorten: true });
     const answered: CacheEntry = {
       statusText: parsed.statusText || 'Unknown',
       statusClass: parsed.statusClass,
