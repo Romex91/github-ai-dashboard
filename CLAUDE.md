@@ -196,7 +196,7 @@ agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
 `cooperation.md` of the checkout's folder), the checkout's status line (`scripts/status`) and the VS Code terminal picker
 (`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
 add a skill for a new need; add a section. The two exceptions, each asked
-for by the user as a skill of its own: `github-ai-dashboard-deep-review`, the
+for by the user as a skill of its own: `github-ai-dashboard-explain-diff`, the
 user's way of reviewing code with an agent (superpowers' "Code review" section
 sends agents to it), and `github-ai-dashboard-suggest-improvements`, the way an
 agent puts its own ideas to the user (superpowers' "Ideas" section). The
@@ -218,6 +218,7 @@ skill and the server, so change both sides together:
   from `dashboard.json`, which the installer writes on every machine: its name
   (`MACHINE_NAME_SH`) and the artifacts port (`server/lib/ports.ts`); the stop
   hook asks for these links at the end of a message (`stop-hook.ts`);
+- what the user picks or writes on the dashboard is typed into its agent's terminal, as their own words (`typeToAgent` in `tmux.ts`, which reads Claude Code's input box with `claude-box.ts`), after its file is written. It starts with `My answer on "` or `My reply on "`, which `prompt-questions.ts` knows; `notices.ts` adds what to do, and tells it alone where typing was not safe. Nothing the user did not say is typed;
 - a checkout to another branch ends the stretch of work (`switchBranch` in
   `github-service.ts`), asked in two dialogs, each with a "keep" and an "end"
   button: the terminals with the agents' log, statuses and TODO list, then the

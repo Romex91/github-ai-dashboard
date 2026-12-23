@@ -14,12 +14,12 @@ await scenario({
   session,
   check({ events, calls }) {
     const reportAsks = new Set(events.filter(event => event.source === 'report-ask').map(event => event.id));
-    assert.equal(calls.filter(call => reportAsks.has(call.operation)).length, 1, 'Revising a report in the same session must reuse the verdict');
+    assert.equal(calls.filter(call => reportAsks.has(call.operation)).length, 2, 'One verdict for each of the two reports: revising one in the same session must reuse it');
   },
 });
 
 async function session({ smoke, work, server, query, terminalId, checkoutId, checkoutPath, readme, scripts, secrets, artifactOrder, bashPane,
-  begin, record, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom, logTimes, run, request, prompt }) {
+  begin, record, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom, run, request, prompt }) {
   const checkoutQuery = { clonePath: work };
   const questions = new Map();
   const decisions = new Map();
@@ -86,7 +86,6 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   });
   const coop = bash('sh scripts/coop new', () => run('sh', [join(scripts, 'coop'), 'new']));
   assert.match(coop, new RegExp(`\\[${bashTerminal}\\] Shortened the footer text`), 'The cooperation log did not show the other terminal’s entry');
-  logTimes(coop);
 
   begin('The dashboard requires the question verbatim');
   const wrong = stop('Q: ChatGPT, do saved report links still open?\nA: Yes.');
@@ -129,21 +128,27 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   }, () => assert.fail('A denied tool must not run'));
   assert.equal(denied?.hookSpecificOutput.permissionDecision, 'deny');
   prepare('second', 'Which smoke check should we open first?');
-  assert.match(report('ask', 'second', [], 1), /one pending decision/);
+  assert.match(report('ask', 'second'), /^queued /);
+  assert.equal((await terminalBar(() => true)).decisions.length, 1, 'Only the first decision of a chain is shown');
+  report('withdraw', 'second');
   stop(`Q: ${pendingQuestion}\nA: About eight seconds.\n\n${decisions.get(askedId)}`);
   assert.ok((await terminalBar(({ questions }) => questions.length === 2)).questions.includes(questionId));
 
   begin('The user picks an option and replies in Questions');
   const picked = await readUpdates(async () => assert.equal((await decisionState(askedId, 'B', '')).state, 'answered'));
-  assert.match(picked, /B: Review during smoke tests/);
-  assert.doesNotMatch(picked, /^Q:/m);
+  assert.match(picked.text, /^My answer on ".*": B: Review during smoke tests$/);
+  assert.match(picked.told, /B: Review during smoke tests/);
+  assert.doesNotMatch(picked.told, /^Q:/m);
+  const answerWith = (...args) => bash(`node scripts/report ${args.map(arg => /\s/.test(arg) ? `"${arg}"` : arg).join(' ')}`, () => run(process.execPath, [join(scripts, 'report'), ...args]));
+  assert.match(answerWith('show-next-decision'), /is closed/);
   const followup = 'Shoud I reopen\nthe same report link?';
   const url = new URL(questions.get(questionId));
   url.pathname = '/api/question-reply';
   const update = await readUpdates(async () => {
     assert.match(await request('POST', url.href, { _qReply: followup }), /waiting for the agent/);
   });
-  assert.ok(update.includes(`Q: ${followup}`));
+  assert.ok(update.text.endsWith(`: ${followup}`));
+  assert.ok(update.told.includes(`Q: ${followup}`));
   stop(`Q: ${followup}\nA: Yes, reopen the same link.`);
   await terminalBar((_visible, patch) => patch.includes('Yes, reopen the same link.'));
   const thread = await request('GET', questions.get(questionId));
@@ -157,8 +162,10 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   const revisedId = revision.decisions.find(id => id !== askedId);
   const chat = 'Can the full suite run later?';
   const chatResult = await readUpdates(async () => assert.equal((await decisionState(revisedId, '', chat)).questionPending, true));
-  assert.match(chatResult, /Q: Can the full suite run later\?/);
-  stop(`Q: ${chat}\nA: Yes. The full suite can run after the smoke check.`);
-  await terminalBar(({ questions }) => questions.length === 3);
-  assert.equal((await decisionState(revisedId)).questionPending, false);
+  assert.match(chatResult.told, /The user replied "Can the full suite run later\?"/);
+  assert.match(stop('The full suite can wait.')[0]?.reason, /answer-question/, 'The turn cannot end while the user waits');
+  assert.match(answerWith('answer-question', 'Yes. The full suite can run after the smoke check.'), /with your answer/);
+  const again = (await terminalBar(({ questions, decisions }) => questions.length === 3 && !decisions.includes(revisedId))).decisions[0];
+  assert.equal((await decisionState(again)).state, 'pending', 'The decision takes a pick again');
+  stop(`I answered in the report's chat.\n\n${decisions.get(again)}`);
 }

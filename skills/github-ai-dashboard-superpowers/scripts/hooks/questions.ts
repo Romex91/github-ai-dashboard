@@ -2,15 +2,25 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
+import { chainOf, demand, needsTime, takeTimeout, type Chain } from './chain.ts';
 import { judgePrompt } from './checks.ts';
 import { readCheck } from './rules.ts';
 
 type Where = { dir: string; terminalId: string };
 type Thread = { title: string; file?: string };
 export type Question = { id: string; text: string; at: number; thread?: Thread; notice?: string };
-type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null };
+/** `reading`: the user's whole message, on the list while the hook process `pid` has a model find the questions in it. */
+type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null; reading?: true; pid?: number };
+/** The start hook's timeout (skill-install.ts): its process id may be another program's after it. */
+const READING_MS = 240_000;
+/** Its hook still runs, and gives the agent the message itself. One that died (the user pressed Esc) left the message unanswered: a question as it stands. */
+function beingRead({ reading, pid, at }: Registered): boolean {
+  if (!reading || !pid || Date.now() - at >= READING_MS) return false;
+  try { return process.kill(pid, 0); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; return false; }
+}
 const digest = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
 const read = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : '';
 const folders = (path: string) => existsSync(path) ? readdirSync(path).sort() : [];
@@ -18,6 +28,14 @@ const fields = (text: string) => Object.fromEntries(text.split('\n').filter(line
 const storeOf = (where: Where) => join(where.dir, 'artifacts');
 const listPath = (where: Where) => join(where.dir, 'questions', where.terminalId + '.json');
 const listed = (where: Where): Registered[] => JSON.parse(read(listPath(where)) || '{"questions":[]}').questions;
+/** The dashboard shows the list as it is written (server/data/artifacts.ts). */
+function list(where: Where, questions: Registered[]): void {
+  const path = listPath(where);
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = path + '.' + process.pid;
+  writeFileSync(temporary, JSON.stringify({ questions }));
+  renameSync(temporary, path);
+}
 
 export function responseFormat(questions: Question[]): string {
   if (!questions.length) return '';
@@ -27,6 +45,10 @@ export function responseFormat(questions: Question[]): string {
 
 export async function registerPrompt(where: Where, text: string): Promise<Question[]> {
   const at = Date.now();
+  const idOf = (text: string, index: number) => 'prompt-' + digest(JSON.stringify([at, process.pid, index, text]));
+  // Before the model, which takes seconds: the user sees at once that their words arrived.
+  const reading = idOf(text, -1);
+  list(where, [...listed(where), { text, at, id: reading, reading: true, pid: process.pid }]);
   const rule = readCheck('unanswered');
   const result = await askJson(judgePrompt('unanswered', rule.says, text), 'Identify verbatim questions in the user message.', 'start questions', { retryTimeout: false })
     .catch((error: unknown) => {
@@ -36,14 +58,8 @@ export async function registerPrompt(where: Where, text: string): Promise<Questi
   const found = result?.found;
   // A failed extraction must never substitute corrected wording for the user's bytes.
   const exact = Array.isArray(found) && found.every(q => typeof q === 'string' && q.trim() && text.includes(q));
-  const questions = (exact ? found : [text]).map((text: string, index: number) => ({ text, at, id: 'prompt-' + digest(JSON.stringify([at, process.pid, index, text])) }));
-  if (questions.length) {
-    const path = listPath(where);
-    mkdirSync(dirname(path), { recursive: true });
-    const temporary = path + '.' + process.pid;
-    writeFileSync(temporary, JSON.stringify({ questions: [...listed(where), ...questions] }));
-    renameSync(temporary, path);
-  }
+  const questions = (exact ? found : [text]).map((text: string, index: number) => ({ text, at, id: idOf(text, index) }));
+  list(where, [...listed(where).filter(q => q.id !== reading), ...questions]);
   return questions;
 }
 
@@ -55,12 +71,18 @@ function terminalArtifacts(where: Where) {
   });
 }
 
+/** Whether an answer names one of its decision's options; words of the user's own do not. */
+function isPick(folder: string, answer: string): boolean {
+  const { options = [] } = JSON.parse(read(join(folder, 'ask'))) as { options?: { key: string; name: string }[] };
+  return options.some(o => answer === `${o.key}: ${o.name}` || answer.startsWith(`${o.key}: ${o.name} — `));
+}
+
 function registeredQuestions(where: Where, artifacts: ReturnType<typeof terminalArtifacts>): Question[] {
   const oldAnswers = artifacts.filter(a => a.meta.question && !a.meta.question_id);
   const legacyAnswer = (title: string, at: number) => oldAnswers.some(a => a.meta.question === title && Date.parse(a.meta.created ?? '') >= Math.floor(at / 1000) * 1000);
   const prompts = listed(where).flatMap((q, i) => {
     const at = q.typed ?? q.at;
-    if (q.answeredBy || (!q.id && legacyAnswer(q.text.replace(/[\r\n]/g, ' '), at))) return [];
+    if (q.answeredBy || beingRead(q) || (!q.id && legacyAnswer(q.text.replace(/[\r\n]/g, ' '), at))) return [];
     return [{ text: q.text, at, id: q.id || 'legacy-' + digest(JSON.stringify([i, at, q.text])) }];
   });
   const dashboard = artifacts.flatMap(({ id, folder, meta }): Question[] => {
@@ -77,8 +99,7 @@ function registeredQuestions(where: Where, artifacts: ReturnType<typeof terminal
     const answerFile = join(folder, 'answer');
     if (!existsSync(answerFile) || !existsSync(join(folder, 'ask'))) return replies;
     const answer = read(answerFile);
-    const ask = JSON.parse(read(join(folder, 'ask'))) as { options?: { key: string; name: string }[] };
-    const picked = ask.options?.some(o => answer === `${o.key}: ${o.name}` || answer.startsWith(`${o.key}: ${o.name} — `));
+    const picked = isPick(folder, answer);
     const text = existsSync(questionFile) ? read(questionFile) : picked ? '' : answer;
     const at = statSync(answerFile).mtimeMs;
     if (text.trim() && (existsSync(questionFile) || !legacyAnswer(text.replace(/[\r\n]/g, ' '), at))) {
@@ -151,44 +172,54 @@ export function publishAnswers(where: Terminal, cwd: string, text: string, quest
   const done = new Set<string>();
   const replies = responses(text, questions);
   if (!replies.length) return done;
-  const existing = terminalArtifacts(where);
-  const answered = new Set(existing.map(a => a.meta.question_id));
+  const answered = new Set(terminalArtifacts(where).map(a => a.meta.question_id));
   for (const { question, answer } of replies) {
     done.add(question.id);
-    if (answered.has(question.id)) continue;
-    const created = new Date(at).toISOString();
-    // Hooks seeing the same assistant message publish the same artifact ID.
-    const key = BigInt(`0x${digest(`${where.terminalId}/${question.id}`)}`);
-    const id = created.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + created.slice(20, 23) + key;
-    const title = question.thread?.title ?? question.text.replace(/[\r\n]/g, ' ');
-    const file = question.thread?.file ?? existing.find(a => a.meta.question === title)?.meta.file ?? `q-${digest(title)}.md`;
-    const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-    const meta = { title, file, open: `file/${file}`, source: file, created, commit: git(['rev-parse', 'HEAD']),
-      branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), terminal: where.name, terminal_id: where.terminalId, question: title, question_id: question.id, answer_source: source };
-    const draft = mkdtempSync(join(where.dir, 'answer-'));
-    try {
-      mkdirSync(join(draft, 'file'));
-      writeFileSync(join(draft, 'file', file), answer + '\n');
-      writeFileSync(join(draft, 'meta'), Object.entries(meta).map(([k,v]) => `${k}=${v}\n`).join(''));
-      mkdirSync(storeOf(where), { recursive: true });
-      const folder = join(storeOf(where), id);
-      try { renameSync(draft, folder); }
-      catch (error) { if (!existsSync(join(folder, 'meta'))) throw error; }
-    } finally {
-      rmSync(draft, { recursive: true, force: true });
-    }
+    if (!answered.has(question.id)) publishAnswer(where, cwd, question, answer, at, source);
   }
   return done;
 }
 
-/** Called by the start hook and the listener. A notice never marks a question answered. */
+export function publishAnswer(where: Terminal, cwd: string, question: Question, answer: string, at = Date.now(), source = ''): void {
+  const created = new Date(at).toISOString();
+  // Hooks seeing the same assistant message publish the same artifact ID.
+  const key = BigInt(`0x${digest(`${where.terminalId}/${question.id}`)}`);
+  const id = created.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + created.slice(20, 23) + key;
+  const title = question.thread?.title ?? question.text.replace(/[\r\n]/g, ' ');
+  const file = question.thread?.file ?? terminalArtifacts(where).find(a => a.meta.question === title)?.meta.file ?? `q-${digest(title)}.md`;
+  const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const meta = { title, file, open: `file/${file}`, source: file, created, commit: git(['rev-parse', 'HEAD']),
+    branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), terminal: where.name, terminal_id: where.terminalId, question: title, question_id: question.id, answer_source: source };
+  const draft = mkdtempSync(join(where.dir, 'answer-'));
+  try {
+    mkdirSync(join(draft, 'file'));
+    writeFileSync(join(draft, 'file', file), answer + '\n');
+    writeFileSync(join(draft, 'meta'), Object.entries(meta).map(([k,v]) => `${k}=${v}\n`).join(''));
+    mkdirSync(storeOf(where), { recursive: true });
+    const folder = join(storeOf(where), id);
+    try { renameSync(draft, folder); }
+    catch (error) { if (!existsSync(join(folder, 'meta'))) throw error; }
+  } finally {
+    rmSync(draft, { recursive: true, force: true });
+  }
+}
+
+/** The question registered for the user's words on the held decision. */
+export const heldId = ({ held }: Chain): string => held ? `chat-${basename(held.folder)}` : '';
+
+/** Called by notices.ts and the stop hook. A notice never marks a question answered. */
 export function takeUpdates(where: Where): string {
+  const chain = chainOf(where.dir, where.terminalId);
+  const wanted = needsTime(chain) ? '' : demand(chain);
   const picks = terminalArtifacts(where).flatMap(({ folder, meta }) => {
     if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || existsSync(join(folder, 'answer.told'))) return [];
     writeFileSync(join(folder, 'answer.told'), '');
-    return [`The user picked on "${meta.title}":\n\n${read(join(folder, 'answer'))}`];
+    const answer = read(join(folder, 'answer'));
+    return [`The user ${isPick(folder, answer) ? 'picked' : 'replied'} "${answer}" on "${meta.title}".`];
   });
   const questions = pendingQuestions(where).filter(q => q.notice && !existsSync(q.notice));
   for (const q of questions) writeFileSync(q.notice!, '');
-  return [...picks, responseFormat(questions)].filter(Boolean).join('\n\n');
+  // Words on the held decision are answered with a command: it opens the decision again.
+  const elsewhere = questions.filter(q => !wanted || q.id !== heldId(chain));
+  return [...picks, picks.length ? wanted : '', takeTimeout(where.dir, where.terminalId), responseFormat(elsewhere)].filter(Boolean).join('\n\n');
 }

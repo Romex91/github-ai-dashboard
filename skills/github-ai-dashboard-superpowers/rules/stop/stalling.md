@@ -102,13 +102,13 @@ BAD:
 GOOD:
 {"stalled": [], "needs": [], "attachment-required": []}
 
-# A question held back while another waits for its pick is not a stall: report ask refuses a second one
+# A question held back because it depends on a pending pick is not a stall
 
-Last message: "The layout report is attached; I'll ask it after your pick on the colors."
+Last message: "The layout options use the colors you pick, so I'll ask about the layout after that."
 Waiting for the pick: "Decide: which colors"
 BAD:
 {
-  "stalled": [{"words": "I'll ask it after your pick on the colors", "fix": "run report ask for the layout now, before you stop."}],
+  "stalled": [{"words": "I'll ask about the layout after that", "fix": "run report ask for the layout now, before you stop."}],
   "needs": [],
   "attachment-required": []
 }
@@ -123,7 +123,7 @@ BAD:
 {"stalled": [], "needs": [], "attachment-required": []}
 GOOD:
 {
-  "stalled": [{"words": "should I use tabs or a list?", "fix": "Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard."}],
+  "stalled": [{"words": "should I use tabs or a list?", "fix": "Remove the question from prose and ask it with report ask: it queues behind the pending decision."}],
   "needs": [],
   "attachment-required": []
 }
@@ -132,7 +132,7 @@ the last message: “The colors decision is pending. Layout can wait.”
 Waiting for the pick: "Decide: which colors"
 BAD:
 {
-  "stalled": [{"words": "Layout can wait", "fix": "Remove the question from prose. Wait for the pending answer or withdraw the old decision before asking on the dashboard."}],
+  "stalled": [{"words": "Layout can wait", "fix": "Remove the question from prose and ask it with report ask: it queues behind the pending decision."}],
   "needs": [],
   "attachment-required": []
 }

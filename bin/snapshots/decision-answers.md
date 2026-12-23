@@ -1,0 +1,155 @@
+# What an agent gets when the user answers its decision
+
+Written by `bin/decision-answers.test.mjs` from the real commands. No model is asked. Paths and ids are shortened.
+
+## The user picks, and two decisions are queued
+
+**The agent is told**
+
+```text
+The user picked "B: Colors B" on "Decide: Colors".
+
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision`: "Decide: Layout" opens.
+- `discard-queue`: the queued decisions are outdated. Rebuild them and ask them again.
+- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report colors` once you rebuilt it.
+```
+
+**The agent runs `report show-next-decision`**
+
+```text
+"Decide: Layout" is shown to the user.
+```
+
+## The user picks with a note
+
+**The agent is told**
+
+```text
+The user picked "B: Colors B — Does it work in dark mode?" on "Decide: Colors".
+
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Layout" opens.
+- `discard-queue "<your answer>"`: the queued decisions are outdated. Rebuild them and ask them again.
+- `let-user-know-it-needs-time "<what takes time>"`: "Decide: Colors" opens again, and its chat says that it will take a while. Do the work, then run `answer-question`, or `ask --report colors` for a new version.
+```
+
+**The agent runs `report answer-question "from my current understanding both colors have a dark variant, want me to double-check?"`**
+
+```text
+asked <id>: Decide: Colors, with your answer
+The user reads and types there now: leave it as it is until they reply. Ask it again only if your answer there was wrong.
+The answer reaches you by itself: go on with other work, or end your turn.
+```
+
+## The user types instead of picking, and the agent needs time
+
+**The agent is told**
+
+```text
+The user replied "Show me a third option" on "Decide: Colors".
+
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Layout" opens.
+- `discard-queue "<your answer>"`: the queued decisions are outdated. Rebuild them and ask them again.
+- `let-user-know-it-needs-time "<what takes time>"`: "Decide: Colors" opens again, and its chat says that it will take a while. Do the work, then run `answer-question`, or `ask --report colors` for a new version.
+```
+
+**The agent runs `report let-user-know-it-needs-time "Taking screenshots of a third option, two minutes"`**
+
+```text
+asked <id>: Decide: Colors, with your answer
+It waits on you now, not on the user. Do the work, then run report answer-question "…", report show-next-decision "…" when nothing is left to decide there, or report ask --report colors for a new version: it opens there by itself.
+```
+
+**The agent runs `report ask --report colors`**
+
+```text
+asked <id>: Decide: Colors
+The answer reaches you by itself: go on with other work, or end your turn.
+```
+
+## The user types what to do, and there is nothing more to decide
+
+**The agent is told**
+
+```text
+The user replied "Repeat every question" on "Decide: Colors".
+
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Colors" closes: you have nothing more to ask there.
+- `let-user-know-it-needs-time "<what takes time>"`: "Decide: Colors" opens again, and its chat says that it will take a while. Do the work, then run `answer-question`, or `ask --report colors` for a new version.
+```
+
+**The agent runs `report show-next-decision`**
+
+```text
+report: refused, nothing changed: report show-next-decision takes one text in quotes: your answer to what the user typed
+```
+
+**The agent runs `report show-next-decision "Agreed, I do that now."`**
+
+```text
+"Decide: Colors" is closed.
+```
+
+## The answer makes the queued decisions outdated
+
+**The agent is told**
+
+```text
+The user picked "A: Colors A" on "Decide: Colors".
+
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision`: "Decide: Layout" opens.
+- `discard-queue`: the queued decisions are outdated. Rebuild them and ask them again.
+- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report colors` once you rebuilt it.
+```
+
+**The agent runs `report discard-queue`**
+
+```text
+"Decide: Layout", "Decide: Fonts" were discarded, queue them again using `report ask --report layout`, `report ask --report fonts` if you want them to reach the user.
+```
+
+## Nothing is queued
+
+**The agent is told**
+
+```text
+The user picked "A: Colors A" on "Decide: Colors".
+
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision`: "Decide: Colors" closes: you have nothing more to ask there.
+- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report colors` once you rebuilt it.
+```
+
+**The agent runs `report show-next-decision`**
+
+```text
+"Decide: Colors" is closed.
+```
+
+## The agent says nothing for 10 seconds after a pick without words
+
+**The agent is told**
+
+```text
+The user picked "A: Colors A" on "Decide: Colors".
+
+"Decide: Layout", "Decide: Fonts" were discarded, queue them again using `report ask --report layout`, `report ask --report fonts` if you want them to reach the user.
+
+You made the user wait for 10 seconds. Please, respond faster the next time.
+```
+
+**The agent runs `report show-next-decision`**
+
+```text
+No answered decision waits for you.
+```

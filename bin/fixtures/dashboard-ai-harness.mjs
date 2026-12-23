@@ -2,12 +2,12 @@
 // A scenario brings its setup, its script (`session`) and its fake GitHub; the recorder and the renderer are shared.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { keepReplies } from './dashboard-ai-cache.mjs';
+import { keepReplies, PORT } from './dashboard-ai-cache.mjs';
 import { renderTrace } from './dashboard-ai-markdown.mjs';
 import { frames, startDashboard, until } from './dashboard-ai-http.mjs';
 
@@ -51,11 +51,14 @@ export async function scenario({ url, name, title, intro, smoke, live, env = {},
     }
     const report = renderTrace(events, calls, snapshotValues(root, artifacts, secrets), heading);
     // The built-in rules quote real paths in their examples: those lines are the project's own text.
-    const rules = new Set(readdirSync(skillSource, { recursive: true }).filter(file => file.endsWith('.md'))
-      .flatMap(file => readFileSync(join(skillSource, file), 'utf8').split('\n')));
+    // Read from this run's copy: the checkout's files may have been edited since it started.
+    const installed = join(root, 'home/.claude/skills', skillName);
+    const rules = new Set(readdirSync(installed, { recursive: true }).filter(file => file.endsWith('.md'))
+      .flatMap(file => readFileSync(join(installed, file), 'utf8').split('\n')));
     const written = report.split('\n').filter(line => !rules.has(line)).join('\n');
     for (const real of [homedir(), hostname(), userInfo().username]) {
-      assert.ok(!new RegExp(`(?<![\\w-])${RegExp.escape(real)}(?![\\w-])`).test(written), `The snapshot names this machine or its user: ${real}`);
+      const named = written.split('\n').find(line => new RegExp(`(?<![\\w-])${RegExp.escape(real)}(?![\\w-])`).test(line));
+      assert.equal(named, undefined, `The snapshot names this machine or its user (${real})`);
     }
     keepReplies(root);
     t.diagnostic(`${calls.filter(call => call.cached).length} of ${calls.length} replies came from an earlier recording`);
@@ -65,7 +68,13 @@ export async function scenario({ url, name, title, intro, smoke, live, env = {},
 
 function runConversation(t, here, smoke, extra) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ghd-e2e.')));
-  t.after(() => rmSync(root, { force: true, recursive: true }));
+  t.after(() => {
+    rmSync(root, { force: true, recursive: true });
+    // The real CLI keeps the sessions of these calls in the real home, in folders named after this run's own.
+    const kept = join(homedir(), '.claude/projects');
+    if (!existsSync(kept)) return;
+    for (const name of readdirSync(kept)) if (name.includes(`-${basename(root).replace('.', '-')}-`)) rmSync(join(kept, name), { force: true, recursive: true });
+  });
   const claude = process.env.DASHBOARD_AI_CLAUDE;
   if (!smoke) assert.ok(claude?.startsWith('/') && existsSync(claude), 'Set DASHBOARD_AI_CLAUDE to the real Claude CLI executable');
   const tmux = spawnSync('sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).stdout.trim();
@@ -113,6 +122,13 @@ function snapshotValues(root, artifacts, secrets) {
     ids.set(id, `${prefix}-${suffix}`);
     dates.set(created, date);
   }
+  const ports = new Map(secrets.filter(([real]) => /^http:/.test(real)).map(([real, sample]) => [new URL(real).port, new URL(sample).port]));
+  // The user's messages, 20 seconds apart in the order the trace shows them.
+  const clocks = new Map();
+  const clock = real => {
+    if (!clocks.has(real)) clocks.set(real, `[${new Date(exampleStart + clocks.size * 20_000).toISOString().slice(11, 19)}]`);
+    return clocks.get(real);
+  };
   const checkout = join(root, 'home', 'Projects', 'release-dashboard');
   const checkoutKey = Buffer.from(`${fixtureMachine}:${checkout}`).toString('base64url');
   const exampleKey = Buffer.from(`macbook-pro:${exampleCheckout}`).toString('base64url');
@@ -124,7 +140,9 @@ function snapshotValues(root, artifacts, secrets) {
     .replaceAll(join(root, 'home'), exampleHome)
     .replaceAll(root, '/private/tmp/dashboard-ai-review')
     .replace(/\b20\d{6}-\d{6}-\d+(?:-\d+)?\b/g, id => ids.get(id) ?? id)
-    .replace(/\b20\d{2}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b/g, date => dates.get(date) ?? date);
+    .replace(/\b20\d{2}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b/g, date => dates.get(date) ?? date)
+    .replace(new RegExp(PORT, 'g'), port => ports.get(port) ?? port)
+    .replace(/^\[\d\d:\d\d:\d\d\](?= USER\b)/gm, clock);
 }
 
 async function conversation(root, smoke, { setup, session }) {
@@ -144,7 +162,6 @@ async function conversation(root, smoke, { setup, session }) {
   const events = [];
   let parent;
   let tool = 0;
-  let taskNumber = 0;
   let typed = 0;
   const claims = {};
 
@@ -176,15 +193,27 @@ async function conversation(root, smoke, { setup, session }) {
   run('git', ['add', 'README.md']);
   run('git', ['-c', 'user.name=Alex', '-c', 'user.email=alex@example.test', 'commit', '-qm', 'Add release dashboard notes']);
   const pane = join(root, 'pane.mjs');
-  // This process is the fake Claude terminal. It records the lines that actually
-  // reach its stdin through the browser → dashboard → tmux path.
+  // This process is the fake Claude terminal. It records the messages that actually
+  // reach its stdin through the browser → dashboard → tmux path, and draws Claude Code's input box, which
+  // the dashboard reads before it types: Enter sends, Ctrl+J is a new line, Ctrl+S puts a draft aside until the next message.
   write(pane, `import { appendFileSync, readFileSync } from 'node:fs';
-import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
 const { screen, background } = JSON.parse(readFileSync(process.argv[3], 'utf8'));
 if (screen) console.log(screen);
 if (background) spawn('/bin/sh', ['-c', background], { stdio: 'ignore' });
-for await (const line of createInterface({ input: process.stdin })) appendFileSync(process.argv[2], JSON.stringify(line) + '\\n');
+let box = '', aside = '';
+const ruler = '─'.repeat(60);
+const draw = () => { if (!screen) process.stdout.write('\\x1b[H\\x1b[J' + ruler + '\\r\\n❯\\u00a0' + box.replaceAll('\\n', '\\r\\n  ') + '\\x1b7\\r\\n' + ruler + '\\r\\n' + (aside ? '  draft stashed' : '') + '\\x1b8'); };
+process.stdin.setRawMode(true).setEncoding('utf8');
+draw();
+for await (const keys of process.stdin) {
+  for (const key of keys) {
+    if (key === '\\r') { appendFileSync(process.argv[2], JSON.stringify(box) + '\\n'); box = aside; aside = ''; }
+    else if (key === '\\x13') { aside = box; box = ''; }
+    else box += key;
+  }
+  draw();
+}
 `);
   const { github = {}, terminal: shows = {} } = setup?.({ home, work, write, run, ago }) ?? {};
   write(join(root, 'github.json'), JSON.stringify({ prs: [], issues: [], teams: [], ...github }));
@@ -234,10 +263,13 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     record('dashboard', { name: 'Attach terminal stream', stream: true, request: { method: 'GET', url }, response: { session: terminalId, sid } });
     await session({
       smoke, root, home, work, server, query, terminalId, checkoutId, checkoutPath, readme, scripts, secrets, artifactOrder,
-      begin, record, note, helper, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom, logTimes,
+      begin, record, note, helper, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom,
       stateOf, tmuxCommand, run, bashPane, request, prompt: (text, hooks) => prompt(query('/api/terminals/input', { sid }), text, hooks),
     });
-    if (!smoke) await helperCalls(call => call.operation === startup.id, 'the dashboard checkout-naming helper');
+    if (!smoke) {
+      await helperCalls(call => call.operation === startup.id, 'the dashboard checkout-naming helper');
+      logTimes();
+    }
     const artifacts = [...artifactOrder].map(id => {
       const meta = readFileSync(join(artifactStore, id, 'meta'), 'utf8');
       return { id, created: /^created=(.*)$/m.exec(meta)[1], question: /^question=.+$/m.test(meta) };
@@ -271,9 +303,13 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
   }
   function rememberArtifacts() {
     if (!existsSync(artifactStore)) return;
-    for (const id of readdirSync(artifactStore)) {
-      if (existsSync(join(artifactStore, id, 'meta'))) artifactOrder.add(id);
-    }
+    // Found in one look, their ids do not tell which came first: an answer goes before the decision asked again with it, then by file name.
+    const place = id => {
+      const meta = readFileSync(join(artifactStore, id, 'meta'), 'utf8');
+      return `${/^question_id=/m.test(meta) ? 0 : 1} ${/^file=(.*)$/m.exec(meta)[1]} ${id}`;
+    };
+    const found = readdirSync(artifactStore).filter(id => !artifactOrder.has(id) && existsSync(join(artifactStore, id, 'meta')));
+    for (const [, id] of found.map(id => [place(id), id]).sort()) artifactOrder.add(id);
   }
   function entry(type, content) {
     appendFileSync(transcript, JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content } }) + '\n');
@@ -352,48 +388,19 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     report('steps', slug, ['--step', 'Open a change with a build ready for review', '--outcomes', 'Diff opens with the smoke result,Diff opens while tests run']);
   }
 
-  function newWait() {
-    const child = spawn('sh', [join(scripts, 'updates'), 'wait'], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '', err = '';
-    child.stdout.setEncoding('utf8').on('data', text => { out += text; });
-    child.stderr.setEncoding('utf8').on('data', text => { err += text; });
-    const complete = new Promise((resolve, reject) => {
-      child.on('error', reject);
-      child.on('close', code => code === 0 ? resolve(out.trim()) : reject(new Error(err || `updates wait exited ${code}`)));
-    });
-    complete.catch(() => {});
-    return { child, complete };
+  /** The next message that reached the terminal. */
+  async function received() {
+    const line = await until(() => existsSync(callsFile) && readFileSync(callsFile, 'utf8').trimEnd().split('\n')[typed], 'terminal input');
+    typed++;
+    return JSON.parse(line);
   }
-  async function readUpdates(whileWaiting) {
-    const task = `wait${++taskNumber}`;
-    const toolId = `tool-${++tool}`;
-    const input = { command: 'sh scripts/updates wait', run_in_background: true };
-    const hookData = { tool_name: 'Bash', tool_input: input };
-    entry('assistant', [{ type: 'tool_use', id: toolId, name: 'Bash', input }]);
-    const waiting = withOperation(record('tool', { name: 'Bash', input }), () => {
-      event('PreToolUse', hookData);
-      const child = newWait();
-      const output = `Command running in background with ID: ${task}`;
-      entry('user', [{ type: 'tool_result', tool_use_id: toolId, content: output }]);
-      record('tool-result', { output });
-      event('PostToolUse', { ...hookData, tool_response: { stdout: output } });
-      return child;
-    });
-    let timer;
-    try {
-      await whileWaiting();
-      const update = await Promise.race([waiting.complete, new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('The updates listener did not deliver a notice')), 5000);
-      })]);
-      const text = `<task-notification>\n<task-id>${task}</task-id>\n<output>\n${update}\n</output>\n</task-notification>`;
-      entry('user', text);
-      const wake = withOperation(record('message', { role: 'background', text }), () => event('UserPromptSubmit', { prompt: text }));
-      assert.deepEqual(wake, [], 'The wake-up must not be extracted as another user question');
-      return update;
-    } finally {
-      clearTimeout(timer);
-      waiting.child.kill();
-    }
+  /** What the user's answer tells an idle agent: the dashboard types it into the terminal, and the hooks of that prompt add what to do. */
+  async function readUpdates(answer) {
+    await answer();
+    const text = await received();
+    entry('user', text);
+    const told = withOperation(record('message', { role: 'user', text }), () => event('UserPromptSubmit', { prompt: text }));
+    return { text, told: told.map(reply => reply.hookSpecificOutput?.additionalContext ?? '').join('\n') };
   }
   async function request(method, url, body, type = 'application/json', timeout = 12_000) {
     const input = { method, url, ...(body !== undefined ? { body } : {}) };
@@ -408,12 +415,9 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
   }
   async function prompt(url, text, hooks = true) {
     await request('POST', url, text + '\r', 'text/plain');
-    const line = await until(() => existsSync(callsFile) && readFileSync(callsFile, 'utf8').trimEnd().split('\n')[typed], 'terminal input');
-    typed++;
-    const received = JSON.parse(line);
-    assert.equal(received, text);
-    entry('user', received);
-    return withOperation(record('message', { role: 'user', text: received }), () => hooks ? event('UserPromptSubmit', { prompt: received }) : []);
+    assert.equal(await received(), text);
+    entry('user', text);
+    return withOperation(record('message', { role: 'user', text }), () => hooks ? event('UserPromptSubmit', { prompt: text }) : []);
   }
   /** Something said or shown outside the agent's own transcript: on GitHub, by the user on the page, by the dashboard. */
   function note(title, text) {
@@ -435,10 +439,12 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     try { withOperation(action, () => run('sh', [join(scripts, 'coop'), 'log', name, text])); }
     finally { process.env.TMUX_PANE = earlier; }
   }
-  /** The log's own clock, shown as the example day's. */
-  function logTimes(log) {
-    const times = [...log.matchAll(/^(\d{4}-\d\d-\d\d \d\d:\d\d) \[/gm)].map(match => match[1]);
-    assert.ok(times.length, 'The cooperation log has no line');
+  /** The clock of every checkout's log, shown as the example day's: a run may pass from one minute to the next. */
+  function logTimes() {
+    const checkouts = join(home, '.local/state/github-ai-dashboard/checkouts');
+    const logs = readdirSync(checkouts).map(name => join(checkouts, name, 'cooperation.md')).filter(existsSync);
+    const times = new Set(logs.flatMap(log => [...readFileSync(log, 'utf8').matchAll(/^(\d{4}-\d\d-\d\d \d\d:\d\d) \[/gm)].map(match => match[1])));
+    assert.ok(times.size, 'The cooperation log has no line');
     for (const time of times) secrets.push([time, '2026-01-02 12:00']);
   }
   /** The recorded calls that match, each with its place in the capture, once there is one and `settled` holds. */
@@ -446,7 +452,13 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     const unclaimed = () => (existsSync(process.env.DASHBOARD_AI_CAPTURE)
       ? readFileSync(process.env.DASHBOARD_AI_CAPTURE, 'utf8').split('\n').filter(Boolean).map((line, index) => ({ ...JSON.parse(line), index })) : [])
       .filter(call => !(call.index in claims));
-    const recorded = () => unclaimed().filter(matches);
+    // A retry inside a session is sent only what went wrong: it belongs to the call that opened the session.
+    const session = ({ args }) => args[args.findIndex(arg => arg === '--session-id' || arg === '--resume') + 1];
+    const recorded = () => {
+      const calls = unclaimed();
+      const found = calls.filter(matches);
+      return calls.filter(call => found.includes(call) || (call.input.startsWith('# Your previous answer broke') && found.some(first => session(first) === session(call))));
+    };
     return until(() => {
       if (existsSync(process.env.DASHBOARD_AI_FAILURE)) throw new Error(readFileSync(process.env.DASHBOARD_AI_FAILURE, 'utf8'));
       return settled() && recorded().length && recorded();

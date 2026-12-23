@@ -27,8 +27,8 @@ export const DIR = dirOf('.');
 /** Where every checkout's folder is, from the home directory: what the watches follow (home-watch.ts, host-watch.ts). */
 export const ALL_DIRS = '.local/state/github-ai-dashboard/checkouts';
 
-/** The artifacts and the reports they show: the part of a checkout's folder a branch change asks about on its own. */
-const ARTIFACT_PARTS = ['artifacts', 'reports'];
+/** The artifacts, the reports they show and the questions some of them answer (kept without its answer, a question would wait for one again): the part of a checkout's folder a branch change asks about on its own. */
+const ARTIFACT_PARTS = ['artifacts', 'reports', 'questions'];
 
 /** Delete what the terminals' agents kept about the checkout at `addr` — the log, statuses, TODO list — and leave its artifacts. */
 export async function clearWork(addr: string): Promise<void> {

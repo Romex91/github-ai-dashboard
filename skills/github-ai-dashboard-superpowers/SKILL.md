@@ -73,7 +73,7 @@ Use `scripts/terminals list` and `scripts/terminals show <name> <lines>` when yo
 
 # Decisions
 
-Ask one question on the dashboard with 2–4 options. Wait for its answer or discard it with `report withdraw --report <name>` before asking another. Keep questions out of prose. Show what each pick does, including material costs or risks. For a process choice, steps and outcomes can be enough.
+Ask on the dashboard, one question per report with 2–4 options. Ask several in the order the user should answer: they see the first, the others queue behind it. After every answer the user waits on that page: at once run one of the commands the notice lists. Take one back with `report withdraw --report <name>`. Keep questions out of prose. Show what each pick does, including material costs or risks. For a process choice, steps and outcomes can be enough.
 
 ```sh
 report() { node "$SKILL/scripts/report" "$@"; }
@@ -82,14 +82,13 @@ report option --report review --letter A --name "Run now" --summary "I wait for 
 report option --report review --letter B --name "Run during review" --summary "Review starts now. Failures may require another pass." --recommended
 report steps --report review --step "Open the review request" --outcomes "All results available,Full suite pending"
 report ask --report review
-sh "$SKILL/scripts/updates" wait
 ```
 
-Reuse the report name after feedback to keep the discussion. Use `--new-decision` for a separate topic. Start `updates wait` after publishing and again after handling each notice.
+Reuse the report name after feedback to keep the discussion. Use `--new-decision` for a separate topic. The user's answer reaches you by itself: end your turn, or go on with other work.
 
 Paste PR and reference URLs directly into report prose. Keep literal URLs in backticks.
 
-For screens, capture each running option in order. For files, use the paired diff in **deep-review** or the three/four-option example in **suggest-improvements**.
+For screens, capture each running option in order. For files, use the paired diff in **explain-diff** or the three/four-option example in **suggest-improvements**.
 
 
 # Throwaway checkouts

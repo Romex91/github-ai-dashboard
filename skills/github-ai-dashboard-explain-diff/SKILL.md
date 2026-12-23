@@ -1,11 +1,11 @@
 ---
-name: github-ai-dashboard-deep-review
+name: github-ai-dashboard-explain-diff
 description: Use whenever the user wants to review something — a diff, a branch, a PR, staged changes, "what you did" — and when a code-level discussion turns into the user dictating details. Splits the change into functional chunks, gives each a visual report (annotated diff, screenshots, repro steps, measurements), and walks the user through every decision in it with `report ask`.
 ---
 
-# Deep review
+# Explain diff
 
-The user reviews a change chunk by chunk, ONE report and ONE question at a time: publish one decision with the annotated diff, then wait for the pick. Label A **Keep Current** and describe the behavior B changes in a few words. Explain what the user will see in each summary. Keep branch names and Git operations in the review notes and commands.
+The user reviews a change chunk by chunk, as a chain of decisions: ask every chunk's decision, each with its annotated diff, in the order to review them. The user sees one at a time, and the next opens after each pick. Label A **Keep Current** and describe the behavior B changes in a few words. Explain what the user will see in each summary. Keep branch names and Git operations in the review notes and commands.
 
 This skill builds on **github-ai-dashboard-superpowers**: its cooperation log, `status` and `artifact` scripts are used here. Read that skill first if you have not this session.
 
@@ -16,7 +16,7 @@ The report rules of superpowers (Artifacts, "Report rules") hold for every repor
 - **Decisions, not numbers.** Never number chunks or reports ("chunk 2/5", "Review 1/3") or tag decisions (D1, D2): a report, its artifact, the row's status and the question all name the decision itself.
 - **No walls of text.** Not in a report, not in a question, not in your messages during the review. A report string over its word limit draws a red box; fix it by making the texts smaller, never by moving the words somewhere else.
 - **Show, then ask.** A question about a chunk comes after its report is attached, never before.
-- **One at a time.** One report on the dashboard waiting for the user, one `report ask` at a time. Never several questions in one call, never the next chunk's report before this chunk's answer, unless that answer's work runs in the background (step 4).
+- **Chain the decisions.** One question per report, and every chunk's report asked before the first pick: they queue, and the user never waits for you to build the next one. After each answer the user waits for you to say what is next. So know beforehand which queued chunks each pick would change.
 - **A report demonstrates the change.** Its screenshots, steps, output or numbers show what the change does: what the user sees, runs or measures differently. A bug fix always comes with repro steps: what to do, what went wrong before, what happens now. Write the steps, and the question about them, as the user lives them: what they open, click or wait for, and what they see. Never an internal name (a scan's name, a function, a file, a state) in a step or a question: "mac sleeps, linux-fast's page keeps loading", not "the walk fails, connectedNames drops it". The why goes in the code's annotations. Never "run this script I wrote" as a step: a script's output may be evidence on a screenshot, but the steps are what the user does in the app. Nor a state you made by hand (a data file edited or deleted, a version number changed): the steps reach it the way the user does.
   - BAD: "Delete data/peer-link.json on linux-fast", "Restart linux-fast's dashboard"
   - GOOD: "Install the dashboard on linux-fast, which can ssh to mac", "Open linux-fast's dashboard"
@@ -38,7 +38,7 @@ Log it: `sh <superpowers>/scripts/coop log <name> "Review: <what>, <N> files"`.
 
 ### Check the checkout before starting
 
-Run `git status --short --untracked-files=all`. If the checkout has unstashed changes, pause the deep review and ask this decision before preparing any hunk. List the affected paths in the steps or a text section. Scope “discard” to the listed changes. Keep ignored files and existing stashes outside this action.
+Run `git status --short --untracked-files=all`. If the checkout has unstashed changes, pause the review and ask this decision before preparing any hunk. List the affected paths in the steps or a text section. Scope “discard” to the listed changes. Keep ignored files and existing stashes outside this action.
 
 ```sh
 report() { node "$SKILL/scripts/report" "$@"; }
@@ -48,7 +48,6 @@ report option --report review-dirty-checkout --letter B --name "Commit changes" 
 report option --report review-dirty-checkout --letter C --name "Cancel deep dive" --summary "Leave the checkout as it is and end this review."
 report steps --report review-dirty-checkout --step "Run git status and inspect the listed paths" --outcomes "Discard the listed changes,Commit the listed changes,Stop and leave all files in place"
 report ask --report review-dirty-checkout
-sh "$SKILL/scripts/updates" wait
 ```
 
 Execute only the chosen action. Recheck status before resuming and pin the resulting HEAD after a commit. If status changes while the decision waits, show the new list before acting on it.
@@ -111,7 +110,7 @@ What goes in, only where it applies:
 
 Run `report show --report <name>` on each report and fix every rule it lists, with the same calls. `report ask` checks again and loads the page in headless Chrome: a red box or a console error is a problem. Address any refusal and retry the same decision.
 
-Build every chunk's report before the walk-through, and attach none of them yet: the walk-through attaches them one at a time. Then run `report coverage --old-version <the base under review>`: every line it lists goes into a report (a note in the chunk it belongs to, or a chunk of its own) before the walk-through starts.
+Build every chunk's report before the walk-through, and ask none of them yet: the walk-through queues them all. Then run `report coverage --old-version <the base under review>`: every line it lists goes into a report (a note in the chunk it belongs to, or a chunk of its own) before the walk-through starts.
 
 ### Review the currently checked-out branch
 
@@ -135,20 +134,21 @@ report code --report checkout-retry --file "$file" --old-version "file:$SNAPSHOT
 report note --report checkout-retry --section s1 --file "$file" --label "One retry after timeout" --new-line-containing "retryOnce()" --new-note "Can repeat a slow request"
 report show --report checkout-retry
 report ask --report checkout-retry
-sh "$SKILL/scripts/updates" wait
 ```
 
 For an added or deleted file use an empty snapshot on the missing side. When edits overlap, rebuild the candidate and the hunk against the latest review state before showing it. Generate and compare the snapshots locally. One `report ask` publishes the pair and opens its discussion.
 
-## 4. Walk the user through it, one chunk at a time
+## 4. Walk the user through it, as a chain
 
-For each chunk in order:
+Run `report ask` for every chunk, in order, before the first pick. After each answer, first run what the notice lists: `report show-next-decision` when the next report still shows the truth, `report discard-queue` when this pick changed its files or its question. Then do the work of the pick below. After a discard, rebuild what changed and ask the discarded reports again, in order.
 
-1. **Publish one interactive decision** with `report ask --report scan-timeout`. Keep A and B in base/candidate order. Use **Keep Current** for A and a short description of the proposed behavior for B. Start `sh "$SKILL/scripts/updates" wait` immediately after publishing and again after each reply.
+For each chunk:
+
+1. **Publish its decision** with `report ask --report scan-timeout`. Keep A and B in base/candidate order. Use **Keep Current** for A and a short description of the proposed behavior for B.
 2. **A drops the hunk.** In a PR review, discard the isolated candidate. In a checkout review, reverse the verified patch in the review worktree and keep the result for the next hunk.
 3. **B keeps the hunk.** In a checkout review, leave the hunk in the review worktree for subsequent decisions. In a PR review, verify the isolated worktree contains exactly the candidate. Run `git stash push -u -m "$review_label"` there, record the stash object ID, verify the stash patch and advance. Accumulate the accepted changes and record their stash IDs. Keep the source branch and existing stashes as they are during the walkthrough. For a checkout review, hold the rolling candidate in the review worktree and stash its final patch for the delivery decision.
-4. **An alternative or a typed answer:** revise the same decision and diff. Ask again under the same report name to keep the discussion. If the revision affects another prepared chunk, regenerate that chunk before showing it.
-5. **Long work in the background.** When an answer needs long work (new screenshots, a rebuild, a twin-server run) and other reports are ready, start the work in the background and go to the next ready report. When the work is done, publish its revised decision as soon as the open question is answered, ahead of the remaining reports.
+4. **An alternative or a typed answer:** a question gets `report answer-question`. For a change, run `report let-user-know-it-needs-time`, revise the same decision and diff, and ask again under the same report name: it opens before the decisions still waiting. If the revision affects another queued chunk, regenerate that chunk and ask it again too.
+5. **Long work in the background.** When an answer needs long work (new screenshots, a rebuild, a twin-server run), start it in the background, so you can answer the next notice at once.
 
 The user may say "approve the rest" or "skip": take them at their word and move on. If they stop the review, name the decisions left. When the last hunk is settled, ask one delivery decision before changing the reviewed branch or publishing feedback.
 

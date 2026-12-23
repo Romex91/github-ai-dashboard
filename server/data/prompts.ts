@@ -59,7 +59,7 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - Check approval requirements: reviewDecision "APPROVED" means all branch protection requirements are met. "REVIEW_REQUIRED" means approvals are still needed — mention pending reviewers by name.
 - good: no action needed from me now, it's cooking: approved with CI green or no CI, awaiting review with CI passing, running or absent. Mention who still needs to review.
 - bad: it needs my action: CI failures, questions or concerns left unanswered, or stale 50+ days
-- For review-requested PRs: focus on what the reviewer needs to know`,
+- For review-requested PRs: focus on what the reviewer needs to know. My review still missing is bad: it needs my action`,
   },
   prCorrespondence: {
     title: 'Pull request correspondence',
@@ -122,20 +122,20 @@ const DEFINITIONS: Record<PromptId, Definition> = {
 - Then statusText is the first open item of my checklist and what I do for it now, from its detail.
 - It is bad: the next move is mine.
 
-Every agent is idle. The deep review attached 3 reports about the current head. The first open item is "Walk through the reports".
+Every agent is idle. The explain-diff review attached 3 reports about the current head. The first open item is "Walk through the reports".
 BAD:
 {
-  "statusText": "All agents are idle; the deep review finished.",
+  "statusText": "All agents are idle; the explain-diff review finished.",
   "statusClass": "bad",
   "todo": [],
-  "detail": "Open the 3 reports the deep review attached and answer each."
+  "detail": "Open the 3 reports the explain-diff review attached and answer each."
 }
 GOOD:
 {
-  "statusText": "Next: walk through the reports. The deep review attached 3, about the current head.",
+  "statusText": "Next: walk through the reports. The explain-diff review attached 3, about the current head.",
   "statusClass": "bad",
   "todo": [],
-  "detail": "Open the 3 reports the deep review attached and answer each."
+  "detail": "Open the 3 reports the explain-diff review attached and answer each."
 }
 
 # When that item can't move until someone else acts (the author hasn't answered or pushed since my review, a reviewer, CI), it is good: I am waiting, not blocked. statusText opens with "Waiting on @who:" and why, even when an agent's own status is still true (it comes after).
@@ -321,7 +321,7 @@ GOOD:
     builtIn: `What @{username} does on a checkout of their own pull request, in order:
 
 - [ ] Finish and commit the initial implementation
-- [ ] Run the deep review skill on my own diff
+- [ ] Run the explain-diff skill on my own diff
 - [ ] Run the QA skill
 - [ ] Walk through the reports
 - [ ] Get CI green
@@ -331,7 +331,7 @@ GOOD:
 Ticking:
 - An item is done when the checkout, its terminals, its artifacts or the pull request show it:
   - commits pushed and nothing uncommitted for the implementation;
-  - a deep review or QA run finished in a terminal, or its reports attached;
+  - an explain-diff review or QA run finished in a terminal, or its reports attached;
   - green checks;
   - every review thread answered or resolved;
   - the pull request merged.
@@ -377,7 +377,7 @@ The detail of the open item:
     onSave: JUDGES_AGAIN,
     builtIn: `What @{username} does on a checkout of a pull request their review was asked for, in order:
 
-- [ ] Run the deep review skill
+- [ ] Run the explain-diff skill
 - [ ] Run the QA skill
 - [ ] Walk through the reports
 - [ ] Approve the PR or request changes
@@ -387,7 +387,7 @@ Ticking:
 - "Walk through the reports" is done when no attached report about the current head has a question waiting on me.
 - The last item is done when my latest review is of the current head.
 
-A performance optimization (the point of the change is to make something faster or lighter): once you see it is one, add these, in this order, before "Run the deep review skill" (perf coverage comes before any other check):
+A performance optimization (the point of the change is to make something faster or lighter): once you see it is one, add these, in this order, before "Run the explain-diff skill" (perf coverage comes before any other check):
 - Check every happy path is covered by perf tests
 - Compose shaka-perf --filters for this PR's tests
 - Run visreg compare with the --filter for the latest changes
@@ -538,14 +538,20 @@ export class PromptStore {
 
   constructor(dir: string) { this.dir = dir; }
 
-  /** Every version of one prompt, oldest first, starting with the built-in. */
+  /**
+   * Every version of one prompt, oldest first, starting with the built-in. A
+   * newest version restored from the built-in IS the built-in, as it reads now:
+   * a frozen copy would miss every later change to it.
+   */
   versions(id: AnyPromptId): PromptVersion[] {
     let saved = this.saved.get(id);
     if (!saved) {
       saved = readJson<PromptVersion[]>(join(this.dir, `${id}.json`), []);
       this.saved.set(id, saved);
     }
-    return [{ n: 0, at: null, text: definition(id).builtIn, restoredFrom: null }, ...saved];
+    const builtIn = definition(id).builtIn;
+    return [{ n: 0, at: null, text: builtIn, restoredFrom: null },
+      ...saved.map((version, i) => (i === saved.length - 1 && version.restoredFrom === 0 ? { ...version, text: builtIn } : version))];
   }
 
   /** The files changed underneath (settings-sync.ts pulled a newer history): read them again on next use. */
@@ -570,6 +576,7 @@ export class PromptStore {
    */
   save(id: AnyPromptId, text: string): PromptVersion {
     if (!text.trim()) throw new Error('A prompt cannot be empty. To go back to the built-in text, press "Reset to default".');
+    const versions = this.versions(id);
     // Development only (prompt-defaults.ts): what is saved is the built-in text from now on, in this file too.
     // A plugin's built-in text is the plugin's own: never written here.
     if (!isPluginPrompt(id) && promptsAsDefaults() && normalized(text) !== DEFINITIONS[id].builtIn) {
@@ -577,10 +584,9 @@ export class PromptStore {
       // A built-in text that is a file of its own is read from it, now written.
       if (!(id in RULES_FILES)) DEFINITIONS[id].builtIn = normalized(text);
     }
-    const versions = this.versions(id);
     const current = versions.at(-1)!;
     if (current.text === text) return current;
-    const restored = versions.findLast((entry) => entry.text === text);
+    const restored = normalized(text) === definition(id).builtIn ? versions[0] : versions.findLast((entry) => entry.text === text);
     const version: PromptVersion = { n: current.n + 1, at: Date.now(), text, restoredFrom: restored?.n ?? null };
     const saved = [...versions.slice(1), version];
     writeJson(join(this.dir, `${id}.json`), saved, 1);

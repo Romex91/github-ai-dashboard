@@ -686,7 +686,8 @@ check('a keystroke that answers a red status turns it green at once, with no AI,
 
 check('a status is green or red, never a third color: green is "no action needed now", red "it needs my action"',
   /export type StatusClass = 'good' \| 'bad';/.test(read('shared/types.ts'))
-  && /statusClass: \{ type: 'string', enum: \['good', 'bad'\] \}/.test(read('server/data/deep-judge.ts'))
+  && ['deep-judge.ts', 'ai-status.ts'].every((file) => /statusClass: \{ type: 'string', enum: \['good', 'bad'\] \}/.test(read(`server/data/${file}`)))
+  && /askJson<StatusAnswer>\(\{ model, prompt: text, schema,/.test(aiStatus)
   && (read('server/data/ai-status.ts').match(/<good\|bad>/g) || []).length === 2 && !/warning/.test(read('server/data/ai-status.ts'))
   && !/^- warning:/m.test(read('server/data/prompts.ts')) && !/status-warning/.test(read('server/render/row-render.ts')),
   'a yellow the AI is told about again, or a page that colors one');
@@ -901,6 +902,21 @@ check('a prompt draft is uploaded only by its own Save',
 check('a prompt version is never overwritten or deleted',
   !/unlinkSync|rmSync|splice|\.pop\(|\.shift\(/.test(read('server/data/prompts.ts')) && /const saved = \[\.\.\.versions\.slice\(1\), version\];/.test(read('server/data/prompts.ts')),
   'a restore that rewrites history instead of adding to it');
+{
+  const { PromptStore } = await import('../server/data/prompts.ts');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/ghd-prompts-`);
+  const history = (last) => writeFileSync(`${dir}/prStatus.json`, JSON.stringify([{ n: 1, at: 1, text: 'mine', restoredFrom: null }, { n: 2, at: 2, text: 'an old built-in', restoredFrom: last }]));
+  history(0);
+  const reset = new PromptStore(dir).versions('prStatus');
+  history(null);
+  const edited = new PromptStore(dir).text('prStatus');
+  rmSync(dir, { recursive: true });
+  check('a prompt reset to its built-in text follows that text when it changes, and an edited one stays as written',
+    reset.at(-1).text === reset[0].text && reset[1].text === 'mine' && edited === 'an old built-in',
+    'a prompt reset months ago still asks for a color the dashboard no longer knows');
+}
 
 // A skill's description does not make an agent load it; a line in the agent's
 // global instructions does: for Claude Code an import of SKILL.md (2026-12-15), for the others the imperative line.
@@ -924,8 +940,8 @@ check('the installer appends one line to each present agent\'s global instructio
 {
   const page = read('skills/github-ai-dashboard-superpowers/assets/report.html');
   const cli = read('skills/github-ai-dashboard-superpowers/scripts/report');
-  const gone = ['annotated-diff.html', 'decision.html', 'chunk-review.html', 'check-report', 'deep-review/scripts/report'];
-  const sources = ['server/data/skill-install.ts', 'server/data/prompts.ts', 'skills/github-ai-dashboard-superpowers/SKILL.md', 'skills/github-ai-dashboard-deep-review/SKILL.md'].map(read).join('\n');
+  const gone = ['annotated-diff.html', 'decision.html', 'chunk-review.html', 'check-report', 'explain-diff/scripts/report'];
+  const sources = ['server/data/skill-install.ts', 'server/data/prompts.ts', 'skills/github-ai-dashboard-superpowers/SKILL.md', 'skills/github-ai-dashboard-explain-diff/SKILL.md'].map(read).join('\n');
   check('one report CLI and one report page; any section, steps too, can go inside another with --under',
     gone.every((name) => !sources.includes(name))
     // A pair is a triage of two (2026-12-17): one way to place labels (bands), for screenshots and for code; no label in a gap between two sides.
@@ -937,7 +953,9 @@ check('the installer appends one line to each present agent\'s global instructio
     && /const parent = a\.has\('under'\) \? section\(r, a\.one\('under'\)\) : null;/.test(cli) && /type: 'steps', title: a\.one\('title'\) \|\| 'Reproduction steps'/.test(cli)
     && /artifact'\), 'add'/.test(cli) && /if \(found\.length\) \{/.test(cli)
     // attach checks before it adds: the rules, then the page's red boxes in headless Chrome.
-    && /const found = rules\(r\);\n    if \(!found\.length\) found\.push\(\.\.\.redBoxes\(out\)\);/.test(cli)
+    && /const found = rules\(r\);\n    if \(!found\.length\) found\.push\(\.\.\.redBoxes\(draft\)\);/.test(cli)
+    // And builds a draft: only a report that passed replaces the page the user has open (2026-12-23: a check took a decision's chat away).
+    && (cli.match(/'report\.html'\), 'utf8'|join\(dirOf\(slug\), 'report\.html'\)/g) || []).length === 2 && /postDecision\(slug, publish\(slug, draft\), title/.test(cli)
     // Hidden rows never ride in the page, and every change is counted: coverage after an attach, and on demand.
     && /const whole = Buffer\.byteLength\(oldText\) \+ Buffer\.byteLength\(newText\) <= WHOLE_FILE_MAX \* 2;/.test(cli) && /foreignNotes\(gap\.rows\)\.map\(patchNote\)/.test(page) && /if \(command === 'coverage'\)/.test(cli) && /printCoverage\(\.\.\.\[\.\.\.pairs\]\[0\]\.split\('\\t'\), true\)/.test(cli)
     // The sides are named once per report, with report option for every kind (a change's A and B too): no --left-/--right- flag
@@ -959,7 +977,7 @@ check('the installer appends one line to each present agent\'s global instructio
     && /'old-match'/.test(cli) && /lineOf\(all, to, which, `\$\{what\} --\$\{which\}-last-line-containing`, \{ after: line \}\)/.test(cli)
     // A pair speaks through its marks only: no caption or verdict flags on a pair or a console pair.
     && !/'left-caption'|'left-verdict'|'right-caption'|'right-verdict'/.test(cli)
-    && /if \(!g\.rows\)/.test(page) && /\*\*Every change is explained\.\*\*/.test(read('skills/github-ai-dashboard-deep-review/SKILL.md')),
+    && /if \(!g\.rows\)/.test(page) && /\*\*Every change is explained\.\*\*/.test(read('skills/github-ai-dashboard-explain-diff/SKILL.md')),
     'a second template, an attach that skips the check, steps apart from their screenshots, hidden rows that ride in the page, or changes nobody counts');
 }
 
@@ -969,27 +987,41 @@ check('the installer appends one line to each present agent\'s global instructio
 {
   const installer = read('server/data/skill-install.ts');
   const listed = [...installer.matchAll(/name: '([a-z-]+)', files: \[([^\]]*)\]/g)].map((m) => [m[1], [...m[2].matchAll(/'([^']+)'/g)].map((f) => f[1])]);
-  check('the deep review and suggest-improvements skills are installed next to superpowers, and their descriptions say when to use them',
-    listed.some(([name]) => name === 'github-ai-dashboard-deep-review')
+  check('the explain-diff and suggest-improvements skills are installed next to superpowers, and their descriptions say when to use them',
+    listed.some(([name]) => name === 'github-ai-dashboard-explain-diff')
     && listed.some(([name]) => name === 'github-ai-dashboard-suggest-improvements')
     && /^description: Use when the user asks .*without settling its details/m.test(read('skills/github-ai-dashboard-suggest-improvements/SKILL.md'))
     && listed.every(([name, files]) => files.every((file) => existsSync(new URL(`../skills/${name}/${file}`, import.meta.url))))
-    && /^description: Use whenever the user wants to review something/m.test(read('skills/github-ai-dashboard-deep-review/SKILL.md'))
+    && /^description: Use whenever the user wants to review something/m.test(read('skills/github-ai-dashboard-explain-diff/SKILL.md'))
     && /watch\(dir, \{ recursive: true \}/.test(installer) && /new URL\('\.\.\/\.\.\/skills', import\.meta\.url\)/.test(installer),
     'a skill that never reaches the machines, or one no agent is told to use');
 }
 
 // A decision an agent waits on blocks its work: its artifact says so in red, and is never folded under "older".
 // Made or abandoned, it is history: read-only, under "older", and an open page turns read-only the moment its agent stops waiting.
+// The user, 2026-12-23: "I don't want to see pending decision chip while you are working on it", and "AI has to respond immediately with
+// either the answer or letting you know that it is working on it".
+check('the user\'s answer takes the chip away at once, only a decision asked again brings it back, and the agent answers before it runs anything else',
+  /this\.openDecisions\(addr\)\.filter\(\(artifact\) => !artifact\.promised\)/.test(read('server/data/github-service.ts'))
+    && /Object\.assign\(artifact, \{ answer: text, held: '', waiting: false, promised: false/.test(read('server/data/github-service.ts'))
+    && /register\('PreToolUse', 'answer-first'/.test(read('server/data/skill-install.ts')),
+  'the chip says the agent is blocked by the user while the user waits for the agent');
+// The user, 2026-12-23: "I responded but it kept hanging on the screen with the spinner in Agent chat. Agent should respond, report should
+// auto-navigate to the waiting for next decision screen".
+check('words typed on a decision are answered before it closes, and its page, loaded again since, then waits for the next question with that answer on it',
+  /const takesWords = stays \|\| saysToo\(command, held\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+    && /if \(held\) afterHeld = \(reply\) => waitNext\(now\.answer, reply\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /reply: this\.lastReply\(addr, artifact\),/.test(read('server/data/github-service.ts')),
+  'the chat spins for an answer that never comes, on a page that leads nowhere');
 check('a decision report takes a pick until it is picked, asked again or withdrawn: then it carries a red "pending decision" chip among the fresh artifacts; otherwise it is read-only, under "older", and its open page is told at once',
-  /const pending = !!row\.artifact\.ask && this\.askState\(row\.artifact, terminated\) === 'pending';\s*[^\n]*\n\s*return \{ \.\.\.row, fresh: pending \|\| \(!row\.artifact\.ask && row\.fresh\),/.test(read('server/data/github-service.ts'))
+  /const pending = !!row\.artifact\.ask && !row\.artifact\.promised && this\.askState\(row\.artifact, terminated\) === 'pending';\s*[^\n]*\n\s*return \{ \.\.\.row, fresh: pending \|\| \(!row\.artifact\.ask && row\.fresh\),/.test(read('server/data/github-service.ts'))
     && /pending \? ` <span class="art-pending" data-testid="art-pending" title="This agent is blocked by your decision">/.test(read('server/render/artifact-view.ts'))
     && /if \(!artifact\.waiting\) return 'stopped';/.test(read('server/data/github-service.ts'))
     && /if \(asked && !answered && !there\(a "\/stopped"\) && \(!old \|\| system\("kill -0 "/.test(read('server/data/artifacts.ts'))
-    && /artifacts\/\*\/stopped; for q in/.test(read('server/data/host-watch.ts'))
+    && /artifacts\/\*\/stopped \$\{ALL_DIRS\}\/\*\/artifacts\/\*\/queued; cat \$\{ALL_DIRS\}\/\*\/artifacts\/\*\/held; for q in/.test(read('server/data/host-watch.ts'))
     && /this\.tellAskWaiters\(\);\s*this\.tellStateWatchers\(\);/.test(read('server/data/github-service.ts'))
     && /listen\('\/api\/pick-state'/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-    && /writeFileSync\(join\(folder, 'stopped'\), why\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+    && /writeFileSync\(join\(folder, 'stopped'\), why\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
     // Closed with its cross while it waited: discarded, as a withdrawn one is (2026-12-17: a closed decision still "waited" for the hooks).
     && /if \[ -f "\$d\/ask" \] && \[ ! -f "\$d\/answer" \] && \[ ! -f "\$d\/stopped" \]; then printf 'closed by the user on the dashboard' > "\$d\/stopped"; fi/.test(read('server/data/artifacts.ts'))
     && !/typePick/.test(read('server/data/tmux.ts') + read('server/data/github-service.ts'))
@@ -1602,14 +1634,13 @@ check('the A/B containers can only "ssh" to the fake host',
         && /context\.unlogged\.length > 0 \? \[judgeLog\(\)\] : \[\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
       'the last message judged against 40 log lines: a change it left out went unlogged');
   }
-  // One waiting command per agent (the user, 2026-12-16): report ask returns once asked, and the pick reaches the agent
-  // through updates wait, which question notice feeds; no process of the ask waits, so nothing tracks how it was started.
-  check('report ask returns once asked; the pick reaches the agent through updates wait',
+  // No agent keeps a listener (the user, 2026-12-23): the dashboard types the answer into its terminal, as the user would.
+  check('report ask returns once asked; the dashboard types the answer into the agent\'s terminal',
     !/setTimeout\(done, 1000\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
-      &&  /The user picked on/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
-      && /-o -name answer \\\) -newer "\$pid_file"/.test(read('skills/github-ai-dashboard-superpowers/scripts/updates'))
+      &&  /The user \$\{isPick\(folder, answer\) \? 'picked' : 'replied'\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
+      && (svc.match(/^    this\.tellAgent\(addr, /gm) ?? []).length === 2
       && !/untracked/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
-    'an agent keeps a second waiting shell per decision, or a pick reaches nobody');
+    'an answer on the dashboard reaches nobody until the user types in the terminal');
   // An agent's turn is told by its hooks, not by what its terminal prints (2026-12-15: two agents had ended, the
   // row read "Working..." because a third printed). One status for the checkout (the user, same day). The hooks write sessions/<terminal>, the service reads it on each look.
   const turnState = read('skills/github-ai-dashboard-superpowers/scripts/hooks/turn-state.ts');
@@ -2019,20 +2050,6 @@ check('an attached artifact reaches an open page: the watches report it, and the
   && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
   && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);\n/.test(read('server/render/tray-html.ts')),
   'a new artifact shows only after a reload, or the tray draws two cells with one id');
-// An `updates wait` sent off with `&` is alive but wakes no one: the stop hook catches it (the user, 2026-12-15).
-{
-  const { readTranscript } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts');
-  const { writeFileSync, rmSync } = await import('node:fs');
-  const file = `${(await import('node:os')).tmpdir()}/wait-${process.pid}.jsonl`;
-  const call = (command, background) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command, run_in_background: background } }] } });
-  const sentOff = (...rows) => { writeFileSync(file, rows.join('\n') + '\n'); return readTranscript(file).waitSentOff; };
-  const W = 'sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait';
-  const ok = sentOff(call(`${W} &`, false)) === true && sentOff(call(W, true)) === false && sentOff(call(`${W} &`, false), call(W, true)) === false;
-  rmSync(file, { force: true });
-  check('an updates wait started with & is caught: alive, so the pid check passes, but it wakes no one',
-    ok && /if \(context\.waitSentOff\) \{/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
-    'an agent that ran updates wait & ends its turn and never hears the user\'s reply');
-}
 // Reading the log (`coop new`, `coop read`) never trips 'coop log written' (the user, 2026-12-15).
 // By any path: `$S/coop log` through a variable counts too (roman-cc, 2026-12-16: an agent was told six times to log what it had logged).
 check('a coop command, by any path, is never an unlogged action',
@@ -2055,16 +2072,27 @@ check('a reload opens on the last tab: the server reads the tab cookie, the page
     && /document\.cookie = 'tab=' \+ \$_tab/.test(read('server/render/dashboard-html.ts'))
     && !/localStorage\.(get|set)Item\('tab'/.test(read('server/render/dashboard-html.ts')),
   'every reload shows Pull Requests first, then jumps to the tab the user was on');
-// The other agents' log lines wake no idle agent (the user, 2026-12-15): it hears of them when its next turn starts.
-check('updates wait ends only on a reply of the user\'s, never on another agent\'s log line',
-  !/coop|cooperation/.test(read('skills/github-ai-dashboard-superpowers/scripts/updates').split('\nset -eu')[1]),
-  'every agent in the checkout wakes on every log line any agent writes');
-// A reply in a question's thread reaches an idle agent through its own `updates wait`, never as keys typed into
-// its terminal: a typed line joined the user's half-written draft there and went out with it (2026-12-15).
-check('a reply in a question\'s thread is never typed into a terminal; an agent stops only with its updates wait running',
-  !/typePrompt|send-keys', '-t', session\.pane, '-l'/.test(read('server/data/tmux.ts') + svc)
-  && /if \(!pid \|\| spawnSync\('kill', \['-0', pid\]\)\.status !== 0\) \{/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
-  'a reply typed into a terminal goes out with whatever the user was typing there, or an idle agent never hears of it');
+// The other agents' log lines wake no idle agent (the user, 2026-12-15): only what the user said is typed.
+// A typed line joined the user's half-written draft and went out with it (2026-12-15), and an Enter on a permission question is a yes.
+{
+  const { readBox, holds } = await import('../server/data/claude-box.ts');
+  const ruler = '\x1b[38;5;245m' + '─'.repeat(60);
+  const boxed = (first, ...rest) => readBox(['⏺ Done', ruler, first, ...rest, ruler, '\x1b[39m  manual mode on', ''].join('\n'));
+  const stashed = readBox([ruler, '\x1b[39m❯\u00a0', ruler, '  \x1b[38;5;240m◐ medium · draft stashed'].join('\n'));
+  const tm = read('server/data/tmux.ts');
+  check('the dashboard types to an agent only into its input box, a draft put aside first, and sends only what it reads back there',
+    boxed('\x1b[39m❯\u00a0\x1b[38;5;240mTry "fix typecheck errors"\x1b[39m')?.text === ''
+      && boxed('\x1b[39m❯\u00a0my half draft', '  second line')?.text === 'my half draft\n  second line'
+      && boxed('\x1b[38;5;240m❯\u00a0\x1b[39mhalf draft')?.text === 'half draft'
+      && stashed?.text === '' && stashed.stashed
+      && readBox(['  tmux focus-events off · draft stashed', ruler, '❯\u00a0', ruler].join('\n'))?.stashed && !readBox(['⏺ I saw draft stashed there', ruler, '❯\u00a0', ruler].join('\n'))?.stashed
+      && readBox(` Do you want to proceed?\n ❯ 1. Yes\n   2. No`) === null && boxed(' ❯ 1. Yes') === null && readBox('bash-5.2$ ') === null
+      && holds({ text: 'B:\n  Blue' }, 'B: Blue') && !holds({ text: 'ftB: Blue' }, 'B: Blue') && !holds({ text: '' }, 'B: Blue')
+      && /if \(!now\.box \|\| \(now\.box\.text && now\.box\.stashed\)\) return false;/.test(tm)
+      && /const typed = await until\(\(box\) => holds\(box, text\)\);\n  if \(!typed\) return giveUp\(\);\n  await press\('Enter', typed\);/.test(tm)
+      && (svc.match(/typeToAgent\(/g) ?? []).length === 1,
+    'an answer goes out with the user\'s half-written draft, or says yes to a permission question');
+}
 check('fresh is per terminal: the newest version of that terminal\'s latest work, measured from its newest artifact, unseen since the user typed THERE; a superseded version opens its own kept copy',
   // per terminal AND per list: answers and files each measured from their own newest, so a report never folds an answer away
   /const newest = all\.find\(\(each\) => each\.terminalId === artifact\.terminalId && !each\.question === !artifact\.question\)!;/.test(artifactsSrc)
@@ -2101,7 +2129,7 @@ check('a question\'s dialog and a report\'s "Chat about it" draw the same conver
     /if \(s\.type === 'screencast'\) return \{ \.\.\.s, sides: s\.sides\.map\(\(x\) => \(x\?\.video \? \{ \.\.\.x, video: inline\(slug, x\.video\) \} : x\)\) \};/.test(tool)
       && /r\.ask = \{ asked: true \};/.test(tool) && !/r\.ask = \{ key/.test(tool) && !/R\.ask\??\.key/.test(page)
       && /fetch\('key'\)\.then\(/.test(page) && /const ask = \(askKey\) => \{/.test(page)
-      && /if \(st\.state === 'stopped'\) \{ stream\.close\(\); leaveAlone\(\); return; \}/.test(page)
+      && /if \(st\.state === 'stopped'\) \{\s*stream\.close\(\);[^}]*waitNext\('', st\.reply\); return; \}\s*leaveAlone\(\); if \(previousState === 'pending'\) awaitNext\(\); return;/.test(page)
       && /stream\.onerror = \(\) => !reached \? \(stream\.close\(\), leaveAlone\(\)\) : trouble\(/.test(page)
       && /row\.classList\.add\('unanswered'\);/.test(page) && /close\.hidden = true;/.test(page)
       // Saved from the browser: Ctrl+S downloads the built file, and a copy of the drawn page ("Save page as") starts from the empty page.
@@ -2117,7 +2145,7 @@ check('a question\'s dialog and a report\'s "Chat about it" draw the same conver
 }
 // A report's chat cut each answer at the listing's 600 bytes, mid-sentence (2026-12-17): the head is only for the Questions column's line.
 check('a report\'s "Chat about it" shows each answer whole',
-  (svc.match(/answerHead/g) || []).length === 1 && /the listing carries only its first bytes \(answerHead\)/.test(svc)
+  (svc.match(/answerHead/g) || []).length === 2 && /Buffer\.byteLength\(head\) < 500 \? head : /.test(svc) && /the listing carries only its first bytes \(answerHead\)/.test(svc)
   && /text: \(await artifactFile\(addr, each\.id, each\.open\)\)\.toString\('utf8'\), at \},/.test(svc)
   && /\.\.\.await githubService\.reportChat\(fromPath\(checkout\), id, key\)/.test(read('server/server.ts')),
   'an answer to my question that stops mid-sentence in the report\'s chat');
@@ -2293,7 +2321,7 @@ check('a new decision skips prior discussion and isolates dashboard answers',
     && /chatSince: text\('chat_since'\)/.test(read('server/data/artifacts.ts'))
     // in whole seconds on both sides, as a version's created is: with milliseconds its own version's words dropped out (2026-12-16)
     && /artifact\.chatSince \? Math\.floor\(Date\.parse\(artifact\.chatSince\) \/ 1000\) \* 1000 : 0/.test(read('server/data/github-service.ts'))
-    && /const chatSince = history\?\.since \|\| new Date\(\)\.toISOString\(\)\.replace\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/report')),
+    && /history\?\.since \|\| new Date\(\)\.toISOString\(\)\.replace\(/.test(read('skills/github-ai-dashboard-superpowers/scripts/report')),
   'the chat of a rebuilt report about a new subject still shows the notes about the old one');
 
 // The coop-write check answers files and commands, and the stop hook words the refusal (the user, 2026-12-16:
@@ -2306,11 +2334,45 @@ check('the coop-write check answers edited, ran and started, and code words the 
   'the AI writes the coop-write refusal in its own words again');
 
 // Earlier answers do not settle a newer question. Exercise the CLI in report-feedback.test.mjs.
-check('only the newest live version can block another decision',
-  /pending.report !== slug \|\| a.has\('new-decision'\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
-    && /if \(pid && spawnSync\('kill', \['-0', String\(pid\)\]\)\.status !== 0\) continue;/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+check('only the newest live version is the decision others queue behind',
+  /const shown = newest\.find\(\(\{ folder \}\) => waits\(folder\)\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
     && /newest.set\(m.file,/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
   'an older answer hides a newer pending question or a second decision replaces it');
+// The user, 2026-12-23: decisions chain. The skill and the dashboard share the marks and the words of a timeout.
+check('a queued decision reaches no page, and one left unanswered for 10 seconds after a pick is discarded, which its agent hears',
+  /const TIMED_OUT = 'no answer in 10 seconds';/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
+    && /printf 'no answer in 10 seconds' > "\$s\/\$id\/stopped"/.test(read('server/data/artifacts.ts'))
+    && /const HOLD_MS = 10_000;/.test(read('server/data/github-service.ts'))
+    && /const read = found\.flat\(\)\.filter\(\(row\) => !row\.artifact\.queued\)/.test(read('server/data/github-service.ts'))
+    && /Waiting for agent response\.\.\. This may take a few seconds\./.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'the user sees a decision whose turn has not come, or waits forever for a busy agent');
+// The user, 2026-12-23: "no 10-sec timeout, we should be waiting on the answer": with no other decision queued too, and for a note with a pick.
+// The dashboard draws the list the start hook writes, before the model has read the message; an ended terminal answers nothing more.
+check('a question typed in a terminal shows in the Questions column at once, waiting for the agent',
+  /list\(where, \[\.\.\.listed\(where\), \{ text, at, id: reading, reading: true, pid: process\.pid \}\]\);[\s\S]*?await askJson/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
+    && /questions\/\*\.json/.test(read('server/data/host-watch.ts')) && /inside === 'questions'/.test(read('server/data/home-watch.ts'))
+    && /this\.unanswered\.map\(\(row\) => this\.grouped\(row\)\)\.filter\(\(row\) => row\.group && !row\.terminated\)/.test(read('server/data/github-service.ts'))
+    && /const ARTIFACT_PARTS = \['artifacts', 'reports', 'questions'\];/.test(read('server/data/checkout-dir.ts')),
+  'the user types a question and sees nothing of it until the answer, or an answered one waits again once its answer is deleted');
+// The user, 2026-12-23: "I got your response. And yet I see this": the banner stayed, with no box to write in.
+check('a decision page moves on to what its agent does: words sent are heard as taken, and a new version or the next decision opens there',
+  /else if \(!sending && questionPending !== st\.questionPending\) thread\.src = thread\.src;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /if \(previousState === 'pending' && st\.state === 'replaced'\) \{ stream\.close\(\); awaitNext\(\); return; \}/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'the page says "Waiting for agent response" for ever, over an answer that is there');
+// The user, 2026-12-23: "I was typing in the report and then it got reloadid and I lost what I typed there".
+check('what the user types on a decision outlives its version: kept under the decision, and no page opens while they type',
+  /const draft = chatDraftKey\(decision\);/.test(read('server/render/report-chat-view.ts'))
+    && /ghd: 'chat-typing'/.test(read('server/render/report-chat-view.ts'))
+    && /`ghd-draft:note:\$\{st\.decision\}`/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /stream\.close\(\); openNext\(next\.path\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'a decision asked again while the user types opens with an empty box');
+check('an answered decision stays open until its agent says what is next; only a pick without words has a time limit',
+  /\.filter\(\(\{ artifact \}\) => !artifact\.held && !artifact\.chatQuestion\)/.test(read('server/data/github-service.ts'))
+    && /held: this\.isHeld\(\{ addr, artifact \}\)/.test(read('server/data/github-service.ts'))
+    && /: > "\$d\/held"/.test(read('server/data/artifacts.ts'))
+    && /existsSync\(join\(folder, 'held'\)\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
+    && /The agent needs time: \$\{st\.needsTime\}/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'a question about a decision sends it to the end of the queue, or discards the queue while the agent answers');
 
 // A display holds no tunnel onto a port that comes from its own machine: it is already there, and the tunnel would
 // find it busy and refuse the agent that asked (linux-fast, 2026-12-16: twin servers on 7200/7202).

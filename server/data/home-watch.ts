@@ -73,9 +73,10 @@ function isCheckoutChange(parts: string[]): boolean {
 /** The checkouts' folders (checkout-dir.ts), from the home directory, split. */
 const CHECKOUT_DIRS = ALL_DIRS.split('/');
 
-/** Is this inside a checkout's artifact store — `artifacts/` of its folder (checkout-dir.ts), where `scripts/artifact` of the skill writes? */
+/** Is this inside a checkout's artifact store — `artifacts/` of its folder (checkout-dir.ts), where `scripts/artifact` of the skill writes — or a terminal's list of questions (`questions/<terminal>.json`, hooks/questions.ts)? */
 function isArtifactChange(parts: string[]): boolean {
-  return CHECKOUT_DIRS.every((part, at) => parts[at] === part) && parts[CHECKOUT_DIRS.length + 1] === 'artifacts';
+  const inside = parts[CHECKOUT_DIRS.length + 1];
+  return CHECKOUT_DIRS.every((part, at) => parts[at] === part) && (inside === 'artifacts' || (inside === 'questions' && parts.at(-1)!.endsWith('.json')));
 }
 
 /** Run `act` once the calls have stopped for `ms`. */

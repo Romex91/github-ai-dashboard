@@ -789,8 +789,16 @@ export interface Artifact {
   answer: string;
   /** Its `report ask` process is alive and has no answer yet: an agent is blocked on my pick. */
   waiting: boolean;
+  /** Its place in the chain of its terminal's decisions, behind the one the user sees (hooks/chain.ts of the skill): no page lists it. 0: not queued. */
+  queued: number;
+  /** Its agent said that it takes a while and works on its next version: its page still takes words, and no page lists it as waiting on the user. */
+  promised: boolean;
+  /** Answered, and the page waits for its agent to say what is next: '' or what it says takes time. Null: it does not wait. */
+  held: string | null;
   /** An answer the user replied to (its `replied` mark): the agent's next answer, a new artifact, has not come yet. */
   replied: boolean;
+  /** Not attached: a question the user typed in a terminal, before its answer. Only the Questions column draws it. */
+  unanswered: boolean;
   /** A decision report's chat starts here (ISO time): `report ask` found its earlier lines about another decision. Empty: from its first version. */
   chatSince: string;
 }
@@ -817,9 +825,17 @@ export interface NextAsk {
 
 /** A decision report's page, as the dashboard sees it: whether a pick is taken for it. */
 export interface PickState {
+  /** The decision, the same for all its versions: what the user typed and did not send is kept under it, so a new version opens with it. */
+  decision: string;
   /** A question entered on this report is still waiting for its response. */
   questionPending?: boolean;
   state: 'pending' | 'answered' | 'replaced' | 'ended' | 'stopped';
+  /** The user answered here, and the agent has not said yet what is next. */
+  held: boolean;
+  /** What the agent says takes time, while `held`. */
+  needsTime: string;
+  /** What the agent said last to the words the user typed here, its first lines: shown where the page waits for the next question. */
+  reply: string;
   /** Decisions of this report's checkout still waiting for a pick, this one included: Next shows only at 0. */
   pendingHere: number;
   /** This checkout's status: the page's tab icon, a red or green dot ('' before it has one). */
@@ -832,6 +848,8 @@ export interface PickState {
 
 /** A decision report's "Chat about it" (`reportChat`): what was said, oldest first, and whether words can still be sent (it waits for a pick). */
 export interface ReportChat {
+  /** As PickState's. */
+  decision: string;
   pending: boolean;
   posts: QuestionThread['posts'];
 }

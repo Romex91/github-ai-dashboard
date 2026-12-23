@@ -7,13 +7,12 @@
 // Publish any outstanding replies before the turn ends. Only questions still pending block it. "Needs the user"
 // judges wording, so a second refusal of it could go on forever: once the hook
 // sent the agent back, it is judged again only after the user spoke.
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { askJson } from './claude.ts';
 import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
+import { chainOf, demand, needsTime, owed } from './chain.ts';
 import { CHECKS, judgePrompt, TURN_CHECKS, TURN_SCHEMA, turnPrompt, turnText, type CheckName } from './checks.ts';
-import { publishTranscriptAnswers, responseFormat } from './questions.ts';
+import { publishTranscriptAnswers, responseFormat, takeUpdates, heldId } from './questions.ts';
 import { readCheck, refusal } from './rules.ts';
 import { writeTurnState } from './turn-state.ts';
 
@@ -22,6 +21,22 @@ if (process.env.GHD_STOP_HOOK) process.exit(0);
 const input: HookInput = JSON.parse(readFileSync(0, 'utf8'));
 let context = loadContext(input);
 if (!context) process.exit(0);
+// Before anything slow: the user answered a decision and waits for this agent to say what is next.
+const chain = chainOf(context.dir, context.terminalId);
+const question = demand(chain);
+// It said it needs time: its turn may end while something it started still runs. With nothing running, it forgot the user.
+const forgot = () => !readTranscript(input.transcript_path).running.length;
+if (owed(chain) && forgot()) {
+  writeTurnState(input, 'working');
+  process.stdout.write(JSON.stringify({ decision: 'block', reason: [owed(chain), takeUpdates(context)].filter(Boolean).join('\n\n') }));
+  process.exit(0);
+}
+if (question && (!needsTime(chain) || forgot())) {
+  const news = takeUpdates(context);
+  writeTurnState(input, 'working');
+  process.stdout.write(JSON.stringify({ decision: 'block', reason: news.includes(question) ? news : [question, news].filter(Boolean).join('\n\n') }));
+  process.exit(0);
+}
 
 // The hook can start before Claude Code wrote the turn's last text: read again until it is there, at most 2 s.
 for (let waited = 0; input.last_assistant_message === undefined && !readTranscript(input.transcript_path).ended && waited < 2000; waited += 100) {
@@ -31,7 +46,9 @@ context = loadContext(input)!;
 const transcript = readTranscript(input.transcript_path);
 const final = input.last_assistant_message;
 const unanswered = publishTranscriptAnswers({ ...context, name: context.terminal }, input.cwd, input.transcript_path,
-  final?.trim() === transcript.lastMessage ? undefined : final);
+  final?.trim() === transcript.lastMessage ? undefined : final)
+  // The user knows it needs time: the turn may end while work in the background goes on.
+  .filter(({ id }) => !needsTime(chain) || id !== heldId(chain));
 if (unanswered.length) {
   writeTurnState(input, 'working');
   process.stdout.write(JSON.stringify({ decision: 'block', reason: responseFormat(unanswered) }));
@@ -40,7 +57,6 @@ if (unanswered.length) {
 // A `report ask` still waiting is the need, asked: the turn may end on it.
 const judgeNeeds = (!input.stop_hook_active || transcript.heard) && !context.artifacts.some((a) => a.waiting);
 
-const SCRIPTS = join(dirname(new URL(import.meta.url).pathname), '..');
 /** What a refusal's {placeholders} take, from what its check found. */
 const fill: Partial<Record<CheckName, (found: string[]) => Record<string, string>>> = {
   // Each finding is its own refusal (the GOOD answers of its rule's examples): one a line.
@@ -83,21 +99,10 @@ const reasons = found.filter(({ found: what }) => what.length)
 // Checked in code, no judge: the message ends with a link to everything attached since the user last spoke and to every
 // decision still waiting, each the dashboard's own (scripts/artifact url), so a VS Code terminal opens it with a click too.
 // Not an answer to the user's question: the Questions column shows it, and its link is the agent's to give or not.
-const links = context.artifacts.filter((a) => a.kind !== 'answer' && (Date.parse(a.created) >= lastSpoke(turn) || a.waiting))
+const links = context.artifacts.filter((a) => a.kind !== 'answer' && !a.queued && (Date.parse(a.created) >= lastSpoke(turn) || a.waiting))
   .map((a) => ({ title: a.title, url: linkOf(a.id, input.cwd) }));
 if (links.some((link) => !context.lastMessage.includes(link.url))) {
   reasons.push(`Add links to the end of the message when attaching artifacts:\n\nLinks:\n${links.map((link) => `- ${link.title}: ${link.url}`).join('\n')}`);
-}
-// Checked in code, no judge: an idle agent hears of the user's replies only when its
-// own `updates wait`, running in the background, ends (Claude Code starts a turn then; no hook fires in an idle
-// session). Its pid is in `updates/<terminal>` while it runs.
-const waiting = join(context.dir, 'updates', context.terminalId.replace(/[^A-Za-z0-9@_-]/g, '_'));
-const pid = existsSync(waiting) ? readFileSync(waiting, 'utf8').trim() : '';
-if (context.waitSentOff) {
-  // Alive, so the pid check passes, but a process sent off with `&` ends without waking the agent (the user, 2026-12-15).
-  reasons.push(`\`updates wait\` was started with \`&\`: its end never wakes you. Stop it (\`pkill -f "scripts/updates wait"\`), then start \`sh ${join(SCRIPTS, 'updates')} wait\` with run_in_background: true.`);
-} else if (!pid || spawnSync('kill', ['-0', pid]).status !== 0) {
-  reasons.push(`Before stopping, make sure you run \`sh ${join(SCRIPTS, 'updates')} wait\` with run_in_background: true`);
 }
 // The status line hears it: a turn sent back goes on, one let through is over (turn-state.ts).
 writeTurnState(input, reasons.length ? 'working' : 'ended');

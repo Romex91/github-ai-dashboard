@@ -137,7 +137,7 @@ export function turnText(of: HookContext, reads: readonly Part[]): string {
     // What they typed, and what they answered on the dashboard to a `report ask`, in the order they said it.
     user: () => [
       ...of.said.map((one) => ({ at: one.at, text: one.how === 'typed' ? `USER: ${one.text}` : `USER, in the prompt tool, to "${one.asked}": ${one.text}` })),
-      ...of.artifacts.filter((a) => a.answer).map((a) => ({ at: a.answeredAt!, text: `USER, on the dashboard, to "${a.title}": ${a.answer}` })),
+      ...of.answers.map(({ title, text, at }) => ({ at, text: `USER, on the dashboard, to "${title}": ${text}` })),
     ].sort((a, b) => a.at - b.at).slice(-12).map((one) => `[${clock(one.at)}] ${one.text}`).join('\n\n'),
     // Only the answers since the user's last 3 messages: every answer ever was a third of each report check, ~10,000
     // tokens, and dropping the old ones gave the same refusals at half the cost (the user, 2026-12-16).
@@ -150,7 +150,7 @@ export function turnText(of: HookContext, reads: readonly Part[]): string {
       return Date.parse(a.created) >= lastSpoke(of) || a.waiting ? `${head}\n${a.text}` : `${head} — older, attached before the user last spoke`;
     }).join('\n\n'),
     // The reports still waiting for the user's pick, by title: an agent waiting on one is not stalling.
-    'pending-decisions': () => of.artifacts.filter((a) => a.waiting).map((a) => `- ${a.title} (asked, waiting for the user's pick)`).join('\n'),
+    'pending-decisions': () => of.artifacts.filter((a) => a.waiting || a.queued === 'behind').map((a) => `- ${a.title} (asked, ${a.waiting ? 'waiting for the user\'s pick' : 'queued: shown to the user after the one before it'})`).join('\n'),
     // The background shells still running, by what they do: an agent waiting on one is not stalling.
     'running-shells': () => of.running.map((one) => `- ${one}`).join('\n'),
     todo: () => of.todo.map((item) => `- [${item.done ? 'x' : ' '}] ${item.text}`).join('\n'),

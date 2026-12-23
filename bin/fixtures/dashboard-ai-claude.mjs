@@ -6,7 +6,7 @@ import { askOnce } from './dashboard-ai-cache.mjs';
 
 const args = process.argv.slice(2);
 const { DASHBOARD_AI_OPERATION: operation, DASHBOARD_AI_CAPTURE: capture,
-  DASHBOARD_AI_CLAUDE: live, DASHBOARD_AI_AUTH_ENV: authEnv, DASHBOARD_AI_FAILURE: failure, DASHBOARD_AI_FRESH: fresh } = process.env;
+  DASHBOARD_AI_CLAUDE: live, DASHBOARD_AI_AUTH_ENV: authEnv, DASHBOARD_AI_FAILURE: failure, DASHBOARD_AI_STRETCH: stretch, DASHBOARD_AI_FRESH: fresh } = process.env;
 const env = authEnv ? { ...JSON.parse(readFileSync(authEnv, 'utf8')), GHD_STOP_HOOK: '1', DISABLE_AUTOUPDATER: '1' } : undefined;
 if (env) {
   delete env.CLAUDECODE;
@@ -26,8 +26,16 @@ if (!operation || !capture) throw new Error('Model request is missing its trace 
 
 if (!live) throw new Error('A real Claude CLI is required for helper requests');
 const response = await askOnce({ live, args, input, env, root: dirname(capture), fresh: fresh === '1' });
+// Models rarely break a length limit, so the scenario names a prompt whose first real answer is made too long here.
+const stretched = Boolean(stretch) && response.status === 0 && input.includes(stretch) && !input.includes('# Your previous answer broke the length limit');
+if (stretched) {
+  const reply = JSON.parse(response.stdout);
+  const answer = JSON.parse(reply.result.match(/\{[^]*\}/)[0]);
+  answer.statusText = Array(4).fill(answer.statusText).join(' ');
+  response.stdout = JSON.stringify({ ...reply, result: JSON.stringify(answer) });
+}
 appendFileSync(capture, JSON.stringify({
-  operation: Number(operation), args, input, stdout: response.stdout, stderr: response.stderr, status: response.status, cached: response.cached,
+  operation: Number(operation), check: process.env.GHD_STOP_HOOK ?? '', args, input, stdout: response.stdout, stderr: response.stderr, status: response.status, stretched, cached: response.cached,
 }) + '\n');
 if (response.status !== 0) {
   let reason = response.stderr || 'Claude exited without a reply';

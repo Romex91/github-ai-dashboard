@@ -61,7 +61,7 @@ test('an agent that left a server running is told to log its PID, until it logs 
     message: { content: [{ type: 'tool_use', id: command, name: 'Bash', input: { command, run_in_background: background } }] } });
   const refusal = (...entries) => {
     writeFileSync(transcript, entries.join('\n'));
-    return hook('stop-hook', { session_id: 'one', transcript_path: transcript, last_assistant_message: 'Done.' }).reason;
+    return hook('stop-hook', { session_id: 'one', transcript_path: transcript, last_assistant_message: 'Done.' }).reason ?? '';
   };
   const server = ran('python3 -m http.server 8931', true);
   const said = (content) => JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { content } });
@@ -71,7 +71,6 @@ test('an agent that left a server running is told to log its PID, until it logs 
   assert.match(refusal(server, began, pidless), /You started `python3/, 'A log line without the PID does not settle it');
   assert.doesNotMatch(refusal(server, began, pidless, ran('sh scripts/coop log me "Demo on 8931, PID 42"')), /PID/);
   assert.doesNotMatch(refusal(server, began, pidless, said('<task-notification><task-id>abc1</task-id></task-notification>')), /PID/);
-  assert.doesNotMatch(refusal(ran('sh scripts/updates wait', true), pidless), /PID/);
   for (const over of ['(yarn a) & (yarn b) &\nwait', 'bin/dev & sleep 5; curl localhost; kill $!']) assert.doesNotMatch(refusal(ran(over), pidless), /PID/, over);
   // Two left running: each needs its own PID.
   const logs = (text) => refusal(server, ran('shaka-perf compare', true), ran('tail -f x.log', true), ran(`sh scripts/coop log me "${text}"`));

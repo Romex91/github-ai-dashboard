@@ -89,10 +89,14 @@
   #sending .spin { width: 72px; height: 72px; margin-bottom: 18px; border: 7px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
   #sending p { margin: 4px 0; }
   #sending .retry { color: #9a6700; font-size: 16px; min-height: 1.4em; }
+  /* Picked, with more decisions queued: the agent says whether the next one stands. Over the answered report, which stays readable. */
+  #agentwait { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 24px; box-sizing: border-box; width: min(900px, calc(100vw - 32px)); padding: 28px 36px; background: #fff8c5; border: 2px solid #d4a72c; border-radius: 14px; box-shadow: 0 10px 40px #0004; font: 700 26px/1.3 system-ui; color: #24292f; }
+  #agentwait .spin { flex: none; width: 48px; height: 48px; border: 6px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
   #waitnext .spin { width: 36px; height: 36px; margin-bottom: 14px; border: 4px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   #waitnext { min-height: 30vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: 16px system-ui; color: #24292f; }
   #waitnext p { margin: 0; }
+  #waitnext .reply { max-width: 800px; margin: 8px 0; white-space: pre-wrap; }
   /* The terminals as wide as the window but for 32px each side, on an ultra-wide one too; only shorter, under the spinner. */
   #waitnext iframe { margin-top: 18px; width: calc(100vw - 64px); height: 75vh; border: 1px solid var(--line); border-radius: 12px; }
   /* Typed in: the terminals view, the whole window. Only its size changes: moved, a frame would load again. */
@@ -107,6 +111,9 @@
   #trouble { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; margin: 0; box-shadow: 0 4px 14px #0002; }
   .askstate { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; background: #fff8c5; border: 1px solid #d4a72c; font-weight: 600; }
   .option b { font-size: 17px; }
+  /* An option's words: its line breaks show, and {green:…}, {orange:…}, {red:…} are the words to see first. */
+  .option .says { margin-top: 6px; white-space: pre-line; }
+  .option .says strong.green { color: var(--good); } .option .says strong.orange { color: #b35900; } .option .says strong.red { color: var(--bad); }
   .key { display: inline-block; min-width: 24px; padding: 0 6px; margin-right: 6px; text-align: center; color: #fff; background: var(--ink); border-radius: 5px; font: 700 13px/1.6 ui-monospace, Menlo, monospace; }
   .rec-chip { margin-left: 6px; padding: 1px 8px; color: #fff; background: #57606a; border-radius: 10px; font-size: 12px; font-weight: 700; }
   .section { position: relative; margin: 0 0 28px; padding: 16px 8px; border: 1px solid var(--line); border-radius: 12px; }
@@ -533,6 +540,9 @@
   }
   // Text in backticks is something to copy (a branch, a commit, a command): drawn as a chip a click copies. The rest is text.
   const rich = (text) => String(text ?? '').split('`').map((part, i) => (i % 2 ? `<code data-copy="${esc(part)}" title="Click to copy">${esc(part)}</code>` : proseLinks(part))).join('');
+  /** An option's summary: rich text where `{green:words}`, `{orange:words}` and `{red:words}` are bold and in that color. */
+  const optionText = (text) => String(text ?? '').split(/(`[^`]*`)/).map((part) => (part.startsWith('`') ? rich(part)
+    : part.split(/\{(green|orange|red):([^{}]+)\}/).map((x, i, all) => (i % 3 === 0 ? proseLinks(x) : i % 3 === 1 ? `<strong class="${x}">${proseLinks(all[i + 1].trim())}</strong>` : '')).join(''))).join('');
   // A side's name where it labels something (an outcome, a bar): its text alone; the chips to copy are in its heads.
   const sideName = (side) => esc(side.name.split('`').filter((_, i) => i % 2 === 0).join(' ').replace(/\s+/g, ' ').trim()) || rich(side.name);
   /** A side's head: its name, linked when it has a link, and the pieces of text a click copies. */
@@ -584,7 +594,7 @@
       for (const o of R.options) {
         limit(`option ${o.key}'s summary`, o.summary, 45);
         const card = el('div', 'option',
-          `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div>${rich(o.summary)}</div>`);
+          `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div class="says">${optionText(o.summary)}</div>`);
         card.dataset.side = R.options.indexOf(o);
         box.append(card);
       }
@@ -1855,7 +1865,7 @@
     const trouble = (text) => { if (text && (!reached || alone)) return; if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
     const answered = (res) => (res.ok ? res : res.text().then((why) => { throw new Error(why || `${res.status}`); }));
     const send = (pick, note) => fetch(`${dash}/api/pick`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...who, pick, note }) })
-      .then(answered, () => { throw Object.assign(new Error('the dashboard is offline'), { offline: true }); });
+      .then(answered, () => { throw Object.assign(new Error('the dashboard is offline'), { offline: true }); }).then((res) => res.json());
     /**
      * A box for words, keyed as Claude Code's prompt: Enter sends (`send`); Shift+Enter or Alt+Enter is a new line, and so is
      * Enter after a \ at the end, which it takes the place of. It grows with what is typed.
@@ -1916,7 +1926,12 @@
     // After a pick: the dashboard tells this page when its checkout asks the next question, and the page opens it.
     // Held, so the terminals taking the whole window can stop it: the user works there now, and a question opening over them would cut that off.
     let nextStream = null;
-    const awaitNext = () => { nextStream = listen('/api/pick-next', (next, stream) => { stream.close(); location.href = next.path; }); };
+    // Never in the middle of a word: letters typed while a page opens reach neither page. It opens once the user stops for a second.
+    let typedAt = 0;
+    const openNext = (path) => { const wait = typedAt + 1000 - Date.now(); if (wait > 0) setTimeout(openNext, wait, path); else location.href = path; };
+    addEventListener('input', () => { typedAt = Date.now(); });
+    addEventListener('message', (e) => { if (e.source === thread.contentWindow && e.data?.ghd === 'chat-typing') typedAt = Date.now(); });
+    const awaitNext = () => { nextStream = listen('/api/pick-next', (next, stream) => { stream.close(); openNext(next.path); }); };
     /** Everything of the page but its checkout's row and its ×: what a pick takes away (the row goes too, in done). */
     const reportParts = () => [...document.body.children, ...document.querySelector('main').children].filter((x) => x.tagName !== 'MAIN' && x.tagName !== 'SCRIPT' && x.id !== 'checkoutrow' && x.id !== 'trouble' && !x.classList.contains('closereport'));
     // The dashboard streams this decision's state: now, then every change. The page takes a pick only while an agent waits on it;
@@ -1975,17 +1990,63 @@
     const bar = el('div', '', '<button disabled title="Enter">Pick ⏎</button>');
     bar.id = 'pickbar';
     requestAnimationFrame(() => requestAnimationFrame(place));
+    /** The report goes away: a spinner, what was sent, what the agent said to it (`reply`), and that this checkout's next question opens here by itself, over its terminals. */
+    const waitNext = (what, reply) => {
+      nextStream?.close();
+      document.body.classList.remove('asking');
+      // The report goes, and its checkout's row with it: the terminals page under the spinner has the row. Taken off the
+      // page, not hidden: a frame left loaded would hold one of the two views of the checkout the browser keeps working.
+      for (const x of reportParts()) x.hidden = true;
+      const row = document.getElementById('checkoutrow');
+      const rowSrc = row.src;
+      row.removeAttribute('src');
+      row.hidden = true;
+      const wait = el('div', '', `<div class="spin"></div>${what ? `<p>Sent: <b>${esc(what)}</b></p>` : ''}${reply ? `<p class="reply"><b>Agent:</b> ${esc(reply)}</p>` : ''}<p>Waiting for this checkout's next question…</p>`);
+      wait.id = 'waitnext';
+      const terminals = document.createElement('iframe');
+      terminals.src = rowSrc.replace('?row=1', '');
+      terminals.title = "This checkout's terminals";
+      wait.append(terminals);
+      // Typing in its terminals: the frame takes the whole window, the terminals view, without loading again (the keys go on to
+      // the same tmux session). Its terminals page says so (public/terminal.ts); only that frame is listened to.
+      // The wait for the next question stops first: no question opens over the terminals as they grow, or after.
+      addEventListener('message', (e) => { if (e.source === terminals.contentWindow && e.data?.ghd === 'typing') { nextStream?.close(); terminals.classList.add('whole'); } });
+      document.getElementById('checkoutrow').after(wait);
+      scrollTo(0, 0);
+      awaitNext();
+    };
+    // The agent has not said yet whether its next decision stands: the answered report stays, under a banner. `afterHeld` runs once it said
+    // that nothing more is queued; a decision that is shown opens here by itself (awaitNext).
+    let held = false, afterHeld = null;
+    const agentWait = el('div', '', '<div class="spin"></div><div></div>');
+    agentWait.id = 'agentwait';
+    const holdFor = (st) => {
+      held = st.held;
+      agentWait.lastElementChild.textContent = st.needsTime ? `The agent needs time: ${st.needsTime}` : 'Waiting for agent response... This may take a few seconds.';
+      if (held) document.body.append(agentWait);
+      else if (!st.pendingHere) { agentWait.remove(); afterHeld?.(st.reply); afterHeld = null; }
+    };
     let built = false, sending = false, previousState, questionPending;
     listen('/api/pick-state', (st, stream) => {
-      // Withdrawn (its agent stopped waiting): nobody asks any more. The report alone, as a copy of it is.
-      if (st.state === 'stopped') { stream.close(); leaveAlone(); return; }
+      // Withdrawn (its agent stopped waiting): nobody asks any more. The report alone, as a copy of it is; taken back under the
+      // user's eyes, the next decision opens here.
+      if (st.state === 'stopped') {
+        stream.close();
+        // Said "It will take a while" here before: its answer closes the decision.
+        if (previousState === 'pending' && st.reply) { waitNext('', st.reply); return; }
+        leaveAlone(); if (previousState === 'pending') awaitNext(); return;
+      }
+      // Asked again under the user's eyes: its new version opens here.
+      if (previousState === 'pending' && st.state === 'replaced') { stream.close(); awaitNext(); return; }
       pendingHere = st.pendingHere;
+      holdFor(st);
       tabIcon(st.status);
       for (const b of document.querySelectorAll('button.next')) b.hidden = pendingHere > 0;
       // Still asking here, and it stopped taking a pick: drawn again from the top, read-only.
       if (!built) { built = true; build(st); }
       else if (previousState === 'pending' && st.state !== 'pending' && !sending) location.reload();
-      else if (questionPending !== st.questionPending) thread.src = thread.src;
+      // Not while it sends: loaded again, the chat never says that its words were taken, and this page waits for that for ever.
+      else if (!sending && questionPending !== st.questionPending) thread.src = thread.src;
       previousState = st.state;
       questionPending = st.questionPending;
     });
@@ -1997,6 +2058,8 @@
         const line = el('div', 'askstate', esc(why));
         line.append(' ', nextButton());
         head.prepend(line);
+        // Words or a note were sent from here, and the page loaded again: once the agent answered them and has nothing more to ask, it goes as after a pick.
+        if (held) afterHeld = (reply) => waitNext(now.answer, reply);
         if (now.state === 'answered') awaitNext();
         requestAnimationFrame(place);
       };
@@ -2004,12 +2067,14 @@
       document.body.classList.add('asking');
       document.body.append(bar);
       const [pickBtn] = bar.children;
-      const noteDraft = `ghd-draft:note:${askCheckout}/${askId}`;
+      // Under the decision, not this version of it: asked again while the user types, the new version opens with the words.
+      const noteDraft = `ghd-draft:note:${st.decision}`;
       const note = words('note with your pick (optional)', () => pickBtn.click(), noteDraft);
       // The keys stay in sight while something is typed: a hint inside the box would go with the first letter.
       const noteBox = el('div', 'notebox', '<small class="keys">⏎ pick · Shift+⏎ new line</small>');
       noteBox.prepend(note);
       bar.prepend(noteBox);
+      if (note.value) note.focus();
       bar.append(nextButton());
       document.addEventListener('click', (e) => {
         const part = e.target.closest('[data-side]');
@@ -2038,27 +2103,8 @@
       requestAnimationFrame(place);
       // Once the dashboard took the pick or the words, the report goes away: a spinner, what was sent and that this checkout's next question opens here by itself, over its terminals.
       const done = (what) => {
-        document.body.classList.remove('asking');
-        // The report goes, and its checkout's row with it: the terminals page under the spinner has the row. Taken off the
-        // page, not hidden: a frame left loaded would hold one of the two views of the checkout the browser keeps working.
-        for (const x of reportParts()) x.hidden = true;
-        const row = document.getElementById('checkoutrow');
-        const rowSrc = row.src;
-        row.removeAttribute('src');
-        row.hidden = true;
-        const wait = el('div', '', `<div class="spin"></div><p>Sent: <b>${esc(what)}</b></p><p>Waiting for this checkout's next question…</p>`);
-        wait.id = 'waitnext';
-        const terminals = document.createElement('iframe');
-        terminals.src = rowSrc.replace('?row=1', '');
-        terminals.title = "This checkout's terminals";
-        wait.append(terminals);
-        // Typing in its terminals: the frame takes the whole window, the terminals view, without loading again (the keys go on to
-        // the same tmux session). Its terminals page says so (public/terminal.ts); only that frame is listened to.
-        // The wait for the next question stops first: no question opens over the terminals as they grow, or after.
-        addEventListener('message', (e) => { if (e.source === terminals.contentWindow && e.data?.ghd === 'typing') { nextStream?.close(); terminals.classList.add('whole'); } });
-        document.getElementById('checkoutrow').after(wait);
-        scrollTo(0, 0);
-        awaitNext();
+        if (held) { document.body.classList.remove('asking'); bar.hidden = true; band.hidden = true; afterHeld = (reply) => waitNext(what, reply); awaitNext(); return; }
+        waitNext(what, '');
       };
       /*
        * Sent only once the dashboard took it. Until then the whole page says so: a big spinner, "Sending…", and while the
@@ -2073,7 +2119,7 @@
         const shade = el('div', '', `<div class="spin"></div><p>Sending <b>${esc(what)}</b>…</p><p class="retry"></p>`);
         shade.id = 'sending';
         document.body.append(shade);
-        const attempt = (retry) => send(pick, words).then(() => { shade.remove(); after(); if (words.trim()) location.reload(); else done(what); }, (err) => {
+        const attempt = (retry) => send(pick, words).then((st) => { shade.remove(); after(); holdFor(st); if (words.trim()) location.reload(); else done(what); }, (err) => {
           if (err.offline && retry < RETRIES) {
             shade.querySelector('.retry').textContent = `The dashboard does not answer. Retry ${retry + 1}/${RETRIES}`;
             setTimeout(() => attempt(retry + 1), RETRY_MS);

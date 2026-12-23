@@ -23,7 +23,7 @@ await scenario({
   smoke: 'the dashboard lists the scripted GitHub rows',
   live: 'record the questions the dashboard asks its models by itself',
   // The in-depth and stall judges are off under TWIN_SERVERS unless asked for. Fixed commit dates give fixed commit ids.
-  env: { TWIN_DEEP_JUDGE: 'true', GIT_AUTHOR_DATE: '2026-01-02T09:00:00Z', GIT_COMMITTER_DATE: '2026-01-02T09:00:00Z', BASH_SILENCE_DEPRECATION_WARNING: '1', PS1: '$ ' },
+  env: { TWIN_DEEP_JUDGE: 'true', DASHBOARD_AI_STRETCH: `\nTitle: ${asked.title}\n`, GIT_AUTHOR_DATE: '2026-01-02T09:00:00Z', GIT_COMMITTER_DATE: '2026-01-02T09:00:00Z', BASH_SILENCE_DEPRECATION_WARNING: '1', PS1: '$ ' },
   setup,
   session,
   check({ events, calls }) {
@@ -159,7 +159,7 @@ export function start(page) {
   };
 }
 
-async function session({ smoke, root, home, server, query, bashPane, begin, note, helper, event, toolUse, coopFrom, logTimes, stateOf, tmuxCommand, request, work, scripts, run }) {
+async function session({ smoke, root, home, server, query, bashPane, begin, note, helper, event, toolUse, coopFrom, stateOf, tmuxCommand, request, work }) {
   const checkout = name => join(home, 'Projects', name);
   const log = () => readFileSync(join(root, 'dashboard.log'), 'utf8');
   if (smoke) {
@@ -180,7 +180,9 @@ async function session({ smoke, root, home, server, query, bashPane, begin, note
   await row('pull-request-to-review', review, 'Review requested from me');
   await row('pull-request-mentioning-me', mentioned, 'Mentioned in this PR');
   await row('issue-assigned-to-me', assigned, 'Assigned to me');
-  await row('issue-mentioning-me', asked, 'Mentioned in this issue');
+  const [, again] = await helper('issue-mentioning-me',
+    input => about(asked, 'Mentioned in this issue')(input) || input.startsWith('You gave the answer below.'), swept);
+  assert.ok(again, 'An answer over the length limit was not asked for again');
 
   // What each pull request's two rows were told, as kept for the `bad` button: the same question, the same answer.
   const sent = subject => JSON.parse(readFileSync(join(root, 'dashboard/data/sent-prompts', `${createHash('md5').update(`status ${subject}`).digest('hex')}.json`), 'utf8'));
@@ -194,9 +196,16 @@ async function session({ smoke, root, home, server, query, bashPane, begin, note
   await helper('review-checkout', ...inDepth('release-dashboard-review'));
   await helper('checkout-without-a-pull-request', ...inDepth('release-dashboard-docs'));
 
+  begin('The user adds a TODO item to a checkout already judged');
+  const list = join(stateOf(checkout('release-dashboard-review')), 'todo.md');
+  const before = readFileSync(list, 'utf8');
+  const item = 'Check what the page shows when the chart code fails to load';
+  await request('POST', query('/api/todo-add', { subject: page('pull', review), field: 'item' }), { _todoNew: { item } });
+  note('The user added to the checklist of pull request 51', item);
+  await helper('review-checkout-again', input => input.startsWith('# What changed since your last answer'), () => swept() && readFileSync(list, 'utf8') !== before);
+
   begin('The agent ends its turn with a watcher running');
   coopFrom(bashPane, 'link-fixer', 'The link test fails on links saved by name.');
-  logTimes(run('sh', [join(scripts, 'coop'), 'new']));
   toolUse('Bash', { command: 'gh pr checks 42 --watch', run_in_background: true }, () => 'Command running in background with ID: checks1');
   event('Notification', { notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
   const verdict = () => Object.entries(existsSync(join(root, 'dashboard/data/turn-stalls.json')) ? JSON.parse(readFileSync(join(root, 'dashboard/data/turn-stalls.json'), 'utf8')) : {})

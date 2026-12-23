@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { cpSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -37,6 +38,12 @@ export async function startDashboard(root, machine, operation) {
   }
   symlinkSync(fileURLToPath(new URL('node_modules', project)), join(serverPath, 'node_modules'), 'dir');
   mkdirSync(join(serverPath, 'data'));
+  // The A/B servers start every in-depth check afresh, for their cache. Here it goes on with its session, as on a user's machine.
+  const judge = join(serverPath, 'server/data/deep-judge.ts');
+  const source = readFileSync(judge, 'utf8');
+  const fresh = "const SESSIONS = process.env.TWIN_SERVERS !== 'true';";
+  assert.ok(source.includes(fresh), 'deep-judge.ts no longer turns sessions off with this line');
+  writeFileSync(judge, source.replace(fresh, 'const SESSIONS = true;'));
   // Keep both listeners on loopback. Shorten the fallback poll on hosts without
   // recursive file watching. The real discovery, watchers and routes still run.
   const preload = join(serverPath, 'test-listeners.mjs');
