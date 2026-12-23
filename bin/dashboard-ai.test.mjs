@@ -445,14 +445,14 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     assert.match(start.map(result => result.hookSpecificOutput?.additionalContext ?? '').join(''), /Q: ChatGBT, do saved report links still open\?/);
     toolUse('Read', { file_path: readme }, () => {
       const earlier = process.env.TMUX_PANE;
-      const action = record('coop-entry', { terminal: bashTerminal, text: `sh scripts/coop log ${bashTerminal} "Checked that saved report links still work."` });
+      const action = record('coop-entry', { terminal: bashTerminal, text: `sh scripts/coop log ${bashTerminal} "Shortened the footer text."` });
       process.env.TMUX_PANE = bashPane;
-      try { withOperation(action, () => run('sh', [join(scripts, 'coop'), 'log', bashTerminal, 'Checked that saved report links still work.'])); }
+      try { withOperation(action, () => run('sh', [join(scripts, 'coop'), 'log', bashTerminal, 'Shortened the footer text.'])); }
       finally { process.env.TMUX_PANE = earlier; }
       return readFileSync(readme, 'utf8');
     });
     const coop = bash('sh scripts/coop new', () => run('sh', [join(scripts, 'coop'), 'new']));
-    const logTime = new RegExp(`^(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d) \\[${bashTerminal}\\] Checked that saved report links still work`, 'm').exec(coop)?.[1];
+    const logTime = new RegExp(`^(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d) \\[${bashTerminal}\\] Shortened the footer text`, 'm').exec(coop)?.[1];
     assert.ok(logTime, 'The cooperation log did not show the other terminal’s entry');
     secrets.push([logTime, '2026-01-02 12:00']);
 
