@@ -9,7 +9,7 @@ Each of the agent's actions below (its tool calls since it last wrote to the coo
 - "started": a command it left running that holds a port or keeps the CPU busy, as it is listed: a server, or a build, a test run or a benchmark in the background. Not one that ended.
 - Any other such action goes in "ran", the command as it is listed.
 - Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
-- Waiting in the background affects no one: `updates wait`, `sleep`, `tail -f`.
+- Waiting in the background affects no one: `sleep`, `tail -f`.
 
 # A restart and an install go in the log
 
@@ -35,10 +35,10 @@ GOOD:
 
 Actions:
   Bash (in the background): cd /tmp/demo && python3 -m http.server 8931
-  Bash (in the background): sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait
+  Bash (in the background): tail -f /tmp/demo/server.log
   Bash: yarn test
 BAD:
-{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait", "yarn test"]}
+{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["tail -f /tmp/demo/server.log", "yarn test"]}
 GOOD:
 {"edited": [], "ran": [], "started": ["cd /tmp/demo && python3 -m http.server 8931"]}
 

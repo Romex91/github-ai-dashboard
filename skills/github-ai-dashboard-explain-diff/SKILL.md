@@ -48,7 +48,6 @@ report option --report review-dirty-checkout --letter B --name "Commit changes" 
 report option --report review-dirty-checkout --letter C --name "Cancel deep dive" --summary "Leave the checkout as it is and end this review."
 report steps --report review-dirty-checkout --step "Run git status and inspect the listed paths" --outcomes "Discard the listed changes,Commit the listed changes,Stop and leave all files in place"
 report ask --report review-dirty-checkout
-sh "$SKILL/scripts/updates" wait
 ```
 
 Execute only the chosen action. Recheck status before resuming and pin the resulting HEAD after a commit. If status changes while the decision waits, show the new list before acting on it.
@@ -135,7 +134,6 @@ report code --report checkout-retry --file "$file" --old-version "file:$SNAPSHOT
 report note --report checkout-retry --section s1 --file "$file" --label "One retry after timeout" --new-line-containing "retryOnce()" --new-note "Can repeat a slow request"
 report show --report checkout-retry
 report ask --report checkout-retry
-sh "$SKILL/scripts/updates" wait
 ```
 
 For an added or deleted file use an empty snapshot on the missing side. When edits overlap, rebuild the candidate and the hunk against the latest review state before showing it. Generate and compare the snapshots locally. One `report ask` publishes the pair and opens its discussion.
@@ -146,7 +144,7 @@ Run `report ask` for every chunk, in order, before the first pick. After each an
 
 For each chunk:
 
-1. **Publish its decision** with `report ask --report scan-timeout`. Keep A and B in base/candidate order. Use **Keep Current** for A and a short description of the proposed behavior for B. Start `sh "$SKILL/scripts/updates" wait` immediately after publishing and again after each reply.
+1. **Publish its decision** with `report ask --report scan-timeout`. Keep A and B in base/candidate order. Use **Keep Current** for A and a short description of the proposed behavior for B.
 2. **A drops the hunk.** In a PR review, discard the isolated candidate. In a checkout review, reverse the verified patch in the review worktree and keep the result for the next hunk.
 3. **B keeps the hunk.** In a checkout review, leave the hunk in the review worktree for subsequent decisions. In a PR review, verify the isolated worktree contains exactly the candidate. Run `git stash push -u -m "$review_label"` there, record the stash object ID, verify the stash patch and advance. Accumulate the accepted changes and record their stash IDs. Keep the source branch and existing stashes as they are during the walkthrough. For a checkout review, hold the rolling candidate in the review worktree and stash its final patch for the delivery decision.
 4. **An alternative or a typed answer:** a question gets `report answer-question`. For a change, run `report let-user-know-it-needs-time`, revise the same decision and diff, and ask again under the same report name: it opens before the decisions still waiting. If the revision affects another queued chunk, regenerate that chunk and ask it again too.

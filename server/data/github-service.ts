@@ -36,7 +36,7 @@ import { sentPrompt, writeRule, type BadOutput } from './bad-output.ts';
 import { sentFor, sentSubject } from './sent-prompts.ts';
 import { fetchStacks, prStacks, type RemoteStacks } from './stacks.ts';
 import { models } from './models.ts';
-import { backgroundWork, createSession, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present } from './tmux.ts';
+import { backgroundWork, createSession, installCommand, killAll, newLines, renameAutoNamed, screenOf, screens, sessions as terminalsOf, withSessions, type Present, typeToAgent } from './tmux.ts';
 import { NEW_LINES_SHOWN, sessionStates, statusLines, takeTodoChanges, writeTodoList, type AskedChange, type SessionState, type StatusLine } from './checkout-status.ts';
 import { PortForwards, type DisplayPort } from './port-forwards.ts';
 import type { MainPort } from './peer.ts';
@@ -1952,11 +1952,23 @@ export class GithubService {
     if (!option && !words) throw new Error('Pick an option or write something.');
     const text = option ? `${option.key}: ${option.name}${words ? ` — ${words}` : ''}` : words;
     await answerArtifact(addr, id, text, words);
+    this.tellAgent(addr, artifact, `My answer on "${artifact.title}": ${text}`);
     this.noteAnswer(addr, Date.now());
     // A pick is a touch of the checkout, like opening its artifact (the Decisions order, part 6).
     this.noteActive(addr, 'artifact', id);
     await this.scanArtifacts();
     this.restateAt(addr);
+  }
+
+  /**
+   * What the user wrote or picked on the dashboard, typed into the terminal of the agent it is for. The page does not
+   * wait for it. Not typed where that is not safe (typeToAgent): the answer's file is there already, and the skill's hook
+   * reads it to the agent at its next step. `My answer on "` and `My reply on "` start it: prompt-questions.ts knows them.
+   */
+  private tellAgent(addr: string, { terminalId, title }: Artifact, words: string): void {
+    void typeToAgent(addr, terminalId, words)
+      .then((typed) => { if (!typed) console.log(`not typed to its agent, which hears it from its hook: the answer on "${title}" in ${addr}`); })
+      .catch(reportFailure);
   }
 
   /** The row of the checkout at `addr`, judged; undefined while it has none. */
@@ -2113,15 +2125,14 @@ export class GithubService {
 
   /**
    * The user's reply in a question's thread, kept with its newest answer,
-   * where the agent that answered finds it: its hooks while it works, its
-   * `updates wait` (the skill) while it is idle. Nothing is typed into its
-   * terminal: a typed line joined a draft of the user's there (2026-12-15).
+   * and typed to the agent that answered.
    */
   async replyTo(addr: string, id: string, text: string): Promise<QuestionThread> {
     if (!text.trim()) throw new Error('An empty reply.');
     const { row } = await this.threadOf(addr, id);
     if (row.terminated) throw new Error('This question’s terminal has ended.');
     await replyArtifact(addr, row.artifact.id, text, Date.now());
+    this.tellAgent(addr, row.artifact, `My reply on "${row.artifact.question}": ${text}`);
     // Waiting on the agent from now: the Questions column says so on every page, before the next read lists the mark.
     this.artifacts = this.artifacts.map((each) => (each.addr === addr && each.artifact.id === row.artifact.id ? { ...each, artifact: { ...each.artifact, replied: true } } : each));
     this.artifactsAt.set(addr, Date.now());

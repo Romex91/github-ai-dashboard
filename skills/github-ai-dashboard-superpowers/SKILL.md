@@ -82,10 +82,9 @@ report option --report review --letter A --name "Run now" --summary "I wait for 
 report option --report review --letter B --name "Run during review" --summary "Review starts now. Failures may require another pass." --recommended
 report steps --report review --step "Open the review request" --outcomes "All results available,Full suite pending"
 report ask --report review
-sh "$SKILL/scripts/updates" wait
 ```
 
-Reuse the report name after feedback to keep the discussion. Use `--new-decision` for a separate topic. Start `updates wait` after publishing and again after handling each notice.
+Reuse the report name after feedback to keep the discussion. Use `--new-decision` for a separate topic. The user's answer reaches you by itself: end your turn, or go on with other work.
 
 Paste PR and reference URLs directly into report prose. Keep literal URLs in backticks.
 

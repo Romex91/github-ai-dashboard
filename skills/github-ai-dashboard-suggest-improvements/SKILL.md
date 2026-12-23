@@ -59,7 +59,6 @@ Your wait: {red:every idea once}, then seconds.
 Wasted: {red:up to all the rest}, if a pick changes them (you wait for their rebuild) or you stop early."
 report steps --report ideas-queue --step "Pick on the first idea, and the pick leaves the second one unchanged" --outcomes "You wait while the second idea is built,The second idea opens within seconds,The second idea opens within seconds"
 report ask --report ideas-queue --new-decision
-sh "$SKILL/scripts/updates" wait
 ```
 
 Recommend neither: the budget is the user's. Log the two answers with `coop log`, then collect the ideas.

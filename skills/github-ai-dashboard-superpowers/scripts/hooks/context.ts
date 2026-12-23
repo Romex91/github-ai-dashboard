@@ -73,8 +73,6 @@ export interface HookContext {
   unlogged: string[];
   /** The reports a background `report ask` is checking (Transcript.asking). */
   asking: string[];
-  /** The latest `updates wait` was sent off with `&` (Transcript.waitSentOff). */
-  waitSentOff: boolean;
   /** The user's answers to its decisions, a pick or words, on every version: one asked again was answered before. */
   answers: { title: string; text: string; at: number }[];
   /** This terminal's artifacts, reports and answers to the user's questions among them. */
@@ -199,7 +197,7 @@ export function waitingDecisions(input: Pick<HookInput, 'session_id' | 'cwd'>): 
 
 /**
  * scripts/report ask writes `ask` into the artifact's folder, the dashboard `answer` on a pick, and report withdraw `stopped`.
- * An ask from before picks came through `updates wait` carries the pid of the process that waited for it: gone, it waits no more.
+ * An ask from before picks came by themselves carries the pid of the process that waited for it: gone, it waits no more.
  */
 export function live(folder: string): boolean {
   if (!existsSync(join(folder, 'ask')) || existsSync(join(folder, 'answer')) || existsSync(join(folder, 'stopped'))) return false;
@@ -229,8 +227,6 @@ export interface Transcript {
   running: string[];
   /** The agent's tool calls since its last `coop log` (all of them when it never logged), one line each, and those before it still running with no PID logged. */
   unlogged: string[];
-  /** Whether the latest `updates wait` was sent off with `&` inside a command: alive, but its end wakes no one. */
-  waitSentOff: boolean;
   /** The reports a background `report ask` is checking right now, by the title they will be attached under. */
   asking: string[];
 }
@@ -247,9 +243,9 @@ function pidsIn(line: string): number {
 /** A command up to where it waits for its own `&` jobs or kills them: those have ended when it returns. */
 const ENDS_JOBS = /^[\s\S]*(?:^|[;&|(\n])\s*(?:wait|kill(?! -0))\b/;
 /** Left running, but nothing another agent would kill. */
-const LISTENS = /scripts\/updates wait\b|\breport ask\b|\/coop monitor\b|^\s*(sleep|tail)\b/;
+const LISTENS = /\breport ask\b|\/coop monitor\b|^\s*(sleep|tail)\b/;
 
-const pick = ({ said, goal, lastMessage, running, unlogged, asking, waitSentOff }: Transcript): Pick<HookContext, 'said' | 'goal' | 'lastMessage' | 'running' | 'unlogged' | 'asking' | 'waitSentOff'> => ({ said, goal, lastMessage, running, unlogged, asking, waitSentOff });
+const pick = ({ said, goal, lastMessage, running, unlogged, asking }: Transcript): Pick<HookContext, 'said' | 'goal' | 'lastMessage' | 'running' | 'unlogged' | 'asking'> => ({ said, goal, lastMessage, running, unlogged, asking });
 
 export function readTranscript(transcript: string): Transcript {
   const said: Said[] = [];
@@ -269,7 +265,6 @@ export function readTranscript(transcript: string): Transcript {
   /** Background shells: task id -> tool call id, and the calls whose shell has ended. */
   const callOf = new Map<string, string>();
   const over = new Set<string>();
-  let waitSentOff = false;
   const spoke = (one: Omit<Said, 'at'>, at: string): void => {
     said.push({ ...one, at: Date.parse(at) }); lastMessage = ''; heard = true;
   };
@@ -336,14 +331,12 @@ export function readTranscript(transcript: string): Transcript {
           // Reading the log (`coop new`, `read`) never counts as a change (the user, 2026-12-15).
           else if (!/\/coop\b/.test(ran)) calls.push(call);
         }
-        const command = part.type === 'tool_use' && part.name === 'Bash' ? String(part.input?.command ?? '').replace(HEREDOC, '') : '';
-        if (/scripts\/updates wait\b/.test(command)) waitSentOff = sendsOff(command) && part.input?.run_in_background !== true;
       }
     }
   }
   const unlogged = calls.filter((one) => !(one.logged && over.has(one.id)))
     .map((one) => `${one.tool}${!one.left ? '' : over.has(one.id) ? ' (in the background, ended)' : ' (in the background)'}: ${one.text}`);
-  return { said, goal, lastMessage, lastMessageAt, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
+  return { said, goal, lastMessage, lastMessageAt, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()] };
 }
 
 // `node context.ts <hook input as JSON>`: print the context a hook would get.

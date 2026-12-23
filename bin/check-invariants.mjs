@@ -1602,14 +1602,13 @@ check('the A/B containers can only "ssh" to the fake host',
         && /context\.unlogged\.length > 0 \? \[judgeLog\(\)\] : \[\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
       'the last message judged against 40 log lines: a change it left out went unlogged');
   }
-  // One waiting command per agent (the user, 2026-12-16): report ask returns once asked, and the pick reaches the agent
-  // through updates wait, which question notice feeds; no process of the ask waits, so nothing tracks how it was started.
-  check('report ask returns once asked; the pick reaches the agent through updates wait',
+  // No agent keeps a listener (the user, 2026-12-23): the dashboard types the answer into its terminal, as the user would.
+  check('report ask returns once asked; the dashboard types the answer into the agent\'s terminal',
     !/setTimeout\(done, 1000\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
       &&  /The user \$\{isPick\(folder, answer\) \? 'picked' : 'replied'\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
-      && /-o -name answer \\\) -newer "\$pid_file"/.test(read('skills/github-ai-dashboard-superpowers/scripts/updates'))
+      && (svc.match(/^    this\.tellAgent\(addr, /gm) ?? []).length === 2
       && !/untracked/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
-    'an agent keeps a second waiting shell per decision, or a pick reaches nobody');
+    'an answer on the dashboard reaches nobody until the user types in the terminal');
   // An agent's turn is told by its hooks, not by what its terminal prints (2026-12-15: two agents had ended, the
   // row read "Working..." because a third printed). One status for the checkout (the user, same day). The hooks write sessions/<terminal>, the service reads it on each look.
   const turnState = read('skills/github-ai-dashboard-superpowers/scripts/hooks/turn-state.ts');
@@ -2019,20 +2018,6 @@ check('an attached artifact reaches an open page: the watches report it, and the
   && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
   && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);\n/.test(read('server/render/tray-html.ts')),
   'a new artifact shows only after a reload, or the tray draws two cells with one id');
-// An `updates wait` sent off with `&` is alive but wakes no one: the stop hook catches it (the user, 2026-12-15).
-{
-  const { readTranscript } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts');
-  const { writeFileSync, rmSync } = await import('node:fs');
-  const file = `${(await import('node:os')).tmpdir()}/wait-${process.pid}.jsonl`;
-  const call = (command, background) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command, run_in_background: background } }] } });
-  const sentOff = (...rows) => { writeFileSync(file, rows.join('\n') + '\n'); return readTranscript(file).waitSentOff; };
-  const W = 'sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait';
-  const ok = sentOff(call(`${W} &`, false)) === true && sentOff(call(W, true)) === false && sentOff(call(`${W} &`, false), call(W, true)) === false;
-  rmSync(file, { force: true });
-  check('an updates wait started with & is caught: alive, so the pid check passes, but it wakes no one',
-    ok && /if \(context\.waitSentOff\) \{/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
-    'an agent that ran updates wait & ends its turn and never hears the user\'s reply');
-}
 // Reading the log (`coop new`, `coop read`) never trips 'coop log written' (the user, 2026-12-15).
 // By any path: `$S/coop log` through a variable counts too (roman-cc, 2026-12-16: an agent was told six times to log what it had logged).
 check('a coop command, by any path, is never an unlogged action',
@@ -2055,16 +2040,27 @@ check('a reload opens on the last tab: the server reads the tab cookie, the page
     && /document\.cookie = 'tab=' \+ \$_tab/.test(read('server/render/dashboard-html.ts'))
     && !/localStorage\.(get|set)Item\('tab'/.test(read('server/render/dashboard-html.ts')),
   'every reload shows Pull Requests first, then jumps to the tab the user was on');
-// The other agents' log lines wake no idle agent (the user, 2026-12-15): it hears of them when its next turn starts.
-check('updates wait ends only on a reply of the user\'s, never on another agent\'s log line',
-  !/coop|cooperation/.test(read('skills/github-ai-dashboard-superpowers/scripts/updates').split('\nset -eu')[1]),
-  'every agent in the checkout wakes on every log line any agent writes');
-// A reply in a question's thread reaches an idle agent through its own `updates wait`, never as keys typed into
-// its terminal: a typed line joined the user's half-written draft there and went out with it (2026-12-15).
-check('a reply in a question\'s thread is never typed into a terminal; an agent stops only with its updates wait running',
-  !/typePrompt|send-keys', '-t', session\.pane, '-l'/.test(read('server/data/tmux.ts') + svc)
-  && /if \(!pid \|\| spawnSync\('kill', \['-0', pid\]\)\.status !== 0\) \{/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
-  'a reply typed into a terminal goes out with whatever the user was typing there, or an idle agent never hears of it');
+// The other agents' log lines wake no idle agent (the user, 2026-12-15): only what the user said is typed.
+// A typed line joined the user's half-written draft and went out with it (2026-12-15), and an Enter on a permission question is a yes.
+{
+  const { readBox, holds } = await import('../server/data/claude-box.ts');
+  const ruler = '\x1b[38;5;245m' + '─'.repeat(60);
+  const boxed = (first, ...rest) => readBox(['⏺ Done', ruler, first, ...rest, ruler, '\x1b[39m  manual mode on', ''].join('\n'));
+  const stashed = readBox([ruler, '\x1b[39m❯\u00a0', ruler, '  \x1b[38;5;240m◐ medium · draft stashed'].join('\n'));
+  const tm = read('server/data/tmux.ts');
+  check('the dashboard types to an agent only into its input box, a draft put aside first, and sends only what it reads back there',
+    boxed('\x1b[39m❯\u00a0\x1b[38;5;240mTry "fix typecheck errors"\x1b[39m')?.text === ''
+      && boxed('\x1b[39m❯\u00a0my half draft', '  second line')?.text === 'my half draft\n  second line'
+      && boxed('\x1b[38;5;240m❯\u00a0\x1b[39mhalf draft')?.text === 'half draft'
+      && stashed?.text === '' && stashed.stashed
+      && readBox(['  tmux focus-events off · draft stashed', ruler, '❯\u00a0', ruler].join('\n'))?.stashed && !readBox(['⏺ I saw draft stashed there', ruler, '❯\u00a0', ruler].join('\n'))?.stashed
+      && readBox(` Do you want to proceed?\n ❯ 1. Yes\n   2. No`) === null && boxed(' ❯ 1. Yes') === null && readBox('bash-5.2$ ') === null
+      && holds({ text: 'B:\n  Blue' }, 'B: Blue') && !holds({ text: 'ftB: Blue' }, 'B: Blue') && !holds({ text: '' }, 'B: Blue')
+      && /if \(!now\.box \|\| \(now\.box\.text && now\.box\.stashed\)\) return false;/.test(tm)
+      && /const typed = await until\(\(box\) => holds\(box, text\)\);\n  if \(!typed\) return giveUp\(\);\n  await press\('Enter', typed\);/.test(tm)
+      && (svc.match(/typeToAgent\(/g) ?? []).length === 1,
+    'an answer goes out with the user\'s half-written draft, or says yes to a permission question');
+}
 check('fresh is per terminal: the newest version of that terminal\'s latest work, measured from its newest artifact, unseen since the user typed THERE; a superseded version opens its own kept copy',
   // per terminal AND per list: answers and files each measured from their own newest, so a report never folds an answer away
   /const newest = all\.find\(\(each\) => each\.terminalId === artifact\.terminalId && !each\.question === !artifact\.question\)!;/.test(artifactsSrc)

@@ -61,8 +61,6 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   const partial = stop('I am still checking.');
   assert.match(partial.reason, /Q: Second  question\?/);
   assert.doesNotMatch(partial.reason, /ChatGBT/);
-  mkdirSync(join(state, 'updates'), { recursive: true });
-  writeFileSync(join(state, 'updates', '_1@1'), String(process.pid));
   assert.equal(stop('Q: Second  question?\nA: The second answer.'), null);
 
   // Exercise the real dashboard registration and listing shell commands against this fixture.
@@ -97,17 +95,21 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   writeFileSync(join(purePick, 'ask'), '{"options":[{"key":"A","name":"Tabs"}]}');
   await api.answer(dir, '20260101-010102-501', 'A: Tabs');
   rmSync(join(purePick, 'held'));
-  const notice = run('sh', ['scripts/updates', 'wait']);
+  // The dashboard typed the last one: the hook hands over the words with what to do, once, and takes no typed answer for a new question.
+  const typed = JSON.stringify({ ...hook, hook_event_name: 'UserPromptSubmit', prompt: 'My answer on "Decide: Menu": Shoud we\nkeep the menu?' });
+  assert.equal(run(process.execPath, ['scripts/hooks/prompt-questions.ts'], typed), '');
+  const told = () => { const out = run(process.execPath, ['scripts/hooks/notices.ts'], typed); return out && JSON.parse(out).hookSpecificOutput.additionalContext; };
+  const notice = told();
   assert.match(notice, /Q:  First reply  \nA:/);
   assert.match(notice, /Q: Second reply\nwith a typo teh\nA:/);
   assert.match(notice, /Q: Shoud we\nkeep the menu\?\nA:/);
   assert.doesNotMatch(notice, /^Q: A: Tabs/m);
+  assert.doesNotMatch(told(), /First reply|Tabs/, 'Told once');
   const oneReply = stop('Q:  First reply  \nA: First response.');
   assert.doesNotMatch(oneReply.reason, /First reply/);
   assert.match(oneReply.reason, /Second reply/);
   let visible = await api.overview(null, [dir]);
   assert.ok(visible.some(row => row.artifact.question?.startsWith('ChatGBT') && row.artifact.replied));
-  writeFileSync(join(state, 'updates', '_1@1'), String(process.pid));
   assert.equal(stop('Q: Second reply\nwith a typo teh\nA: Second response.\n\nQ: Shoud we\nkeep the menu?\nA: Yes.\nhttps://example.org/artifact'), null);
   visible = await api.overview(null, [dir]);
   assert.ok(!visible.some(row => row.artifact.replied));
@@ -122,7 +124,6 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   visible = await api.overview(null, [dir]);
   assert.equal(visible.filter(row => row.artifact.question === 'Again?').length, 1);
   writeTranscript(first, assistant('Q: Again?\nA: Second answer.'), assistant('Finished.'));
-  writeFileSync(join(state, 'updates', '_1@1'), String(process.pid));
   assert.equal(run(process.execPath, ['scripts/hooks/stop-hook.ts'],
     JSON.stringify({ ...hook, last_assistant_message: 'Finished.', stop_hook_active: true })), '');
   visible = await api.overview(null, [dir]);

@@ -286,7 +286,7 @@ done`, ids, `clear ${ids.length} artifacts`);
 
 /**
  * The user's pick for a decision asked with `report ask`: written to the
- * artifact's `answer` file, which the waiting agent reads. Its `held`
+ * artifact's `answer` file, which the skill's hooks read. Its `held`
  * mark keeps the page open until that agent says what is next (hooks/chain.ts).
  */
 export async function answer(addr: string, id: string, text: string, question = ''): Promise<void> {

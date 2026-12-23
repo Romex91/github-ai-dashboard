@@ -134,7 +134,7 @@ FINISH
   report attach --report r [--artifact-title "Headline"]   defaults to the report title
   report ask --report pick-layout [--new-decision] [--artifact-title "Headline"]
          One AI review per report per session. Structure and rendering checked every time.
-         Checks and attaches a decision, replacing its pending version. Read the pick with scripts/updates wait.
+         Checks and attaches a decision, replacing its pending version. The user's answer reaches you by itself, idle or not.
          Another one pending? This one is queued behind it, and the user sees one at a time. Ask them in the order to answer.
          Continues this decision. Use --new-decision to start with an empty chat.
   After every answer the user waits on that page for one of these. A pick without words waits 10 seconds, then the queue is discarded:
@@ -221,7 +221,7 @@ function afterAnswer(command, rest) {
     const page = join(dirOf(held.report), 'report.html');
     copyFileSync(join(held.folder, 'file', meta.file), page);
     say(`asked ${postDecision(held.report, page, held.title, JSON.parse(said('ask')), '', meta.chat_since)}: ${held.title}, with your answer`);
-    say('scripts/updates wait');
+    say(ANSWER_COMES);
   } else {
     release(where.dir, where.terminalId);
     if (command === 'discard-queue') for (const one of queue) stop(one, 'outdated');
@@ -359,6 +359,8 @@ const words = (s) => String(s ?? '').replace(/<[^>]*>/g, ' ').trim().split(/\s+/
  * copy with a click (a branch, a commit, a command): it is not counted, but it
  * must be closed, and stay at most 18 words itself.
  */
+/** Said after each ask: an agent that polls, or sleeps, waits for nothing. */
+const ANSWER_COMES = 'The answer reaches you by itself: go on with other work, or end your turn.';
 function limit(what, s, max) {
   const parts = s.split('`');
   if (parts.length % 2 === 0) refuse(`${what} has an unclosed backtick: \`text to copy\` needs one before and one after`);
@@ -1451,7 +1453,7 @@ async function main() {
     const id = postDecision(slug, out, title, ask, queued, history?.since || new Date().toISOString().replace(/\.\d+Z$/, 'Z'));
     if (older) stop(older, 'replaced');
     say(queued ? `queued ${id}: ${title} (the user sees it after "${shown.title}")` : `asked ${id}: ${title}`);
-    say('scripts/updates wait');
+    say(ANSWER_COMES);
     return;
   }
   if (command === 'withdraw') {

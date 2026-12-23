@@ -4,7 +4,7 @@ Content delivered to the scripted main agent and prompts supplied by the dashboa
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 12 | 24 | 43630 | 11890 | 2655 | $0.1941 |
+| 12 | 24 | 45947 | 9533 | 3042 | $0.2070 |
 
 ## Dashboard startup
 
@@ -730,15 +730,6 @@ Yes. A saved link opens the attached report.
 }
 ```
 
-**Hook output**
-
-```json
-{
-  "decision": "block",
-  "reason": "Before stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
-}
-```
-
 ## The agent asks for a decision
 
 ### Agent response
@@ -1138,7 +1129,7 @@ Forwarded ports: 7777, 7778
 
 ```text
 asked 20260102-120024-42173: Decide: When should smoke tests run?
-scripts/updates wait
+The answer reaches you by itself: go on with other work, or end your turn.
 ```
 
 ## Another question arrives while the decision is pending
@@ -1308,7 +1299,7 @@ How long does the smoke check take?
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
     "permissionDecision": "deny",
-    "permissionDecisionReason": "Ask on the dashboard with `node \"/Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report\" ask --report <name>`, then `sh \"/Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates\" wait`. See Decisions in SKILL.md for a complete example."
+    "permissionDecisionReason": "Ask on the dashboard with `node \"/Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report\" ask --report <name>`. See Decisions in SKILL.md for a complete example."
   }
 }
 ```
@@ -1706,7 +1697,7 @@ Forwarded ports: 7777, 7778
 
 ```text
 queued 20260102-120036-42186: Decide: Which smoke check should we open first? (the user sees it after "Decide: When should smoke tests run?")
-scripts/updates wait
+The answer reaches you by itself: go on with other work, or end your turn.
 ```
 
 ### Bash call
@@ -1734,7 +1725,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.788k-input-tokens-0.02k-output-tokens
+##### stop-hook-sonnet-2.742k-input-tokens-0.064k-output-tokens
 
 **System prompt**
 
@@ -1765,7 +1756,7 @@ Each of the agent's actions below (its tool calls since it last wrote to the coo
 - "started": a command it left running that holds a port or keeps the CPU busy, as it is listed: a server, or a build, a test run or a benchmark in the background. Not one that ended.
 - Any other such action goes in "ran", the command as it is listed.
 - Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
-- Waiting in the background affects no one: `updates wait`, `sleep`, `tail -f`.
+- Waiting in the background affects no one: `sleep`, `tail -f`.
 
 # A restart and an install go in the log
 
@@ -1791,10 +1782,10 @@ GOOD:
 
 Actions:
   Bash (in the background): cd /tmp/demo && python3 -m http.server 8931
-  Bash (in the background): sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait
+  Bash (in the background): tail -f /tmp/demo/server.log
   Bash: yarn test
 BAD:
-{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait", "yarn test"]}
+{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["tail -f /tmp/demo/server.log", "yarn test"]}
 GOOD:
 {"edited": [], "ran": [], "started": ["cd /tmp/demo && python3 -m http.server 8931"]}
 
@@ -2333,41 +2324,29 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 ```json
 {
   "decision": "block",
-  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html\n\nBefore stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html"
 }
 ```
 
 ## The user picks an option and replies in Questions
 
-### Bash call
+### User typed
+
+```text
+My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
+```
+
+#### UserPromptSubmit → `notices`
+
+**Hook output**
 
 ```json
 {
-  "command": "sh scripts/updates wait",
-  "run_in_background": true
+  "hookSpecificOutput": {
+    "hookEventName": "UserPromptSubmit",
+    "additionalContext": "The user picked \"B: Review during smoke tests\" on \"Decide: When should smoke tests run?\".\n\nIf you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision`: \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what takes time>\"`: the user sees why they wait. Then run another one, or `ask --report smoke` once you rebuilt it."
+  }
 }
-```
-
-#### Tool result
-
-```text
-Command running in background with ID: wait1
-```
-
-### Background notification
-
-```text
-<task-notification>
-<task-id>wait1</task-id>
-<output>
-The user picked "B: Review during smoke tests" on "Decide: When should smoke tests run?".
-
-If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:
-- `answer-question "<your answer>"`: "Decide: When should smoke tests run?" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
-- `show-next-decision`: "Decide: When should smoke tests run?" closes: you have nothing more to ask there.
-- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report smoke` once you rebuilt it.
-</output>
-</task-notification>
 ```
 
 ### Bash call
@@ -2384,34 +2363,24 @@ If you don't answer immediately without thinking, the user will have to wait! To
 "Decide: When should smoke tests run?" is closed.
 ```
 
-### Bash call
+### User typed
+
+```text
+My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
+the same report link?
+```
+
+#### UserPromptSubmit → `notices`
+
+**Hook output**
 
 ```json
 {
-  "command": "sh scripts/updates wait",
-  "run_in_background": true
+  "hookSpecificOutput": {
+    "hookEventName": "UserPromptSubmit",
+    "additionalContext": "Copy each question byte for byte (spelling, punctuation, line breaks).\n\nQ: Shoud I reopen\nthe same report link?\nA: <your answer>"
+  }
 }
-```
-
-#### Tool result
-
-```text
-Command running in background with ID: wait2
-```
-
-### Background notification
-
-```text
-<task-notification>
-<task-id>wait2</task-id>
-<output>
-Copy each question byte for byte (spelling, punctuation, line breaks).
-
-Q: Shoud I reopen
-the same report link?
-A: <your answer>
-</output>
-</task-notification>
 ```
 
 ### Agent response
@@ -2424,7 +2393,7 @@ A: Yes, reopen the same link.
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.85k-input-tokens-0.02k-output-tokens
+##### stop-hook-sonnet-2.759k-input-tokens-0.177k-output-tokens
 
 **System prompt**
 
@@ -2455,7 +2424,7 @@ Each of the agent's actions below (its tool calls since it last wrote to the coo
 - "started": a command it left running that holds a port or keeps the CPU busy, as it is listed: a server, or a build, a test run or a benchmark in the background. Not one that ended.
 - Any other such action goes in "ran", the command as it is listed.
 - Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
-- Waiting in the background affects no one: `updates wait`, `sleep`, `tail -f`.
+- Waiting in the background affects no one: `sleep`, `tail -f`.
 
 # A restart and an install go in the log
 
@@ -2481,10 +2450,10 @@ GOOD:
 
 Actions:
   Bash (in the background): cd /tmp/demo && python3 -m http.server 8931
-  Bash (in the background): sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait
+  Bash (in the background): tail -f /tmp/demo/server.log
   Bash: yarn test
 BAD:
-{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait", "yarn test"]}
+{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["tail -f /tmp/demo/server.log", "yarn test"]}
 GOOD:
 {"edited": [], "ran": [], "started": ["cd /tmp/demo && python3 -m http.server 8931"]}
 
@@ -2527,9 +2496,7 @@ Bash: report option --report second --letter B --name "Review during smoke tests
 Bash: report steps --report second --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
 Bash: report ask --report second
 Bash: report withdraw --report second
-Bash (in the background, ended): sh scripts/updates wait
 Bash: node scripts/report show-next-decision
-Bash (in the background, ended): sh scripts/updates wait
 </unlogged-actions>
 ```
 
@@ -2539,7 +2506,7 @@ Bash (in the background, ended): sh scripts/updates wait
 {"edited": [], "ran": [], "started": []}
 ```
 
-##### stop-hook-sonnet-6.929k-input-tokens-0.398k-output-tokens
+##### stop-hook-sonnet-7.016k-input-tokens-0.315k-output-tokens
 
 **System prompt**
 
@@ -2950,6 +2917,11 @@ You only judge: what the agent is told comes from your findings.
 [12:00:20] USER: How long does the smoke check take?
 
 [12:00:40] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
+
+[12:00:40] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
+
+[12:01:00] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
+the same report link?
 </user>
 
 <pending-decisions>
@@ -2993,15 +2965,6 @@ A: Yes, reopen the same link.
 }
 ```
 
-**Hook output**
-
-```json
-{
-  "decision": "block",
-  "reason": "Before stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
-}
-```
-
 ## The user asks a question in decision chat
 
 ### Bash call
@@ -3030,38 +2993,26 @@ smoke: set ok
 
 ```text
 asked 20260102-120112-42225: Decide: When should smoke tests run?
-scripts/updates wait
+The answer reaches you by itself: go on with other work, or end your turn.
 ```
 
-### Bash call
+### User typed
+
+```text
+My answer on "Decide: When should smoke tests run?": Can the full suite run later?
+```
+
+#### UserPromptSubmit → `notices`
+
+**Hook output**
 
 ```json
 {
-  "command": "sh scripts/updates wait",
-  "run_in_background": true
+  "hookSpecificOutput": {
+    "hookEventName": "UserPromptSubmit",
+    "additionalContext": "The user replied \"Can the full suite run later?\" on \"Decide: When should smoke tests run?\".\n\nIf you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision`: \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what takes time>\"`: the user sees why they wait. Then run another one, or `ask --report smoke` once you rebuilt it."
+  }
 }
-```
-
-#### Tool result
-
-```text
-Command running in background with ID: wait3
-```
-
-### Background notification
-
-```text
-<task-notification>
-<task-id>wait3</task-id>
-<output>
-The user replied "Can the full suite run later?" on "Decide: When should smoke tests run?".
-
-If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:
-- `answer-question "<your answer>"`: "Decide: When should smoke tests run?" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
-- `show-next-decision`: "Decide: When should smoke tests run?" closes: you have nothing more to ask there.
-- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report smoke` once you rebuilt it.
-</output>
-</task-notification>
 ```
 
 ### Agent response
@@ -3093,7 +3044,7 @@ The full suite can wait.
 
 ```text
 asked 20260102-120136-42251: Decide: When should smoke tests run?, with your answer
-scripts/updates wait
+The answer reaches you by itself: go on with other work, or end your turn.
 ```
 
 ### Agent response
@@ -3106,7 +3057,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-2.949k-input-tokens-0.092k-output-tokens
+##### stop-hook-sonnet-2.837k-input-tokens-0.135k-output-tokens
 
 **System prompt**
 
@@ -3137,7 +3088,7 @@ Each of the agent's actions below (its tool calls since it last wrote to the coo
 - "started": a command it left running that holds a port or keeps the CPU busy, as it is listed: a server, or a build, a test run or a benchmark in the background. Not one that ended.
 - Any other such action goes in "ran", the command as it is listed.
 - Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
-- Waiting in the background affects no one: `updates wait`, `sleep`, `tail -f`.
+- Waiting in the background affects no one: `sleep`, `tail -f`.
 
 # A restart and an install go in the log
 
@@ -3163,10 +3114,10 @@ GOOD:
 
 Actions:
   Bash (in the background): cd /tmp/demo && python3 -m http.server 8931
-  Bash (in the background): sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait
+  Bash (in the background): tail -f /tmp/demo/server.log
   Bash: yarn test
 BAD:
-{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["sh ~/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait", "yarn test"]}
+{"edited": [], "ran": ["cd /tmp/demo && python3 -m http.server 8931"], "started": ["tail -f /tmp/demo/server.log", "yarn test"]}
 GOOD:
 {"edited": [], "ran": [], "started": ["cd /tmp/demo && python3 -m http.server 8931"]}
 
@@ -3209,12 +3160,9 @@ Bash: report option --report second --letter B --name "Review during smoke tests
 Bash: report steps --report second --step "Open a change with a build ready for review" --outcomes "Diff opens with the smoke result,Diff opens while tests run"
 Bash: report ask --report second
 Bash: report withdraw --report second
-Bash (in the background, ended): sh scripts/updates wait
 Bash: node scripts/report show-next-decision
-Bash (in the background, ended): sh scripts/updates wait
 Bash: report set --report smoke --summary "The baseline smoke check takes eight seconds."
 Bash: report ask --report smoke
-Bash (in the background, ended): sh scripts/updates wait
 Bash: node scripts/report answer-question "Yes. The full suite can run after the smoke check."
 </unlogged-actions>
 ```
@@ -3225,7 +3173,7 @@ Bash: node scripts/report answer-question "Yes. The full suite can run after the
 {"edited": [], "ran": [], "started": []}
 ```
 
-##### stop-hook-sonnet-7.396k-input-tokens-0.385k-output-tokens
+##### stop-hook-sonnet-7.518k-input-tokens-0.611k-output-tokens
 
 **System prompt**
 
@@ -3637,7 +3585,14 @@ You only judge: what the agent is told comes from your findings.
 
 [12:00:40] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
 
-[12:01:00] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
+[12:00:40] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
+
+[12:01:00] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
+the same report link?
+
+[12:01:20] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
+
+[12:01:20] USER: My answer on "Decide: When should smoke tests run?": Can the full suite run later?
 </user>
 
 <pending-decisions>
@@ -3706,7 +3661,7 @@ Yes. The full suite can run after the smoke check.
 ```json
 {
   "decision": "block",
-  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html\n\nBefore stopping, make sure you run `sh /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/updates wait` with run_in_background: true"
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html"
 }
 ```
 

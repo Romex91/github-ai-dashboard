@@ -192,7 +192,7 @@ export function publishAnswer(where: Terminal, cwd: string, question: Question, 
 /** The question registered for the user's words on the held decision. */
 export const heldId = ({ held }: Chain): string => held ? `chat-${basename(held.folder)}` : '';
 
-/** Called by the start hook and the listener. A notice never marks a question answered. */
+/** Called by notices.ts and the stop hook. A notice never marks a question answered. */
 export function takeUpdates(where: Where): string {
   const chain = chainOf(where.dir, where.terminalId);
   const wanted = needsTime(chain) ? '' : demand(chain);

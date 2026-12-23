@@ -136,8 +136,9 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
 
   begin('The user picks an option and replies in Questions');
   const picked = await readUpdates(async () => assert.equal((await decisionState(askedId, 'B', '')).state, 'answered'));
-  assert.match(picked, /B: Review during smoke tests/);
-  assert.doesNotMatch(picked, /^Q:/m);
+  assert.match(picked.text, /^My answer on ".*": B: Review during smoke tests$/);
+  assert.match(picked.told, /B: Review during smoke tests/);
+  assert.doesNotMatch(picked.told, /^Q:/m);
   const answerWith = (...args) => bash(`node scripts/report ${args.map(arg => /\s/.test(arg) ? `"${arg}"` : arg).join(' ')}`, () => run(process.execPath, [join(scripts, 'report'), ...args]));
   assert.match(answerWith('show-next-decision'), /is closed/);
   const followup = 'Shoud I reopen\nthe same report link?';
@@ -146,7 +147,8 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   const update = await readUpdates(async () => {
     assert.match(await request('POST', url.href, { _qReply: followup }), /waiting for the agent/);
   });
-  assert.ok(update.includes(`Q: ${followup}`));
+  assert.ok(update.text.endsWith(`: ${followup}`));
+  assert.ok(update.told.includes(`Q: ${followup}`));
   stop(`Q: ${followup}\nA: Yes, reopen the same link.`);
   await terminalBar((_visible, patch) => patch.includes('Yes, reopen the same link.'));
   const thread = await request('GET', questions.get(questionId));
@@ -160,7 +162,7 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   const revisedId = revision.decisions.find(id => id !== askedId);
   const chat = 'Can the full suite run later?';
   const chatResult = await readUpdates(async () => assert.equal((await decisionState(revisedId, '', chat)).questionPending, true));
-  assert.match(chatResult, /The user replied "Can the full suite run later\?"/);
+  assert.match(chatResult.told, /The user replied "Can the full suite run later\?"/);
   assert.match(stop('The full suite can wait.')[0]?.reason, /answer-question/, 'The turn cannot end while the user waits');
   assert.match(answerWith('answer-question', 'Yes. The full suite can run after the smoke check.'), /with your answer/);
   const again = (await terminalBar(({ questions, decisions }) => questions.length === 3 && !decisions.includes(revisedId))).decisions[0];

@@ -20,6 +20,7 @@ import { models } from './models.ts';
 import { prompts } from './prompts.ts';
 import { keepPasted } from './checkout-dir.ts';
 import { rememberSent, sentSubject } from './sent-prompts.ts';
+import { holds, readBox, type Box } from './claude-box.ts';
 import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
 import type { Look } from './terminal-activity.ts';
 import type { Agent } from './cooperation.ts';
@@ -261,8 +262,8 @@ export async function killAll(addr: string): Promise<void> {
   for (const session of await sessions(addr)) await tmux(host, ['kill-session', '-t', session.id], `kill terminal ${session.name}`);
 }
 
-/** A background shell that only waits for the user: their reply on the dashboard, or their pick. Not work going on. */
-const WAITS_ON_USER = /scripts\/(updates wait|report ask)\b/;
+/** A background shell that only puts a decision to the user. Not work going on. */
+const WAITS_ON_USER = /scripts\/report ask\b/;
 
 /**
  * How many shells the Claude Code session in terminal `id` left running in the background that do work: a
@@ -314,6 +315,64 @@ export async function createSession(addr: string): Promise<void> {
 export async function killSession(addr: string, id: string): Promise<void> {
   const session = await requireSession(addr, id);
   await tmux(parseCloneAddr(addr).host, ['kill-session', '-t', session.id], `kill terminal ${session.name}`);
+}
+
+/** How long Claude Code takes to draw a key, at most, and how often its screen is read meanwhile. */
+const DRAWN_MS = 3000;
+const LOOK_MS = 100;
+const PIECES = /.{1,300}/gu;
+
+/**
+ * Types `text` to the Claude Code of terminal `key` (`<session id>@<created>`) and sends it, as the user would (the
+ * user, 2026-12-23): then it is their word, for the agent and for auto mode. A draft of theirs is put aside first
+ * (Ctrl+S), and Claude Code puts it back once the message is sent. False, with nothing sent, when that is not safe:
+ * no input box (a permission question, a shell), a second draft put aside already, or the user typing right now.
+ * The skill's hook (notices.ts) then tells the agent at its next step.
+ */
+export async function typeToAgent(addr: string, key: string, text: string): Promise<boolean> {
+  const { host } = parseCloneAddr(addr);
+  const pane = (await panes(host)).find((each) => `${each.id}@${each.created}` === key)?.pane;
+  if (!pane) return false;
+  // Scrolled up, tmux takes the keys itself: back to the bottom first.
+  await tmux(host, ['if-shell', '-t', pane, '-F', '#{pane_in_mode}', `send-keys -t ${pane} -X cancel`], 'leave the scrollback of an agent');
+  interface Look { box: Box | null; cursor: string }
+  const look = async (): Promise<Look> => {
+    const [cursor = '', ...screen] = (await tmux(host, ['display-message', '-p', '-t', pane, '#{cursor_x},#{cursor_y}', ';', 'capture-pane', '-e', '-p', '-t', pane], 'read the input box of an agent')).split('\n');
+    return { box: readBox(screen.join('\n')), cursor };
+  };
+  const until = async (ready: (box: Box) => boolean): Promise<Look | null> => {
+    for (const end = Date.now() + DRAWN_MS; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, LOOK_MS))) {
+      const now = await look();
+      if (now.box && ready(now.box)) return now;
+    }
+    return null;
+  };
+  // Pressed only while the cursor is where the look found it: tmux checks and presses in one go, so a key of the user's in between stops it.
+  const press = (keys: string, { cursor }: Look): Promise<string> =>
+    tmux(host, ['if-shell', '-t', pane, '-F', `#{==:#{cursor_x}-#{cursor_y},${cursor.replace(',', '-')}}`, `send-keys -t ${pane} ${keys}`], `press ${keys} for an agent`);
+  let now = await look();
+  if (!now.box || (now.box.text && now.box.stashed)) return false;
+  const aside = !!now.box.text;
+  // Not sent after all: the draft comes back, unless the box is in use.
+  const giveUp = async (): Promise<false> => {
+    const left = await look();
+    if (aside && left.box && !left.box.text) await press('C-s', left);
+    return false;
+  };
+  if (aside) {
+    await press('C-s', now);
+    const empty = await until((box) => !box.text && box.stashed);
+    if (!empty) return giveUp();
+    now = empty;
+  }
+  // In pieces with a pause between: Claude Code takes a long burst for a paste, which is text from elsewhere and not the user's words. Ctrl+J is a new line.
+  const send = ['send-keys', '-t', pane];
+  const keys = text.split('\n').flatMap((line, n) => [...(n ? [[...send, 'C-j']] : []), ...(line.match(PIECES) ?? []).map((piece) => [...send, '-l', '--', piece.replace(/;$/, '\\;')])]);
+  await tmux(host, keys.flatMap((command, n) => [...(n ? [';', 'run-shell', 'sleep 0.03', ';'] : []), ...command]), 'type the user\'s answer to an agent');
+  const typed = await until((box) => holds(box, text));
+  if (!typed) return giveUp();
+  await press('Enter', typed);
+  return !!await until((box) => !holds(box, text));
 }
 
 /** The last lines on a terminal, as text. */

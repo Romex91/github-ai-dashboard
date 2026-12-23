@@ -2,7 +2,7 @@
 // A scenario brings its setup, its script (`session`) and its fake GitHub; the recorder and the renderer are shared.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
@@ -162,7 +162,6 @@ async function conversation(root, smoke, { setup, session }) {
   const events = [];
   let parent;
   let tool = 0;
-  let taskNumber = 0;
   let typed = 0;
   const claims = {};
 
@@ -194,15 +193,27 @@ async function conversation(root, smoke, { setup, session }) {
   run('git', ['add', 'README.md']);
   run('git', ['-c', 'user.name=Alex', '-c', 'user.email=alex@example.test', 'commit', '-qm', 'Add release dashboard notes']);
   const pane = join(root, 'pane.mjs');
-  // This process is the fake Claude terminal. It records the lines that actually
-  // reach its stdin through the browser → dashboard → tmux path.
+  // This process is the fake Claude terminal. It records the messages that actually
+  // reach its stdin through the browser → dashboard → tmux path, and draws Claude Code's input box, which
+  // the dashboard reads before it types: Enter sends, Ctrl+J is a new line, Ctrl+S puts a draft aside until the next message.
   write(pane, `import { appendFileSync, readFileSync } from 'node:fs';
-import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
 const { screen, background } = JSON.parse(readFileSync(process.argv[3], 'utf8'));
 if (screen) console.log(screen);
 if (background) spawn('/bin/sh', ['-c', background], { stdio: 'ignore' });
-for await (const line of createInterface({ input: process.stdin })) appendFileSync(process.argv[2], JSON.stringify(line) + '\\n');
+let box = '', aside = '';
+const ruler = '─'.repeat(60);
+const draw = () => { if (!screen) process.stdout.write('\\x1b[H\\x1b[J' + ruler + '\\r\\n❯\\u00a0' + box.replaceAll('\\n', '\\r\\n  ') + '\\x1b7\\r\\n' + ruler + '\\r\\n' + (aside ? '  draft stashed' : '') + '\\x1b8'); };
+process.stdin.setRawMode(true).setEncoding('utf8');
+draw();
+for await (const keys of process.stdin) {
+  for (const key of keys) {
+    if (key === '\\r') { appendFileSync(process.argv[2], JSON.stringify(box) + '\\n'); box = aside; aside = ''; }
+    else if (key === '\\x13') { aside = box; box = ''; }
+    else box += key;
+  }
+  draw();
+}
 `);
   const { github = {}, terminal: shows = {} } = setup?.({ home, work, write, run, ago }) ?? {};
   write(join(root, 'github.json'), JSON.stringify({ prs: [], issues: [], teams: [], ...github }));
@@ -377,48 +388,19 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
     report('steps', slug, ['--step', 'Open a change with a build ready for review', '--outcomes', 'Diff opens with the smoke result,Diff opens while tests run']);
   }
 
-  function newWait() {
-    const child = spawn('sh', [join(scripts, 'updates'), 'wait'], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '', err = '';
-    child.stdout.setEncoding('utf8').on('data', text => { out += text; });
-    child.stderr.setEncoding('utf8').on('data', text => { err += text; });
-    const complete = new Promise((resolve, reject) => {
-      child.on('error', reject);
-      child.on('close', code => code === 0 ? resolve(out.trim()) : reject(new Error(err || `updates wait exited ${code}`)));
-    });
-    complete.catch(() => {});
-    return { child, complete };
+  /** The next message that reached the terminal. */
+  async function received() {
+    const line = await until(() => existsSync(callsFile) && readFileSync(callsFile, 'utf8').trimEnd().split('\n')[typed], 'terminal input');
+    typed++;
+    return JSON.parse(line);
   }
-  async function readUpdates(whileWaiting) {
-    const task = `wait${++taskNumber}`;
-    const toolId = `tool-${++tool}`;
-    const input = { command: 'sh scripts/updates wait', run_in_background: true };
-    const hookData = { tool_name: 'Bash', tool_input: input };
-    entry('assistant', [{ type: 'tool_use', id: toolId, name: 'Bash', input }]);
-    const waiting = withOperation(record('tool', { name: 'Bash', input }), () => {
-      event('PreToolUse', hookData);
-      const child = newWait();
-      const output = `Command running in background with ID: ${task}`;
-      entry('user', [{ type: 'tool_result', tool_use_id: toolId, content: output }]);
-      record('tool-result', { output });
-      event('PostToolUse', { ...hookData, tool_response: { stdout: output } });
-      return child;
-    });
-    let timer;
-    try {
-      await whileWaiting();
-      const update = await Promise.race([waiting.complete, new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('The updates listener did not deliver a notice')), 5000);
-      })]);
-      const text = `<task-notification>\n<task-id>${task}</task-id>\n<output>\n${update}\n</output>\n</task-notification>`;
-      entry('user', text);
-      const wake = withOperation(record('message', { role: 'background', text }), () => event('UserPromptSubmit', { prompt: text }));
-      assert.deepEqual(wake, [], 'The wake-up must not be extracted as another user question');
-      return update;
-    } finally {
-      clearTimeout(timer);
-      waiting.child.kill();
-    }
+  /** What the user's answer tells an idle agent: the dashboard types it into the terminal, and the hooks of that prompt add what to do. */
+  async function readUpdates(answer) {
+    await answer();
+    const text = await received();
+    entry('user', text);
+    const told = withOperation(record('message', { role: 'user', text }), () => event('UserPromptSubmit', { prompt: text }));
+    return { text, told: told.map(reply => reply.hookSpecificOutput?.additionalContext ?? '').join('\n') };
   }
   async function request(method, url, body, type = 'application/json', timeout = 12_000) {
     const input = { method, url, ...(body !== undefined ? { body } : {}) };
@@ -433,12 +415,9 @@ for await (const line of createInterface({ input: process.stdin })) appendFileSy
   }
   async function prompt(url, text, hooks = true) {
     await request('POST', url, text + '\r', 'text/plain');
-    const line = await until(() => existsSync(callsFile) && readFileSync(callsFile, 'utf8').trimEnd().split('\n')[typed], 'terminal input');
-    typed++;
-    const received = JSON.parse(line);
-    assert.equal(received, text);
-    entry('user', received);
-    return withOperation(record('message', { role: 'user', text: received }), () => hooks ? event('UserPromptSubmit', { prompt: received }) : []);
+    assert.equal(await received(), text);
+    entry('user', text);
+    return withOperation(record('message', { role: 'user', text }), () => hooks ? event('UserPromptSubmit', { prompt: text }) : []);
   }
   /** Something said or shown outside the agent's own transcript: on GitHub, by the user on the page, by the dashboard. */
   function note(title, text) {
