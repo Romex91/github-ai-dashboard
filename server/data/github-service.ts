@@ -48,7 +48,7 @@ import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { AgentSetup } from './agent-setup.ts';
 import { Focus } from './focus.ts';
-import { answer as answerArtifact, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, overview as artifactOverview } from './artifacts.ts';
+import { answer as answerArtifact, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, clearAll as clearArtifactFiles, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import type { SystemEvent } from '../../shared/plugin.ts';
 import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
@@ -2124,21 +2124,25 @@ export class GithubService {
   }
 
   /** The user pressed the cross on an artifact: it leaves every page now, and stays out of every later read — an answer moves under "older questions" instead. */
-  async hideArtifact(addr: string, id: string, mark: 'hidden' | 'cleared' = 'hidden'): Promise<void> {
+  async hideArtifact(addr: string, id: string): Promise<void> {
     this.requireConnected(addr);
     this.artifactOf(addr, id);
-    await hideArtifactFile(addr, id, mark);
+    await hideArtifactFile(addr, id);
     // A hidden answer stays, under "older questions" (as the next read lists it); anything else leaves.
     this.artifacts = this.artifacts.flatMap((each) => (each.addr !== addr || each.artifact.id !== id ? [each]
-      : each.artifact.question && mark === 'hidden' ? [{ ...each, fresh: false, artifact: { ...each.artifact, hidden: true } }] : []));
+      : each.artifact.question ? [{ ...each, fresh: false, artifact: { ...each.artifact, hidden: true } }] : []));
     this.artifactsAt.set(addr, Date.now());
   }
 
   /** "clear all" on an ended terminal: every artifact it attached in the checkout at `addr`, answers included, is cleared away. */
   async hideTerminalArtifacts(addr: string, terminalId: string): Promise<void> {
-    const ids = this.artifacts.filter((each) => each.addr === addr && each.artifact.terminalId === terminalId).map((each) => each.artifact.id);
-    if (!ids.length) throw new Error(`No artifacts of that terminal in ${addr}. Reload the page.`);
-    for (const id of ids) await this.hideArtifact(addr, id, 'cleared');
+    this.requireConnected(addr);
+    const ids = new Set(this.artifacts.filter((each) => each.addr === addr && each.artifact.terminalId === terminalId).map((each) => each.artifact.id));
+    if (!ids.size) throw new Error(`No artifacts of that terminal in ${addr}. Reload the page.`);
+    // All of them in one command, then off the list in one step: nothing reads the list in between.
+    await clearArtifactFiles(addr, [...ids]);
+    this.artifacts = this.artifacts.filter((each) => each.addr !== addr || !ids.has(each.artifact.id));
+    this.artifactsAt.set(addr, Date.now());
   }
 
   /** The machines of these clone addresses, each once, in their order: ssh alias (null: this machine) and name. */

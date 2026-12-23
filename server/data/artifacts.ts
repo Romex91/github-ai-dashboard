@@ -11,7 +11,7 @@
 //     meta              title, file, open, source, created, commit, branch, seen, terminal, terminal_id — key=value lines;
 //                       and question, for an answer to the user's question (published by the stop hook): its file is the answer, in Markdown
 //     hidden            the user pressed its cross (hide() below): an artifact is listed no more, an answer goes under "older questions"
-//     cleared           "clear all" on its ended terminal (hide() below): listed no more, an answer too
+//     cleared           "clear all" on its ended terminal (clearAll() below): listed no more, an answer too
 //     followups/<ms>-<pid>.md replies to an answer, with a `replied` marker so the listing finds their IDs
 //     file/<name>       a copy of the artifact, as it was when attached
 //     dir               a link to the folder it was attached from (not for piped input)
@@ -239,6 +239,10 @@ function isFresh(artifact: Artifact, all: Artifact[]): boolean {
     && !(newest.seen && Date.parse(artifact.created) < Date.parse(newest.seen));
 }
 
+/** One artifact's folder `$d` gets the mark `$mark`; a decision still waiting there is discarded. */
+const MARK_SH = `: > "$d/$mark"
+if [ -f "$d/ask" ] && [ ! -f "$d/answer" ] && [ ! -f "$d/stopped" ]; then printf 'closed by the user on the dashboard' > "$d/stopped"; fi`;
+
 /**
  * The user pressed an artifact's cross (`hidden`), or "clear all" on its ended
  * terminal (`cleared`, which takes answers away too). Its files stay, like
@@ -247,12 +251,25 @@ function isFresh(artifact: Artifact, all: Artifact[]): boolean {
  * has): closed and still "waiting", it let its agent stop on a question nobody
  * saw and blocked that terminal's next `report ask` (2026-12-17).
  */
-export async function hide(addr: string, id: string, mark: 'hidden' | 'cleared' = 'hidden'): Promise<void> {
+export async function hide(addr: string, id: string): Promise<void> {
   assertId(id);
-  await sh(addr, `${STORE}; d="$s/$1"
+  await sh(addr, `${STORE}; d="$s/$1"; mark=hidden
 [ -d "$d" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
-: > "$d/$2"
-if [ -f "$d/ask" ] && [ ! -f "$d/answer" ] && [ ! -f "$d/stopped" ]; then printf 'closed by the user on the dashboard' > "$d/stopped"; fi`, [id, mark], `${mark === 'cleared' ? 'clear' : 'hide'} artifact ${id}`);
+${MARK_SH}`, [id], `hide artifact ${id}`);
+}
+
+/**
+ * "clear all": every one of `ids` cleared in ONE command. One command per
+ * artifact was one ssh round trip each, and the list read again between two of
+ * them ended the loop half way ("No artifact … Reload the page", 2026-12-18).
+ * An artifact that is gone already is skipped: gone is what was asked for.
+ */
+export async function clearAll(addr: string, ids: string[]): Promise<void> {
+  ids.forEach(assertId);
+  await sh(addr, `${STORE}; mark=cleared
+for id; do d="$s/$id"; [ -d "$d" ] || continue
+${MARK_SH}
+done`, ids, `clear ${ids.length} artifacts`);
 }
 
 /**

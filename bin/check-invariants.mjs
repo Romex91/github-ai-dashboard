@@ -1957,8 +1957,12 @@ check('artifacts are a column of links in the Checkouts table, read with one com
   && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, checkout, artifact\.id, viewPath\(artifact\)\)\}" title=/.test(artView)
   // Grouped by the terminal they came from, each group under its name, "(terminated)" and "clear all" once it ended; each artifact can be hidden.
   && /groups\.set\(row\.artifact\.terminalId,/.test(artView) && /\$\{terminated \? ` <span class="art-ended">\(terminated\)<\/span>\$\{clear\}` : ''\}/.test(artView)
-  // An ended terminal's "clear all" hides exactly that terminal's artifacts in that checkout.
+  // An ended terminal's "clear all" hides exactly that terminal's artifacts in that checkout,
+  // all in ONE command and one change of the list: a command per artifact was a round trip each, and the list read again
+  // between two of them ended the loop half way with "No artifact … Reload the page" (2026-12-18).
   && /each\.addr === addr && each\.artifact\.terminalId === terminalId/.test(svc)
+  && /await clearArtifactFiles\(addr, \[\.\.\.ids\]\);/.test(svc) && !/for \(const id of ids\) await this\.hideArtifact/.test(svc)
+  && /export async function clearAll\(addr: string, ids: string\[\]\)/.test(artifactsSrc) && /for id; do d="\$s\/\$id"; \[ -d "\$d" \] \|\| continue/.test(artifactsSrc)
   && /@post\('\$\{href\('\/api\/artifact-hide'/.test(artView)
   // One "older …" button per list, artifacts and questions alike.
   && /<summary data-testid="\$\{listed\}-older-toggle">older \$\{listed\} \(\$\{older\.length\}\)<\/summary>/.test(artView)
