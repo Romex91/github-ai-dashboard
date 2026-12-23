@@ -1,32 +1,42 @@
 // Record at the CLI boundary, after the dashboard has assembled the real request.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
-const input = readFileSync(0, 'utf8');
-const { DASHBOARD_AI_STEP: step, DASHBOARD_AI_CAPTURE: capture, DASHBOARD_AI_CASSETTE: cassette,
-  DASHBOARD_AI_CLAUDE: live, DASHBOARD_AI_AUTH_HOME: authHome } = process.env;
-const system = args[args.indexOf('--system-prompt') + 1];
-const kind = args.includes('--json-schema') ? 'Write a feedback rule'
-  : system.startsWith('Identify verbatim') ? 'Extract questions'
-  : system.startsWith('Review one dashboard') ? 'Validate decision'
-  : input.includes('<unlogged-actions>') ? 'Check cooperation log'
-  : input.includes('<artifacts>') ? 'Check artifact references'
-  : input.includes('<pending-decisions>') ? 'Check stalling'
-  : input.includes('<last-message>') ? 'Check unsolicited questions' : null;
-if (!kind || !step || !capture) throw new Error('Unexpected dashboard model invocation');
-
-let reply;
-if (live) {
-  const env = { ...process.env, HOME: authHome };
+const { DASHBOARD_AI_OPERATION: operation, DASHBOARD_AI_CAPTURE: capture,
+  DASHBOARD_AI_CLAUDE: live, DASHBOARD_AI_AUTH_ENV: authEnv, DASHBOARD_AI_FAILURE: failure } = process.env;
+const env = authEnv ? { ...JSON.parse(readFileSync(authEnv, 'utf8')), GHD_STOP_HOOK: '1', DISABLE_AUTOUPDATER: '1' } : undefined;
+if (env) {
   delete env.CLAUDECODE;
-  const result = spawnSync(live, args, { input, env, encoding: 'utf8', timeout: 190_000 });
-  if (result.status !== 0) throw new Error(result.stderr || result.stdout || String(result.error));
-  const { result: text, structured_output, usage, total_cost_usd, is_error } = JSON.parse(result.stdout);
-  reply = { result: text, structured_output, usage, total_cost_usd, is_error };
-} else {
-  reply = JSON.parse(readFileSync(cassette, 'utf8'))[step]?.[kind];
-  if (!reply) throw new Error(`No recorded helper response for ${step} / ${kind}`);
+  delete env.TMUX;
+  delete env.TMUX_PANE;
 }
-appendFileSync(capture, JSON.stringify({ step, kind, args, input, reply }) + '\n');
-process.stdout.write(JSON.stringify(reply));
+if (args.length === 1 && args[0] === '--version') {
+  if (live) {
+    const version = spawnSync(live, args, { env, stdio: 'inherit', timeout: 10_000 });
+    process.exit(version.status ?? 1);
+  }
+  process.stdout.write('Claude Code (test CLI boundary)\n');
+  process.exit(0);
+}
+const input = readFileSync(0, 'utf8');
+if (!operation || !capture) throw new Error('Model request is missing its trace operation');
+
+if (!live) throw new Error('A real Claude CLI is required for helper requests');
+const response = spawnSync(live, args, { input, env, encoding: 'utf8', timeout: 190_000 });
+appendFileSync(capture, JSON.stringify({
+  operation: Number(operation), args, input, stdout: response.stdout, stderr: response.stderr, status: response.status,
+}) + '\n');
+if (response.status !== 0) {
+  let reason = response.stderr || String(response.error ?? 'Claude exited without a reply');
+  try { reason = JSON.parse(response.stdout).result ?? reason; } catch {}
+  if (failure) writeFileSync(failure, reason);
+  throw new Error(reason);
+}
+const { result, is_error } = JSON.parse(response.stdout);
+if (is_error) {
+  if (failure) writeFileSync(failure, result);
+  throw new Error(result);
+}
+process.stdout.write(response.stdout);
+process.stderr.write(response.stderr);

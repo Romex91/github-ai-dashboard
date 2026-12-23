@@ -38,6 +38,9 @@ their real checkouts, on every connected machine, and shows on their screen.
   live one, only read: press nothing that writes, and treat any GET that takes
   `start` or `new` as a write.
 
+See [Prompt optimization](PROMPT_OPTIMIZATION.md) for the dashboard prompt
+snapshot and when to run its smoke test or refresh the live capture.
+
 ## Experiments: twin servers, never a live restart
 
 The user works in the live dashboard while you work. An experiment runs on
