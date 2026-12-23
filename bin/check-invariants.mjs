@@ -2702,6 +2702,11 @@ check('a display starts no work, sends every route but its own few to the main, 
     period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
   });
   const restartSh = readFileSync(new URL('../restart.sh', import.meta.url), 'utf8');
+  // npm rewrites a yarn.lock it finds, so every install had an edit of its own and `git pull` refused the next change to it.
+  check('an update from main survives an old Node, a port chosen at install and the package install',
+    /if \(process\.features\.typescript\) \{/.test(read('server.js')) && /pm2 restart github-status --name github-ai-dashboard/.test(restartSh)
+      && !existsSync(new URL('../yarn.lock', import.meta.url)),
+    'a dead page after an update that says it worked');
   const devSync = readFileSync(new URL('./dev-sync.mjs', import.meta.url), 'utf8');
   check('dev auto-update is off unless GHD_DEV_SYNC names hosts, and never syncs back',
     /if \[ -n "\$\{GHD_DEV_SYNC:-\}" \]; then\n[^\n]*\n\s*node bin\/dev-sync\.mjs \$GHD_DEV_SYNC\nfi/.test(restartSh)
