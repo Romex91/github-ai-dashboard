@@ -211,7 +211,7 @@ function afterAnswer(command, rest) {
   const words = rest.join(' ').trim();
   const where = { dir: dirname(STORE), terminalId: terminalId() };
   const chain = chainOf(where.dir, where.terminalId), { queue } = chain;
-  // Said "It will take a while" before: the answer goes under the same words of the user.
+  // Said "On it" before: the answer goes under the same words of the user.
   const again = !chain.held && owed(chain) ? lastAnswered(chain.shown, where.terminalId) : null;
   const held = chain.held ?? again;
   if (!held) { say(takeTimeout(where.dir, where.terminalId) || 'No answered decision waits for you.'); return; }
@@ -228,7 +228,7 @@ function afterAnswer(command, rest) {
   const id = heldId({ held });
   const answered = !again && rows.some((row) => row.meta.question_id === id);
   if (stays && answered) refuse(`"${held.title}" has your answer already: run report ask --report ${held.report}`);
-  if (takesWords && !answered) publishAnswer({ ...where, name: meta.terminal }, process.cwd(), { id, text: said('chat-question') || said('answer'), at: Date.now() }, later ? `It will take a while: ${words}` : words);
+  if (takesWords && !answered) publishAnswer({ ...where, name: meta.terminal }, process.cwd(), { id, text: said('chat-question') || said('answer'), at: Date.now() }, later ? `On it: ${words}` : words);
   if (stays) {
     // The page the user answered, unchanged, in the report's folder: its key and images lie there.
     const page = join(dirOf(held.report), 'report.html');

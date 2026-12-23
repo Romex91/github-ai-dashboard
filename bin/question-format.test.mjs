@@ -178,7 +178,7 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   }
   writeTranscript(assistant('Working on it.'));
   assert.match(end(), /let-user-know-it-needs-time/, 'Nothing runs, and the user still waits');
-  // Words typed: the decision is open again with "It will take a while", and the agent owes its next version.
+  // Words typed: the decision is open again with "On it", and the agent owes its next version.
   for (const mark of ['held', 'answer', 'stopped']) rmSync(join(decision, mark), { force: true });
   writeFileSync(join(decision, 'promised'), 'Taking screenshots');
   assert.match(JSON.parse(end()).reason, /it will take a while: "Taking screenshots"\. Nothing of yours still runs\. Finish it, then run `node .*report answer-question "<your answer>"`, `show-next-decision "<your answer>"` when nothing is left to decide there, or `ask --report /);

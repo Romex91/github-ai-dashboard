@@ -121,7 +121,7 @@ test('an answer that arrives while the next decision is being queued still waits
   assert.deepEqual(shown(), ['Layout']);
 });
 
-test('words the user typed get an answer before their decision closes, also after "it will take a while"', (t) => {
+test('words the user typed get an answer before their decision closes, also after "On it"', (t) => {
   const { store, report, news, shown, has, ask, answer } = decisions(t);
   const said = (words) => readdirSync(store).some((id) => existsSync(join(store, id, 'file')) && readdirSync(join(store, id, 'file')).some((file) => readFileSync(join(store, id, 'file', file), 'utf8') === `${words}\n`));
   ask('colors');

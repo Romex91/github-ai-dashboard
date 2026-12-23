@@ -2032,7 +2032,7 @@
       // user's eyes, the next decision opens here.
       if (st.state === 'stopped') {
         stream.close();
-        // Said "It will take a while" here before: its answer closes the decision.
+        // Said "On it" here before: its answer closes the decision.
         if (previousState === 'pending' && st.reply) { waitNext('', st.reply); return; }
         leaveAlone(); if (previousState === 'pending') awaitNext(); return;
       }
