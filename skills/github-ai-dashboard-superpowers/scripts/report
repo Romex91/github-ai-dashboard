@@ -189,7 +189,8 @@ function postDecision(slug, out, title, ask, queued, chatSince) {
   if (added.status !== 0) process.exit(added.status ?? 1);
   const id = /^attached (\S+):/m.exec(added.stdout)?.[1];
   if (!id || !/^asked in (.+)$/m.test(added.stdout)) cannot(`artifact add said nothing of where it asked: ${added.stdout}`);
-  release(dirname(STORE), terminalId());
+  // One queued behind the shown decision says nothing of an answer that came meanwhile: that page still waits.
+  if (!queued) release(dirname(STORE), terminalId());
   // The asked version: report withdraw and the next ask find it here.
   writeFileSync(join(dirOf(slug), 'asking'), id);
   return id;

@@ -11,7 +11,10 @@ import { readCheck } from './rules.ts';
 type Where = { dir: string; terminalId: string };
 type Thread = { title: string; file?: string };
 export type Question = { id: string; text: string; at: number; thread?: Thread; notice?: string };
-type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null };
+/** `reading`: the user's whole message, on the list while the model finds the questions in it. */
+type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null; reading?: true };
+/** The start hook's timeout (skill-install.ts): a message still `reading` after it was never read, and is a question as it stands. */
+const READING_MS = 240_000;
 const digest = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
 const read = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : '';
 const folders = (path: string) => existsSync(path) ? readdirSync(path).sort() : [];
@@ -19,6 +22,14 @@ const fields = (text: string) => Object.fromEntries(text.split('\n').filter(line
 const storeOf = (where: Where) => join(where.dir, 'artifacts');
 const listPath = (where: Where) => join(where.dir, 'questions', where.terminalId + '.json');
 const listed = (where: Where): Registered[] => JSON.parse(read(listPath(where)) || '{"questions":[]}').questions;
+/** The dashboard shows the list as it is written (server/data/artifacts.ts). */
+function list(where: Where, questions: Registered[]): void {
+  const path = listPath(where);
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = path + '.' + process.pid;
+  writeFileSync(temporary, JSON.stringify({ questions }));
+  renameSync(temporary, path);
+}
 
 export function responseFormat(questions: Question[]): string {
   if (!questions.length) return '';
@@ -28,6 +39,10 @@ export function responseFormat(questions: Question[]): string {
 
 export async function registerPrompt(where: Where, text: string): Promise<Question[]> {
   const at = Date.now();
+  const idOf = (text: string, index: number) => 'prompt-' + digest(JSON.stringify([at, process.pid, index, text]));
+  // Before the model, which takes seconds: the user sees at once that their words arrived.
+  const reading = idOf(text, -1);
+  list(where, [...listed(where), { text, at, id: reading, reading: true }]);
   const rule = readCheck('unanswered');
   const result = await askJson(judgePrompt('unanswered', rule.says, text), 'Identify verbatim questions in the user message.', 'start questions', { retryTimeout: false })
     .catch((error: unknown) => {
@@ -37,14 +52,8 @@ export async function registerPrompt(where: Where, text: string): Promise<Questi
   const found = result?.found;
   // A failed extraction must never substitute corrected wording for the user's bytes.
   const exact = Array.isArray(found) && found.every(q => typeof q === 'string' && q.trim() && text.includes(q));
-  const questions = (exact ? found : [text]).map((text: string, index: number) => ({ text, at, id: 'prompt-' + digest(JSON.stringify([at, process.pid, index, text])) }));
-  if (questions.length) {
-    const path = listPath(where);
-    mkdirSync(dirname(path), { recursive: true });
-    const temporary = path + '.' + process.pid;
-    writeFileSync(temporary, JSON.stringify({ questions: [...listed(where), ...questions] }));
-    renameSync(temporary, path);
-  }
+  const questions = (exact ? found : [text]).map((text: string, index: number) => ({ text, at, id: idOf(text, index) }));
+  list(where, [...listed(where).filter(q => q.id !== reading), ...questions]);
   return questions;
 }
 
@@ -67,7 +76,7 @@ function registeredQuestions(where: Where, artifacts: ReturnType<typeof terminal
   const legacyAnswer = (title: string, at: number) => oldAnswers.some(a => a.meta.question === title && Date.parse(a.meta.created ?? '') >= Math.floor(at / 1000) * 1000);
   const prompts = listed(where).flatMap((q, i) => {
     const at = q.typed ?? q.at;
-    if (q.answeredBy || (!q.id && legacyAnswer(q.text.replace(/[\r\n]/g, ' '), at))) return [];
+    if (q.answeredBy || (q.reading && Date.now() - q.at < READING_MS) || (!q.id && legacyAnswer(q.text.replace(/[\r\n]/g, ' '), at))) return [];
     return [{ text: q.text, at, id: q.id || 'legacy-' + digest(JSON.stringify([i, at, q.text])) }];
   });
   const dashboard = artifacts.flatMap(({ id, folder, meta }): Question[] => {

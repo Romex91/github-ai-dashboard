@@ -795,6 +795,8 @@ export interface Artifact {
   held: string | null;
   /** An answer the user replied to (its `replied` mark): the agent's next answer, a new artifact, has not come yet. */
   replied: boolean;
+  /** Not attached: a question the user typed in a terminal, before its answer. Only the Questions column draws it. */
+  unanswered: boolean;
   /** A decision report's chat starts here (ISO time): `report ask` found its earlier lines about another decision. Empty: from its first version. */
   chatSince: string;
 }

@@ -24,8 +24,10 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   writeFileSync(join(dir, 'scripts/tmux'), `case "$*" in *session_name*|*'#S'*) printf '$1\\t1\\tdemo\\n';; *) printf '$1@1\\n';; esac\n`);
   writeFileSync(join(dir, 'scripts/artifact'), 'echo https://example.org/artifact\n');
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
+    import { readFileSync, writeFileSync } from 'node:fs';
     export async function askJson(prompt, system, what) {
       if (what === 'stop turn') return {stalled: [], needs: [], 'attachment-required': []};
+      if (what === 'start questions') writeFileSync(${JSON.stringify(join(dir, 'during'))}, readFileSync(${JSON.stringify(join(state, 'questions', terminalId + '.json'))}));
       if (what === 'start questions' && prompt.endsWith('Again? Again?')) return {found: ['Again?', 'Again?']};
       return {found: what === 'start questions' ? ['ChatGBT, where is my glasses', 'Second  question?'] : []};
     }
@@ -38,6 +40,9 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   const start = JSON.parse(run(process.execPath, ['scripts/hooks/prompt-questions.ts'], JSON.stringify({ ...hook, prompt: message })));
   assert.match(start.hookSpecificOutput.additionalContext, /Q: ChatGBT, where is my glasses\nA: <your answer>/);
   assert.match(start.hookSpecificOutput.additionalContext, /Q: Second  question\?/);
+  const listed = path => JSON.parse(readFileSync(path, 'utf8')).questions.map(q => q.text);
+  assert.deepEqual(listed(join(dir, 'during')), [message], 'The whole message is listed before the model reads it');
+  assert.deepEqual(listed(join(state, 'questions', terminalId + '.json')), message.split('\n'));
   assert.doesNotMatch(start.hookSpecificOutput.additionalContext, /final response/);
   const assistant = text => ({ type: 'assistant', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text }] } });
   const writeTranscript = (...entries) => writeFileSync(transcript, entries.map(entry => JSON.stringify(entry)).join('\n'));
@@ -122,10 +127,27 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   toolEvent('notices', 'PostToolUse');
   toolEvent('notices', 'PostToolUse');
   visible = await api.overview(null, [dir]);
-  assert.equal(visible.filter(row => row.artifact.question === 'Again?').length, 1);
+  const again = () => visible.filter(row => row.artifact.question === 'Again?').map(row => row.artifact.unanswered);
+  assert.deepEqual(again().sort(), [false, true], 'Asked twice, answered once: the other still waits');
   writeTranscript(first, assistant('Q: Again?\nA: Second answer.'), assistant('Finished.'));
   assert.equal(run(process.execPath, ['scripts/hooks/stop-hook.ts'],
     JSON.stringify({ ...hook, last_assistant_message: 'Finished.', stop_hook_active: true })), '');
   visible = await api.overview(null, [dir]);
-  assert.equal(visible.filter(row => row.artifact.question === 'Again?').length, 2);
+  assert.deepEqual(again(), [false, false]);
+
+  // The agent said it needs time: its turn ends while something of it still runs, and not once it forgot.
+  writeFileSync(join(decision, 'held'), 'Taking screenshots');
+  const end = () => run(process.execPath, ['scripts/hooks/stop-hook.ts'], JSON.stringify({ ...hook, last_assistant_message: 'Working on it.', stop_hook_active: true }));
+  const uses = (id, name, input) => ({ type: 'assistant', timestamp: new Date().toISOString(), message: { content: [{ type: 'tool_use', id, name, input }] } });
+  const answers = (id, content) => ({ type: 'user', timestamp: new Date().toISOString(), message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+  for (const said of ['Command running in background with ID: abc1. Output is being written to: /x', 'Command was moved to the background (ID: abc1) so that a message can reach you',
+    'Command did not complete within its 120s timeout and was moved to the background (ID: abc1). Output', 'Async agent launched successfully. (Internal.)\nagentId: abc1 (internal ID)']) {
+    const works = [uses('t1', 'Bash', { command: 'shoot', description: 'Take screenshots' }), answers('t1', said)];
+    writeTranscript(...works, assistant('Working on it.'));
+    assert.equal(end(), '', said);
+    writeTranscript(...works, { type: 'queue-operation', content: '<task-id>abc1</task-id>' }, assistant('Working on it.'));
+    assert.match(end(), /let-user-know-it-needs-time/, 'It ended');
+  }
+  writeTranscript(assistant('Working on it.'));
+  assert.match(end(), /let-user-know-it-needs-time/, 'Nothing runs, and the user still waits');
 });

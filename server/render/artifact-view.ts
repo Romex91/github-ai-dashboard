@@ -113,6 +113,12 @@ const isThread = (row: ArtifactRow): boolean => isQuestion(row) && row.artifact.
  * of the page (answerDialog).
  */
 function questionLine(query: string, { checkout, artifact, terminated }: ArtifactRow): string {
+  const waiting = `<span class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</span>`;
+  // Just typed: there is no thread to open and nothing to hide yet.
+  if (artifact.unanswered) {
+    return `<div class="q-row" data-testid="question-asked"><div class="q-open q-asked">`
+      + `<span class="q-text" data-testid="question-text" title="${escapeHtml(artifact.question)}">${escapeHtml(artifact.question)}</span>${waiting}</div></div>`;
+  }
   const when = `${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`;
   return (
     `<div class="q-row" data-testid="question">`
@@ -122,7 +128,7 @@ function questionLine(query: string, { checkout, artifact, terminated }: Artifac
         + `<span class="q-text" data-testid="question-text">${escapeHtml(artifact.question)}</span>`
         + `<span class="q-answer md-mini" data-testid="question-answer">${markdown(artifact.answerHead)}</span>`
         // The user replied to its newest answer: the agent's next answer is on its way. An older version's reply was answered.
-        + (artifact.replied && !terminated && artifact.version === artifact.versions ? `<span class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</span>` : '')
+        + (artifact.replied && !terminated && artifact.version === artifact.versions ? waiting : '')
       + `</div>`
       + `<span class="q-tools">${versionChip(artifact)}`
         // Hidden already: it is under "older questions", where the cross would do nothing.
@@ -424,7 +430,10 @@ export const ARTIFACT_CSS = `
         /* A question in bold, the start of its answer under it in grey, cut to three lines: a click opens the whole answer in a dialog. */
         .q-row { margin-bottom:6px;display:flex;align-items:flex-start;gap:6px; }
         .q-open { flex:1;min-width:0;cursor:pointer;border-left:2px solid #a371f7;padding-left:6px; }
-        .q-open:hover .q-text { text-decoration:underline; }
+        .q-open:not(.q-asked):hover .q-text { text-decoration:underline; }
+        /* The whole message until the model found the questions in it: a long paste is cut. */
+        .q-asked { cursor:default; }
+        .q-asked .q-text { display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden; }
         .q-text { display:block;color:#d2a8ff;font-weight:600;overflow-wrap:anywhere; }
         .q-answer { display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:#8b949e;overflow-wrap:anywhere; }
         .md-mini p, .md-mini ul, .md-mini ol, .md-mini pre, .md-mini blockquote, .md-mini h1, .md-mini h2, .md-mini h3 { margin:0;font-size:inherit;font-weight:inherit;padding:0;border:0; }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decisions } from './fixtures/decisions.mjs';
 
@@ -74,4 +74,18 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   assert.match(late, gone);
   assert.match(late, /You made the user wait for 10 seconds\. Please, respond faster the next time\./);
   assert.match(ask('layout'), /^asked /);
+});
+
+test('an answer that arrives while the next decision is being queued still waits for the agent, and the queue goes on', (t) => {
+  const { dir, news, report, folder, has, shown, ask } = decisions(t);
+  ask('colors');
+  // The user picks while `report ask` attaches the next one.
+  const script = join(dir, 'scripts/artifact');
+  renameSync(script, script + '.real');
+  writeFileSync(script, `if [ ! -e '${folder('colors')}/answer' ]; then : > '${folder('colors')}/held'; printf 'A: Colors A' > '${folder('colors')}/answer'; fi\nexec sh "$0.real" "$@"\n`);
+  assert.match(ask('layout'), /^queued /);
+  assert.ok(has('colors', 'held'), 'The page still waits for the agent');
+  assert.match(news(), /show-next-decision`: "Decide: Layout" opens/);
+  report(['show-next-decision']);
+  assert.deepEqual(shown(), ['Layout']);
 });

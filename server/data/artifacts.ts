@@ -27,6 +27,8 @@ const STORE = `${DIR} || { echo "not a checkout: $PWD" >&2; exit 1; }; s="$d/art
 /** Between two artifacts in the listing, and between two checkouts: bytes no title, file name or path holds. */
 const RECORD = '\x1e';
 const CHECKOUT = '\x1d';
+/** Before each terminal's list of questions (hooks/questions.ts of the skill), and before the artifacts that follow them. */
+const QUESTIONS = '\x1f';
 /**
  * The awk program of LIST: given the folders of a checkout's artifacts, prints a record per artifact. One awk and one
  * `wc -c` for the whole checkout: a shell loop started about ten processes per artifact, 7.4 s for this checkout's 700.
@@ -77,11 +79,15 @@ BEGIN {
     if (substr(o, 1, 4) == "dir/" && !there(a "/" o)) print "open=file/" f
   }
 }`;
-/** Prints the artifacts of the checkout the shell is in. Prints nothing when there are none, or it is no checkout. */
-const LIST = `${DIR} && [ -d "$d/artifacts" ] && cd "$d/artifacts" && {
-  set --
-  for m in */meta; do [ -f "$m" ] || continue; a=\${m%/meta}; [ -e "$a/cleared" ] || set -- "$@" "$a"; done
-  [ $# -eq 0 ] || LC_ALL=C awk -v d="$d/artifacts" -v head=${ANSWER_HEAD} '${LIST_AWK}' "$@" 2>/dev/null
+/** Prints the terminals' lists of questions of the checkout the shell is in, then its artifacts. Prints no artifact when there are none, or it is no checkout. */
+const LIST = `${DIR} && {
+  for q in "$d"/questions/*.json; do [ -f "$q" ] || continue; a=\${q##*/}; printf '\\037%s\\n' "\${a%.json}"; cat "$q"; done
+  printf '\\037'
+  [ -d "$d/artifacts" ] && cd "$d/artifacts" && {
+    set --
+    for m in */meta; do [ -f "$m" ] || continue; a=\${m%/meta}; [ -e "$a/cleared" ] || set -- "$@" "$a"; done
+    [ $# -eq 0 ] || LC_ALL=C awk -v d="$d/artifacts" -v head=${ANSWER_HEAD} '${LIST_AWK}' "$@" 2>/dev/null
+  }
 }
 :`;
 /** The in-depth judge reads this many of the newest artifacts, and this much of each. */
@@ -122,8 +128,26 @@ function assertId(id: string): void {
 /** A file LIST put on one line, its lines joined by \x01 (LIST_AWK). */
 const lines = (value: string): string => value.replaceAll('\x01', '\n');
 
+/**
+ * The questions the user typed in a terminal that no artifact answers yet, newest first, each as the answer it waits for:
+ * the Questions column draws them all alike. `lists`: per terminal, its id and the hook's list of them.
+ */
+function unanswered(lists: string[], answered: Set<string>): Artifact[] {
+  return lists.flatMap((list) => {
+    const end = list.indexOf('\n');
+    const { questions } = JSON.parse(list.slice(end + 1)) as { questions: { id?: string; text: string; at: number; answeredBy?: string }[] };
+    return questions.filter(({ id, answeredBy }) => id && isId(id) && !answeredBy && !answered.has(id)).map(({ id, text, at }): Artifact => ({
+      id: id!, question: text, questionId: '', created: new Date(at).toISOString(), terminalId: list.slice(0, end), replied: true, unanswered: true,
+      title: text, file: '', kind: 'text', commit: '', branch: '', path: '', open: '', source: '', changedFiles: 0, bytes: 0, seen: '', terminal: '', hidden: false,
+      chatQuestion: false, answerHead: '', ask: null, answer: '', waiting: false, queued: 0, held: null, chatSince: '', version: 1, versions: 1,
+    }));
+  }).sort((a, b) => (a.created < b.created ? 1 : -1));
+}
+
 /** What LIST printed for one checkout: its artifacts with their versions, newest first, and the decisions queued behind another, in no order. */
-function parse(out: string): { listed: Artifact[]; queued: Artifact[] } {
+function parse(printed: string): { listed: Artifact[]; queued: Artifact[]; asked: Artifact[] } {
+  const [, ...lists] = printed.split(QUESTIONS);
+  const out = lists.pop() ?? '';
   const all = out.split(RECORD).filter(Boolean).map((record) => {
     const field = new Map(record.split('\n').filter(Boolean).map((line) => {
       const at = line.indexOf('=');
@@ -159,6 +183,7 @@ function parse(out: string): { listed: Artifact[]; queued: Artifact[] } {
       queued: Number(field.get('queued') ?? 0),
       held: field.has('held') ? lines(text('held')) : null,
       replied: false,
+      unanswered: false,
       chatSince: text('chat_since'),
       version: 0,
       versions: 0,
@@ -205,6 +230,7 @@ function parse(out: string): { listed: Artifact[]; queued: Artifact[] } {
       replied: !!artifact.question && pendingThreads.has(threadKey(artifact)),
     })),
     queued: all.filter((artifact) => artifact.queued && artifact.waiting).map(({ replyFiles: _, ...artifact }) => artifact),
+    asked: unanswered(lists, resolved),
   };
 }
 
@@ -217,7 +243,7 @@ async function list(addr: string): Promise<Artifact[]> {
  * Every artifact of many checkouts on ONE machine (`host`, or null for this
  * one), in one command: the Checkouts table is built on every pass, and a
  * command per checkout would be thirty of them, each a round trip over ssh.
- * A path that is gone since the walk is skipped. A queued decision is a row too, told by its `queued`.
+ * A path that is gone since the walk is skipped. A queued decision is a row too, told by its `queued`, and a question without an answer, by its `unanswered`.
  */
 export async function overview(host: string | null, paths: string[]): Promise<Omit<ArtifactRow, 'checkout' | 'group' | 'terminated' | 'pending'>[]> {
   if (!paths.length) return [];
@@ -228,11 +254,12 @@ export async function overview(host: string | null, paths: string[]): Promise<Om
 done`, paths, `artifacts of ${paths.length} checkouts${host ? ` on ${host}` : ''}`);
   return out.split(CHECKOUT).filter(Boolean).flatMap((block) => {
     const end = block.indexOf('\n');
-    const { listed: all, queued } = parse(end < 0 ? '' : block.slice(end + 1));
+    const { listed: all, queued, asked } = parse(end < 0 ? '' : block.slice(end + 1));
     const addr = cloneAddr(host, end < 0 ? block : block.slice(0, end));
     // A hidden artifact is listed no more; a hidden answer stays, under "older questions": the user's question is not thrown away.
     return [...all.filter((artifact) => !artifact.hidden || artifact.question).map((artifact) => ({ addr, artifact, fresh: !artifact.hidden && isFresh(artifact, all) })),
-      ...queued.map((artifact) => ({ addr, artifact, fresh: false }))];
+      ...queued.map((artifact) => ({ addr, artifact, fresh: false })),
+      ...asked.map((artifact) => ({ addr, artifact, fresh: true }))];
   });
 }
 

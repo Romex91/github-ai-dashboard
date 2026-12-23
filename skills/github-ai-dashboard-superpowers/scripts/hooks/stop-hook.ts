@@ -24,7 +24,8 @@ if (!context) process.exit(0);
 // Before anything slow: the user answered a decision and waits for this agent to say what is next.
 const chain = chainOf(context.dir, context.terminalId);
 const question = demand(chain);
-if (question && !needsTime(chain)) {
+// It said it needs time: its turn may end while something it started still runs. With nothing running, it forgot the user.
+if (question && !(needsTime(chain) && readTranscript(input.transcript_path).running.length)) {
   const news = takeUpdates(context);
   writeTurnState(input, 'working');
   process.stdout.write(JSON.stringify({ decision: 'block', reason: news.includes(question) ? news : [question, news].filter(Boolean).join('\n\n') }));

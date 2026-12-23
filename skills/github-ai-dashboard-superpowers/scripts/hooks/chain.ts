@@ -48,8 +48,8 @@ export function chainOf(dir: string, terminalId: string): Chain {
 }
 
 export const placeOf = place;
-/** The dashboard lists a decision once it is not queued. */
-export const show = ({ folder }: Asked): void => rmSync(join(folder, 'queued'));
+/** The dashboard lists a decision once it is not queued. It may have shown this one itself: the user closed the page before it. */
+export const show = ({ folder }: Asked): void => rmSync(join(folder, 'queued'), { force: true });
 export const stop = ({ folder }: Asked, why: string): void => writeFileSync(join(folder, 'stopped'), why);
 /** The agent said what is next: no page of this terminal waits for it. */
 export function release(dir: string, terminalId: string): void {

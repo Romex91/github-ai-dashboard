@@ -1,7 +1,7 @@
 {
   "name": "github-ai-dashboard",
   "license": "SEE LICENSE IN LICENSE",
-  "version": "1.0.75",
+  "version": "1.0.76",
   "private": true,
   "type": "module",
   "scripts": {

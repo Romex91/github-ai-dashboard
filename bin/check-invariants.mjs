@@ -2311,10 +2311,17 @@ check('a queued decision reaches no page, and one left unanswered for 10 seconds
   /const TIMED_OUT = 'no answer in 10 seconds';/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
     && /printf 'no answer in 10 seconds' > "\$s\/\$id\/stopped"/.test(read('server/data/artifacts.ts'))
     && /const HOLD_MS = 10_000;/.test(read('server/data/github-service.ts'))
-    && /const now = found\.flat\(\)\.filter\(\(row\) => !row\.artifact\.queued\)/.test(read('server/data/github-service.ts'))
+    && /const read = found\.flat\(\)\.filter\(\(row\) => !row\.artifact\.queued\)/.test(read('server/data/github-service.ts'))
     && /Waiting for agent response\.\.\. This may take a few seconds\./.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'the user sees a decision whose turn has not come, or waits forever for a busy agent');
 // The user, 2026-12-23: "no 10-sec timeout, we should be waiting on the answer": with no other decision queued too, and for a note with a pick.
+// The dashboard draws the list the start hook writes, before the model has read the message; an ended terminal answers nothing more.
+check('a question typed in a terminal shows in the Questions column at once, waiting for the agent',
+  /list\(where, \[\.\.\.listed\(where\), \{ text, at, id: reading, reading: true \}\]\);[\s\S]*?await askJson/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
+    && /questions\/\*\.json/.test(read('server/data/host-watch.ts')) && /inside === 'questions'/.test(read('server/data/home-watch.ts'))
+    && /this\.unanswered\.map\(\(row\) => this\.grouped\(row\)\)\.filter\(\(row\) => row\.group && !row\.terminated\)/.test(read('server/data/github-service.ts'))
+    && /const ARTIFACT_PARTS = \['artifacts', 'reports', 'questions'\];/.test(read('server/data/checkout-dir.ts')),
+  'the user types a question and sees nothing of it until the answer, or an answered one waits again once its answer is deleted');
 check('an answered decision stays open until its agent says what is next; only a pick without words has a time limit',
   /\.filter\(\(\{ artifact \}\) => !artifact\.held && !artifact\.chatQuestion\)/.test(read('server/data/github-service.ts'))
     && /held: this\.isHeld\(\{ addr, artifact \}\)/.test(read('server/data/github-service.ts'))

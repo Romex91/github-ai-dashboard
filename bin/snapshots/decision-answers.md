@@ -40,7 +40,7 @@ If you don't answer immediately without thinking, the user will have to wait! To
 
 ```text
 asked <id>: Decide: Colors, with your answer
-scripts/updates wait
+The answer reaches you by itself: go on with other work, or end your turn.
 ```
 
 ## The user types instead of picking, and the agent needs time
@@ -77,7 +77,7 @@ report: refused, nothing changed: the user answered "Decide: Colors". If you don
 
 ```text
 asked <id>: Decide: Colors
-scripts/updates wait
+The answer reaches you by itself: go on with other work, or end your turn.
 ```
 
 ## The answer makes the queued decisions outdated

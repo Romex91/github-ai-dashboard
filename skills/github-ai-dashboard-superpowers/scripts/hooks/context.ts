@@ -210,6 +210,8 @@ export const waits = (folder: string): boolean => live(folder) && !existsSync(jo
 /** The session's transcript, as far as Claude Code has written it. */
 /** A heredoc's body: text a command writes, not a command. */
 const HEREDOC = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\1(?=\n|$)/g;
+/** How Claude Code says that a call now runs in the background: sent there, moved there, or a subagent. */
+const STARTED = /^(?:Command running in background with ID: |Command [^\n]*?moved to the background \(ID: |Async agent launched[\s\S]*?\nagentId: )(\w+)/;
 /** Tools that only read: nothing they do can affect another agent. */
 const READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'ToolSearch', 'TaskOutput', 'ListAgents', 'AskUserQuestion']);
 
@@ -254,7 +256,7 @@ export function readTranscript(transcript: string): Transcript {
   let lastMessageAt = 0;
   let ended = false;
   let heard = true;
-  /** Background shells: tool call id -> what it does, then task id -> what it does, until its end notice. */
+  /** Background shells and subagents: tool call id -> what it does, then task id -> what it does, until its end notice. */
   const described = new Map<string, string>();
   const running = new Map<string, string>();
   /** Background `report ask` calls: tool call id -> title, then task id -> title until they end. */
@@ -281,7 +283,7 @@ export function readTranscript(transcript: string): Transcript {
       for (const part of Array.isArray(content) ? content : []) {
         if (part.type !== 'tool_result') continue;
         const answer = typeof part.content === 'string' ? part.content : (part.content ?? []).map((one: { text?: string }) => one.text ?? '').join('\n');
-        const started = /^Command running in background with ID: (\w+)/.exec(answer);
+        const started = STARTED.exec(answer);
         if (started) callOf.set(started[1]!, part.tool_use_id);
         if (started) running.set(started[1]!, described.get(part.tool_use_id) ?? 'a background shell');
         if (started && askTitles.has(part.tool_use_id)) asking.set(started[1]!, askTitles.get(part.tool_use_id)!);
@@ -308,9 +310,10 @@ export function readTranscript(transcript: string): Transcript {
       ended = !!text;
       if (text) { lastMessage = text; lastMessageAt = Date.parse(entry.timestamp) || 0; }
       for (const part of content) {
-        if (part.type === 'tool_use' && part.input?.run_in_background === true) {
-          described.set(part.id, String(part.input.description ?? part.input.command ?? ''));
-          const ask = /report ask\b[^\n]*?--report[ =]['"]?([\w.-]+)(?:[^\n]*?--artifact-title[ =](?:"([^"]+)"|'([^']+)'))?/.exec(String(part.input.command ?? ''));
+        // Any call: Claude Code moves a slow command to the background by itself.
+        if (part.type === 'tool_use') {
+          described.set(part.id, String(part.input?.description ?? part.input?.command ?? ''));
+          const ask = /report ask\b[^\n]*?--report[ =]['"]?([\w.-]+)(?:[^\n]*?--artifact-title[ =](?:"([^"]+)"|'([^']+)'))?/.exec(String(part.input?.command ?? ''));
           if (ask) askTitles.set(part.id, ask[2] ?? ask[3] ?? ask[1]!);
         }
         // What a heredoc writes is text, not a call: a script about `report ask` does not run one.

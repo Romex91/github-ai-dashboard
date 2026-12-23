@@ -345,6 +345,8 @@ export class GithubService {
   private remotes = new Map<string, Remote>();
   /** What the last pass found attached to the checkouts — see scanArtifacts. Their terminal's group is read when asked (grouped). */
   private artifacts: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[] = [];
+  /** The questions typed in the terminals that wait for an answer: drawn with the artifacts, and no artifact to anything else. */
+  private unanswered: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[] = [];
   /** The decisions queued behind another of their terminal, in their order, by chainKey: no page lists them (hooks/chain.ts of the skill). */
   private queues = new Map<string, { addr: string; artifacts: Artifact[] }>();
   /** By address and id: a decision picked without words, until its agent says what is next or HOLD_MS pass. */
@@ -1182,7 +1184,9 @@ export class GithubService {
       const key = chainKey(addr, artifact);
       this.queues.set(key, { addr, artifacts: [...this.queues.get(key)?.artifacts ?? [], artifact] });
     }
-    const now = found.flat().filter((row) => !row.artifact.queued).map((row) => ({ ...row, checkout: this.checkoutId(row.addr) })).sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
+    const read = found.flat().filter((row) => !row.artifact.queued).map((row) => ({ ...row, checkout: this.checkoutId(row.addr) })).sort((a, b) => b.artifact.id.localeCompare(a.artifact.id));
+    const now = read.filter((row) => !row.artifact.unanswered);
+    const unanswered = read.filter((row) => row.artifact.unanswered);
     // What each checkout's cell is drawn from: which artifacts, and which of them are fresh.
     const drawn = (rows: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[]): Map<string, string> => {
       const by = new Map<string, string>();
@@ -1190,8 +1194,8 @@ export class GithubService {
       for (const { addr, artifact, fresh } of rows) by.set(addr, `${by.get(addr) ?? ''}${artifact.id}${fresh ? '+' : '-'}${artifact.ask ? (artifact.answer ? 'a' : artifact.waiting ? '?' : 's') : ''}${artifact.replied ? 'r' : ''} `);
       return by;
     };
-    const was = drawn(this.artifacts);
-    const is = drawn(now);
+    const was = drawn([...this.artifacts, ...this.unanswered]);
+    const is = drawn([...now, ...unanswered]);
     for (const addr of new Set([...was.keys(), ...is.keys()])) if (was.get(addr) !== is.get(addr)) this.artifactsAt.set(addr, Date.now());
     // A newly attached artifact is news for the TODO — not on a machine first read now, where it finds every artifact there was.
     const known = new Set(this.artifacts.map(({ addr, artifact }) => `${addr} ${artifact.id}`));
@@ -1201,6 +1205,7 @@ export class GithubService {
     for (const { addr, artifact } of attached) if (artifact.question) this.questionAnswers.set(`${addr}\n${artifact.terminalId}\n${artifact.question}`, { at: Date.now(), addr, id: artifact.id });
     this.artifactsReadOn = covered;
     this.artifacts = now;
+    this.unanswered = unanswered;
     this.holdChains();
     // Ready only once every machine was walked: a read before that misses their decisions, and a report page asking
     // then was told its decision was unknown (its pick refused for the first ~40 s after every restart).
@@ -2260,7 +2265,7 @@ export class GithubService {
     const live = this.present.get(addr) ?? [];
     const byTerminal: Record<string, ArtifactRow[]> = Object.fromEntries(live.map((terminal) => [terminal.id, []]));
     const ended: ArtifactRow[] = [];
-    for (const row of this.artifacts.filter((each) => each.addr === addr).map((each) => this.grouped(each))) {
+    for (const row of this.drawnRows().filter((each) => each.addr === addr)) {
       const terminal = live.find((each) => each.key === row.artifact.terminalId);
       if (terminal) byTerminal[terminal.id]!.push(row);
       else if (row.terminated || !row.artifact.terminalId) ended.push(row);
@@ -2269,7 +2274,14 @@ export class GithubService {
   }
 
   artifactRows(hosts: string[]): ArtifactRow[] {
-    return this.artifacts.filter(({ addr }) => { const { host } = parseCloneAddr(addr); return host === null || hosts.includes(host); }).map((row) => this.grouped(row));
+    return this.drawnRows().filter(({ addr }) => { const { host } = parseCloneAddr(addr); return host === null || hosts.includes(host); });
+  }
+
+  /** What the pages draw: the questions still waiting in a terminal that is open, newest first, then every artifact. */
+  private drawnRows(): ArtifactRow[] {
+    const waiting = this.unanswered.map((row) => this.grouped(row)).filter((row) => row.group && !row.terminated)
+      .sort((a, b) => b.artifact.created.localeCompare(a.artifact.created));
+    return [...waiting, ...this.artifacts.map((row) => this.grouped(row))];
   }
 
   /** The clones the walks found — here, and on each of `hosts` — as dashboard rows. */
