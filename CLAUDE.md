@@ -300,6 +300,10 @@ GOOD: <what should have happened, in plain words>
 Pairs are for people first: plain sentences, no JSON (`[]`, `["…"]`), a line
 break wherever a sentence or a quoted output ends.
 
+The rules of the stop hook's one call (`stalling`, `needs`, `reports-attached`) are
+the exception: BAD and GOOD are the agent's message, and each ends with
+`Response:` and the full JSON the judge gives for it, all three keys.
+
 BAD is an example of the problematic output itself, never a restatement of
 the rule, and short: the user's own words, 2026-12-16:
 

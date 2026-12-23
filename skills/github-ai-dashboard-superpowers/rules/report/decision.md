@@ -1,4 +1,11 @@
-Can the user choose confidently from this report? Flag only a misleading comparison or a missing fact that could change the pick. Give the smallest useful fix for each blocker. Include a short report command hint when helpful. Hints below omit common flags. Accept a short report when it settles the choice. Judge only the supplied text. Screenshot pixels and external files are unavailable. If prior discussion is supplied, flag a topic change only when the new report is clearly unrelated. Treat user-requested revisions as part of the same decision.
+Can the user choose confidently from this report?
+- Flag only a misleading comparison, or a missing fact that could change the pick.
+- Give the smallest useful fix for each blocker.
+- Include a short report command hint when helpful. The hints below omit common flags.
+- Accept a short report when it settles the choice.
+- Judge only the supplied text. Screenshot pixels and external files are unavailable.
+- With prior discussion supplied, flag a topic change only when the new report is clearly unrelated.
+- Treat user-requested revisions as part of the same decision.
 
 ## Ask one independent question at a time
 

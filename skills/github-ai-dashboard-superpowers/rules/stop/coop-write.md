@@ -1,4 +1,19 @@
-Each of the agent's actions below (its tool calls since it last wrote to the cooperation log) that may affect another agent in this checkout: a change to the project's files, a restart, a server started or stopped, a shared resource like the twin servers or a database, an install. A file of the project it changed goes in "edited", by its path, however it was changed (an edit, a `cp`, a script). Any other such action goes in "ran", the command as it is listed. Reading, searching, writing scratch or temporary files, and attaching to the dashboard (`report attach`, `report ask`, `artifact add` or `rm`) affect no one.
+Which of the agent's actions below may affect another agent in this checkout. They are its tool calls since it last wrote to the cooperation log.
+
+These affect others:
+- a change to the project's files
+- a restart, or a server started or stopped
+- a shared resource, like the twin servers or a database
+- an install
+
+These affect no one:
+- reading and searching
+- writing scratch or temporary files
+- attaching to the dashboard: `report attach`, `report ask`, `artifact add` or `rm`
+
+Where each goes:
+- "edited": a project file it changed, by its path, however it was changed (an edit, a `cp`, a script).
+- "ran": any other such action, the command as it is listed.
 
 # A restart and an install go in the log
 Actions:

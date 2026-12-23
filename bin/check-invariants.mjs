@@ -1547,9 +1547,15 @@ check('the A/B containers can only "ssh" to the fake host',
     const { NO_TURN, TURN_SCHEMA, turnPrompt } = await import('../skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts');
     const oneCall = turnPrompt((name) => name, NO_TURN);
     rmSync(file, { force: true });
-    check('the stalling check reads the decisions waiting for the user and the shells still running, no other artifact',
-      running.join('|') === 'Ask' && /stalling: \{\s*id: 'stopStalling', title: 'Stalling', reads: \['pending-decisions', 'running-shells', 'last-message'\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts')),
+    check('the stalling check reads what was asked for, the decisions waiting for the user and the shells still running, no other artifact',
+      running.join('|') === 'Ask' && /stalling: \{\s*id: 'stopStalling', title: 'Stalling', reads: \['goal', 'user', 'pending-decisions', 'running-shells', 'last-message'\]/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts')),
       'every artifact title, 13,000 characters, and no word of a shell still running');
+    // A /goal is no message of the user's: dropped, undone work it asked for passed as "limits" (2026-12-23).
+    const goals = (...verdicts) => { writeFileSync(file, verdicts.map((verdict) => JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', condition: 'All layouts', ...verdict } })).join('\n')); const { goal } = readTranscript(file); rmSync(file); return goal; };
+    check('the hooks know the /goal until it is met, cleared or given up',
+      goals({ met: false, sentinel: true }) === 'All layouts' && goals({ met: false, sentinel: true }, { met: false, reason: 'not yet' }) === 'All layouts'
+        && goals({ met: false }, { met: true }) === '' && goals({ met: false }, { met: false, failed: true }) === '',
+      'an agent that stops short of its goal, and a stalling check that cannot tell');
     // Words and fix as two fields: one string, "<its words>": <fix>, came back from Sonnet as an object or as broken
     // JSON in 8 of 60 calls, and the agent was told [object Object] (2026-12-16).
     check('the checks of the one call answer words and fix as two fields, each under its key, and the hook joins them into one line',

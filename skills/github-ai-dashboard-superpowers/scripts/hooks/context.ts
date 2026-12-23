@@ -63,6 +63,8 @@ export interface HookContext {
   terminalId: string;
   /** The user's words in this session: typed, and answers given in the prompt tool. */
   said: Said[];
+  /** The `/goal` the session works towards (Transcript.goal). */
+  goal: string;
   /** The agent's text after the user's last words: what the turn is about to end on. */
   lastMessage: string;
   /** The background shells still running (Transcript.running). */
@@ -207,6 +209,8 @@ const READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Too
 export interface Transcript {
   lastMessageAt: number;
   said: Said[];
+  /** The `/goal` the user set, until it is met, cleared or given up; empty without one. */
+  goal: string;
   lastMessage: string;
   /** The transcript ends with the turn's text: a Stop hook can start before Claude Code wrote it. */
   ended: boolean;
@@ -225,10 +229,11 @@ export interface Transcript {
 /** A shell command that sends something off with `&`: not `&&`, `2>&1`, `&>` or `|&`. */
 const sendsOff = (command: string): boolean => /&(\s|$)/.test(command.replace(/&&|[0-9]?>&[0-9]?|&>|\|&/g, ''));
 
-const pick = ({ said, lastMessage, running, unlogged, asking, waitSentOff }: Transcript): Pick<HookContext, 'said' | 'lastMessage' | 'running' | 'unlogged' | 'asking' | 'waitSentOff'> => ({ said, lastMessage, running, unlogged, asking, waitSentOff });
+const pick = ({ said, goal, lastMessage, running, unlogged, asking, waitSentOff }: Transcript): Pick<HookContext, 'said' | 'goal' | 'lastMessage' | 'running' | 'unlogged' | 'asking' | 'waitSentOff'> => ({ said, goal, lastMessage, running, unlogged, asking, waitSentOff });
 
 export function readTranscript(transcript: string): Transcript {
   const said: Said[] = [];
+  let goal = '';
   let lastMessage = '';
   let lastMessageAt = 0;
   let ended = false;
@@ -275,6 +280,8 @@ export function readTranscript(transcript: string): Transcript {
     }
     // A background shell's end notice, queued the moment it ends (it reaches the agent later, as a user entry).
     if (entry.type === 'queue-operation' || entry.type === 'user') for (const [, id] of String(entry.content ?? (typeof content === 'string' ? content : '')).matchAll(/<task-id>(\w+)<\/task-id>/g)) { running.delete(id!); asking.delete(id!); }
+    // A `/goal` is no message of the user's: Claude Code writes it down, and each verdict on it, as an attachment.
+    if (entry.type === 'attachment' && entry.attachment?.type === 'goal_status') goal = entry.attachment.met || entry.attachment.failed ? '' : entry.attachment.condition;
     if (entry.type === 'attachment' && entry.attachment?.type === 'hook_blocking_error' && entry.attachment.hookEvent === 'Stop') heard = false;
     if (entry.type === 'assistant' && Array.isArray(content)) {
       const text = content.filter((part: { type: string }) => part.type === 'text').map((part: { text: string }) => part.text).join('\n').trim();
@@ -301,7 +308,7 @@ export function readTranscript(transcript: string): Transcript {
       }
     }
   }
-  return { said, lastMessage, lastMessageAt, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
+  return { said, goal, lastMessage, lastMessageAt, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()], waitSentOff };
 }
 
 // `node context.ts <hook input as JSON>`: print the context a hook would get.

@@ -46,10 +46,10 @@ const judgeNeeds = (!input.stop_hook_active || readTranscript(input.transcript_p
 const SCRIPTS = join(dirname(new URL(import.meta.url).pathname), '..');
 /** What a refusal's {placeholders} take, from what its check found. */
 const fill: Partial<Record<CheckName, (found: string[]) => Record<string, string>>> = {
-  // Each finding is its own refusal (the Refusal: lines of its rule's BAD examples): one a line.
+  // Each finding is its own refusal (the Responses of its rule's BAD examples): one a line.
   needs: (found) => ({ found: found.join('\n') }),
   stalling: (found) => ({ found: found.join('\n') }),
-  // Each finding is its own fix (the found: lines of its rule's BAD examples): one a line.
+  // Each finding is its own fix (the Responses of its rule's BAD examples): one a line.
   'reports-attached': (found) => ({ found: found.join('\n') }),
   // One line per action, in the user's words (2026-12-15).
   'coop-write': (found) => ({ found: found.map((action) => `${action.replace(/\.?$/, '.')} I think it should be logged with \`coop log <your name> "…"\`.`).join('\n') }),
@@ -57,7 +57,7 @@ const fill: Partial<Record<CheckName, (found: string[]) => Record<string, string
 
 const turn = context;
 const SYSTEM = 'You check one AI agent turn.';
-/** What the checks of the one call find in this turn, each under its key: its words and its fix are one line, as the Refusal: lines show it. */
+/** What the checks of the one call find in this turn, each under its key: its words and its fix are joined into one line. */
 async function judgeTurn(): Promise<{ name: CheckName; found: string[] }[]> {
   const reads = [...new Set(TURN_CHECKS.flatMap((name) => CHECKS[name].reads))];
   const parsed = await askJson(turnPrompt((name) => readCheck(name).says, turnText(turn, reads)), SYSTEM, 'stop turn', { schema: TURN_SCHEMA }) as Record<string, { words: string; fix: string }[]>;
