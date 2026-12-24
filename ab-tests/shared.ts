@@ -243,6 +243,8 @@ export async function settleDashboard(page, freezeCss: string = FREEZE_CSS): Pro
   await page.locator('h1').first().evaluate((el, [re, fixed]) => {
     el.innerHTML = el.innerHTML.replace(new RegExp(re), fixed);
   }, [DATE_RE.source, FIXED_DATE]);
+  // The app bar says the time alone ("Updated 07:26"); a page without it changes nothing here.
+  await page.evaluate(() => document.querySelectorAll('[data-testid="updated-at"]').forEach((el) => { el.textContent = 'Updated 00:00'; }));
   await page.locator('p.footer').evaluate((el, [re, fixed]) => {
     el.textContent = (el.textContent ?? '').replace(new RegExp(re), fixed);
   }, [DATE_RE.source, FIXED_DATE]);

@@ -8,7 +8,7 @@ import type { ColumnLayout, RowKind } from '../../shared/types.ts';
 
 /** What the menu calls each column. */
 const COLUMN_NAMES: Record<string, string> = {
-  'repo-col': 'Repo', 'title-col': 'Title', 'path-col': 'Path', 'branch-col': 'Branch', 'status-col': 'AI-Status',
+  'state-col': 'State', 'repo-col': 'Repo', 'title-col': 'Title', 'path-col': 'Path', 'branch-col': 'Branch', 'status-col': 'AI-Status',
   'artifacts-col': 'Artifacts', 'questions-col': 'Questions', 'ci-col': 'CI', 'days-col': 'Days',
 };
 /** What the menu calls each kind of row. */
