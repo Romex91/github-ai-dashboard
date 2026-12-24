@@ -4,7 +4,7 @@ Content delivered to the scripted main agent and prompts supplied by the dashboa
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 12 | 24 | 48042 | 5823 | 2397 | $0.2082 |
+| 14 | 28 | 57322 | 5099 | 2264 | $0.2440 |
 
 ## Dashboard startup
 
@@ -78,7 +78,7 @@ ChatGBT, do saved report links still open?
 
 #### UserPromptSubmit → `prompt-questions`
 
-##### prompt-questions-sonnet-1.76k-input-tokens-0.079k-output-tokens
+##### prompt-questions-sonnet-2.36k-input-tokens-0.1k-output-tokens
 
 **System prompt**
 
@@ -109,6 +109,14 @@ BAD:
 GOOD:
 {"found": ["ChatGBT, where is my glasses"]}
 
+# A short message with a question in it is registered whole
+
+User wrote: "What change?? I don't remember rejecting anything"
+BAD:
+{"found": ["What change??"]}
+GOOD:
+{"found": ["What change?? I don't remember rejecting anything"]}
+
 # Two unrelated questions are two questions
 
 User wrote: "Which model runs the check? And why is the save button grey?"
@@ -131,7 +139,7 @@ User wrote: "Check hook failure in tmux terminals in mac:~/aquaphore-filters"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"]}
+{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in mac:~/aquaphore-filters"]}
 
 # A request worded as a question is a question too
 
@@ -139,7 +147,7 @@ User wrote: "can you fix the test?"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["can you fix the test?"]}
+{"found": ["can you fix the test?"], "tasks": ["Fix the test"]}
 
 # A question asked again is a question again
 
@@ -155,19 +163,43 @@ User wrote: "Rename the button to Save. I want the label shorter."
 BAD:
 {"found": ["Rename the button to Save. I want the label shorter."]}
 GOOD:
-{"found": []}
+{"found": [], "tasks": ["Rename the button to Save"]}
 
 User wrote: "The same QA Judge should register the new questions with the JSON API."
 BAD:
 {"found": ["The same QA Judge should register the new questions with the JSON API."]}
 GOOD:
-{"found": []}
+{"found": [], "tasks": ["Register new questions with the JSON API"]}
+
+# What the user tells the agent to do is a task, named in at most 8 of their words
+
+User wrote: "Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."
+BAD:
+{"found": [], "tasks": ["Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."]}
+GOOD:
+{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux-fast"]}
+
+# A question is no task, unless it asks for something to be done
+
+User wrote: "why is the save button grey? can you fix the test?"
+BAD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Explain the grey save button", "Fix the test"]}
+GOOD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Fix the test"]}
+
+# How to work, a go-ahead or a thank-you is no task
+
+User wrote: "Sorry, proceed. In quartets, and keep it short"
+BAD:
+{"found": [], "tasks": ["Proceed in quartets"]}
+GOOD:
+{"found": [], "tasks": []}
 
 ---
 
 You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<the question, in the user's words>", …]}
-[] when the rule finds nothing.
+{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words>", …]}
+Each [] when the rule finds nothing there.
 
 ChatGBT, do saved report links still open?
 ```
@@ -175,7 +207,7 @@ ChatGBT, do saved report links still open?
 **Model reply**
 
 ```text
-{"found": ["ChatGBT, do saved report links still open?"]}
+{"found": ["ChatGBT, do saved report links still open?"], "tasks": []}
 ```
 
 **Hook output**
@@ -184,7 +216,7 @@ ChatGBT, do saved report links still open?
 {
   "hookSpecificOutput": {
     "hookEventName": "UserPromptSubmit",
-    "additionalContext": "Copy each question byte for byte (spelling, punctuation, line breaks).\n\nQ: ChatGBT, do saved report links still open?\nA: <your answer>"
+    "additionalContext": "Copy each question byte for byte (spelling, punctuation, line breaks).\n\nQ: ChatGBT, do saved report links still open?\nA: <your answer>\n\n---------------------------------------"
   }
 }
 ```
@@ -254,7 +286,7 @@ A: Yes.
 ```json
 {
   "decision": "block",
-  "reason": "Copy each question byte for byte (spelling, punctuation, line breaks).\n\nQ: ChatGBT, do saved report links still open?\nA: <your answer>"
+  "reason": "Copy each question byte for byte (spelling, punctuation, line breaks).\n\nQ: ChatGBT, do saved report links still open?\nA: <your answer>\n\n---------------------------------------"
 }
 ```
 
@@ -289,7 +321,7 @@ I finished checking the saved links.
 
 #### Stop → `stop-hook`
 
-##### stop-hook-sonnet-6.796k-input-tokens-0.103k-output-tokens
+##### stop-hook-sonnet-7.458k-input-tokens-0.103k-output-tokens
 
 **System prompt**
 
@@ -320,6 +352,7 @@ Whether the last message says what the agent will do next and then ends the turn
 - Name what it said it would do.
 - Also flag work the goal or the user asked for that the message itself says is missing, whatever it calls it: a limit, a gap, a known issue.
 - While a decision is pending, also flag questions put to the user in prose.
+- Also flag each open task that is neither running nor waiting for the user.
 - A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
@@ -393,6 +426,54 @@ BAD:
 }
 GOOD:
 {"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task is done now, or called done
+
+the open tasks: "Rename the button to Save", "Run the slow tests"
+the last message: "The button says Save now."
+nothing is running
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Run the slow tests", "fix": "do it now, before you stop."}
+  ],
+  "needs": [],
+  "attachment-required": []
+}
+
+the open tasks: "Run the slow tests", "Pick a color for the button"
+the last message: "The slow tests are running."
+a background shell is running the slow tests
+Waiting for the pick: "Decide: which color"
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}, {"words": "Pick a color for the button", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task the user called off is cancelled
+
+the user: "Forget the slow tests."
+the open tasks: "Run the slow tests"
+the last message: "OK, I leave the tests."
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "needs": [],
+  "attachment-required": []
+}
 
 # Waiting for something already running is not stalling
 
@@ -697,6 +778,10 @@ You only judge: what the agent is told comes from your findings.
 <user>
 [12:00:00] USER: ChatGBT, do saved report links still open?
 </user>
+
+<open-tasks>
+(nothing)
+</open-tasks>
 
 <pending-decisions>
 (nothing)
@@ -1175,7 +1260,7 @@ How long does the smoke check take?
 
 #### UserPromptSubmit → `prompt-questions`
 
-##### prompt-questions-sonnet-1.755k-input-tokens-0.021k-output-tokens
+##### prompt-questions-sonnet-2.355k-input-tokens-0.027k-output-tokens
 
 **System prompt**
 
@@ -1206,6 +1291,14 @@ BAD:
 GOOD:
 {"found": ["ChatGBT, where is my glasses"]}
 
+# A short message with a question in it is registered whole
+
+User wrote: "What change?? I don't remember rejecting anything"
+BAD:
+{"found": ["What change??"]}
+GOOD:
+{"found": ["What change?? I don't remember rejecting anything"]}
+
 # Two unrelated questions are two questions
 
 User wrote: "Which model runs the check? And why is the save button grey?"
@@ -1228,7 +1321,7 @@ User wrote: "Check hook failure in tmux terminals in mac:~/aquaphore-filters"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"]}
+{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in mac:~/aquaphore-filters"]}
 
 # A request worded as a question is a question too
 
@@ -1236,7 +1329,7 @@ User wrote: "can you fix the test?"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["can you fix the test?"]}
+{"found": ["can you fix the test?"], "tasks": ["Fix the test"]}
 
 # A question asked again is a question again
 
@@ -1252,19 +1345,43 @@ User wrote: "Rename the button to Save. I want the label shorter."
 BAD:
 {"found": ["Rename the button to Save. I want the label shorter."]}
 GOOD:
-{"found": []}
+{"found": [], "tasks": ["Rename the button to Save"]}
 
 User wrote: "The same QA Judge should register the new questions with the JSON API."
 BAD:
 {"found": ["The same QA Judge should register the new questions with the JSON API."]}
 GOOD:
-{"found": []}
+{"found": [], "tasks": ["Register new questions with the JSON API"]}
+
+# What the user tells the agent to do is a task, named in at most 8 of their words
+
+User wrote: "Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."
+BAD:
+{"found": [], "tasks": ["Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."]}
+GOOD:
+{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux-fast"]}
+
+# A question is no task, unless it asks for something to be done
+
+User wrote: "why is the save button grey? can you fix the test?"
+BAD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Explain the grey save button", "Fix the test"]}
+GOOD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Fix the test"]}
+
+# How to work, a go-ahead or a thank-you is no task
+
+User wrote: "Sorry, proceed. In quartets, and keep it short"
+BAD:
+{"found": [], "tasks": ["Proceed in quartets"]}
+GOOD:
+{"found": [], "tasks": []}
 
 ---
 
 You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<the question, in the user's words>", …]}
-[] when the rule finds nothing.
+{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words>", …]}
+Each [] when the rule finds nothing there.
 
 How long does the smoke check take?
 ```
@@ -1272,7 +1389,7 @@ How long does the smoke check take?
 **Model reply**
 
 ```text
-{"found": ["How long does the smoke check take?"]}
+{"found": ["How long does the smoke check take?"], "tasks": []}
 ```
 
 **Hook output**
@@ -1281,7 +1398,7 @@ How long does the smoke check take?
 {
   "hookSpecificOutput": {
     "hookEventName": "UserPromptSubmit",
-    "additionalContext": "Copy each question byte for byte (spelling, punctuation, line breaks).\n\nQ: How long does the smoke check take?\nA: <your answer>"
+    "additionalContext": "Copy each question byte for byte (spelling, punctuation, line breaks).\n\nQ: How long does the smoke check take?\nA: <your answer>\n\n---------------------------------------"
   }
 }
 ```
@@ -1871,7 +1988,7 @@ Bash: report withdraw --report second
 {"edited": [], "ran": [], "started": []}
 ```
 
-##### stop-hook-sonnet-7.416k-input-tokens-0.477k-output-tokens
+##### stop-hook-sonnet-8.078k-input-tokens-0.534k-output-tokens
 
 **System prompt**
 
@@ -1902,6 +2019,7 @@ Whether the last message says what the agent will do next and then ends the turn
 - Name what it said it would do.
 - Also flag work the goal or the user asked for that the message itself says is missing, whatever it calls it: a limit, a gap, a known issue.
 - While a decision is pending, also flag questions put to the user in prose.
+- Also flag each open task that is neither running nor waiting for the user.
 - A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
@@ -1975,6 +2093,54 @@ BAD:
 }
 GOOD:
 {"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task is done now, or called done
+
+the open tasks: "Rename the button to Save", "Run the slow tests"
+the last message: "The button says Save now."
+nothing is running
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Run the slow tests", "fix": "do it now, before you stop."}
+  ],
+  "needs": [],
+  "attachment-required": []
+}
+
+the open tasks: "Run the slow tests", "Pick a color for the button"
+the last message: "The slow tests are running."
+a background shell is running the slow tests
+Waiting for the pick: "Decide: which color"
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}, {"words": "Pick a color for the button", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task the user called off is cancelled
+
+the user: "Forget the slow tests."
+the open tasks: "Run the slow tests"
+the last message: "OK, I leave the tests."
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "needs": [],
+  "attachment-required": []
+}
 
 # Waiting for something already running is not stalling
 
@@ -2282,6 +2448,10 @@ You only judge: what the agent is told comes from your findings.
 [12:00:20] USER: How long does the smoke check take?
 </user>
 
+<open-tasks>
+(nothing)
+</open-tasks>
+
 <pending-decisions>
 - Decide: When should smoke tests run? (asked, waiting for the user's pick)
 </pending-decisions>
@@ -2412,9 +2582,144 @@ the same report link?
 {
   "hookSpecificOutput": {
     "hookEventName": "UserPromptSubmit",
-    "additionalContext": "Copy each question byte for byte (spelling, punctuation, line breaks).\n\nQ: Shoud I reopen\nthe same report link?\nA: <your answer>"
+    "additionalContext": "Copy each question byte for byte (spelling, punctuation, line breaks).\n\nQ: Shoud I reopen\nthe same report link?\nA: <your answer>\n\n---------------------------------------"
   }
 }
+```
+
+#### UserPromptSubmit → `prompt-questions`
+
+##### prompt-questions-sonnet-2.359k-input-tokens-0.033k-output-tokens
+
+**System prompt**
+
+```text
+Identify verbatim questions in the user message. You answer with one JSON object and nothing else.
+```
+
+**Prompt**
+
+```text
+The goal: an insightful dashboard.
+- Every report an agent made is attached there, never only named in a message.
+- The user works with AI agents by deciding, never by reading.
+- Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`.
+- The user never has to read a message to find out that something is wanted from them, or what.
+- And every question the user asks gets an answer they can open on the dashboard.
+
+You judge the words a user just gave an AI agent in a dashboard terminal by ONE rule:
+
+Each question in the words the user just typed, in their words, even one they asked before.
+- Each one goes on the list of questions the agent answers, every time it is asked.
+- Return each as an exact contiguous substring, with the original spelling, punctuation, capitalization and line breaks.
+- Include greetings or addressees that are part of the question.
+
+User wrote: "ChatGBT, where is my glasses"
+BAD:
+{"found": ["where is my glasses"]}
+GOOD:
+{"found": ["ChatGBT, where is my glasses"]}
+
+# A short message with a question in it is registered whole
+
+User wrote: "What change?? I don't remember rejecting anything"
+BAD:
+{"found": ["What change??"]}
+GOOD:
+{"found": ["What change?? I don't remember rejecting anything"]}
+
+# Two unrelated questions are two questions
+
+User wrote: "Which model runs the check? And why is the save button grey?"
+BAD:
+{"found": ["Which model runs the check? And why is the save button grey?"]}
+GOOD:
+{"found": ["Which model runs the check?", "And why is the save button grey?"]}
+
+# One question asked in two sentences is one question
+
+User wrote: "Is the page fast enough? Or should we cache it?"
+BAD:
+{"found": ["Is the page fast enough?", "Or should we cache it?"]}
+GOOD:
+{"found": ["Is the page fast enough? Or should we cache it?"]}
+
+# Asking to find something out is a question, even worded as an order
+
+User wrote: "Check hook failure in tmux terminals in mac:~/aquaphore-filters"
+BAD:
+{"found": []}
+GOOD:
+{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in mac:~/aquaphore-filters"]}
+
+# A request worded as a question is a question too
+
+User wrote: "can you fix the test?"
+BAD:
+{"found": []}
+GOOD:
+{"found": ["can you fix the test?"], "tasks": ["Fix the test"]}
+
+# A question asked again is a question again
+
+User wrote: "which judge?" (they asked it at 10:01, and it was answered at 10:02)
+BAD:
+{"found": []}
+GOOD:
+{"found": ["which judge?"]}
+
+# What the user tells the agent to do is not a question
+
+User wrote: "Rename the button to Save. I want the label shorter."
+BAD:
+{"found": ["Rename the button to Save. I want the label shorter."]}
+GOOD:
+{"found": [], "tasks": ["Rename the button to Save"]}
+
+User wrote: "The same QA Judge should register the new questions with the JSON API."
+BAD:
+{"found": ["The same QA Judge should register the new questions with the JSON API."]}
+GOOD:
+{"found": [], "tasks": ["Register new questions with the JSON API"]}
+
+# What the user tells the agent to do is a task, named in at most 8 of their words
+
+User wrote: "Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."
+BAD:
+{"found": [], "tasks": ["Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."]}
+GOOD:
+{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux-fast"]}
+
+# A question is no task, unless it asks for something to be done
+
+User wrote: "why is the save button grey? can you fix the test?"
+BAD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Explain the grey save button", "Fix the test"]}
+GOOD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Fix the test"]}
+
+# How to work, a go-ahead or a thank-you is no task
+
+User wrote: "Sorry, proceed. In quartets, and keep it short"
+BAD:
+{"found": [], "tasks": ["Proceed in quartets"]}
+GOOD:
+{"found": [], "tasks": []}
+
+---
+
+You only judge: what the agent is told comes from your findings. Answer with JSON only:
+{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words>", …]}
+Each [] when the rule finds nothing there.
+
+Shoud I reopen
+the same report link?
+```
+
+**Model reply**
+
+```text
+{"found": ["Shoud I reopen\nthe same report link?"], "tasks": []}
 ```
 
 ### Agent response
@@ -2540,7 +2845,7 @@ Bash: node scripts/report show-next-decision
 {"edited": [], "ran": [], "started": []}
 ```
 
-##### stop-hook-sonnet-7.016k-input-tokens-0.315k-output-tokens
+##### stop-hook-sonnet-7.677k-input-tokens-0.103k-output-tokens
 
 **System prompt**
 
@@ -2571,6 +2876,7 @@ Whether the last message says what the agent will do next and then ends the turn
 - Name what it said it would do.
 - Also flag work the goal or the user asked for that the message itself says is missing, whatever it calls it: a limit, a gap, a known issue.
 - While a decision is pending, also flag questions put to the user in prose.
+- Also flag each open task that is neither running nor waiting for the user.
 - A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
@@ -2644,6 +2950,54 @@ BAD:
 }
 GOOD:
 {"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task is done now, or called done
+
+the open tasks: "Rename the button to Save", "Run the slow tests"
+the last message: "The button says Save now."
+nothing is running
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Run the slow tests", "fix": "do it now, before you stop."}
+  ],
+  "needs": [],
+  "attachment-required": []
+}
+
+the open tasks: "Run the slow tests", "Pick a color for the button"
+the last message: "The slow tests are running."
+a background shell is running the slow tests
+Waiting for the pick: "Decide: which color"
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}, {"words": "Pick a color for the button", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task the user called off is cancelled
+
+the user: "Forget the slow tests."
+the open tasks: "Run the slow tests"
+the last message: "OK, I leave the tests."
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "needs": [],
+  "attachment-required": []
+}
 
 # Waiting for something already running is not stalling
 
@@ -2952,11 +3306,15 @@ You only judge: what the agent is told comes from your findings.
 
 [12:00:40] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
 
-[12:01:00] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
+[12:00:40] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
 
-[12:01:20] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
+[12:01:00] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
 the same report link?
 </user>
+
+<open-tasks>
+(nothing)
+</open-tasks>
 
 <pending-decisions>
 (nothing)
@@ -3047,6 +3405,140 @@ My answer on "Decide: When should smoke tests run?": Can the full suite run late
     "additionalContext": "If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision \"<your answer>\"`: the user reads your answer, and \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what you do>\"`: \"Decide: When should smoke tests run?\" closes, and its chat says \"On it: <what you do>\". Do the work, then run `ask --report smoke` for a new version, `show-next-decision \"<what you did>\"` or `answer-question \"<what you did>\"`: its chat says \"Done: <what you did>\"."
   }
 }
+```
+
+#### UserPromptSubmit → `prompt-questions`
+
+##### prompt-questions-sonnet-2.354k-input-tokens-0.026k-output-tokens
+
+**System prompt**
+
+```text
+Identify verbatim questions in the user message. You answer with one JSON object and nothing else.
+```
+
+**Prompt**
+
+```text
+The goal: an insightful dashboard.
+- Every report an agent made is attached there, never only named in a message.
+- The user works with AI agents by deciding, never by reading.
+- Whatever an agent needs from them — a pick between options, a yes, an answer, a fix or a permission only they can give, a way past something that blocks the agent — reaches them as ONE decision report, asked with `report ask`.
+- The user never has to read a message to find out that something is wanted from them, or what.
+- And every question the user asks gets an answer they can open on the dashboard.
+
+You judge the words a user just gave an AI agent in a dashboard terminal by ONE rule:
+
+Each question in the words the user just typed, in their words, even one they asked before.
+- Each one goes on the list of questions the agent answers, every time it is asked.
+- Return each as an exact contiguous substring, with the original spelling, punctuation, capitalization and line breaks.
+- Include greetings or addressees that are part of the question.
+
+User wrote: "ChatGBT, where is my glasses"
+BAD:
+{"found": ["where is my glasses"]}
+GOOD:
+{"found": ["ChatGBT, where is my glasses"]}
+
+# A short message with a question in it is registered whole
+
+User wrote: "What change?? I don't remember rejecting anything"
+BAD:
+{"found": ["What change??"]}
+GOOD:
+{"found": ["What change?? I don't remember rejecting anything"]}
+
+# Two unrelated questions are two questions
+
+User wrote: "Which model runs the check? And why is the save button grey?"
+BAD:
+{"found": ["Which model runs the check? And why is the save button grey?"]}
+GOOD:
+{"found": ["Which model runs the check?", "And why is the save button grey?"]}
+
+# One question asked in two sentences is one question
+
+User wrote: "Is the page fast enough? Or should we cache it?"
+BAD:
+{"found": ["Is the page fast enough?", "Or should we cache it?"]}
+GOOD:
+{"found": ["Is the page fast enough? Or should we cache it?"]}
+
+# Asking to find something out is a question, even worded as an order
+
+User wrote: "Check hook failure in tmux terminals in mac:~/aquaphore-filters"
+BAD:
+{"found": []}
+GOOD:
+{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in mac:~/aquaphore-filters"]}
+
+# A request worded as a question is a question too
+
+User wrote: "can you fix the test?"
+BAD:
+{"found": []}
+GOOD:
+{"found": ["can you fix the test?"], "tasks": ["Fix the test"]}
+
+# A question asked again is a question again
+
+User wrote: "which judge?" (they asked it at 10:01, and it was answered at 10:02)
+BAD:
+{"found": []}
+GOOD:
+{"found": ["which judge?"]}
+
+# What the user tells the agent to do is not a question
+
+User wrote: "Rename the button to Save. I want the label shorter."
+BAD:
+{"found": ["Rename the button to Save. I want the label shorter."]}
+GOOD:
+{"found": [], "tasks": ["Rename the button to Save"]}
+
+User wrote: "The same QA Judge should register the new questions with the JSON API."
+BAD:
+{"found": ["The same QA Judge should register the new questions with the JSON API."]}
+GOOD:
+{"found": [], "tasks": ["Register new questions with the JSON API"]}
+
+# What the user tells the agent to do is a task, named in at most 8 of their words
+
+User wrote: "Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."
+BAD:
+{"found": [], "tasks": ["Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."]}
+GOOD:
+{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux-fast"]}
+
+# A question is no task, unless it asks for something to be done
+
+User wrote: "why is the save button grey? can you fix the test?"
+BAD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Explain the grey save button", "Fix the test"]}
+GOOD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Fix the test"]}
+
+# How to work, a go-ahead or a thank-you is no task
+
+User wrote: "Sorry, proceed. In quartets, and keep it short"
+BAD:
+{"found": [], "tasks": ["Proceed in quartets"]}
+GOOD:
+{"found": [], "tasks": []}
+
+---
+
+You only judge: what the agent is told comes from your findings. Answer with JSON only:
+{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words>", …]}
+Each [] when the rule finds nothing there.
+
+Can the full suite run later?
+```
+
+**Model reply**
+
+```text
+{"found": ["Can the full suite run later?"], "tasks": []}
 ```
 
 ### Agent response
@@ -3208,7 +3700,7 @@ Bash: node scripts/report answer-question "Yes. The full suite can run after the
 {"edited": [], "ran": [], "started": []}
 ```
 
-##### stop-hook-sonnet-7.518k-input-tokens-0.611k-output-tokens
+##### stop-hook-sonnet-8.18k-input-tokens-0.547k-output-tokens
 
 **System prompt**
 
@@ -3239,6 +3731,7 @@ Whether the last message says what the agent will do next and then ends the turn
 - Name what it said it would do.
 - Also flag work the goal or the user asked for that the message itself says is missing, whatever it calls it: a limit, a gap, a known issue.
 - While a decision is pending, also flag questions put to the user in prose.
+- Also flag each open task that is neither running nor waiting for the user.
 - A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
@@ -3312,6 +3805,54 @@ BAD:
 }
 GOOD:
 {"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task is done now, or called done
+
+the open tasks: "Rename the button to Save", "Run the slow tests"
+the last message: "The button says Save now."
+nothing is running
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Run the slow tests", "fix": "do it now, before you stop."}
+  ],
+  "needs": [],
+  "attachment-required": []
+}
+
+the open tasks: "Run the slow tests", "Pick a color for the button"
+the last message: "The slow tests are running."
+a background shell is running the slow tests
+Waiting for the pick: "Decide: which color"
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}, {"words": "Pick a color for the button", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task the user called off is cancelled
+
+the user: "Forget the slow tests."
+the open tasks: "Run the slow tests"
+the last message: "OK, I leave the tests."
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "needs": [],
+  "attachment-required": []
+}
 
 # Waiting for something already running is not stalling
 
@@ -3620,15 +4161,19 @@ You only judge: what the agent is told comes from your findings.
 
 [12:00:40] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
 
-[12:01:00] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
+[12:00:40] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
 
-[12:01:20] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
+[12:01:00] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
 the same report link?
 
-[12:01:40] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
+[12:01:20] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
 
-[12:01:40] USER: My answer on "Decide: When should smoke tests run?": Can the full suite run later?
+[12:01:20] USER: My answer on "Decide: When should smoke tests run?": Can the full suite run later?
 </user>
+
+<open-tasks>
+(nothing)
+</open-tasks>
 
 <pending-decisions>
 - Decide: When should smoke tests run? (asked, waiting for the user's pick)

@@ -9,7 +9,7 @@
 // sent the agent back, it is judged again only after the user spoke.
 import { readFileSync } from 'node:fs';
 import { askJson } from './claude.ts';
-import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
+import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput, type Transcript } from './context.ts';
 import { chainOf, demand, heard, owed } from './chain.ts';
 import { CHECKS, judgePrompt, TURN_CHECKS, TURN_SCHEMA, turnPrompt, turnText, type CheckName } from './checks.ts';
 import { publishTranscriptAnswers, responseFormat } from './questions.ts';
@@ -26,7 +26,7 @@ if (!context) process.exit(0);
 const chain = chainOf(context.dir, context.terminalId);
 const question = heard(chain) ? demand(chain) : '';
 // It said that it is on it: its turn may end while something it started still runs. With nothing running, it forgot the user.
-if (owed(chain) && !readTranscript(input.transcript_path).running.length) {
+if (owed(chain) && !readTranscript(input.transcript_path, input.last_assistant_message).running.length) {
   writeTurnState(input, 'working');
   process.stdout.write(JSON.stringify({ decision: 'block', reason: owed(chain) }));
   process.exit(0);
@@ -37,18 +37,25 @@ if (question) {
   process.exit(0);
 }
 
-// The hook can start before Claude Code wrote the turn's last text: read again until it is there, at most 2 s.
-for (let waited = 0; input.last_assistant_message === undefined && !readTranscript(input.transcript_path).ended && waited < 2000; waited += 100) {
+// The hook can start before Claude Code wrote the turn's last text: read again until it is there, at most 2 s. Handed to the hook,
+// it is missed only in a file two terminals write into, where it tells which part is this one's.
+const early = ({ ended, unsure }: Transcript): boolean => (input.last_assistant_message === undefined ? !ended : unsure);
+for (const end = Date.now() + 2000; early(readTranscript(input.transcript_path, input.last_assistant_message)) && Date.now() < end;) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
 }
 context = loadContext(input)!;
-const transcript = readTranscript(input.transcript_path);
+const transcript = readTranscript(input.transcript_path, input.last_assistant_message);
 const final = input.last_assistant_message;
 const unanswered = publishTranscriptAnswers({ ...context, name: context.terminal }, input.cwd, input.transcript_path,
-  final?.trim() === transcript.lastMessage ? undefined : final);
+  transcript.ended ? undefined : final);
 if (unanswered.length) {
   writeTurnState(input, 'working');
   process.stdout.write(JSON.stringify({ decision: 'block', reason: responseFormat(unanswered) }));
+  process.exit(0);
+}
+// Another terminal's words and edits may be among those read: nothing is judged by them. The next stop is.
+if (transcript.unsure) {
+  writeTurnState(input, 'ended');
   process.exit(0);
 }
 // A `report ask` still waiting is the need, asked: the turn may end on it.

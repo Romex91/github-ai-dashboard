@@ -104,7 +104,9 @@ export async function registerPrompt(where: Where, text: string): Promise<Questi
   const idOf = (text: string, index: number) => 'prompt-' + digest(JSON.stringify([at, process.pid, index, text]));
   // Before the model, which takes seconds: Esc kills this hook, and the message must not be lost. No page shows it (unanswered in artifacts.ts).
   const reading = idOf(text, -1);
-  list(where, [...listed(where), { text, at, id: reading, reading: true, pid: process.pid }]);
+  // Stopped with Esc and sent again with more to it: the first try is no question of its own (2026-12-24).
+  const before = listed(where).filter(q => !(q.reading && !beingRead(q) && text.trim().startsWith(q.text.trim())));
+  list(where, [...before, { text, at, id: reading, reading: true, pid: process.pid }]);
   const result = await judged(text).catch((error: unknown) => {
     console.error('Question extraction failed. Using the original message.', error);
     return null;

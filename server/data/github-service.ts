@@ -2893,9 +2893,9 @@ export class GithubService {
     const row = DEEP_JUDGE ? rows.find((each) => !each.isIssue && ('addr' in where ? each._checkoutPath === where.addr : deepSubject(each) === where.subject)) : undefined;
     const saved = row && deepSubject(row);
     if (!row?._checkoutPath || !saved) return undefined;
-    // No work there, so no list: what is saved of it shows again with the first change.
+    // No work there, so no list: what is saved of it shows again with the first change. An open terminal is work, on main too (the user, 2026-12-24).
     const clone = row.ai && this.cloneFor(row, row.ai);
-    if (clone && cleanMain(row, clone)) return undefined;
+    if (clone && cleanMain(row, clone) && !this.withTerminals.has(clone.path)) return undefined;
     return this.deepTodo('mine', saved, {
       key: '', clone: row._checkoutPath, repo: row.repo, number: row.number, title: row.title, url: row.html_url ?? '',
       updatedAt: '', state: 'loading', verdict: null, landedAt: 0, detailFor: '',

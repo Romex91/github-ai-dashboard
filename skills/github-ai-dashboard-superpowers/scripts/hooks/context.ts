@@ -5,6 +5,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { newest, ownBranch } from './own-branch.ts';
 import { openTasks, type Task } from './questions.ts';
 
 /** What Claude Code hands every hook on stdin (the fields the hooks use). */
@@ -120,7 +121,7 @@ export function loadContext(input: HookInput): HookContext | null {
     dir,
     terminal: name,
     terminalId,
-    ...pick(readTranscript(input.transcript_path)),
+    ...pick(readTranscript(input.transcript_path, input.last_assistant_message)),
     ...artifacts(join(dir, 'artifacts'), terminalId),
     tasks: openTasks({ dir, terminalId }),
     todo: lines(join(dir, 'todo.md')).flatMap((line) => {
@@ -235,6 +236,8 @@ export interface Transcript {
   unlogged: string[];
   /** The reports a background `report ask` is checking right now, by the title they will be attached under. */
   asking: string[];
+  /** Two terminals write into the file, and this one's newest message is not in it yet: whose words and edits are the last is unknown. */
+  unsure: boolean;
 }
 
 /** A shell command that sends something off with `&`: not `&&`, `2>&1`, `&>` or `|&`. */
@@ -264,7 +267,8 @@ function startedBySession(): Map<string, number[]> {
 
 const pick = ({ said, goal, lastMessage, running, unlogged, asking }: Transcript): Pick<HookContext, 'said' | 'goal' | 'lastMessage' | 'running' | 'unlogged' | 'asking'> => ({ said, goal, lastMessage, running, unlogged, asking });
 
-export function readTranscript(transcript: string): Transcript {
+/** `last`: the newest message of this terminal's agent, which tells its part of a session two terminals have open. */
+export function readTranscript(transcript: string, last?: string): Transcript {
   const said: Said[] = [];
   let goal = '';
   let lastMessage = '';
@@ -292,8 +296,8 @@ export function readTranscript(transcript: string): Transcript {
   const spoke = (one: Omit<Said, 'at'>, at: string): void => {
     said.push({ ...one, at: Date.parse(at) }); lastMessage = ''; heard = true;
   };
-  for (const line of lines(transcript)) {
-    const entry = JSON.parse(line);
+  const entries = lines(transcript).map((line) => JSON.parse(line));
+  for (const entry of ownBranch(entries, last)) {
     const content = entry.message?.content;
     if (entry.type === 'user' && !entry.isMeta && !entry.isCompactSummary) {
       ended = false;
@@ -362,7 +366,10 @@ export function readTranscript(transcript: string): Transcript {
   }
   const unlogged = calls.filter((one) => !(one.logged && gone(one)))
     .map((one) => `${one.tool}${!one.left ? '' : gone(one) ? ' (in the background, ended)' : ' (in the background)'}: ${one.text}`);
-  return { said, goal, lastMessage, lastMessageAt, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()] };
+  // The message handed to the hook is this terminal's for sure, in the file yet or not.
+  const unsure = !!last?.trim() && !newest(entries, last) && ownBranch(entries, lastMessage).length < entries.length;
+  if (last?.trim()) { lastMessage = last.trim(); ended = !!newest(entries, last); }
+  return { said, goal, lastMessage, lastMessageAt, ended, heard, running: [...running.values()], unlogged, asking: [...asking.values()], unsure };
 }
 
 // `node context.ts <hook input as JSON>`: print the context a hook would get.

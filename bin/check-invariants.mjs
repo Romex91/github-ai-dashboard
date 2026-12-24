@@ -1705,6 +1705,8 @@ check('the A/B containers can only "ssh" to the fake host',
     && !/this\.hasNews\(addr\);\s*(await )?this\.deepen\(/.test(svc) && !/followLive|liveRun/.test(svc)
     && /deepKey\(item, ai, clone, progress\.stamp, review\)/.test(svc)
     && /!row\.html_url && !clone\.dirty && !clone\.unpushed && \['main', 'master'\]/.test(svc) && /if \(cleanMain\(item, clone\)\) return;/.test(svc)
+    // The user, 2026-12-24, of the TODOs button gone from a checkout just merged: "working on main branch should be valid too".
+    && /cleanMain\(row, clone\) && !this\.withTerminals\.has\(clone\.path\)\) return undefined;/.test(svc)
     && /readDeepVerdict\(subject, clone\.path, key\)/.test(deepSrc)
     && !/askClaude|updateStatus|writeStatus/.test(cs + svc.match(/import .* from '\.\/checkout-status\.ts';/)[0]),
     'a checkout status written by a second prompt that ignores the user\'s rules, opus run on a terminal that printed nothing, or once per line of a burst of news');
@@ -2406,7 +2408,7 @@ check('a queued decision reaches no page, and one left unanswered for 10 seconds
 // The user, 2026-12-23: "no 10-sec timeout, we should be waiting on the answer": with no other decision queued too, and for a note with a pick.
 // The dashboard draws the list the start hook writes; an ended terminal answers nothing more. The user, 2026-12-24, of the message itself: "It shouldn't show until AI registers it as a question".
 check('a question typed in a terminal shows in the Questions column once the model found it, waiting for the agent',
-  /list\(where, \[\.\.\.listed\(where\), \{ text, at, id: reading, reading: true, pid: process\.pid \}\]\);[\s\S]*?await judged\(text\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
+  /list\(where, \[\.\.\.before, \{ text, at, id: reading, reading: true, pid: process\.pid \}\]\);[\s\S]*?await judged\(text\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
     && /!answeredBy && !reading && !answered\.has\(id\)/.test(read('server/data/artifacts.ts'))
     && /questions\/\*\.json/.test(read('server/data/host-watch.ts')) && /inside === 'questions'/.test(read('server/data/home-watch.ts'))
     && /this\.unanswered\.map\(\(row\) => this\.grouped\(row\)\)\.filter\(\(row\) => row\.group && \(!row\.terminated \|\| row\.artifact\.task !== undefined\)\)/.test(read('server/data/github-service.ts'))

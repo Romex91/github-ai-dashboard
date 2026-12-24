@@ -165,6 +165,11 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   visible = await api.overview(null, [dir]);
   assert.deepEqual(again(), [false, false]);
 
+  // Two terminals write into the file, and this one's message is late: no word of the other is judged.
+  const said = (uuid, parentUuid, type, content) => ({ uuid, parentUuid, type, timestamp: new Date().toISOString(), message: { id: uuid, content } });
+  writeTranscript(said('one', null, 'user', 'Fix it'), said('two', 'one', 'user', 'Commit'), said('two1', 'two', 'assistant', [{ type: 'text', text: 'Next I will push.' }]));
+  assert.equal(run(process.execPath, ['scripts/hooks/stop-hook.ts'], JSON.stringify({ ...hook, last_assistant_message: 'Fixed.' })), '');
+
   // Esc kills the start hook while the model reads the message: it is still unanswered, and the agent is told so.
   const reader = spawn(process.execPath, ['scripts/hooks/prompt-questions.ts'], { cwd: dir, env });
   t.after(() => reader.kill('SIGKILL'));
@@ -176,6 +181,11 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   reader.kill('SIGKILL');
   await once(reader, 'exit');
   assert.match(stop('Finished.').reason, /Q: Dude!\nA: <your answer>/);
+  // Sent again with more to it: the first try asks nothing any more.
+  const kept = readFileSync(join(state, 'questions', terminalId + '.json'));
+  run(process.execPath, ['scripts/hooks/prompt-questions.ts'], JSON.stringify({ ...hook, prompt: 'Dude! Again? Again?' }));
+  assert.ok(!listed(join(state, 'questions', terminalId + '.json')).includes('Dude!'));
+  writeFileSync(join(state, 'questions', terminalId + '.json'), kept);
   assert.equal(stop('Q: Dude!\nA: Sorry.'), null);
 
   // The user answered and waits: the agent's next command is its answer, and nothing else runs before it.
