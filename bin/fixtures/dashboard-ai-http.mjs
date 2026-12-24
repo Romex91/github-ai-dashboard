@@ -58,7 +58,6 @@ globalThis.setInterval = (fn, ms, ...args) => interval(fn, ms === 60000 ? 250 : 
 `);
   const port = await ports();
   const origin = `http://127.0.0.1:${port}`;
-  const artifacts = `http://127.0.0.1:${port + 1}`;
   const log = join(root, 'dashboard.log');
   const child = spawn(process.execPath, ['--import', preload, 'server/server.ts'], {
     cwd: serverPath, env: {
@@ -83,7 +82,7 @@ globalThis.setInterval = (fn, ms, ...args) => interval(fn, ms === 60000 ? 250 : 
       if (child.exitCode !== null) throw new Error(`Dashboard exited:\n${logs}`);
       return logs.includes('GitHub AI Dashboard server running');
     }, 'dashboard listener');
-    return { origin, artifacts, log, close };
+    return { origin, log, close };
   } catch (error) {
     await close();
     throw error;

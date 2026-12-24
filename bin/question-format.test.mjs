@@ -158,8 +158,6 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   assert.equal(pre('sleep 60; node /x/scripts/report answer-question "Yes"').permissionDecision, 'deny', 'Nothing slow before the answer');
   for (const answer of ['node /x/scripts/report answer-question "Yes"', 'cd /x && node ~/.claude/x/scripts/report let-user-know-it-needs-time "Tests"; npm test', 'node "/x/scripts/report" show-next-decision']) assert.equal(pre(answer), '', answer);
   assert.equal(pre('git status', { agent_id: 'sub' }), '', 'A subagent goes on');
-  writeFileSync(join(decision, 'held'), 'Taking screenshots');
-  assert.equal(pre('git status'), '', 'The user knows it works on it');
   // An answer told to a subagent counted as told, and the agent that asked never got it.
   const afterTool = (more = {}) => run(process.execPath, ['scripts/hooks/notices.ts'], JSON.stringify({ ...hook, hook_event_name: 'PostToolUse', ...more }));
   rmSync(join(decision, 'answer.told'), { force: true });
@@ -170,8 +168,9 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   rmSync(join(decision, 'held'));
   assert.equal(pre('git status'), '', 'Nobody waits');
 
-  // The agent said it needs time: its turn ends while something of it still runs, and not once it forgot.
-  writeFileSync(join(decision, 'held'), 'Taking screenshots');
+  // The agent said it is on it: its turn ends while something of it still runs, and not once it forgot.
+  writeFileSync(join(decision, 'answer'), 'Is it fast?');
+  writeFileSync(join(decision, 'promised'), 'Taking screenshots');
   const end = () => run(process.execPath, ['scripts/hooks/stop-hook.ts'], JSON.stringify({ ...hook, last_assistant_message: 'Working on it.', stop_hook_active: true }));
   const uses = (id, name, input) => ({ type: 'assistant', timestamp: new Date().toISOString(), message: { content: [{ type: 'tool_use', id, name, input }] } });
   const answers = (id, content) => ({ type: 'user', timestamp: new Date().toISOString(), message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
@@ -181,14 +180,10 @@ test('hooks and dashboard preserve exact questions and settle replies individual
     writeTranscript(...works, assistant('Working on it.'));
     assert.equal(end(), '', said);
     writeTranscript(...works, { type: 'queue-operation', content: '<task-id>abc1</task-id>' }, assistant('Working on it.'));
-    assert.match(end(), /let-user-know-it-needs-time/, 'It ended');
+    assert.match(end(), /On it: Taking screenshots/, 'It ended');
   }
   writeTranscript(assistant('Working on it.'));
-  assert.match(end(), /let-user-know-it-needs-time/, 'Nothing runs, and the user still waits');
-  // Words typed: the decision is open again with "On it", and the agent owes its next version.
-  for (const mark of ['held', 'answer', 'stopped']) rmSync(join(decision, mark), { force: true });
-  writeFileSync(join(decision, 'promised'), 'Taking screenshots');
-  assert.match(JSON.parse(end()).reason, /it will take a while: "Taking screenshots"\. Nothing of yours still runs\. Finish it, then run `node .*report answer-question "<your answer>"`, `show-next-decision "<your answer>"` when nothing is left to decide there, or `ask --report /);
+  assert.match(JSON.parse(end()).reason, /"On it: Taking screenshots"\. Nothing of yours still runs\. Finish it, .*\n- `ask --report layout`.*\n- `show-next-decision "<what you did>"`.*\n- `answer-question "<what you did>"`/, 'Nothing runs, and the user still waits');
   writeTranscript(uses('t1', 'Bash', { command: 'shoot' }), answers('t1', 'Command running in background with ID: abc1. Output is being written to: /x'), assistant('Working on it.'));
   assert.equal(end(), '');
 });

@@ -51,9 +51,8 @@ export interface TerminalDialog {
   checkout: DashItem | null;
   /** repo short name → the colour the dashboard gives it. */
   repoColors: Record<string, string>;
-  /** The checkout's artifacts, by the terminal they came from, and the artifacts server their links lead to. */
+  /** The checkout's artifacts, by the terminal they came from. */
   terminalArtifacts: TerminalArtifacts;
-  artifactsOrigin: string;
   /** The checkouts whose status is red, the latest first: the button in the head and its list. */
   attention: Attention;
   /** The checkout's TODO, when it has a checklist: the header's TODOs button unfolds it. */
@@ -187,10 +186,10 @@ function lostWork(sessions: number, log: boolean): string {
  * another branch ends them, and the user gets to look at what they are doing
  * before agreeing.
  */
-export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, artifactsOrigin, live, confirm, historyKeys, columnLayouts, attention, todo, ports, hookPrompts }: TerminalDialog): string {
+export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = false, checkout, repoColors, terminalArtifacts, live, confirm, historyKeys, columnLayouts, attention, todo, ports, hookPrompts }: TerminalDialog): string {
   const { sessions, install } = list;
-  const blocks = terminalArtifactBlocks(terminalArtifacts, artifactsOrigin, query);
-  const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? terminalBar(session.id, [], artifactsOrigin, query);
+  const blocks = terminalArtifactBlocks(terminalArtifacts, query);
+  const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? terminalBar(session.id, [], query);
   const verb = confirm?.checkoutRow ? 'change branch to' : 'checkout';
   // Both questions read the same way: what is kept or ended, and which of two it is when there are two.
   const step = !confirm ? '' : confirm.ask === 'terminals' ? (confirm.artifacts ? ' (1 of 2)' : '') : (confirm.leave.terminals !== 'ask' ? ' (2 of 2)' : '');
@@ -204,7 +203,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(shown)}</span>`
         + todoView(todo, query)
         + portsView(addr, ports, query)
-        + attentionView(attention, query, artifactsOrigin);
+        + attentionView(attention, query);
   // Bottom right, where the eye lands after the terminals: the yes to the question. The VS Code button is the row's.
   const actions = confirm ? confirmButton(addr, confirm, query) : promptsGear(hookPrompts, query);
   // A new terminal: a tall box right after the last one, where the next card will stand.
@@ -448,7 +447,7 @@ function statusDot(color: string): string {
   return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${color}"/></svg>`)}`;
 }
 
-export function attentionView({ rows, idle, voice, focus }: Attention, query: string, artifactsOrigin: string): string {
+export function attentionView({ rows, idle, voice, focus }: Attention, query: string): string {
   const n = rows.length;
   const now = Date.now();
   // Only while nothing needs me: unmuted, the dashboard says out loud (say / spd-say) when something comes to need me. Muted by default.
@@ -468,7 +467,7 @@ export function attentionView({ rows, idle, voice, focus }: Attention, query: st
               `<tr data-testid="term-attn-row"><td>`
                 // A decision opens its report, with Pick and Next on it (docs/overhaul-spec.md, part 6). Without one, the red status leads to the terminals.
                 + (ask
-                  ? `<a class="term-attn-ask" data-testid="term-attn-ask" href="${attr(artifactUrl(artifactsOrigin, ask.checkout, ask.id, ask.open))}">${escapeHtml(ask.question)}</a>`
+                  ? `<a class="term-attn-ask" data-testid="term-attn-ask" href="${attr(artifactUrl(ask.checkout, ask.id, ask.open))}">${escapeHtml(ask.question)}</a>`
                   : `<a class="term-attn-status" data-testid="term-attn-status" href="${attr(href('/terminals', { clonePath: row._checkoutPath! }, query))}">${escapeHtml(row.ai!.statusText)}</a>`)
                 + `<div class="term-attn-where">${escapeHtml(row._checkoutDisplayPath ?? row._checkoutPath ?? '')} · ${escapeHtml(row._checkoutBranch ?? '')} · ${ago(now - since)}</div>`
               + `</td></tr>`

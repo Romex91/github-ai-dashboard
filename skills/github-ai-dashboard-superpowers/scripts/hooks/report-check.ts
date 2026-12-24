@@ -31,12 +31,12 @@ try {
 
 await review().finally(() => rmSync(lock, { force: true }));
 
-/** The ports the user can open from their own machine: the dashboard's two, and those asked for with scripts/ports. */
+/** The ports the user can open from their own machine: the dashboard's, and those asked for with scripts/ports. */
 function openPorts(): string {
   const conf = join(env.HOME ?? '', '.local/state/github-ai-dashboard/dashboard.json');
-  const artifacts: number[] = existsSync(conf) ? [JSON.parse(readFileSync(conf, 'utf8')).artifactsPort] : [];
+  const dashboard: number[] = existsSync(conf) ? [JSON.parse(readFileSync(conf, 'utf8')).port] : [];
   const asked = execFileSync('sh', [join(import.meta.dirname, '../ports'), 'list'], { encoding: 'utf8' }).matchAll(/^(\d+)\t/gm);
-  return [...artifacts.flatMap((port) => [port - 1, port]), ...[...asked].map(([, port]) => port)].join(', ') || 'none';
+  return [...dashboard, ...[...asked].map(([, port]) => port)].join(', ') || 'none';
 }
 
 async function review(): Promise<void> {

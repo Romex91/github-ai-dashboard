@@ -101,7 +101,7 @@ if [ -n "${TMUX:-}" ]; then
 fi
 store="$checkout_dir/artifacts"
 # The link the dashboard opens artifact $1 at, the same as its own (artifactUrl and viewPath in
-# server/render/artifact-view.ts): the artifacts port of the dashboard's machine, the checkout as
+# server/render/artifact-view.ts): the port of the dashboard's machine, the checkout as
 # <machine>:<top folder> in base64url, the id, and the file — a Markdown one through the page that
 # draws it. A decision's link is its page with the Pick bar. The dashboard writes the machine's
 # name and the port into dashboard.json when it installs this skill (server/data/skill-install.ts).
@@ -111,7 +111,7 @@ url_of() {
   [ -f "$conf" ] || { echo "artifact: no $conf: the dashboard has not installed this skill on this machine since links came in" >&2; exit 1; }
   [ -f "$store/$1/meta" ] || { echo "artifact: no artifact $1 in this checkout" >&2; exit 1; }
   machine=$(sed -n 's/.*"machine":"\([^"]*\)".*/\1/p' "$conf")
-  port=$(sed -n 's/.*"artifactsPort":\([0-9]*\).*/\1/p' "$conf")
+  port=$(sed -n 's/.*"port":\([0-9]*\).*/\1/p' "$conf")
   open=$(sed -n 's/^open=//p' "$store/$1/meta")
   case "$open" in *.[mM][dD] | *.[mM][aA][rR][kK][dD][oO][wW][nN]) open="__frame/$open" ;; esac
   top=$(git rev-parse --show-toplevel)
@@ -145,7 +145,7 @@ case "$cmd" in
       cat > "$dir/file/$name"
     else
       cp "$src" "$dir/file/$name"
-      # The dashboard's artifacts server reads through this link, so the file
+      # The dashboard reads through this link, so the file
       # is served from its own folder, with everything next to it.
       ln -s "$(cd "$(dirname "$src")" && pwd -P)" "$dir/dir"
       open="dir/$(basename "$src")"
@@ -155,8 +155,8 @@ case "$cmd" in
     fi
     git status --short > "$dir/status" 2>/dev/null || :
     # report ask: the decision it asks, with the key its pick must carry and the waiting process (ReportAsk, shared/types.ts).
-    if [ -n "${ARTIFACT_ASK:-}" ]; then printf %s "$ARTIFACT_ASK" > "$dir/ask"; [ -z "${ARTIFACT_QUEUED:-}" ] || printf %s "$ARTIFACT_QUEUED" > "$dir/queued"; [ -z "${ARTIFACT_PROMISED:-}" ] || printf %s "$ARTIFACT_PROMISED" > "$dir/promised"; echo "asked in $dir"; fi
-    # ARTIFACT_QUEUED: its place behind another decision; ARTIFACT_PROMISED: what its agent works on first (hooks/chain.ts).
+    if [ -n "${ARTIFACT_ASK:-}" ]; then printf %s "$ARTIFACT_ASK" > "$dir/ask"; [ -z "${ARTIFACT_QUEUED:-}" ] || printf %s "$ARTIFACT_QUEUED" > "$dir/queued"; echo "asked in $dir"; fi
+    # ARTIFACT_QUEUED: its place behind another decision (hooks/chain.ts).
     # Written last: the dashboard lists an artifact once its meta exists.
     {
       printf 'title=%s\n' "$title"

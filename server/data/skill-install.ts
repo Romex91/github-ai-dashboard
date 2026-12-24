@@ -20,7 +20,7 @@
 // to the skill there is installed as it is saved, on this machine and on every
 // ssh host connected now, so every agent reads the new text in its next
 // session, without a restart. A host that is away gets it when it connects.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync, watch } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { shOn, shq } from '../lib/helpers.ts';
@@ -28,7 +28,7 @@ import { prompts } from './prompts.ts';
 import { RULES_FILES } from './prompt-defaults.ts';
 import type { PromptId } from '../../shared/types.ts';
 import { MACHINE_NAME_SH, machineName } from './machine-name.ts';
-import { ARTIFACTS_PORT } from '../lib/ports.ts';
+import { PORT } from '../lib/ports.ts';
 
 export const SKILL_NAME = 'github-ai-dashboard-superpowers';
 /** Every skill the dashboard installs, its files, and which of them run as commands. They install together, under one version. */
@@ -202,14 +202,16 @@ function installScript(): string {
   // A hash of what is installed, so a machine that has exactly this is left alone — and one with an older prompt is not.
   // The hooks' registration is part of what is installed: a change to it (a timeout) is a new version too.
   const version = createHash('md5').update(JSON.stringify(files.map((file) => [file.skill, file.name, file.bytes.toString('base64')]))).update(hooksScript()).digest('hex').slice(0, 12);
-  const stage = (skill: string): string => `/tmp/${skill}-${version}`;
+  // Its own folder for every install: two at once (the dashboard's, and one by hand) deleted each other's files (2026-12-24).
+  const run = randomBytes(4).toString('hex');
+  const stage = (skill: string): string => `/tmp/${skill}-${version}-${run}`;
   const add = (skill: string): string => `PATH="$GHD_NPX_DIR:$PATH" DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx --yes skills add ${stage(skill)} --global --agent claude-code --skill ${skill} --copy --yes`;
   return [
     'set -e',
     // What an agent's links are built from (scripts/artifact url): this machine's name as every dashboard names it, and
-    // the port the dashboard serves artifacts at. Before the version check: a port or a name can change without a new skill.
+    // the dashboard's port. Before the version check: a port or a name can change without a new skill.
     'mkdir -p "$HOME/.local/state/github-ai-dashboard"',
-    `printf '{"machine":"%s","artifactsPort":${ARTIFACTS_PORT}}\\n' "$(${MACHINE_NAME_SH})" > "$HOME/.local/state/github-ai-dashboard/dashboard.json"`,
+    `printf '{"machine":"%s","port":${PORT}}\\n' "$(${MACHINE_NAME_SH})" > "$HOME/.local/state/github-ai-dashboard/dashboard.json"`,
     // The picker's line goes FIRST in the rc file: an rc that ends by opening a
     // menu or another tmux would get there before a line at the bottom. Only
     // rc files that exist, plus the one of the login shell. Written through

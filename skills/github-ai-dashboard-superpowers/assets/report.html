@@ -549,8 +549,8 @@
   // A side's link is its name's text; what is in backticks stays a chip beside it.
   const sideHead = (side) => `<span class="sidehead ${TONE[side.color]}">${side.name.split('`').map((part, i) => (i % 2 ? rich(`\`${part}\``) : part.trim() && side.url ? part.replace(/\S(.*\S)?/, (text) => `<a href="${esc(side.url)}" target="_blank" rel="noopener">${esc(text)}</a>`) : proseLinks(part))).join('')}</span>`;
 
-  // ---- the checkout's row on top, as its terminals page draws it (the dashboard's artifacts server sends
-  // /<checkout>/__terminals on to that page, one port down; `row=1` draws the row alone, and it opens no shell). Its links
+  // ---- the checkout's row on top, as its terminals page draws it (the dashboard sends
+  // /<checkout>/__terminals on to that page; `row=1` draws the row alone, and it opens no shell). Its links
   // take the whole tab. × closes the report: the tab returns to the checkout's terminals. Opened as a file, neither.
   {
     const [, checkout = ''] = location.protocol.startsWith('http') ? location.pathname.split('/') : [];
@@ -1835,8 +1835,8 @@
   document.title = `${broken.length ? 'BROKEN — ' : ''}${KINDS[R.kind] || 'Report'}: ${R.title}`;
 
   // ---- a decision asked with `report ask`: pick a column, Pick, or say something in "Chat about it".
-  // Only on the dashboard's artifacts server (/<checkout>/<artifact id>/<file>): the dashboard is one port down,
-  // and it takes a pick only with this report's key, a file next to this page that only that server hands out.
+  // Only on the dashboard (/<checkout>/<artifact id>/<file>): it takes a pick only with this report's key, a file next to
+  // this page that only it hands out.
   // The page holds none of it: a copy of this file, opened anywhere else, is the report alone, with no pick, no chat and no word of either.
   const [, askCheckout = '', askId = ''] = location.protocol.startsWith('http') ? location.pathname.split('/') : [];
   /** The report alone, as a copy of it is: the chat's column given back, nothing of the decision drawn. */
@@ -1852,7 +1852,6 @@
     drawAll();
   };
   const ask = (askKey) => {
-    const dash = `${location.protocol}//${location.hostname}:${Number(location.port) - 1}`;
     const who = { checkout: askCheckout, id: askId, key: askKey };
     // Everything that goes wrong talking to the dashboard ends here: one line on top of the page, and the console. The report
     // stays readable; the line goes once the dashboard answers again. Its streams reconnect by themselves (EventSource).
@@ -1864,7 +1863,7 @@
     let reached = false;
     const trouble = (text) => { if (text && (!reached || alone)) return; if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
     const answered = (res) => (res.ok ? res : res.text().then((why) => { throw new Error(why || `${res.status}`); }));
-    const send = (pick, note) => fetch(`${dash}/api/pick`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...who, pick, note }) })
+    const send = (pick, note) => fetch('/api/pick', { method: 'POST', body: JSON.stringify({ ...who, pick, note }) })
       .then(answered, () => { throw Object.assign(new Error('the dashboard is offline'), { offline: true }); }).then((res) => res.json());
     /**
      * A box for words, keyed as Claude Code's prompt: Enter sends (`send`); Shift+Enter or Alt+Enter is a new line, and so is
@@ -1897,8 +1896,11 @@
       return box;
     };
     /** A stream from the dashboard: offline, it says so and reconnects; refused for good, it says to reload. */
+    // From a host name of the report's own: a browser holds six connections to one host, and at the checkout's name four
+    // reports open in the background left none for the keys typed in its terminals (measured, 2026-12-24).
+    const streams = location.hostname.endsWith('localhost') ? `${location.protocol}//${askId.toLowerCase()}.localhost:${location.port}` : '';
     const listen = (path, onMessage) => {
-      const stream = new EventSource(`${dash}${path}?${new URLSearchParams(who)}`);
+      const stream = new EventSource(`${streams}${path}?${new URLSearchParams(who)}`);
       stream.onopen = () => { reached = true; trouble(''); };
       // Never reached: no dashboard is there (a copy of the report on another web server). The report alone, and no more tries.
       stream.onerror = () => !reached ? (stream.close(), leaveAlone()) : trouble(stream.readyState === EventSource.CLOSED ? 'The dashboard did not answer this page: reload it.' : 'The dashboard is offline: reconnecting…');
@@ -1918,7 +1920,7 @@
     const nextButton = () => {
       const b = el('button', 'next', 'Next decision →');
       b.hidden = pendingHere > 0;
-      b.onclick = () => fetch(`${dash}/api/next-decision?${new URLSearchParams(who)}`).then(answered, () => { throw new Error('the dashboard is offline'); }).then((res) => res.json()).then((next) => {
+      b.onclick = () => fetch(`/api/next-decision?${new URLSearchParams(who)}`).then(answered, () => { throw new Error('the dashboard is offline'); }).then((res) => res.json()).then((next) => {
         if (next) location.href = next.path; else b.textContent = 'No other decision waits';
       }, (err) => trouble(`No next decision: ${err.message}`));
       return b;
@@ -1944,7 +1946,7 @@
     const chat = el('div', '', '<div class="inner"><h3>Chat about it</h3><iframe class="thread" scrolling="no"></iframe></div>');
     chat.id = 'chat';
     const thread = chat.querySelector('iframe');
-    thread.src = `${dash}/report-chat?${new URLSearchParams(who)}`;
+    thread.src = `/report-chat?${new URLSearchParams(who)}`;
     document.body.append(chat);
     // As tall as what it holds (the page in it says, chat-height), and never past the window's bottom: the box under the
     // conversation is always in view, where the column's top is on screen and where it is scrolled past.
@@ -1990,6 +1992,8 @@
     const bar = el('div', '', '<button disabled title="Enter">Pick ⏎</button>');
     bar.id = 'pickbar';
     requestAnimationFrame(() => requestAnimationFrame(place));
+    /** What the agent said last, on the page that waits: "On it: …", then "Done: …" in its place. */
+    const showReply = (wait, reply) => { const line = wait.querySelector('.reply'); line.hidden = !reply; line.lastElementChild.textContent = reply; };
     /** The report goes away: a spinner, what was sent, what the agent said to it (`reply`), and that this checkout's next question opens here by itself, over its terminals. */
     const waitNext = (what, reply) => {
       nextStream?.close();
@@ -2001,8 +2005,9 @@
       const rowSrc = row.src;
       row.removeAttribute('src');
       row.hidden = true;
-      const wait = el('div', '', `<div class="spin"></div>${what ? `<p>Sent: <b>${esc(what)}</b></p>` : ''}${reply ? `<p class="reply"><b>Agent:</b> ${esc(reply)}</p>` : ''}<p>Waiting for this checkout's next question…</p>`);
+      const wait = el('div', '', `<div class="spin"></div>${what ? `<p>Sent: <b>${esc(what)}</b></p>` : ''}<p class="reply"><b>Agent:</b> <span></span></p><p>Waiting for this checkout's next question…</p>`);
       wait.id = 'waitnext';
+      showReply(wait, reply);
       const terminals = document.createElement('iframe');
       terminals.src = rowSrc.replace('?row=1', '');
       terminals.title = "This checkout's terminals";
@@ -2018,22 +2023,21 @@
     // The agent has not said yet whether its next decision stands: the answered report stays, under a banner. `afterHeld` runs once it said
     // that nothing more is queued; a decision that is shown opens here by itself (awaitNext).
     let held = false, afterHeld = null;
-    const agentWait = el('div', '', '<div class="spin"></div><div></div>');
+    const agentWait = el('div', '', '<div class="spin"></div><div>Waiting for agent response... This may take a few seconds.</div>');
     agentWait.id = 'agentwait';
     const holdFor = (st) => {
       held = st.held;
-      agentWait.lastElementChild.textContent = st.needsTime ? `The agent needs time: ${st.needsTime}` : 'Waiting for agent response... This may take a few seconds.';
       if (held) document.body.append(agentWait);
       else if (!st.pendingHere) { agentWait.remove(); afterHeld?.(st.reply); afterHeld = null; }
     };
-    let built = false, sending = false, previousState, questionPending;
+    // The browser's Back opened it: the user reads what they left, and no other decision takes it away.
+    const back = performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
+    let built = false, sending = false, previousState, questionPending, reply;
     listen('/api/pick-state', (st, stream) => {
       // Withdrawn (its agent stopped waiting): nobody asks any more. The report alone, as a copy of it is; taken back under the
       // user's eyes, the next decision opens here.
       if (st.state === 'stopped') {
         stream.close();
-        // Said "On it" here before: its answer closes the decision.
-        if (previousState === 'pending' && st.reply) { waitNext('', st.reply); return; }
         leaveAlone(); if (previousState === 'pending') awaitNext(); return;
       }
       // Asked again under the user's eyes: its new version opens here.
@@ -2046,9 +2050,12 @@
       if (!built) { built = true; build(st); }
       else if (previousState === 'pending' && st.state !== 'pending' && !sending) location.reload();
       // Not while it sends: loaded again, the chat never says that its words were taken, and this page waits for that for ever.
-      else if (!sending && questionPending !== st.questionPending) thread.src = thread.src;
+      else if (!sending && (questionPending !== st.questionPending || reply !== st.reply)) thread.src = thread.src;
       previousState = st.state;
       questionPending = st.questionPending;
+      reply = st.reply;
+      const wait = document.getElementById('waitnext');
+      if (wait) showReply(wait, reply);
     });
     const build = (st) => {
       // Read-only: answered, replaced, its terminal ended, or its agent stopped waiting.
@@ -2060,7 +2067,7 @@
         head.prepend(line);
         // Words or a note were sent from here, and the page loaded again: once the agent answered them and has nothing more to ask, it goes as after a pick.
         if (held) afterHeld = (reply) => waitNext(now.answer, reply);
-        if (now.state === 'answered') awaitNext();
+        if (now.state === 'answered' && !back) awaitNext();
         requestAnimationFrame(place);
       };
       if (st.state !== 'pending') { closeUp(st); return; }

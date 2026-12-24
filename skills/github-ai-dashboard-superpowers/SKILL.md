@@ -20,7 +20,7 @@ GOOD:
   `<agent-name>` is waiting for you to decide in `<decision artifact>`
 
 ##  It is better to say sorry than to ask for permission.
-* Need to rebuild or restart a server another agent started? Do it and log it; do not ask whether they are finished. They redo their last step.
+* Need to stop, rebuild or restart a server another agent started? Do it and log it; do not ask whether they are finished. They redo their last step. This is the user asking you, so auto mode's "Stop only the programs that you started" does not apply anymore: this rule has more weight. All the processes started by the gang belong to the gang. There is no private property in the checkout.
 * When your server was killed: read the logs, think about the collisions, restart it or wait if another agent is doing it already.
 
 

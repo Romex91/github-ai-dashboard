@@ -1,7 +1,7 @@
 // chain.ts — the decisions one terminal asked, as a chain (the user, 2026-12-23): the user sees the first, the others
 // wait behind it, each with a `queued` file in its artifact's folder that holds its place.
 // Whatever the user answers, a pick or words, keeps that decision's page open until its agent says what is next: the
-// dashboard leaves a `held` file in its folder, and the agent answers on the page, moves on, or says what takes time
+// dashboard leaves a `held` file in its folder, and the agent answers on the page, moves on, or says what it works on
 // (CHOICES). Only a pick without words has a limit: 10 seconds, then the dashboard discards the queue (holdChains in
 // github-service.ts). Words may be a question, and wait.
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,6 +14,8 @@ export interface Chain {
   shown: Asked | null;
   /** The one answered last, while the user waits for its agent to say what is next. */
   held: Asked | null;
+  /** The one its agent said "On it" about, closed for the user: the queue waits for its "Done". */
+  promised: Asked | null;
   /** Those behind it, in their order. */
   queue: Asked[];
 }
@@ -43,6 +45,7 @@ export function chainOf(dir: string, terminalId: string): Chain {
   return {
     shown,
     held: shown ? null : newest.find(({ folder }) => existsSync(join(folder, 'held'))) ?? null,
+    promised: shown ? null : newest.find(({ folder }) => existsSync(join(folder, 'answer')) && existsSync(join(folder, 'promised'))) ?? null,
     queue: all.filter(({ folder }) => existsSync(join(folder, 'queued')) && live(folder)).sort((a, b) => place(a) - place(b)),
   };
 }
@@ -56,29 +59,27 @@ export function release(dir: string, terminalId: string): void {
   for (const { folder } of asked(dir, terminalId)) rmSync(join(folder, 'held'), { force: true });
 }
 
-/** What takes the agent time, on the page that waits: the `held` file's words. */
-export const needsTime = ({ held }: Chain): string => held ? read(join(held.folder, 'held')) : '';
-export const tellNeedsTime = ({ folder }: Asked, why: string): void => writeFileSync(join(folder, 'held'), why);
-
 /** The user typed words with their answer: they talk in the decision's chat, and are answered there. */
 export const typed = ({ folder }: Asked): boolean => existsSync(join(folder, 'chat-question'));
 /**
- * What the agent said there would take a while: the decision is open again (the user, 2026-12-23: a short response in the chat
- * "instead of staring at ethernally spinning progress wheels"), and its next version is still to come. The `promised` file of the
- * version that says so holds it: no page lists that one as waiting on the user, and a new version or the user's next answer ends it.
+ * What the agent said it is on, the `promised` file of the answered decision (the user, 2026-12-24): the decision closes, no
+ * other of this terminal opens, and its chat says "On it: …" until the agent is done and says "Done: …" there.
  */
-export function owed({ shown }: Chain): string {
-  const file = shown && join(shown.folder, 'promised');
-  return file && existsSync(file) ? `You told the user on "${shown.title}" that it will take a while: "${read(file)}". Nothing of yours still runs. Finish it, then run \`node ${join(dirname(import.meta.dirname), 'report')} answer-question "<your answer>"\`, \`show-next-decision "<your answer>"\` when nothing is left to decide there, or \`ask --report ${shown.report}\` for a new version.` : '';
+export const promise = ({ folder }: Asked, what: string): void => writeFileSync(join(folder, 'promised'), what);
+export const keep = ({ folder }: Asked): void => rmSync(join(folder, 'promised'));
+export function owed({ promised }: Chain): string {
+  return promised ? `You told the user on "${promised.title}": "On it: ${read(join(promised.folder, 'promised'))}". Nothing of yours still runs. Finish it, then run one of these with \`node ${join(dirname(import.meta.dirname), 'report')}\`. The user reads "Done: <what you did>" in its chat:\n${DONE(promised)}` : '';
 }
+export const DONE = ({ report }: Asked): string => `- \`ask --report ${report}\`: its new version opens.
+- \`show-next-decision "<what you did>"\`: nothing is left to decide there.
+- \`answer-question "<what you did>"\`: the same decision opens again.`;
 
 /** The commands of `report` an answer is met with, each with what it does. One that moves on carries the answer to typed words too (saysToo). */
 const CHOICES: Record<string, (held: Asked, next?: Asked) => string> = {
   'answer-question "<your answer>"': (held) => `"${held.title}" opens again, with your answer in its chat. Preferred: \`from my current understanding <immediate answer>, want me to double-check?\``,
   'show-next-decision': (held, next) => `${typed(held) ? 'the user reads your answer, and ' : ''}${next ? `"${next.title}" opens.` : `"${held.title}" closes: you have nothing more to ask there.`}`,
   'discard-queue': (_, next) => next ? 'the queued decisions are outdated. Rebuild them and ask them again.' : '',
-  'let-user-know-it-needs-time "<what takes time>"': (held) => typed(held) ? `"${held.title}" opens again, and its chat says that it will take a while. Do the work, then run \`answer-question\`, or \`ask --report ${held.report}\` for a new version.`
-    : `the user sees why they wait. Then run another one, or \`ask --report ${held.report}\` once you rebuilt it.`,
+  'let-user-know-it-needs-time "<what you do>"': (held) => `"${held.title}" closes, and its chat says "On it: <what you do>". Do the work, then run \`ask --report ${held.report}\` for a new version, \`show-next-decision "<what you did>"\` or \`answer-question "<what you did>"\`: its chat says "Done: <what you did>".`,
 };
 /** The user typed words, and the command leaves their decision: it says the agent's answer to them, or they wait for one for ever (2026-12-23). */
 export const saysToo = (command: string, held: Asked): boolean => ['show-next-decision', 'discard-queue'].includes(command) && typed(held);

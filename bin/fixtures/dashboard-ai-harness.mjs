@@ -135,7 +135,7 @@ function snapshotValues(root, artifacts, secrets) {
   return text => secrets.reduce((value, [secret, sample]) => value.replaceAll(secret, sample), text)
     .replaceAll(process.execPath, '/opt/homebrew/bin/node')
     .replaceAll(encodeURIComponent(checkout), encodeURIComponent(exampleCheckout))
-    .replaceAll(`http://localhost:7778/${checkoutKey}/`, `http://localhost:7778/${exampleKey}/`)
+    .replaceAll(`http://localhost:7777/${checkoutKey}/`, `http://localhost:7777/${exampleKey}/`)
     .replaceAll(checkout, exampleCheckout)
     .replaceAll(join(root, 'home'), exampleHome)
     .replaceAll(root, '/private/tmp/dashboard-ai-review')
@@ -235,9 +235,9 @@ for await (const keys of process.stdin) {
     const startup = record('helper', { source: 'dashboard-startup' });
     server = await startDashboard(root, fixtureMachine, startup.id);
     write(join(home, '.local/state/github-ai-dashboard/dashboard.json'), JSON.stringify({
-      machine: fixtureMachine, artifactsPort: Number(new URL(server.artifacts).port),
+      machine: fixtureMachine, port: Number(new URL(server.origin).port),
     }));
-    secrets.push([server.origin, 'http://localhost:7777'], [server.artifacts, 'http://localhost:7778']);
+    secrets.push([server.origin, 'http://localhost:7777']);
     const checkoutId = `${fixtureMachine}:${work}`;
     secrets.push([Buffer.from(checkoutId).toString('base64url'), Buffer.from(`macbook-pro:${exampleCheckout}`).toString('base64url')]);
     const checkoutPath = Buffer.from(checkoutId).toString('base64url');

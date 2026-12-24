@@ -48,8 +48,6 @@ export interface TrayView {
   peer: PeerView;
   /** Every artifact attached to a checkout: a TODO shows its checkout's. */
   artifacts: ArtifactRow[];
-  /** The artifacts server, where their links lead. */
-  artifactsOrigin: string;
   /** One per notification I have not marked as read, the latest first, already narrowed to `kinds`. */
   fresh: Notice[];
   /** The same for what I did mark as read: the old notifications. */
@@ -244,7 +242,7 @@ function todoRow(todo: Todo, view: TrayView): string {
   if (todo.state === 'none' || (todo.state === 'loading' && !todo.steps.length && todo.row.section !== 'checkout')) return rowTodo(todo, view);
   const repo = todo.repo.split('/').pop() ?? todo.repo;
   const ctx = trayCtx(todo.row, view);
-  return checkoutWithArtifacts(todo.row, ctx, view.repoColors[repo] || '#8b949e', view.artifacts, view.artifactsOrigin);
+  return checkoutWithArtifacts(todo.row, ctx, view.repoColors[repo] || '#8b949e', view.artifacts);
 }
 
 /** Whether a TODO still has a box for me to tick: otherwise all of it is done, and it is drawn at the end of its group. */

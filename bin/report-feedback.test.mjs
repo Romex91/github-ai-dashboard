@@ -42,7 +42,7 @@ test('one review uses the active thread and a reset excludes earlier discussions
   for (const path of ['scripts', 'rules', 'assets']) cpSync(new URL(path, skill), join(dir, path), { recursive: true });
   const machine = join(dir, 'home/.local/state/github-ai-dashboard');
   mkdirSync(machine, { recursive: true });
-  writeFileSync(join(machine, 'dashboard.json'), '{"machine":"test","artifactsPort":7778}');
+  writeFileSync(join(machine, 'dashboard.json'), '{"machine":"test","port":7777}');
   writeFileSync(join(machine, 'ports.md'), '3000\tme\t1\n');
   const env = { ...process.env, HOME: join(dir, 'home'), REPORT_TEST_STATE: join(dir, 'state'), TMUX: '', CLAUDE_CODE_SESSION_ID: 'one', CHROME: join(dir, 'chrome') };
   writeFileSync(env.CHROME, '#!/bin/sh\necho ok\n', { mode: 0o755 });
@@ -76,7 +76,7 @@ test('one review uses the active thread and a reset excludes earlier discussions
   report('set', ['--title', 'Wait for tests?']);
   report('ask');
   assert.equal(calls().length, 1);
-  assert.match(calls()[0].prompt, /\nForwarded ports: 7777, 7778, 3000\n/);
+  assert.match(calls()[0].prompt, /\nForwarded ports: 7777, 3000\n/);
   env.CLAUDE_CODE_SESSION_ID = 'two';
   report('set', ['--title', 'Theme', '--what-problem', 'Contrast']);
   const prior = latest();

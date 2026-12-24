@@ -668,8 +668,8 @@ check('a checkout\'s checklist is its prompt\'s "- [ ]" lines, then the items ad
 check('the Decisions list holds the red checkouts with a terminal open, the ones I touched last first, then the latest red; a decision asked with report ask is a row of its own that opens its report; kept current by the row\'s stream',
   /needingAction\(hosts: string\[\]\): Omit<ActionRow, 'asks'>\[\] \{\s*const touched = \(row: DashItem\) => this\.touchedAt\.get\(row\._checkoutPath!\) \?\? 0;\s*return this\.checkoutRows\(hosts\)\.filter\(\(row\) => row\.ai\?\.statusClass === 'bad' && this\.withTerminals\.has\(row\._checkoutPath!\) && this\.focus\.watches\(row\.repo\)\)[\s\S]{0,160}\.sort\(\(a, b\) => touched\(b\.row\) - touched\(a\.row\) \|\| b\.since - a\.since\)/.test(svc)
   && /noteActive\(checkout: string, kind: 'terminals' \| 'artifact', artifactId\?: string\): void \{\s*this\.touchedAt\.set\(checkout, Date\.now\(\)\);/.test(svc)
-  && /\(asks\.length \? asks : \[null\]\)\.map\(\(ask\) =>[\s\S]{0,600}href="\$\{attr\(artifactUrl\(artifactsOrigin, ask\.checkout, ask\.id, ask\.open\)\)\}"/.test(read('server/render/terminal-view.ts'))
-  && /const attention = attentionView\(drawn\.attention, drawn\.query, drawn\.artifactsOrigin\);\s*if \(attention !== sentAttention\) patch\.patchElements\(attention\);/.test(read('server/server.ts'))
+  && /\(asks\.length \? asks : \[null\]\)\.map\(\(ask\) =>[\s\S]{0,600}href="\$\{attr\(artifactUrl\(ask\.checkout, ask\.id, ask\.open\)\)\}"/.test(read('server/render/terminal-view.ts'))
+  && /const attention = attentionView\(drawn\.attention, drawn\.query\);\s*if \(attention !== sentAttention\) patch\.patchElements\(attention\);/.test(read('server/server.ts'))
   && /ai\.statusAt = line\.at;/.test(svc) && /ai\.statusAt = deep\.at;/.test(svc),
   'a list in another order than the checkouts I touched last, a decision I must hunt for in a checkout\'s artifacts, one that goes stale while the page is open, or one that lists checkouts nobody has a terminal in');
 
@@ -704,9 +704,9 @@ check('an item taken off a checklist stays off: the judge cannot add it back, an
   'a removed item the judge re-adds on its next run, or a removed list that outlives its PR');
 
 check('the dashboard heading has the same "require action" button as the terminals page, kept current by the page\'s stream',
-  /\$\{attentionView\(attention, query, artifactsOrigin\)\}/.test(read('server/render/dashboard-html.ts'))
+  /\$\{attentionView\(attention, query\)\}/.test(read('server/render/dashboard-html.ts'))
   && /attention: githubService\.attention\(hosts, todosOf\(req\)\),/.test(read('server/server.ts'))
-  && /const attended = githubService\.attention\(hosts, todosOf\(req\)\);\s*const attention = attentionView\(attended, requestQuery\(req\), artifactsOriginOf\(req\)\);/.test(read('server/server.ts')),
+  && /const attended = githubService\.attention\(hosts, todosOf\(req\)\);\s*const attention = attentionView\(attended, requestQuery\(req\)\);/.test(read('server/server.ts')),
   'a button only on the terminals page, or one that stays as it was drawn');
 
 {
@@ -1002,19 +1002,18 @@ check('the installer appends one line to each present agent\'s global instructio
 // The user, 2026-12-23: "I don't want to see pending decision chip while you are working on it", and "AI has to respond immediately with
 // either the answer or letting you know that it is working on it".
 check('the user\'s answer takes the chip away at once, only a decision asked again brings it back, and the agent answers before it runs anything else',
-  /this\.openDecisions\(addr\)\.filter\(\(artifact\) => !artifact\.promised\)/.test(read('server/data/github-service.ts'))
-    && /Object\.assign\(artifact, \{ answer: text, held: '', waiting: false, promised: false/.test(read('server/data/github-service.ts'))
+  /Object\.assign\(artifact, \{ answer: text, held: true, waiting: false/.test(read('server/data/github-service.ts'))
     && /register\('PreToolUse', 'answer-first'/.test(read('server/data/skill-install.ts')),
   'the chip says the agent is blocked by the user while the user waits for the agent');
 // The user, 2026-12-23: "I responded but it kept hanging on the screen with the spinner in Agent chat. Agent should respond, report should
 // auto-navigate to the waiting for next decision screen".
 check('words typed on a decision are answered before it closes, and its page, loaded again since, then waits for the next question with that answer on it',
-  /const takesWords = stays \|\| saysToo\(command, held\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
+  /const takesWords = later \|\| stays \|\| !!promised \|\| saysToo\(command, held\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
     && /if \(held\) afterHeld = \(reply\) => waitNext\(now\.answer, reply\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /reply: this\.lastReply\(addr, artifact\),/.test(read('server/data/github-service.ts')),
   'the chat spins for an answer that never comes, on a page that leads nowhere');
 check('a decision report takes a pick until it is picked, asked again or withdrawn: then it carries a red "pending decision" chip among the fresh artifacts; otherwise it is read-only, under "older", and its open page is told at once',
-  /const pending = !!row\.artifact\.ask && !row\.artifact\.promised && this\.askState\(row\.artifact, terminated\) === 'pending';\s*[^\n]*\n\s*return \{ \.\.\.row, fresh: pending \|\| \(!row\.artifact\.ask && row\.fresh\),/.test(read('server/data/github-service.ts'))
+  /const pending = !!row\.artifact\.ask && this\.askState\(row\.artifact, terminated\) === 'pending';\s*[^\n]*\n\s*return \{ \.\.\.row, fresh: pending \|\| \(!row\.artifact\.ask && row\.fresh\),/.test(read('server/data/github-service.ts'))
     && /pending \? ` <span class="art-pending" data-testid="art-pending" title="This agent is blocked by your decision">/.test(read('server/render/artifact-view.ts'))
     && /if \(!artifact\.waiting\) return 'stopped';/.test(read('server/data/github-service.ts'))
     && /if \(asked && !answered && !there\(a "\/stopped"\) && \(!old \|\| system\("kill -0 "/.test(read('server/data/artifacts.ts'))
@@ -1239,7 +1238,7 @@ check('the tray page holds the terminals dialog its rows open, and shows a TODO 
   /\+ terminalHost\(\)\n/.test(read('server/render/tray-html.ts')) && /_termOpen: false/.test(read('server/render/tray-html.ts'))
   && /src="\/public\/terminal\.ts"/.test(read('server/render/tray-html.ts')) && /\$\{TERMINAL_CSS\}\$\{ARTIFACT_CSS\}/.test(read('server/render/tray-html.ts'))
   && !/tmux-action"\] \{ display: none/.test(read('server/render/tray-html.ts'))
-  && /return checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);/.test(read('server/render/tray-html.ts'))
+  && /return checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts\);/.test(read('server/render/tray-html.ts'))
   && /\.dlg-overlay \{/.test(read('server/render/row-render.ts'))
   && /\+ dialogHost\(\)\n/.test(read('server/render/tray-html.ts')) && /_dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: ''/.test(read('server/render/tray-html.ts'))
   && !/checkout-btn"\][^\n]*display: none/.test(read('server/render/tray-html.ts')),
@@ -1734,7 +1733,7 @@ check('a row\'s tmux button is a link to the terminals page, which only its Open
   /<a class="inline-action" data-testid="tmux-action" href="\$\{href\('\/terminals', \{ clonePath \}, query\)\}">/.test(rowRender)
   // In the tray the page opens in the browser: the tray window hides on blur. The
   // tray app decides, so a row patched later or a dialog's button cannot miss it.
-  && /if \(isDashboard\(url\) && new URL\(url\)\.pathname !== '\/terminals'\) return;/.test(read('tray/main.mjs'))
+  && /if \(isDashboard\(url\) && new URL\(url\)\.pathname === '\/tray'\) return;/.test(read('tray/main.mjs'))
   && !/const browser = view === 'tray'/.test(rowRender)
   // A clone the checkout dialog cannot switch (dirty, diverged) gets the same buttons, to go and fix it.
   && (read('server/render/repo-picker-view.ts').match(/\$\{inlineActions\(\{ query, vscode \}, clone\.path\)\}/g) || []).length === 2
@@ -1855,7 +1854,7 @@ check('the terminals dialog draws its checkout as the Checkouts tab does minus t
 // is relative, so it is moved too (2026-12-11: they all piled up on one checkout's host).
 check('a terminals tab open in the background never takes the connections another tab types through',
   /openWhenHidden: true/.test(read('server/render/terminal-view.ts'))
-  && /if \(pathname !== '\/terminals' \|\| !\(LOCAL_HOST\.test\(host\) \|\| TERMINALS_HOST\.test\(host\)\)\) return null;/.test(read('server/server.ts'))
+  && /if \(!\(pathname === '\/terminals' \|\| checkout\) \|\| !\(LOCAL_HOST\.test\(host\) \|\| TERMINALS_HOST\.test\(host\)\)\) return null;/.test(read('server/server.ts'))
   && /return name && `\$\{name\}\$\{port\}` !== host \? /.test(read('server/server.ts'))
   && /return label \? `\$\{label\}\.localhost` : null;/.test(read('server/data/github-service.ts')),
   'typing that hangs for good in one terminals tab because others sit open in the background');
@@ -1870,7 +1869,7 @@ check('a report\'s top is its checkout\'s row, from its terminals page in a fram
   && /close\.href = terminals;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
   && /rowOnly: param\(req, 'row'\) === '1'/.test(read('server/server.ts'))
   && /export const TERMINALS_LINK = '__terminals';/.test(read('server/render/artifact-view.ts'))
-  && /if \(id === TERMINALS_LINK && !path\.length\) \{\s*res\.writeHead\(302, \{ Location: `[^`]*\$\{href\('\/terminals', \{ clonePath: addr, start: 0, \.\.\.\(param\(req, 'row'\) === '1' && \{ row: 1 \}\) \}, ''\)\}` \}\);/.test(read('server/server.ts'))
+  && /if \(id === TERMINALS_LINK && !path\.length\) \{\s*res\.writeHead\(302, \{ Location: href\('\/terminals', \{ clonePath: addr, start: 0, \.\.\.\(param\(req, 'row'\) === '1' && \{ row: 1 \}\) \}, ''\) \}\)/.test(read('server/server.ts'))
   && /start: param\(req, 'start'\) !== '0', rowOnly/.test(read('server/server.ts'))
   && /\+ `<base target="_top"\/>`/.test(read('server/render/terminals-page-html.ts'))
   && /<div class="term-attn-where">\$\{escapeHtml\(row\._checkoutDisplayPath \?\? row\._checkoutPath \?\? ''\)\} · \$\{escapeHtml\(row\._checkoutBranch \?\? ''\)\} · \$\{ago\(now - since\)\}<\/div>/.test(read('server/render/terminal-view.ts'))
@@ -1885,7 +1884,7 @@ check('typing in the terminals of a decision report that waits gives that frame 
 // 2026-12-14: with another decision already waiting, pick-next answered before its CORS headers: the page's EventSource
 // was refused and retried forever ("Waiting for this checkout's next question…" spinning).
 check('pick-next writes its headers before it can answer',
-  /res\.writeHead\(200, \{ 'Content-Type': 'text\/event-stream', 'Cache-Control': 'no-store', \.\.\.PICK_CORS \}\);\s*const stop = githubService\.waitNextAsk\(/.test(read('server/server.ts')),
+  /res\.writeHead\(200, REPORT_STREAM\);\s*const stop = githubService\.waitNextAsk\(/.test(read('server/server.ts')),
   'a decision page that spins forever after a pick while another decision of its checkout waits');
 // Typing is addressed by a hold's id and by nothing else — never by a session
 // name or a path, which another page could guess.
@@ -1947,21 +1946,26 @@ const artifactsSrc = read('server/data/artifacts.ts');
 const artView = read('server/render/artifact-view.ts');
 const skillInstall = read('server/data/skill-install.ts');
 const artifactScript = read('skills/github-ai-dashboard-superpowers/scripts/artifact');
-// An artifact is a page an agent wrote. It is served one port up, so it is
-// another origin than the dashboard — and the dashboard turns that origin away.
-const artServer = srv.slice(srv.indexOf('http.createServer((req, res) => {\n  handleRaw('));
-check('artifacts are served from a port of their own, to this machine only, and only read',
-  /\}\)\.listen\(ARTIFACTS_PORT\);/.test(artServer) && /requireThisMachine\(req, 'Artifacts'\);/.test(artServer)
-  && /if \(req\.method !== 'GET'\) throw/.test(artServer) && /githubService\.cloneAddr\(githubService\.addrOf\(Buffer\.from\(checkout, 'base64url'\)\.toString\(\)\)\)/.test(artServer)
-  && /'X-Content-Type-Options': 'nosniff'/.test(artServer) && !/'\/api\/artifacts/.test(srv),
-  'an artifact served by the dashboard\'s own port is a script with the dashboard\'s origin; served to the network, it is uncommitted code for anyone');
+// An artifact is served from the dashboard's own port, at its checkout's host name as its terminals are (the user, 2026-12-24):
+// in a frame of another origin Chrome blocked every copy, and a frame of the same one may. An artifact's scripts can therefore
+// press any button here: the user chose that knowing it.
+const artServer = srv.slice(srv.indexOf('async function sendArtifact('), srv.indexOf('The one catch for every synchronous throw'));
+check('an artifact and its checkout\'s terminals are one origin, only read, and the port artifacts had only sends old links on',
+  /else if \(artifactCheckout\(pathname\) && req\.method === 'GET'\) \{/.test(srv) && /const addrOfId = \(id: string\): string => githubService\.cloneAddr\(githubService\.addrOf\(id\)\);/.test(srv)
+  && /terminalsHostOf\(checkout \? addrOfId\(checkout\) : githubService\.cloneAddr\(param\(req, 'clonePath'\)\)\)/.test(srv)
+  && /'X-Content-Type-Options': 'nosniff'/.test(artServer) && !/artifactsOrigin/.test(srv + artView)
+  // The two streams of a report, and nothing else, may be read from another origin: they have a host name of their own, or four reports in the background stop the typing.
+  && (srv.match(/Access-Control-Allow-Origin/g) || []).length === 1 && (srv.match(/writeHead\(200, REPORT_STREAM\)/g) || []).length === 2
+  && /\$\{askId\.toLowerCase\(\)\}\.localhost:\$\{location\.port\}/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+  && /res\.writeHead\(302, \{ Location: `http:[^\n]*:\$\{PORT\}\$\{req\.url\}` \}\)\.end\(\);\n\}\)\.listen\(OLD_ARTIFACTS_PORT\);/.test(srv),
+  'copying in the terminals a report shows, blocked by Chrome; or links printed in terminals before 2026-12-24 that lead nowhere');
 check('no page of another origin can press the dashboard\'s buttons',
-  /const pathname = reqUrl\(req\)\.pathname;[\s\S]{0,900}?\n\s*if \(req\.method === 'POST' && pathname !== '\/api\/pick'\) requireOwnPage\(req\);/.test(srv)
-  // The one POST another origin may send: a report's pick, let in by the report's key alone, compared in constant time.
+  /const pathname = reqUrl\(req\)\.pathname;[\s\S]{0,900}?\n\s*if \(req\.method === 'POST'\) requireOwnPage\(req\);/.test(srv)
+  // A report's pick is let in by the report's key, compared in constant time.
   && /if \(!row \|\| !ask \|\| ask\.key\.length < 16 \|\| ask\.key\.length !== key\.length \|\| !timingSafeEqual\(/.test(svc)
   && /if \(origin && \(origin === 'null' \|\| new URL\(origin\)\.host !== req\.headers\.host\)\) throw/.test(srv)
   && /function requireLocal\(req: http\.IncomingMessage\): void \{\s*requireThisMachine\(req, 'Terminals'\);\s*requireOwnPage\(req\);/.test(srv),
-  'an artifact page may run any script; without the Origin check it can POST a checkout, or open a terminal');
+  'any site open in the browser can POST a checkout, or open a terminal');
 // The server listens on every interface for the TV. Origin alone let any device on the wifi press every button:
 // a page loaded from the Mac's own LAN address is "its own page" to requireOwnPage.
 check('a device on the network is served the TV page and nothing else, and the TV page asks for nothing',
@@ -1974,7 +1978,7 @@ check('a file of an artifact is never a path that climbs out of it',
   /parts\.some\(\(part\) => !part \|\| part === '\.' \|\| part === '\.\.'\)/.test(read('server/data/artifacts.ts'))
   && /parts\[0\] === 'file' \|\| parts\[0\] === 'dir'/.test(read('server/data/artifacts.ts'))
   && /async function bytesOf[^\n]*\n\s*assertId\(id\);/.test(read('server/data/artifacts.ts')),
-  'the artifacts server would read any file of the machine');
+  'an artifact\'s link would read any file of the machine');
 // The store is files in the checkout, on whichever machine that is.
 check('artifacts are read in the clone through runIn()',
   /return runIn\(addr, 'sh', \['-c', script, 'sh', \.\.\.args\]/.test(artifactsSrc) && !/readFileSync|ssh\(/.test(artifactsSrc),
@@ -1991,10 +1995,10 @@ check('the dashboard reads artifacts where the skill writes them',
 // again — derived by the reader, so removing one renumbers nothing by hand —
 // and "fresh" is measured from the newest artifact, never from the clock.
 check('artifacts are a column of links in the Checkouts table, read with one command per machine, with older work behind one button',
-  /'artifacts-col': \{ label: `Artifacts /.test(dashboard) && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\), color\(item\.repo\), artifacts, artifactsOrigin, true\)/.test(dashboard)
-  && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv) && /artifactsOrigin: artifactsOriginOf\(req\)/.test(srv) && /const artifactsOriginOf = [\s\S]{0,200}?`http:\/\/\$\{[^`]*\}:\$\{req\.headers\['x-ghd-artifacts-port'\] \?\? ARTIFACTS_PORT\}`/.test(srv)
+  /'artifacts-col': \{ label: `Artifacts /.test(dashboard) && /checkoutWithArtifacts\(item, rowCtx\(item, query, vscode, columnLayouts\), color\(item\.repo\), artifacts, true\)/.test(dashboard)
+  && /artifacts: githubService\.artifactRows\(hosts\)/.test(srv)
   && /export async function overview\(host: string \| null, paths: string\[\]\)/.test(artifactsSrc)
-  && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(origin, checkout, artifact\.id, viewPath\(artifact\)\)\}" title=/.test(artView)
+  && /<a class="art-link" data-testid="artifact-open" href="\$\{artifactUrl\(checkout, artifact\.id, viewPath\(artifact\)\)\}" title=/.test(artView)
   // Grouped by the terminal they came from, each group under its name, "(terminated)" and "clear all" once it ended; each artifact can be hidden.
   && /groups\.set\(row\.artifact\.terminalId,/.test(artView) && /\$\{terminated \? ` <span class="art-ended">\(terminated\)<\/span>\$\{clear\}` : ''\}/.test(artView)
   // An ended terminal's "clear all" hides exactly that terminal's artifacts in that checkout,
@@ -2007,7 +2011,7 @@ check('artifacts are a column of links in the Checkouts table, read with one com
   // One "older …" button per list, artifacts and questions alike.
   && /<summary data-testid="\$\{listed\}-older-toggle">older \$\{listed\} \(\$\{older\.length\}\)<\/summary>/.test(artView)
   // Answered questions are artifacts, kept out of this column and shown in their own.
-  && /artifactGroups\(rows\.filter\(\(row\) => !isQuestion\(row\)\), origin, query, 'artifacts'\)/.test(artView)
+  && /artifactGroups\(rows\.filter\(\(row\) => !isQuestion\(row\)\), query, 'artifacts'\)/.test(artView)
   && /'questions-col': questionsCell,/.test(rowRender)
   && !/artifacts-action|navTab\('artifacts'|_artOlder/.test(dashboard + rowRender + artView),
   'the column lost its links or its "older artifacts" button, or the removed tab or row button is back');
@@ -2021,7 +2025,7 @@ check('one `git fetch origin` per clone at a time: the checkout waits for the on
 // An artifact opens as a page of its own, in place of the dashboard (Back
 // returns): no frame, which took the keyboard away from the dashboard, and no
 // script added to the artifact. Opening it is the one moment of work reported:
-// the artifacts server counts a page load, not the images and styles in it.
+// a page load counts, not the images and styles in it.
 {
   const pages = ['server/render/dashboard-html.ts', 'server/render/tray-html.ts', 'server/render/terminals-page-html.ts'];
   check('an artifact opens as its own page, nothing is added to it, and only its opening counts as time on the work; an answer opens in a dialog Esc closes',
@@ -2045,10 +2049,10 @@ check('an attached artifact reaches an open page: the watches report it, and the
   /else if \(line === 'artifacts'\) onArtifacts\(\);/.test(hostWatch) && /echo artifacts; arts_were=\$arts;/.test(hostWatchScript)
   && /else if \(isArtifactChange\(file\.split\(sep\)\)\) artifacts\(\);/.test(homeWatch)
   && /if \(was\.get\(addr\) !== is\.get\(addr\)\) this\.artifactsAt\.set\(addr, Date\.now\(\)\);/.test(svc)
-  && /for \(const addr of attached\) patch\.patchElements\(fitCell\(\{ layouts: columnLayoutFor\(req\)\.all\(\) \}, 'Checkout', 'artifacts-col', artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === addr\), artifactsOriginOf\(req\), requestQuery\(req\), addr\)\)\);/.test(srv)
+  && /for \(const addr of attached\) patch\.patchElements\(fitCell\(\{ layouts: columnLayoutFor\(req\)\.all\(\) \}, 'Checkout', 'artifacts-col', artifactsCell\(artifacts\.filter\(\(row\) => row\.addr === addr\), requestQuery\(req\), addr\)\)\);/.test(srv)
   && /data-init="@get\('\$\{href\('\/api\/live', \{ build \}, query\)\}&since=' \+ \$_statusAt, \{retryMaxCount: Infinity\}\)"/.test(rowRender) && /since = now;\n        await new Promise/.test(srv)
   && /\$\{attrs\(\(addr === undefined \? \{\} : \{ id: `artifacts-\$\{rowSlot\(addr\)\}` \}\)\)\}/.test(artView)
-  && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts, view\.artifactsOrigin\);\n/.test(read('server/render/tray-html.ts')),
+  && /checkoutWithArtifacts\(todo\.row, ctx, view\.repoColors\[repo\] \|\| '#8b949e', view\.artifacts\);\n/.test(read('server/render/tray-html.ts')),
   'a new artifact shows only after a reload, or the tray draws two cells with one id');
 // Reading the log (`coop new`, `coop read`) never trips 'coop log written' (the user, 2026-12-15).
 // By any path: `$S/coop log` through a variable counts too (roman-cc, 2026-12-16: an agent was told six times to log what it had logged).
@@ -2131,7 +2135,7 @@ check('a question\'s dialog and a report\'s "Chat about it" draw the same conver
   (read('server/render/artifact-view.ts').match(/export function threadView\(/g) || []).length === 1
   && /\+ threadView\(artifact\.question, posts, thread\.row\.terminated \? null : \{/.test(read('server/render/artifact-view.ts'))
   && /threadView\(null, posts, pending \?/.test(read('server/render/report-chat-view.ts'))
-  && /thread\.src = `\$\{dash\}\/report-chat\?\$\{new URLSearchParams\(who\)\}`;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+  && /thread\.src = `\/report-chat\?\$\{new URLSearchParams\(who\)\}`;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
   && !/const say = /.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'two conversation views that drift apart: other keys, other hints, other Markdown');
 // A console section is the output's text, drawn by the report page: a picture of it made in headless Chrome (which opens no window
@@ -2144,7 +2148,7 @@ check('a question\'s dialog and a report\'s "Chat about it" draw the same conver
     /if \(s\.type === 'screencast'\) return \{ \.\.\.s, sides: s\.sides\.map\(\(x\) => \(x\?\.video \? \{ \.\.\.x, video: inline\(slug, x\.video\) \} : x\)\) \};/.test(tool)
       && /r\.ask = \{ asked: true \};/.test(tool) && !/r\.ask = \{ key/.test(tool) && !/R\.ask\??\.key/.test(page)
       && /fetch\('key'\)\.then\(/.test(page) && /const ask = \(askKey\) => \{/.test(page)
-      && /if \(st\.state === 'stopped'\) \{\s*stream\.close\(\);[^}]*waitNext\('', st\.reply\); return; \}\s*leaveAlone\(\); if \(previousState === 'pending'\) awaitNext\(\); return;/.test(page)
+      && /if \(st\.state === 'stopped'\) \{\s*stream\.close\(\);\s*leaveAlone\(\); if \(previousState === 'pending'\) awaitNext\(\); return;/.test(page)
       && /stream\.onerror = \(\) => !reached \? \(stream\.close\(\), leaveAlone\(\)\) : trouble\(/.test(page)
       && /row\.classList\.add\('unanswered'\);/.test(page) && /close\.hidden = true;/.test(page)
       // Saved from the browser: Ctrl+S downloads the built file, and a copy of the drawn page ("Save page as") starts from the empty page.
@@ -2371,7 +2375,7 @@ check('a question typed in a terminal shows in the Questions column at once, wai
   'the user types a question and sees nothing of it until the answer, or an answered one waits again once its answer is deleted');
 // The user, 2026-12-23: "I got your response. And yet I see this": the banner stayed, with no box to write in.
 check('a decision page moves on to what its agent does: words sent are heard as taken, and a new version or the next decision opens there',
-  /else if \(!sending && questionPending !== st\.questionPending\) thread\.src = thread\.src;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+  /else if \(!sending && \(questionPending !== st\.questionPending \|\| reply !== st\.reply\)\) thread\.src = thread\.src;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /if \(previousState === 'pending' && st\.state === 'replaced'\) \{ stream\.close\(\); awaitNext\(\); return; \}/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'the page says "Waiting for agent response" for ever, over an answer that is there');
 // The user, 2026-12-23: "I was typing in the report and then it got reloadid and I lost what I typed there".
@@ -2382,11 +2386,11 @@ check('what the user types on a decision outlives its version: kept under the de
     && /stream\.close\(\); openNext\(next\.path\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'a decision asked again while the user types opens with an empty box');
 check('an answered decision stays open until its agent says what is next; only a pick without words has a time limit',
-  /\.filter\(\(\{ artifact \}\) => !artifact\.held && !artifact\.chatQuestion\)/.test(read('server/data/github-service.ts'))
+  /\.filter\(\(\{ artifact \}\) => !artifact\.chatQuestion\)/.test(read('server/data/github-service.ts'))
     && /held: this\.isHeld\(\{ addr, artifact \}\)/.test(read('server/data/github-service.ts'))
     && /: > "\$d\/held"/.test(read('server/data/artifacts.ts'))
     && /existsSync\(join\(folder, 'held'\)\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
-    && /The agent needs time: \$\{st\.needsTime\}/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+    && /if \(promised\) sayDone\(promised, words\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report')),
   'a question about a decision sends it to the end of the queue, or discards the queue while the agent answers');
 
 // A display holds no tunnel onto a port that comes from its own machine: it is already there, and the tunnel would
@@ -2629,10 +2633,9 @@ check('a checkout can be hidden from the Checkouts tab (and the TV), and unhidde
 check('a display starts no work, sends every route but its own few to the main, and changes role only by a restart',
   /if \(mainLink\) mainLink\.start\(\);\nelse if \(TWIN_SERVERS\) startWork\(\);/.test(srv)
   && /if \(mainLink && !DISPLAY_LOCAL\.has\(pathname\) && !pathname\.startsWith\('\/public\/'\)\) \{\n\s*toMain\(req, res, mainLink\.dashboardPort\);/.test(srv)
-  && /if \(mainLink\) \{ toMain\(req, res, mainLink\.artifactsPort\); return; \}/.test(srv)
   && /const DISPLAY_LOCAL = new Set\(\['\/api\/peer', '\/api\/display-live', '\/api\/display\/become-main', '\/api\/display\/install-update', '\/api\/open-vscode', '\/api\/tray-window'\]\);/.test(srv)
   // The display's ports listen on loopback only: the network still reaches nothing but /tv.
-  && (read('server/data/peer-link.ts').match(/'-[LR]', `127\.0\.0\.1:\$\{/g) || []).length === 4
+  && (read('server/data/peer-link.ts').match(/'-[LR]', `127\.0\.0\.1:\$\{/g) || []).length === 2
   && /setTimeout\(\(\) => process\.exit\(0\), 300\)/.test(srv.slice(srv.indexOf('function restartAs'))),
   'a display that still sweeps (twice the gh calls), a route the display answers with its own stale data, or a link port open to the wifi');
 
@@ -2733,7 +2736,7 @@ check('a display starts no work, sends every route but its own few to the main, 
     'uncommitted work on the receiving machine replaced by the sender\'s files');
   const terminalSrc = readFileSync(new URL('../public/terminal.ts', import.meta.url), 'utf8');
   const { terminalDialog } = await import('../server/render/terminal-view.ts');
-  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, artifactsOrigin: '', live: false, historyKeys, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, ports: [], hookPrompts: [] });
+  const termWith = (historyKeys) => terminalDialog({ addr: '/x', shown: 'm:~/x', list: { sessions: [{ id: '$1', name: 'n', vscode: false }], install: null }, query: '', vscode: false, checkout: null, repoColors: {}, terminalArtifacts: { byTerminal: {}, ended: [] }, live: false, historyKeys, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, ports: [], hookPrompts: [] });
   check('the back/forward keys setting reaches every terminal, and only xterm\'s handling of those keys changes',
     / history-keys/.test(termWith(true)) && !/history-keys/.test(termWith(false))
       // Without the setting, the handler lets every key through but Ctrl+Shift+V, which the clipboard read takes (a copied image).

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
-import { chainOf, demand, needsTime, takeTimeout, type Chain } from './chain.ts';
+import { chainOf, demand, takeTimeout, type Chain } from './chain.ts';
 import { judgePrompt } from './checks.ts';
 import { readCheck } from './rules.ts';
 
@@ -205,12 +205,12 @@ export function publishAnswer(where: Terminal, cwd: string, question: Question, 
 }
 
 /** The question registered for the user's words on the held decision. */
-export const heldId = ({ held }: Chain): string => held ? `chat-${basename(held.folder)}` : '';
+export const heldId = ({ held }: Pick<Chain, 'held'>): string => held ? `chat-${basename(held.folder)}` : '';
 
 /** Called by notices.ts and the stop hook. A notice never marks a question answered. */
 export function takeUpdates(where: Where): string {
   const chain = chainOf(where.dir, where.terminalId);
-  const wanted = needsTime(chain) ? '' : demand(chain);
+  const wanted = demand(chain);
   const picks = terminalArtifacts(where).flatMap(({ folder, meta }) => {
     if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || existsSync(join(folder, 'answer.told'))) return [];
     writeFileSync(join(folder, 'answer.told'), '');

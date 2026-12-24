@@ -25,7 +25,7 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   const decisions = new Map();
 
   // The simulated browser discovers artifact IDs from the server-rendered
-  // terminal bar. It reads the decision key on the artifacts origin as the page does.
+  // terminal bar. It reads the decision key next to the report as the page does.
   async function terminalBar(match) {
     const url = query('/api/terminals/row', checkoutQuery);
     const observed = record('dashboard', { name: 'Terminal bar stream', stream: true, request: { method: 'GET', url } });
@@ -39,7 +39,7 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
         visible.questions.push(id);
       }
       for (const [, link] of reportLinks) {
-        const page = new URL(link.replace(/&amp;/g, '&'), server.artifacts);
+        const page = new URL(link.replace(/&amp;/g, '&'), server.origin);
         const id = page.pathname.split('/')[2];
         decisions.set(id, page.href);
         visible.decisions.push(id);

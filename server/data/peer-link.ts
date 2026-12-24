@@ -1,11 +1,10 @@
-// A display's way to its main host (settings-sync.ts names it): two ports on the display's
-// loopback that lead to the main's dashboard and artifacts server. The server
-// pipes every request a display's page makes through them (server.ts).
+// A display's way to its main host (settings-sync.ts names it): a port on the display's
+// loopback that leads to the main's dashboard. The server pipes every request
+// a display's page makes through it (server.ts).
 //
 //   display port + 2  →  the main's dashboard port
-//   display port + 3  →  the main's artifacts port
 //
-// One ssh carries them. The display holds it (`-L`) when it has the main
+// One ssh carries it. The display holds it (`-L`) when it has the main
 // connected over ssh; otherwise the main holds it onto the display (`-R`,
 // holdReverse). Either way nothing else is opened: no new port listens on the
 // network, and the main still sees its requests come from its own loopback.
@@ -30,7 +29,7 @@ export interface PeerLink {
   main: string;
   /** The ssh alias of the main, or null: then the main holds the link (`-R`). */
   alias: string | null;
-  /** The main's dashboard port; its artifacts are one up. */
+  /** The main's dashboard port. */
   port: number;
 }
 
@@ -103,7 +102,6 @@ export class MainLink {
   }
 
   get dashboardPort(): number { return this.myPort + 2; }
-  get artifactsPort(): number { return this.myPort + 3; }
   status(): LinkState { return { ...this.state }; }
 
   /** True once the link is up, false after `ms` without: a main that restarts is back within seconds. */
@@ -175,7 +173,6 @@ export class MainLink {
       // ControlMaster would hand the forwards to an existing master that outlives this child; this link is its own connection.
       '-o', 'ControlPath=none',
       '-L', `127.0.0.1:${this.dashboardPort}:localhost:${this.link.port}`,
-      '-L', `127.0.0.1:${this.artifactsPort}:localhost:${this.link.port + 1}`,
     ], 'sh');
     this.child = ssh;
     let pending = '';
@@ -217,7 +214,6 @@ export function holdReverse(alias: string, displayPort: number, myPort: number):
     child = spawnSsh(alias, [
       '-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2', '-o', 'ControlPath=none',
       '-R', `127.0.0.1:${displayPort + 2}:localhost:${myPort}`,
-      '-R', `127.0.0.1:${displayPort + 3}:localhost:${myPort + 1}`,
     ], null);
     const started = Date.now();
     child.on('close', () => {

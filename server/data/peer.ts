@@ -14,7 +14,7 @@ export interface PeerInfo {
   name: string;
   /** package.json's version: a display on another version than its main's waits until it is updated. */
   version: string;
-  /** Its dashboard's port; its artifacts are one up. */
+  /** Its dashboard's port. */
   port: number;
   /** The main host: itself, or the machine it is a display of. */
   main: string;

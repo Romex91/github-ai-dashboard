@@ -173,12 +173,14 @@ A terminal is a shell, so every `/api/terminals` route calls `requireLocal()` in
 `server/server.ts`: this machine only, this page only. Keep that on any route
 you add there.
 
-An artifact is a page an agent wrote, so the dashboard's own port never serves
-one. `server/server.ts` opens a second listener one port up (`ARTIFACTS_PORT`),
-this machine only, GET only: another origin, where an artifact may run its
-scripts and load what lies next to it. The other half is `requireOwnPage()` on
-every POST of the dashboard — without it that page could press any button here.
-Do not add a route on the main port that returns an artifact's bytes.
+An artifact is served from the dashboard's own port, under its checkout
+(`/<checkout>/<artifact id>/…`, `sendArtifact` in `server/server.ts`), and
+`movedTo` sends it to the same host name as its checkout's terminals. One origin:
+Chrome blocks copying in a frame of another one, and a report shows its
+checkout's terminals in a frame. The price, which the user took on 2026-12-24: an
+artifact's scripts can press any button here. The port one up, where artifacts
+were served before, only sends old links on. `requireOwnPage()` stays on every
+POST: it turns away every other site open in the browser.
 
 Artifacts are WRITTEN by agents, not by this server — by
 `skills/github-ai-dashboard-superpowers/scripts/artifact`, a skill the dashboard installs on
@@ -216,7 +218,7 @@ skill and the server, so change both sides together:
 - an artifact's link (`scripts/artifact url`, printed on every attach) is the
   dashboard's own (`artifactUrl` and `viewPath` in `artifact-view.ts`), built
   from `dashboard.json`, which the installer writes on every machine: its name
-  (`MACHINE_NAME_SH`) and the artifacts port (`server/lib/ports.ts`); the stop
+  (`MACHINE_NAME_SH`) and its port (`server/lib/ports.ts`); the stop
   hook asks for these links at the end of a message (`stop-hook.ts`);
 - what the user picks or writes on the dashboard is typed into its agent's terminal, as their own words (`typeToAgent` in `tmux.ts`, which reads Claude Code's input box with `claude-box.ts`), after its file is written. It starts with `My answer on "` or `My reply on "`, which `prompt-questions.ts` knows; `notices.ts` adds what to do, and tells it alone where typing was not safe. Nothing the user did not say is typed;
 - a checkout to another branch ends the stretch of work (`switchBranch` in

@@ -4,12 +4,10 @@
 // with its own keys (Esc included). An answered question is the exception: the
 // dashboard draws the answer itself, in a dialog Esc closes (answerDialog).
 //
-// Every artifact is a LINK. It is not served by the
-// dashboard's port but by the artifacts server one port up (server.ts), for two
-// reasons that are the same reason — an agent wrote the page:
-// - it is a real page there, so a report finds the images and styles that sit
-//   next to it;
-// - another port is another origin, so nothing it runs is part of this page.
+// Every artifact is a LINK to a page of the dashboard's own port (sendArtifact
+// in server.ts), at its checkout's host name as its terminals are: a report
+// finds the images and styles that sit next to it, and the terminals it shows
+// in a frame are of its own origin, so they can copy text.
 import { escapeHtml } from '../lib/helpers.ts';
 import { markdown } from './markdown.ts';
 import { parseCheckoutId, type Artifact, type ArtifactRow, type DashItem, type QuestionThread, type TerminalArtifacts } from '../../shared/types.ts';
@@ -22,20 +20,20 @@ const MIME: Record<string, string> = {
   woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', pdf: 'application/pdf', mp4: 'video/mp4', webm: 'video/webm',
 };
 
-/** What the artifacts server says a file is. Anything it does not know goes out as plain text. */
+/** What an artifact's file is served as. Anything it does not know goes out as plain text. */
 export function artifactMime(file: string): string {
   return MIME[file.split('.').pop()!.toLowerCase()] ?? 'text/plain; charset=utf-8';
 }
 
 /**
- * Where the artifacts server has a file of an artifact: the checkout (its
+ * Where a file of an artifact is: the checkout (its
  * checkout id, `machine:path`, base64url — it holds slashes; the same on every
  * dashboard, so a local and a remote artifact are linked alike), the artifact, then the path
  * inside the artifact's directory, as a path, so the page's relative links
  * resolve next to it.
  */
-export function artifactUrl(origin: string, checkout: string, id: string, path: string): string {
-  return `${origin}/${Buffer.from(checkout).toString('base64url')}/${encodeURIComponent(id)}/${path.split('/').map(encodeURIComponent).join('/')}`;
+export function artifactUrl(checkout: string, id: string, path: string): string {
+  return `/${Buffer.from(checkout).toString('base64url')}/${encodeURIComponent(id)}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 /** `v3` on the newest of several versions, `v1 of 3` on a superseded one, nothing on an only one. */
@@ -81,13 +79,13 @@ function sourcePath(checkout: string, artifact: Artifact): string {
  * `~/`, its title and the state of the code it describes on hover. `gear`
  * closes the last fresh one: the rules the agents attached by.
  */
-function line(origin: string, query: string, { checkout, artifact, pending }: ArtifactRow, gear: string | false = false): string {
+function line(query: string, { checkout, artifact, pending }: ArtifactRow, gear: string | false = false): string {
   const state = `${sourcePath(checkout, artifact)}\n${artifact.title}\n${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`
     + (artifact.changedFiles ? ` + ${artifact.changedFiles} uncommitted` : '');
   return (
     `<div class="art-row" data-testid="artifact">`
       // A plain link: a click opens it in place of the dashboard, with a modifier the browser does what it does with a link.
-      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(origin, checkout, artifact.id, viewPath(artifact))}" title="${escapeHtml(state)}">`
+      + `<a class="art-link" data-testid="artifact-open" href="${artifactUrl(checkout, artifact.id, viewPath(artifact))}" title="${escapeHtml(state)}">`
         // Its name as attached: what it is versioned by, and what tells two reports apart (each built from a report.html).
         + `${escapeHtml(artifact.file)}</a>`
       + ` ${versionChip(artifact)}`
@@ -144,10 +142,10 @@ function questionLine(query: string, { checkout, artifact, terminated }: Artifac
  * answered, grouped by terminal as the Artifacts cell is. `rows` are that
  * checkout's artifacts, questions or not, newest first.
  */
-export function questionsCell(rows: ArtifactRow[], origin: string, query: string, addr?: string): string {
+export function questionsCell(rows: ArtifactRow[], query: string, addr?: string): string {
   return (
     `<td class="questions-col" data-testid="questions"${attrs((addr === undefined ? {} : { id: `questions-${rowSlot(addr)}` }))}>`
-      + artifactGroups(rows.filter(isThread), origin, query, 'questions')
+      + artifactGroups(rows.filter(isThread), query, 'questions')
     + `</td>`
   );
 }
@@ -158,14 +156,14 @@ export function questionsCell(rows: ArtifactRow[], origin: string, query: string
  * its top grip set and the share the middle grip set (terminal-view.ts) hold
  * on every terminal's panel alike; none set, the stylesheet's.
  */
-export function terminalBar(session: string, rows: ArtifactRow[], origin: string, query: string): string {
+export function terminalBar(session: string, rows: ArtifactRow[], query: string): string {
   const files = rows.filter((row) => !isQuestion(row));
   const questions = rows.filter(isThread);
   const none = (what: string): string => `<div class="term-arts-none">No ${what} yet</div>`;
   return `<div class="term-arts" id="term-arts-${session.replace(/\W/g, '')}" data-testid="term-arts" data-style:height="$_artsH ? $_artsH + 'px' : ''" data-style:max-height="$_artsH ? '80%' : ''">`
-      + `<div class="term-arts-files" data-testid="term-arts-files" data-style:flex-basis="$_artsW ? $_artsW + '%' : ''">${files.length ? artifactLines(files, origin, query, 'artifacts') : none('artifacts')}</div>`
+      + `<div class="term-arts-files" data-testid="term-arts-files" data-style:flex-basis="$_artsW ? $_artsW + '%' : ''">${files.length ? artifactLines(files, query, 'artifacts') : none('artifacts')}</div>`
       + TERM_ARTS_SPLIT
-      + `<div class="term-questions" data-testid="term-questions">${questions.length ? artifactLines(questions, origin, query, 'questions') : none('questions')}</div>`
+      + `<div class="term-questions" data-testid="term-questions">${questions.length ? artifactLines(questions, query, 'questions') : none('questions')}</div>`
     + `</div>`;
 }
 
@@ -187,16 +185,16 @@ const TERM_ARTS_SPLIT = `<div class="term-arts-split" data-testid="term-arts-spl
  * under it its fresh artifacts as links, then one grey button that unfolds
  * everything superseded or from an earlier stretch of that terminal's work.
  * Empty for a checkout nothing is attached to. `rows` are that checkout's,
- * newest first; `origin` is the artifacts server.
+ * newest first.
  *
  * With `addr` — the checkout — the cell has an id, so a page that is already
  * open can be handed it again when something is attached. The tray gives none:
  * a checkout may be on it twice, and its whole list is drawn again anyway.
  */
-export function artifactsCell(rows: ArtifactRow[], origin: string, query: string, addr?: string): string {
+export function artifactsCell(rows: ArtifactRow[], query: string, addr?: string): string {
   return (
     `<td class="artifacts-col" data-testid="artifacts"${attrs((addr === undefined ? {} : { id: `artifacts-${rowSlot(addr)}` }))}>`
-      + artifactGroups(rows.filter((row) => !isQuestion(row)), origin, query, 'artifacts')
+      + artifactGroups(rows.filter((row) => !isQuestion(row)), query, 'artifacts')
     + `</td>`
   );
 }
@@ -221,19 +219,19 @@ function groupHead(group: ArtifactRow[], query: string): string {
 }
 
 /** `rows` in one group per terminal, each headed by its name: the Artifacts and Questions cells. */
-function artifactGroups(rows: ArtifactRow[], origin: string, query: string, listed: Listed): string {
+function artifactGroups(rows: ArtifactRow[], query: string, listed: Listed): string {
   // The gear closes the last fresh artifact: the rules the agents attached by.
   const lastFresh = rows.filter((row) => row.fresh).pop();
   return perTerminal(rows).map((group) => `<div class="art-group" data-testid="art-group">`
       + groupHead(group, query)
-      + artifactLines(group, origin, query, listed, lastFresh)
+      + artifactLines(group, query, listed, lastFresh)
     + `</div>`).join('');
 }
 
 /** One terminal's artifacts or questions: the fresh ones, then the rest folded under "older …". The artifacts' rules gear closes the last fresh artifact. */
-function artifactLines(rows: ArtifactRow[], origin: string, query: string, listed: Listed, lastFresh = rows.filter((row) => row.fresh).pop()): string {
+function artifactLines(rows: ArtifactRow[], query: string, listed: Listed, lastFresh = rows.filter((row) => row.fresh).pop()): string {
   const draw = (row: ArtifactRow, gear = false): string => (listed === 'questions' ? questionLine(query, row)
-    : line(origin, query, row, gear && promptGear({ id: 'artifacts' }, query)));
+    : line(query, row, gear && promptGear({ id: 'artifacts' }, query)));
   const older = rows.filter((row) => !row.fresh);
   return rows.filter((row) => row.fresh).map((row) => draw(row, row === lastFresh)).join('')
     + (older.length > 0 ? (`<details class="art-older" data-testid="${listed}-older">`
@@ -248,15 +246,15 @@ function artifactLines(rows: ArtifactRow[], origin: string, query: string, liste
  * the cards, in a column of their own (`term-arts-ended`), those of terminals that ended, by terminal.
  * Drawn with the page and handed again by its row's stream as they change.
  */
-export function terminalArtifactBlocks({ byTerminal, ended }: TerminalArtifacts, origin: string, query: string): Record<string, string> {
+export function terminalArtifactBlocks({ byTerminal, ended }: TerminalArtifacts, query: string): Record<string, string> {
   const blocks: Record<string, string> = {};
-  for (const [session, rows] of Object.entries(byTerminal)) blocks[`term-arts-${session.replace(/\W/g, '')}`] = terminalBar(session, rows, origin, query);
+  for (const [session, rows] of Object.entries(byTerminal)) blocks[`term-arts-${session.replace(/\W/g, '')}`] = terminalBar(session, rows, query);
   // One group per ended terminal, its name once: its artifacts, then its questions.
   blocks['term-arts-ended'] = `<div class="term-arts-ended" id="term-arts-ended" data-testid="term-arts-ended">`
       + perTerminal(ended).map((group) => `<div class="art-group" data-testid="art-group">`
           + groupHead(group, query)
-          + artifactLines(group.filter((row) => !isQuestion(row)), origin, query, 'artifacts')
-          + artifactLines(group.filter(isThread), origin, query, 'questions')
+          + artifactLines(group.filter((row) => !isQuestion(row)), query, 'artifacts')
+          + artifactLines(group.filter(isThread), query, 'questions')
         + `</div>`).join('')
     + `</div>`;
   return blocks;
@@ -268,11 +266,11 @@ export function terminalArtifactBlocks({ byTerminal, ended }: TerminalArtifacts,
  * terminals page. `cellId`: the artifacts cell gets the id /api/live patches;
  * only the Checkouts tab asks for it, as a page holds an id once.
  */
-export function checkoutWithArtifacts(item: DashItem, ctx: RowCtx, repoColor: string, artifacts: ArtifactRow[], origin: string, cellId = false): string {
+export function checkoutWithArtifacts(item: DashItem, ctx: RowCtx, repoColor: string, artifacts: ArtifactRow[], cellId = false): string {
   const addr = item._checkoutPath ?? '';
   const mine = artifacts.filter((row) => row.addr === addr);
   const id = cellId ? addr : undefined;
-  return checkoutRow(item, ctx, repoColor, artifactsCell(mine, origin, ctx.query, id), questionsCell(mine, origin, ctx.query, id));
+  return checkoutRow(item, ctx, repoColor, artifactsCell(mine, ctx.query, id), questionsCell(mine, ctx.query, id));
 }
 
 /**
@@ -285,16 +283,16 @@ function viewPath(artifact: Artifact): string {
   return frameKind(artifact.open) === 'markdown' ? `${FRAME_DIR}/${artifact.open}` : artifact.open;
 }
 
-/** Where the artifacts server keeps the page that shows a non-HTML file: `<artifact>/__frame/<path of the file>`. */
+/** Where the page is that shows a non-HTML file: `<artifact>/__frame/<path of the file>`. */
 export const FRAME_DIR = '__frame';
 
 /**
- * `/<checkout>/__terminals` on the artifacts server: where a report's "Terminals" button goes
+ * `/<checkout>/__terminals`: where a report's "Terminals" button goes
  * (skills/github-ai-dashboard-superpowers/assets/report.html spells it too). Sent on to the checkout's terminals page.
  */
 export const TERMINALS_LINK = '__terminals';
 
-/** How the artifacts server shows a non-HTML file (framePage), by its type: Markdown rendered, text as text, an image as an image, the rest (a PDF, a video) as the browser embeds it. */
+/** How a non-HTML file is shown (framePage), by its type: Markdown rendered, text as text, an image as an image, the rest (a PDF, a video) as the browser embeds it. */
 export function frameKind(file: string): 'markdown' | 'text' | 'image' | 'embed' {
   if (/\.(md|markdown)$/i.test(file)) return 'markdown';
   const mime = artifactMime(file);

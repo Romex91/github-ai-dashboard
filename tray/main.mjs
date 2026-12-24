@@ -132,7 +132,7 @@ app.whenReady().then(() => {
   // it was drawn (the tray page, a row patched later, a dialog), lands here.
   win.webContents.setWindowOpenHandler(({ url }) => { openInBrowser(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (event, url) => {
-    if (isDashboard(url) && new URL(url).pathname !== '/terminals') return;
+    if (isDashboard(url) && new URL(url).pathname === '/tray') return;
     event.preventDefault();
     openInBrowser(url);
   });

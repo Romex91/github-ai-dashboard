@@ -17,7 +17,7 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   answer('colors', 'B: Colors B');
   assert.match(report(['ask', '--report', 'fonts'], 1), /the user answered "Decide: Colors"\. If you don't answer immediately/);
   const told = news();
-  assert.match(told, /^The user picked "B: Colors B" on "Decide: Colors"\.\n\nIf you don't answer immediately without thinking, the user will have to wait! .*`let-user-know-it-needs-time`\. Run one of these with `node .*report`:\n- `answer-question "<your answer>"`: .* Preferred: `from my current understanding <immediate answer>, want me to double-check\?`\n- `show-next-decision`: "Decide: Layout" opens\.\n- `discard-queue`: .*\n- `let-user-know-it-needs-time "<what takes time>"`: /);
+  assert.match(told, /^The user picked "B: Colors B" on "Decide: Colors"\.\n\nIf you don't answer immediately without thinking, the user will have to wait! .*`let-user-know-it-needs-time`\. Run one of these with `node .*report`:\n- `answer-question "<your answer>"`: .* Preferred: `from my current understanding <immediate answer>, want me to double-check\?`\n- `show-next-decision`: "Decide: Layout" opens\.\n- `discard-queue`: .*\n- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" closes, and its chat says "On it: <what you do>"\./);
   assert.equal(news(), '', 'Told once');
   assert.match(report(['show-next-decision']), /"Decide: Layout" is shown/);
   assert.deepEqual(shown(), ['Layout']);
@@ -35,13 +35,11 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   answer('fonts', 'Is it readable?', 'Is it readable?');
   assert.doesNotMatch(news(), /^Q: /m);
   report(['answer-question'], 1);
-  assert.match(report(['let-user-know-it-needs-time', 'Taking screenshots']), /^asked .*Decide: Fonts, with your answer\nIt waits on you now/);
-  assert.deepEqual(shown(), ['Fonts'], 'Typed words get an answer in the chat, not a spinner');
-  assert.equal(readFileSync(join(folder('fonts'), 'promised'), 'utf8'), 'Taking screenshots');
+  assert.match(report(['let-user-know-it-needs-time', 'Taking screenshots']), /^"Decide: Fonts" is closed, and the user reads that you are on it/);
+  assert.deepEqual(shown(), [], 'It closes, and no other of this terminal opens');
   assert.match(report(['answer-question', 'It is.']), /^asked .*with your answer/, 'The answer after the work');
-  assert.ok(!has('fonts', 'promised'));
+  assert.deepEqual(shown(), ['Fonts']);
   assert.match(ask('fonts'), /^asked /);
-  assert.ok(!has('fonts', 'promised'), 'Its next version keeps the promise');
   answer('fonts', 'Is it readable in the dark?', 'Is it readable in the dark?');
   news();
   assert.match(report(['answer-question', 'Yes.\nQ: no question here']), /^asked .*Decide: Fonts, with your answer/);
@@ -136,8 +134,46 @@ test('words the user typed get an answer before their decision closes, also afte
   answer('layout', 'Is it fast?', 'Is it fast?');
   news();
   report(['let-user-know-it-needs-time', 'Measuring']);
+  assert.ok(said('On it: Measuring'));
   assert.match(report(['show-next-decision', 'Yes, 20 ms.']), /"Decide: Layout" is closed/);
-  assert.ok(said('Yes, 20 ms.'));
+  assert.ok(said('Done: Yes, 20 ms.'));
   assert.deepEqual(shown(), []);
-  assert.ok(has('layout', 'stopped'));
+  assert.ok(!has('layout', 'promised'));
+});
+
+// The user, 2026-12-24, on a redo that opened the next decision and came back last.
+test('a decision its agent redoes closes, nothing else of the terminal opens meanwhile, and its new version comes first', (t) => {
+  const { store, report, news, shown, ask, answer } = decisions(t);
+  const said = (words) => readdirSync(store).some((id) => existsSync(join(store, id, 'file')) && readdirSync(join(store, id, 'file')).some((file) => readFileSync(join(store, id, 'file', file), 'utf8') === `${words}\n`));
+  ask('colors');
+  ask('layout');
+  answer('colors', 'Redo it: no tint', 'Redo it: no tint');
+  news();
+  report(['let-user-know-it-needs-time', 'On it: new colors without the tint']);
+  assert.ok(said('On it: new colors without the tint'), 'The label once');
+  assert.deepEqual(shown(), []);
+  // Asked meanwhile: behind the redone one. Built again from nothing: still nothing opens.
+  assert.match(ask('fonts'), /^queued .*after "Decide: Colors"\)/);
+  report(['remove', '--report', 'colors', '--whole-report']);
+  assert.deepEqual(shown(), []);
+  report(['new', '--report', 'colors', '--kind', 'decision', '--title', 'Colors', '--what-problem', 'Review']);
+  for (const key of ['A', 'B']) report(['option', '--report', 'colors', '--letter', key, '--name', `Plain ${key}`, '--summary', key]);
+  report(['steps', '--report', 'colors', '--step', 'Open', '--outcomes', 'One,Two']);
+  assert.match(ask('colors'), /^asked /);
+  assert.ok(said('Done: the new version is open.'));
+  for (const title of ['Colors', 'Layout', 'Fonts']) {
+    assert.deepEqual(shown(), [title]);
+    answer(title.toLowerCase(), 'A: it');
+    report(['show-next-decision']);
+  }
+
+  // A pick alone closes the same way.
+  ask('colors');
+  ask('layout');
+  answer('colors', 'B: Plain B');
+  report(['let-user-know-it-needs-time', 'Building it']);
+  assert.deepEqual(shown(), []);
+  assert.match(report(['show-next-decision'], 1), /takes one text in quotes: what you did/);
+  assert.match(report(['show-next-decision', 'Built.']), /"Decide: Layout" is shown/);
+  assert.ok(said('Done: Built.'));
 });

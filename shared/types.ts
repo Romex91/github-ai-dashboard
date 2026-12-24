@@ -796,10 +796,8 @@ export interface Artifact {
   waiting: boolean;
   /** Its place in the chain of its terminal's decisions, behind the one the user sees (hooks/chain.ts of the skill): no page lists it. 0: not queued. */
   queued: number;
-  /** Its agent said that it takes a while and works on its next version: its page still takes words, and no page lists it as waiting on the user. */
-  promised: boolean;
-  /** Answered, and the page waits for its agent to say what is next: '' or what it says takes time. Null: it does not wait. */
-  held: string | null;
+  /** Answered, and the page waits for its agent to say what is next. */
+  held: boolean;
   /** An answer the user replied to (its `replied` mark): the agent's next answer, a new artifact, has not come yet. */
   replied: boolean;
   /** Not attached: a question the user typed in a terminal, before its answer. Only the Questions column draws it. */
@@ -821,7 +819,7 @@ export interface ReportAsk {
   pid: number;
 }
 
-/** A decision waiting for a pick, as a page goes to it: its checkout (the id the artifacts server's paths carry), its artifact and the file it opens. */
+/** A decision waiting for a pick, as a page goes to it: its checkout (the id an artifact's path carries), its artifact and the file it opens. */
 export interface NextAsk {
   checkout: string; id: string; open: string; question: string;
   /** The checkout's folder name, as a button that opens the decision names where it is. */
@@ -837,8 +835,6 @@ export interface PickState {
   state: 'pending' | 'answered' | 'replaced' | 'ended' | 'stopped';
   /** The user answered here, and the agent has not said yet what is next. */
   held: boolean;
-  /** What the agent says takes time, while `held`. */
-  needsTime: string;
   /** What the agent said last to the words the user typed here, its first lines: shown where the page waits for the next question. */
   reply: string;
   /** Decisions of this report's checkout still waiting for a pick, this one included: Next shows only at 0. */

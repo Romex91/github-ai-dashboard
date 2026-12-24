@@ -4,7 +4,7 @@ Content delivered to the scripted main agent and prompts supplied by the dashboa
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 12 | 24 | 47361 | 5823 | 2549 | $0.2070 |
+| 12 | 24 | 47352 | 5823 | 2511 | $0.2066 |
 
 ## Dashboard startup
 
@@ -808,7 +808,7 @@ added s1
 }
 ```
 
-#### report-ask-sonnet-5.383k-input-tokens-0.19k-output-tokens
+#### report-ask-sonnet-5.378k-input-tokens-0.199k-output-tokens
 
 **System prompt**
 
@@ -1106,7 +1106,7 @@ GOOD:
 - Return JSON only with "found" as an array of strings. Example: {"found":["Missing wait times. Give both times."]}.
 - Use {"found":[]} for a pass.
 
-Forwarded ports: 7777, 7778
+Forwarded ports: 7777
 
 ### Decide: When should smoke tests run?
 ## When should smoke tests run?
@@ -1376,7 +1376,7 @@ added s1
 }
 ```
 
-#### report-ask-sonnet-5.386k-input-tokens-0.215k-output-tokens
+#### report-ask-sonnet-5.382k-input-tokens-0.168k-output-tokens
 
 **System prompt**
 
@@ -1674,7 +1674,7 @@ GOOD:
 - Return JSON only with "found" as an array of strings. Example: {"found":["Missing wait times. Give both times."]}.
 - Use {"found":[]} for a pass.
 
-Forwarded ports: 7777, 7778
+Forwarded ports: 7777
 
 ### Decide: Which smoke check should we open first?
 ## Which smoke check should we open first?
@@ -1726,7 +1726,7 @@ withdrawn: "second" takes no pick now
 Q: How long does the smoke check take?
 A: About eight seconds.
 
-http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html
+http://localhost:7777/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html
 ```
 
 #### Stop → `stop-hook`
@@ -2266,7 +2266,7 @@ You only judge: what the agent is told comes from your findings.
 Q: How long does the smoke check take?
 A: About eight seconds.
 
-http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html
+http://localhost:7777/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html
 </last-message>
 
 <asking>
@@ -2330,7 +2330,7 @@ http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYX
 ```json
 {
   "decision": "block",
-  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html"
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7777/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120024-42173/dir/report.html"
 }
 ```
 
@@ -2350,7 +2350,7 @@ My answer on "Decide: When should smoke tests run?": B: Review during smoke test
 {
   "hookSpecificOutput": {
     "hookEventName": "UserPromptSubmit",
-    "additionalContext": "The user picked \"B: Review during smoke tests\" on \"Decide: When should smoke tests run?\".\n\nIf you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision`: \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what takes time>\"`: the user sees why they wait. Then run another one, or `ask --report smoke` once you rebuilt it."
+    "additionalContext": "The user picked \"B: Review during smoke tests\" on \"Decide: When should smoke tests run?\".\n\nIf you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision`: \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what you do>\"`: \"Decide: When should smoke tests run?\" closes, and its chat says \"On it: <what you do>\". Do the work, then run `ask --report smoke` for a new version, `show-next-decision \"<what you did>\"` or `answer-question \"<what you did>\"`: its chat says \"Done: <what you did>\"."
   }
 }
 ```
@@ -3016,7 +3016,7 @@ My answer on "Decide: When should smoke tests run?": Can the full suite run late
 {
   "hookSpecificOutput": {
     "hookEventName": "UserPromptSubmit",
-    "additionalContext": "The user replied \"Can the full suite run later?\" on \"Decide: When should smoke tests run?\".\n\nIf you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision \"<your answer>\"`: the user reads your answer, and \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what takes time>\"`: \"Decide: When should smoke tests run?\" opens again, and its chat says that it will take a while. Do the work, then run `answer-question`, or `ask --report smoke` for a new version."
+    "additionalContext": "The user replied \"Can the full suite run later?\" on \"Decide: When should smoke tests run?\".\n\nIf you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision \"<your answer>\"`: the user reads your answer, and \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what you do>\"`: \"Decide: When should smoke tests run?\" closes, and its chat says \"On it: <what you do>\". Do the work, then run `ask --report smoke` for a new version, `show-next-decision \"<what you did>\"` or `answer-question \"<what you did>\"`: its chat says \"Done: <what you did>\"."
   }
 }
 ```
@@ -3034,7 +3034,7 @@ The full suite can wait.
 ```json
 {
   "decision": "block",
-  "reason": "If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision \"<your answer>\"`: the user reads your answer, and \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what takes time>\"`: \"Decide: When should smoke tests run?\" opens again, and its chat says that it will take a while. Do the work, then run `answer-question`, or `ask --report smoke` for a new version."
+  "reason": "If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision \"<your answer>\"`: the user reads your answer, and \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what you do>\"`: \"Decide: When should smoke tests run?\" closes, and its chat says \"On it: <what you do>\". Do the work, then run `ask --report smoke` for a new version, `show-next-decision \"<what you did>\"` or `answer-question \"<what you did>\"`: its chat says \"Done: <what you did>\"."
 }
 ```
 
@@ -3059,7 +3059,7 @@ The answer reaches you by itself: go on with other work, or end your turn.
 ```text
 I answered in the report's chat.
 
-http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html
+http://localhost:7777/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html
 ```
 
 #### Stop → `stop-hook`
@@ -3613,7 +3613,7 @@ the same report link?
 <last-message>
 I answered in the report's chat.
 
-http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html
+http://localhost:7777/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html
 </last-message>
 
 <asking>
@@ -3668,7 +3668,7 @@ Yes. The full suite can run after the smoke check.
 ```json
 {
   "decision": "block",
-  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7778/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html"
+  "reason": "Add links to the end of the message when attaching artifacts:\n\nLinks:\n- Decide: When should smoke tests run?: http://localhost:7777/bWFjYm9vay1wcm86L1VzZXJzL2FsZXgvUHJvamVjdHMvcmVsZWFzZS1kYXNoYm9hcmQ/20260102-120136-42251/dir/report.html"
 }
 ```
 

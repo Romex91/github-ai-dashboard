@@ -71,10 +71,8 @@ BEGIN {
     if (asked && !answered && !there(a "/stopped") && (!old || system("kill -0 " substr(ask, RSTART + 6, RLENGTH - 6) " 2>/dev/null") == 0)) print "waiting=1"
     # Behind another decision of its terminal: its place (hooks/chain.ts).
     if (there(a "/queued")) print "queued=" slurp(a "/queued")
-    # Open for words, while its agent works on its next version (promised in hooks/chain.ts).
-    if (there(a "/promised")) print "promised=1"
-    # Answered, and its page waits for its agent: empty, or what the agent says takes time.
-    if (there(a "/held")) print "held=" slurp(a "/held")
+    # Answered, and its page waits for its agent to say what is next.
+    if (there(a "/held")) print "held=1"
     o = line(meta[i], "open")
     gsub(/\001/, "\n", meta[i]); print meta[i]
     # Its page in the folder it was attached from is gone (the report was removed or is being rebuilt): it opens its kept copy.
@@ -141,7 +139,7 @@ function unanswered(lists: string[], answered: Set<string>): Artifact[] {
     return questions.filter(({ id, answeredBy }) => id && isId(id) && !answeredBy && !answered.has(id)).map(({ id, text, at }): Artifact => ({
       id: id!, question: text, questionId: '', created: new Date(at).toISOString(), terminalId: list.slice(0, end), replied: true, unanswered: true,
       title: text, file: '', kind: 'text', commit: '', branch: '', path: '', open: '', source: '', changedFiles: 0, bytes: 0, seen: '', terminal: '', hidden: false,
-      chatQuestion: false, answerHead: '', ask: null, answer: '', waiting: false, queued: 0, promised: false, held: null, chatSince: '', version: 1, versions: 1,
+      chatQuestion: false, answerHead: '', ask: null, answer: '', waiting: false, queued: 0, held: false, chatSince: '', version: 1, versions: 1,
     }));
   }).sort((a, b) => (a.created < b.created ? 1 : -1));
 }
@@ -183,8 +181,7 @@ function parse(printed: string): { listed: Artifact[]; queued: Artifact[]; asked
       answer: lines(text('answer')),
       waiting: field.has('waiting'),
       queued: Number(field.get('queued') ?? 0),
-      promised: field.has('promised'),
-      held: field.has('held') ? lines(text('held')) : null,
+      held: field.has('held'),
       replied: false,
       unanswered: false,
       chatSince: text('chat_since'),
@@ -338,11 +335,11 @@ export async function showQueued(addr: string, id: string): Promise<void> {
 /**
  * The agent said nothing after the pick on `id`: its page waits no more, and the decisions queued behind it, `queue` in
  * their order, are discarded; its next look tells it so (takeTimeout in hooks/chain.ts, which knows these words). An
- * agent that spoke first took `held` away, or wrote in it what takes time.
+ * agent that spoke first took `held` away.
  */
 export async function releaseHeld(addr: string, id: string, queue: string[]): Promise<void> {
   [id, ...queue].forEach(assertId);
-  await sh(addr, `${STORE}; h="$s/$1/held"; [ -f "$h" ] && [ ! -s "$h" ] || exit 0
+  await sh(addr, `${STORE}; h="$s/$1/held"; [ -f "$h" ] || exit 0
 shift; for id; do printf 'no answer in 10 seconds' > "$s/$id/stopped"; done; rm -f "$h"`, [id, ...queue], `stop waiting after the pick on ${id}`);
 }
 
@@ -378,7 +375,7 @@ base64 < "$f"`, [`${id}/${path}`], `read artifact ${id}`), 'base64');
 }
 
 /**
- * A file the artifacts server was asked for: the kept copy (`file/…`), or
+ * A file of an artifact the dashboard was asked for: the kept copy (`file/…`), or
  * anything below the folder the artifact was attached
  * from (`dir/…`) — which is how a page finds what sits next to it. Never a
  * path that climbs out of the artifact's directory.

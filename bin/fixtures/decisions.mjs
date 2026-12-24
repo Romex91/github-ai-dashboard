@@ -31,7 +31,7 @@ export function decisions(t) {
   // As the dashboard writes an answer: words are kept apart, and `held` keeps the page open (answer in server/data/artifacts.ts).
   const answer = (name, text, words = '') => { for (const [mark, said] of [...(words ? [['chat-question', words]] : []), ['held', ''], ['answer', text]]) writeFileSync(join(folder(name), mark), said); };
   mkdirSync(join(dir, 'state'));
-  writeFileSync(join(dir, 'state/dashboard.json'), JSON.stringify({ machine: 'example', artifactsPort: 7778 }));
+  writeFileSync(join(dir, 'state/dashboard.json'), JSON.stringify({ machine: 'example', port: 7777 }));
   run('git', ['init', '-q']);
   run('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-qm', 'base']);
   for (const title of ['Colors', 'Layout', 'Fonts']) {

@@ -3,7 +3,7 @@
 // respond immediately with either the answer or letting you know that it is working on it"). An answer that came between two
 // commands is told here, before the second.
 import { readFileSync } from 'node:fs';
-import { chainOf, demand, isChoice, needsTime } from './chain.ts';
+import { chainOf, demand, isChoice } from './chain.ts';
 import { terminalOf, type HookInput } from './context.ts';
 import { takeUpdates } from './questions.ts';
 
@@ -13,7 +13,7 @@ const [, choice = ''] = /^\s*(?:cd\s+[^\s;&]+\s*(?:;|&&)\s*)?node\s+\S+\/report[
 // A subagent did not ask the decision, and cannot answer for the one that did.
 const where = process.env.GHD_STOP_HOOK || input.agent_id || isChoice(choice) ? null : terminalOf(input);
 const chain = where && chainOf(where.dir, where.terminalId);
-const wanted = chain && !needsTime(chain) ? demand(chain) : '';
+const wanted = chain ? demand(chain) : '';
 if (where && wanted) {
   const news = takeUpdates(where);
   process.stdout.write(JSON.stringify({ hookSpecificOutput: {

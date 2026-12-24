@@ -13,7 +13,7 @@ If you don't answer immediately without thinking, the user will have to wait! To
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision`: "Decide: Layout" opens.
 - `discard-queue`: the queued decisions are outdated. Rebuild them and ask them again.
-- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report colors` once you rebuilt it.
+- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" closes, and its chat says "On it: <what you do>". Do the work, then run `ask --report colors` for a new version, `show-next-decision "<what you did>"` or `answer-question "<what you did>"`: its chat says "Done: <what you did>".
 ```
 
 **The agent runs `report show-next-decision`**
@@ -33,7 +33,7 @@ If you don't answer immediately without thinking, the user will have to wait! To
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Layout" opens.
 - `discard-queue "<your answer>"`: the queued decisions are outdated. Rebuild them and ask them again.
-- `let-user-know-it-needs-time "<what takes time>"`: "Decide: Colors" opens again, and its chat says that it will take a while. Do the work, then run `answer-question`, or `ask --report colors` for a new version.
+- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" closes, and its chat says "On it: <what you do>". Do the work, then run `ask --report colors` for a new version, `show-next-decision "<what you did>"` or `answer-question "<what you did>"`: its chat says "Done: <what you did>".
 ```
 
 **The agent runs `report answer-question "from my current understanding both colors have a dark variant, want me to double-check?"`**
@@ -55,14 +55,16 @@ If you don't answer immediately without thinking, the user will have to wait! To
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Layout" opens.
 - `discard-queue "<your answer>"`: the queued decisions are outdated. Rebuild them and ask them again.
-- `let-user-know-it-needs-time "<what takes time>"`: "Decide: Colors" opens again, and its chat says that it will take a while. Do the work, then run `answer-question`, or `ask --report colors` for a new version.
+- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" closes, and its chat says "On it: <what you do>". Do the work, then run `ask --report colors` for a new version, `show-next-decision "<what you did>"` or `answer-question "<what you did>"`: its chat says "Done: <what you did>".
 ```
 
 **The agent runs `report let-user-know-it-needs-time "Taking screenshots of a third option, two minutes"`**
 
 ```text
-asked <id>: Decide: Colors, with your answer
-It waits on you now, not on the user. Do the work, then run report answer-question "…", report show-next-decision "…" when nothing is left to decide there, or report ask --report colors for a new version: it opens there by itself.
+"Decide: Colors" is closed, and the user reads that you are on it. Do the work, then run one of these: the user reads "Done: <what you did>" there.
+- `ask --report colors`: its new version opens.
+- `show-next-decision "<what you did>"`: nothing is left to decide there.
+- `answer-question "<what you did>"`: the same decision opens again.
 ```
 
 **The agent runs `report ask --report colors`**
@@ -82,7 +84,7 @@ The user replied "Repeat every question" on "Decide: Colors".
 If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Colors" closes: you have nothing more to ask there.
-- `let-user-know-it-needs-time "<what takes time>"`: "Decide: Colors" opens again, and its chat says that it will take a while. Do the work, then run `answer-question`, or `ask --report colors` for a new version.
+- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" closes, and its chat says "On it: <what you do>". Do the work, then run `ask --report colors` for a new version, `show-next-decision "<what you did>"` or `answer-question "<what you did>"`: its chat says "Done: <what you did>".
 ```
 
 **The agent runs `report show-next-decision`**
@@ -108,7 +110,7 @@ If you don't answer immediately without thinking, the user will have to wait! To
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision`: "Decide: Layout" opens.
 - `discard-queue`: the queued decisions are outdated. Rebuild them and ask them again.
-- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report colors` once you rebuilt it.
+- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" closes, and its chat says "On it: <what you do>". Do the work, then run `ask --report colors` for a new version, `show-next-decision "<what you did>"` or `answer-question "<what you did>"`: its chat says "Done: <what you did>".
 ```
 
 **The agent runs `report discard-queue`**
@@ -127,7 +129,7 @@ The user picked "A: Colors A" on "Decide: Colors".
 If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision`: "Decide: Colors" closes: you have nothing more to ask there.
-- `let-user-know-it-needs-time "<what takes time>"`: the user sees why they wait. Then run another one, or `ask --report colors` once you rebuilt it.
+- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" closes, and its chat says "On it: <what you do>". Do the work, then run `ask --report colors` for a new version, `show-next-decision "<what you did>"` or `answer-question "<what you did>"`: its chat says "Done: <what you did>".
 ```
 
 **The agent runs `report show-next-decision`**

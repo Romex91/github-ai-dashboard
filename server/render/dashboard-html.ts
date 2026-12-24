@@ -54,8 +54,6 @@ export interface PageView {
   skillHosts: HostSkills[];
   /** Every artifact attached to a checkout, newest first. */
   artifacts: ArtifactRow[];
-  /** Where the artifacts server is, as this page's browser reaches it: `http://<host>:<port>`. */
-  artifactsOrigin: string;
   /** Which checkouts' terminals are being worked in, and which stand still: the icon next to a tmux button. */
   activity: TerminalActivities;
   /** The server's clock when the rows were read: the page's stream starts from what changed after it. */
@@ -133,19 +131,19 @@ function dashTable(sort: SortKey, rows: string[], query: string, layouts: Column
 }
 
 /** What the Checkouts tab is drawn from — on the page, and again on a live page when the checkouts change. */
-export type CheckoutsView = Pick<PageView, 'checkouts' | 'artifacts' | 'artifactsOrigin' | 'sshHosts' | 'repoColors' | 'vscode' | 'query' | 'columnLayouts'>;
+export type CheckoutsView = Pick<PageView, 'checkouts' | 'artifacts' | 'sshHosts' | 'repoColors' | 'vscode' | 'query' | 'columnLayouts'>;
 
 /**
  * The Checkouts tab's content as one patchable element, with the count on its
  * tab next to it: a checkout that appears or goes changes both.
  */
-export function checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query, columnLayouts }: CheckoutsView): string {
+export function checkoutsPanel({ checkouts, artifacts, sshHosts, repoColors, vscode, query, columnLayouts }: CheckoutsView): string {
   const color = (repo: string) => repoColors[repo.split('/').pop() ?? repo] || '#8b949e';
   return (
     `<div id="checkouts-panel">`
       + `<h1 class="section-heading">Local Checkouts ${sshBar(sshHosts)} ${newProjectButton()}</h1>`
       + sectionHeading('checkouts', 'repos', `Git Repositories (${checkouts.length})`)
-      + dashTable('repos', checkouts.map((item) => checkoutWithArtifacts(item, rowCtx(item, query, vscode, columnLayouts), color(item.repo), artifacts, artifactsOrigin, true)), query, columnLayouts)
+      + dashTable('repos', checkouts.map((item) => checkoutWithArtifacts(item, rowCtx(item, query, vscode, columnLayouts), color(item.repo), artifacts, true)), query, columnLayouts)
     + `</div>`
   );
 }
@@ -163,7 +161,7 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, agentSetup, unsent, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, agentSetup, unsent, sshHosts, hostLoads, skillHosts, artifacts, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // The machines the page names: their colours, and the load line of the hosts dialog and the checkout dialogs.
   const pageHosts = { hosts: sshHosts, loads: hostLoads };
@@ -371,7 +369,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
             + `GitHub AI Dashboard - ${date} `
             + `${behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : ''} `
             + `${ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : ''} `
-            + `${attentionView(attention, query, artifactsOrigin)} `
+            + `${attentionView(attention, query)} `
             + `<span class="header-links">`
               + ` <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
               + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a> `
@@ -429,7 +427,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.archiveInfo
           + correspondence.unimportantInfo
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
-        + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, artifactsOrigin, sshHosts, repoColors, vscode, query, columnLayouts }))
+        + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, sshHosts, repoColors, vscode, query, columnLayouts }))
         + pluginTabs.map((held) => pluginPanel(held, now, query, openTab === pluginTabName(held.plugin))).join('')
         + `<p class="footer">Generated ${date}</p>`
         /* Deferred, so it runs once the document is parsed and every data-*
