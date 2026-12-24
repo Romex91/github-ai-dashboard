@@ -1,7 +1,7 @@
 // Internal question registration, exact response parsing and answer publication.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
 import { chainOf, demand, heard, takeTimeout, type Chain } from './chain.ts';
@@ -10,6 +10,8 @@ import { readCheck } from './rules.ts';
 
 type Where = { dir: string; terminalId: string };
 type Thread = { title: string; file?: string };
+/** What the user asked to be done, and how it stands, in a few words each. `asked`: when the user asked for it, its place in the list. `at`: when its status was last written. */
+export type Task = { text: string; status: string; asked: number; at: number };
 export type Question = { id: string; text: string; at: number; thread?: Thread; notice?: string };
 /** `reading`: the user's whole message, on the list while the hook process `pid` has a model find the questions in it. */
 type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null; reading?: true; pid?: number };
@@ -27,39 +29,91 @@ const folders = (path: string) => existsSync(path) ? readdirSync(path).sort() : 
 const fields = (text: string) => Object.fromEntries(text.split('\n').filter(line => line.includes('=')).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
 const storeOf = (where: Where) => join(where.dir, 'artifacts');
 const listPath = (where: Where) => join(where.dir, 'questions', where.terminalId + '.json');
-const listed = (where: Where): Registered[] => JSON.parse(read(listPath(where)) || '{"questions":[]}').questions;
+const stored = (where: Where): { questions: Registered[]; tasks?: Task[] } => JSON.parse(read(listPath(where)) || '{"questions":[]}');
+const listed = (where: Where): Registered[] => stored(where).questions;
 /** The dashboard shows the list as it is written (server/data/artifacts.ts). */
-function list(where: Where, questions: Registered[]): void {
+function list(where: Where, questions: Registered[], tasks = stored(where).tasks): void {
   const path = listPath(where);
   mkdirSync(dirname(path), { recursive: true });
   const temporary = path + '.' + process.pid;
-  writeFileSync(temporary, JSON.stringify({ questions }));
+  writeFileSync(temporary, JSON.stringify({ questions, tasks }));
   renameSync(temporary, path);
 }
+
+/** Ends an answer (the user, 2026-12-24). An empty line stands before it: right under a text, Markdown makes that text a heading. */
+const DELIMITER = '---------------------------------------';
+/** Where a question, a task's line or a delimiter begins: the answer before it is over. */
+export const breaks = (text: string): number[] => [...text.matchAll(new RegExp(`^(?:[QT]: |${DELIMITER}[ \\t]*$)`, 'gm'))].map(({ index }) => index);
 
 export function responseFormat(questions: Question[]): string {
   if (!questions.length) return '';
   return 'Copy each question byte for byte (spelling, punctuation, line breaks).\n\n'
-    + questions.map(q => `Q: ${q.text}\nA: <your answer>`).join('\n\n');
+    + questions.map(q => `Q: ${q.text}\nA: <your answer>\n\n${DELIMITER}`).join('\n\n');
+}
+
+/** The status of a task the agent has not written about yet. */
+const NOT_STARTED = 'not started';
+/** Done, or cancelled: the agent hears of it no more. */
+const closed = ({ status }: Task): boolean => /^(done|cancelled)\b/i.test(status);
+export const openTasks = (where: Where): Task[] => (stored(where).tasks ?? []).filter((task) => !closed(task));
+
+/** The open tasks, each as the line that closes it. The words are the user's pick, 2026-12-24. */
+export function taskFormat(tasks: Task[]): string {
+  if (!tasks.length) return '';
+  return `Finished one of these? Let the user know, repeat its line byte for byte:\n${tasks.map((task) => `T: ${task.text}: done`).join('\n')}\nThe user called one off? End its line with \`: cancelled\` instead.`;
+}
+
+/** Takes the agent's `T: <task>: <status>` lines in, a message replayed from the transcript included: an older status never replaces a newer one.
+ * `fresh`: the message is new, so a task nobody registered goes on the list if it is done. */
+function takeStatuses(where: Where, text: string, at: number, fresh: boolean): void {
+  const { questions, tasks = [] } = stored(where);
+  let changed = false;
+  for (const [, line = ''] of text.matchAll(/^T: (.+)$/gm)) {
+    const task = tasks.findLast((one) => line.startsWith(`${one.text}: `));
+    const own = fresh && !task ? /^(.+): done$/.exec(line.trim())?.[1] : undefined;
+    if (own) {
+      tasks.push({ text: own, status: 'done', asked: at, at });
+      changed = true;
+    }
+    const status = task && line.slice(task.text.length + 2).trim();
+    if (!task || !status || status === task.status || at <= task.at) continue;
+    Object.assign(task, { status, at });
+    changed = true;
+  }
+  if (changed) list(where, questions, tasks);
+}
+
+/** The questions and the tasks in the user's words. */
+const judged = (text: string) => askJson(judgePrompt('unanswered', readCheck('unanswered').says, text), 'Identify verbatim questions in the user message.', 'start questions', { retryTimeout: false });
+
+/** The list with the tasks asked for at `at`. The closed ones stay (the user, 2026-12-24); asked for again, a task is a new one, unless it was closed since `at`, while the model read the message. */
+function withAsked(where: Where, asked: unknown, at: number): Task[] {
+  const known = stored(where).tasks ?? [];
+  const texts = Array.isArray(asked) ? asked.filter((task): task is string => typeof task === 'string' && !!task.trim()).map((task) => task.replace(/\s+/g, ' ').trim()) : [];
+  return [...known, ...[...new Set(texts)].filter((text) => !known.some((one) => one.text === text && (!closed(one) || one.at > at))).map((text) => ({ text, status: NOT_STARTED, asked: at, at }))];
+}
+
+/** The tasks in what the user wrote in a chat of the dashboard: their question there is registered with the chat itself. */
+export async function registerTasks(where: Where, text: string): Promise<void> {
+  const at = Date.now(), { tasks } = await judged(text);
+  list(where, listed(where), withAsked(where, tasks, at));
 }
 
 export async function registerPrompt(where: Where, text: string): Promise<Question[]> {
   const at = Date.now();
   const idOf = (text: string, index: number) => 'prompt-' + digest(JSON.stringify([at, process.pid, index, text]));
-  // Before the model, which takes seconds: the user sees at once that their words arrived.
+  // Before the model, which takes seconds: Esc kills this hook, and the message must not be lost. No page shows it (unanswered in artifacts.ts).
   const reading = idOf(text, -1);
   list(where, [...listed(where), { text, at, id: reading, reading: true, pid: process.pid }]);
-  const rule = readCheck('unanswered');
-  const result = await askJson(judgePrompt('unanswered', rule.says, text), 'Identify verbatim questions in the user message.', 'start questions', { retryTimeout: false })
-    .catch((error: unknown) => {
-      console.error('Question extraction failed. Using the original message.', error);
-      return null;
-    });
+  const result = await judged(text).catch((error: unknown) => {
+    console.error('Question extraction failed. Using the original message.', error);
+    return null;
+  });
   const found = result?.found;
   // A failed extraction must never substitute corrected wording for the user's bytes.
   const exact = Array.isArray(found) && found.every(q => typeof q === 'string' && q.trim() && text.includes(q));
   const questions = (exact ? found : [text]).map((text: string, index: number) => ({ text, at, id: idOf(text, index) }));
-  list(where, [...listed(where).filter(q => q.id !== reading), ...questions]);
+  list(where, [...listed(where).filter(q => q.id !== reading), ...questions], withAsked(where, result?.tasks, at));
   return questions;
 }
 
@@ -117,22 +171,23 @@ export function pendingQuestions(where: Where): Question[] {
 }
 
 /** Match complete Q lines against registered bytes, including multiline questions. */
-export function responses(text: string, questions: Question[]): { question: Question; answer: string }[] {
+export function responses(text: string, questions: Question[], published = new Map<string | undefined, string | undefined>()): { question: Question; answer: string }[] {
   const remaining = [...questions];
-  const starts = [...text.matchAll(/^Q: /gm)].map(match => match.index);
+  const starts = breaks(text);
   const parsed: { question: Question; answer: string }[] = [];
   let usedThrough = 0;
   for (const start of starts) {
     if (start < usedThrough) continue;
-    const match = remaining.findIndex(q => text.startsWith(`Q: ${q.text}\nA: `, start));
-    if (match < 0) continue;
-    const question = remaining[match]!;
-    const body = start + question.text.length + 7;
+    const asked = remaining.filter(q => text.startsWith(`Q: ${q.text}\nA: `, start));
+    if (!asked.length) continue;
+    const body = start + asked[0]!.text.length + 7;
     const end = starts.find(next => next >= body) ?? text.length;
     const answer = text.slice(body, end).trim();
     usedThrough = end;
-    if (answer && answer !== '<your answer>') {
-      remaining.splice(match, 1);
+    // A message read again, line by line and then from the transcript: its answer belongs to the question it answered before.
+    const question = asked.find(q => published.get(q.id) === digest(answer)) ?? asked.find(q => !published.has(q.id));
+    if (question && answer && answer !== '<your answer>') {
+      remaining.splice(remaining.indexOf(question), 1);
       parsed.push({ question, answer });
     }
   }
@@ -145,47 +200,52 @@ type Terminal = Where & { name: string };
 export function publishTranscriptAnswers(where: Terminal, cwd: string, transcript: string, final?: string): Question[] {
   const artifacts = terminalArtifacts(where);
   const questions = registeredQuestions(where, artifacts);
-  const published = new Map(artifacts.map(a => [a.meta.question_id, a.meta.answer_source]));
+  const published = sources(artifacts);
   // A reply still on its way to the agent is not asked of it.
   const pending = () => questions.filter(q => !published.has(q.id) && (!q.notice || existsSync(q.notice)));
-  if (!pending().length) return [];
-  const message = (text: string, at: number) => {
-    const source = digest(JSON.stringify([at, text]));
-    // Replaying this message must match its earlier Q/A blocks to the same questions.
-    const eligible = questions.filter(q => q.at <= at && (!published.has(q.id) || published.get(q.id) === source));
-    for (const id of publishAnswers(where, cwd, text, eligible, at, source)) published.set(id, source);
+  if (!pending().length && !openTasks(where).length) return [];
+  const message = (text: string, at: number, fresh = false) => {
+    takeStatuses(where, text, at, fresh);
+    for (const [id, source] of publishAnswers(where, cwd, text, questions.filter(q => q.at <= at), at, published)) published.set(id, source);
   };
   for (const line of read(transcript).split('\n')) {
-    if (!line.includes('Q: ')) continue;
+    if (!line.includes('Q: ') && !line.includes('T: ')) continue;
     let entry;
     try { entry = JSON.parse(line); } catch { continue; } // The transcript may still be receiving this line.
     if (entry.type !== 'assistant' || !Array.isArray(entry.message?.content)) continue;
     const text = entry.message.content.filter((part: { type: string }) => part.type === 'text').map((part: { text: string }) => part.text).join('\n');
     message(text, Date.parse(entry.timestamp));
-    if (!pending().length) return [];
   }
   // Stop may supply the final message before it appears in the transcript.
-  if (final !== undefined) message(final, Date.now());
+  if (final !== undefined) message(final, Date.now(), true);
   return pending();
 }
 
-export function publishAnswers(where: Terminal, cwd: string, text: string, questions: Question[], at = Date.now(), source = ''): Set<string> {
-  const done = new Set<string>();
-  const replies = responses(text, questions);
-  if (!replies.length) return done;
-  const answered = new Set(terminalArtifacts(where).map(a => a.meta.question_id));
-  for (const { question, answer } of replies) {
-    done.add(question.id);
-    if (!answered.has(question.id)) publishAnswer(where, cwd, question, answer, at, source);
+function publishAnswers(where: Terminal, cwd: string, text: string, questions: Question[], at: number, published: ReturnType<typeof sources>): Map<string, string> {
+  const done = new Map<string, string>();
+  for (const { question, answer } of responses(text, questions, published)) {
+    done.set(question.id, digest(answer));
+    if (!published.has(question.id)) publishAnswer(where, cwd, question, answer, at, digest(answer));
   }
   return done;
 }
 
+/** What each question was answered with. */
+const sources = (artifacts: ReturnType<typeof terminalArtifacts>) => new Map(artifacts.map(a => [a.meta.question_id, a.meta.answer_source]));
+
+/** The complete answers and statuses of a message still being written (message.ts). */
+export function publishMessage(where: Terminal, cwd: string, text: string, at: number): void {
+  takeStatuses(where, text, at, true);
+  const artifacts = terminalArtifacts(where);
+  publishAnswers(where, cwd, text, registeredQuestions(where, artifacts).filter(q => q.at <= at), at, sources(artifacts));
+}
+
 export function publishAnswer(where: Terminal, cwd: string, question: Question, answer: string, at = Date.now(), source = ''): void {
   const created = new Date(at).toISOString();
-  // Hooks seeing the same assistant message publish the same artifact ID.
+  // Two hooks reading one message at once, line by line and at the stop, publish one folder: its name is the question's alone.
   const key = BigInt(`0x${digest(`${where.terminalId}/${question.id}`)}`);
-  const id = created.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + created.slice(20, 23) + key;
+  const asked = new Date(question.at).toISOString();
+  const id = asked.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + asked.slice(20, 23) + key;
   const title = question.thread?.title ?? question.text.replace(/[\r\n]/g, ' ');
   const file = question.thread?.file ?? terminalArtifacts(where).find(a => a.meta.question === title)?.meta.file ?? `q-${digest(title)}.md`;
   const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -203,6 +263,19 @@ export function publishAnswer(where: Terminal, cwd: string, question: Question, 
   } finally {
     rmSync(draft, { recursive: true, force: true });
   }
+}
+
+/** What an agent writes right now: a JSON line for every few lines of its message, each with the whole text so far of the answer it is at. The dashboard's open chats follow it (followWriting in server/data/artifacts.ts). */
+export const writingFile = (where: Where) => join(where.dir, 'writing', `${where.terminalId}.jsonl`);
+/** `part`: the runs of one message overlap, and a later line may carry an earlier text. */
+export function showWriting(where: Terminal, text: string, at: number, from: { message: string; part: number }): void {
+  const last = responses(text, registeredQuestions(where, terminalArtifacts(where)).filter(q => q.at <= at)).at(-1);
+  if (!last) return;
+  const path = writingFile(where);
+  mkdirSync(dirname(path), { recursive: true });
+  // Begun anew once in a while: a chat needs only what comes next.
+  if (from.part === 1 && existsSync(path) && statSync(path).size > 1_000_000) writeFileSync(path, '');
+  appendFileSync(path, JSON.stringify({ ...from, question: last.question.id, text: last.answer }) + '\n');
 }
 
 /** The question registered for the user's words on the held decision. */

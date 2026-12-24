@@ -7,6 +7,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { basename, join, resolve } from 'node:path';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { keepReplies, PORT } from './dashboard-ai-cache.mjs';
 import { renderTrace } from './dashboard-ai-markdown.mjs';
 import { frames, startDashboard, until } from './dashboard-ai-http.mjs';
@@ -263,7 +264,7 @@ for await (const keys of process.stdin) {
     record('dashboard', { name: 'Attach terminal stream', stream: true, request: { method: 'GET', url }, response: { session: terminalId, sid } });
     await session({
       smoke, root, home, work, server, query, terminalId, checkoutId, checkoutPath, readme, scripts, secrets, artifactOrder,
-      begin, record, note, helper, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom,
+      begin, record, note, helper, asking, event, assistant, stop, toolUse, bash, report, prepare, readUpdates, rememberArtifacts, coopFrom,
       stateOf, tmuxCommand, run, bashPane, request, prompt: (text, hooks) => prompt(query('/api/terminals/input', { sid }), text, hooks),
     });
     if (!smoke) {
@@ -473,5 +474,14 @@ for await (const keys of process.stdin) {
     const { id } = record('helper', { source });
     for (const { index } of calls) claims[index] = id;
     return calls.map(call => JSON.parse(call.stdout));
+  }
+  /** The questions the dashboard starts to ask its models during `act` and the seconds after it, answered or not. */
+  async function asking(act) {
+    const asked = () => readFileSync(join(root, 'asked.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const before = asked().length;
+    await act();
+    // An in-depth check starts after its row's verdict, and the verdicts are saved 3 seconds after the last one.
+    await sleep(4000);
+    return asked().slice(before);
   }
 }

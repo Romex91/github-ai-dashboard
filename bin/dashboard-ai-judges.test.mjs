@@ -2,7 +2,7 @@
 // agent and its hooks, this one what the dashboard asks by itself about GitHub, the checkouts and the terminals.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { scenario } from './fixtures/dashboard-ai-harness.mjs';
 import { until } from './fixtures/dashboard-ai-http.mjs';
@@ -159,7 +159,7 @@ export function start(page) {
   };
 }
 
-async function session({ smoke, root, home, server, query, bashPane, begin, note, helper, event, toolUse, coopFrom, stateOf, tmuxCommand, request, work }) {
+async function session({ smoke, root, home, server, query, bashPane, begin, note, helper, asking, event, toolUse, coopFrom, stateOf, tmuxCommand, request, work }) {
   const checkout = name => join(home, 'Projects', name);
   const log = () => readFileSync(join(root, 'dashboard.log'), 'utf8');
   if (smoke) {
@@ -253,4 +253,38 @@ async function session({ smoke, root, home, server, query, bashPane, begin, note
   await request('GET', query('/api/terminals', { clonePath: docs }), undefined, undefined, 60_000);
   await helper('terminal-name', input => input.includes('\n# Its name now\n'));
   note('The terminal is now called', terminals().find(([, , path]) => path === docs)[0]);
+
+  // Every row is judged by now. What was answered once is not asked again.
+  begin('The page is opened again, refreshed, and the dashboard restarted');
+  // As a browser scrolled to the end: each row drawn without a verdict asks for its own.
+  const openPage = async () => {
+    const html = await request('GET', `${server.origin}/`);
+    for (const [, row] of html.matchAll(/@get\('(\/api\/ai-row\?[^']+)'\)/g)) await request('GET', server.origin + row.replaceAll('&amp;', '&'), undefined, undefined, 60_000);
+  };
+  for (const [what, act] of [
+    ['opened the page again', openPage],
+    ['pressed Refresh', () => request('POST', query('/api/refresh', {}), {}, undefined, 60_000)],
+    ['restarted the dashboard and opened the page', async () => { await server.restart(); await openPage(); }],
+  ]) {
+    assert.deepEqual(await asking(act), [], `The user ${what}, and the dashboard asked its models again`);
+    note(`The user ${what}`, 'No model is asked.');
+  }
+
+  begin('A prompt is saved while the models do not answer');
+  const editor = await request('GET', query('/api/prompt-editor', { id: 'prCorrespondence', key }));
+  const text = JSON.parse(/"_prompt":\{"prCorrespondence":("(?:[^"\\]|\\.)*")/.exec(editor)[1]);
+  const down = join(root, 'models-down');
+  writeFileSync(down, '');
+  // Only the rows this prompt writes are asked about: pull request 38. One that failed is asked about on every page view.
+  const asksOnce = async (what, act) => {
+    const asked = await asking(act);
+    assert.deepEqual(asked.map(about(mentioned, 'Mentioned in this PR')), [true], `The user ${what}: ${asked.length} questions`);
+  };
+  await asksOnce('saved the prompt', () => request('POST', query('/api/prompt', { id: 'prCorrespondence' }), { _prompt: { prCorrespondence: `${text}\n\nName who has to act next.` } }));
+  await asksOnce('opened the page', openPage);
+  note('The user added a line to the prompt of mentioned pull requests, and opened the page', 'Each time the one pull request it is about is asked about. Neither question gets an answer.');
+  rmSync(down);
+  await asksOnce('opened the page, with the models back', openPage);
+  await helper('pull-request-mentioning-me-again', about(mentioned, 'Mentioned in this PR'));
+  assert.deepEqual(await asking(openPage), [], 'A row answered after its failure is asked about again');
 }

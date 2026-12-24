@@ -804,10 +804,16 @@ export interface Artifact {
   queued: number;
   /** Answered, and the page waits for its agent to say what is next. */
   held: boolean;
+  /** Its agent was in the middle of a turn when the user answered: no quick reply is expected. */
+  busy: boolean;
   /** An answer the user replied to (its `replied` mark): the agent's next answer, a new artifact, has not come yet. */
   replied: boolean;
   /** Not attached: a question the user typed in a terminal, before its answer. Only the Questions column draws it. */
   unanswered: boolean;
+  /** Not attached: something the user asked to be done, `question`, and its status in the agent's words. Drawn with the questions. */
+  task?: string;
+  /** Set with `task`. */
+  taskState?: 'pending' | 'done' | 'cancelled';
   /** A decision report's chat starts here (ISO time): `report ask` found its earlier lines about another decision. Empty: from its first version. */
   chatSince: string;
 }
@@ -839,7 +845,7 @@ export interface PickState {
   /** A question entered on this report is still waiting for its response. */
   questionPending?: boolean;
   state: 'pending' | 'answered' | 'replaced' | 'ended' | 'stopped';
-  /** The user answered here, and the agent has not said yet what is next. */
+  /** The user answered here, and the agent, free then, has not said yet what is next. */
   held: boolean;
   /** What the agent said last to the words the user typed here, its first lines: shown where the page waits for the next question. */
   reply: string;
@@ -867,11 +873,14 @@ export interface ReportChat {
  * terminal's newest artifact and after the user last typed there. Everything
  * else — superseded versions, what an earlier stretch of work left — is older.
  */
+/** An answer an agent is writing right now: the question it answers, and its text so far. */
+export interface Writing { question: string; text: string }
+
 /** A question's thread on the dashboard: its answers and the user's replies, oldest first (`threadOf`). */
 export interface QuestionThread {
   /** The newest answer: the one a reply goes into. */
   row: ArtifactRow;
-  posts: { who: 'agent' | 'user'; at: number; version?: number; text: string; pending?: boolean }[];
+  posts: { who: 'agent' | 'user'; at: number; version?: number; text: string; pending?: boolean; /** A reply's, as its answer names it. */ id?: string }[];
 }
 
 export interface ArtifactRow {

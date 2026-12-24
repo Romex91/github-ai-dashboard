@@ -132,6 +132,8 @@ export function hooksScript(): string {
     // Each session's turn, for the status line (turn-state.ts): started, interrupted, idle a minute after its end, gone.
     "for (const [event, matcher] of [['SessionStart'], ['UserPromptSubmit'], ['PreToolUse'], ['Interrupt'], ['Notification', 'idle_prompt'], ['SessionEnd']]) register(event, 'turn-state', { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: command('turn-state') }] });",
     // What reached the agent from outside since it last heard (other agents' log lines, the user's replies to its answers): told at a turn's start and after each tool (notices.ts).
+    // An answer is on the dashboard as soon as it is written.
+    "register('MessageDisplay', 'message', { hooks: [{ type: 'command', command: command('message') }] });",
     "for (const event of ['UserPromptSubmit', 'PostToolUse']) register(event, 'notices', { hooks: [{ type: 'command', command: command('notices') }] });",
     // Register questions and return the exact response format before the agent replies.
     "register('UserPromptSubmit', 'prompt-questions', { hooks: [{ type: 'command', command: command('prompt-questions'), timeout: 240 }] });",

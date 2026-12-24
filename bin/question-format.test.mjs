@@ -32,6 +32,7 @@ test('hooks and dashboard preserve exact questions and settle replies individual
       if (what === 'start questions') writeFileSync(${JSON.stringify(join(dir, 'during'))}, readFileSync(${JSON.stringify(join(state, 'questions', terminalId + '.json'))}));
       if (what === 'start questions' && prompt.endsWith('Dude!')) await new Promise(resolve => setTimeout(resolve, 60_000));
       if (what === 'start questions' && prompt.endsWith('Again? Again?')) return {found: ['Again?', 'Again?']};
+      if (what === 'start questions' && prompt.includes('Shoud we')) return {found: [], tasks: ['Keep the menu']};
       return {found: what === 'start questions' ? ['ChatGBT, where is my glasses', 'Second  question?'] : []};
     }
   `);
@@ -77,6 +78,7 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   cpSync(new URL('../shared/types.ts', import.meta.url), join(dir, 'shared/types.ts'));
   writeFileSync(join(dir, 'server/lib/helpers.ts'), `
     import { execFileSync } from 'node:child_process';
+    export const shq = (word) => word, spawnSsh = () => { throw new Error('no ssh here'); };
     export async function runIn(addr, command, args) {
       return execFileSync(command, args, {cwd: ${JSON.stringify(dir)}, encoding: 'utf8'});
     }
@@ -117,7 +119,28 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   assert.match(told(menu), /Q: Shoud we\nkeep the menu\?\nA:/);
   assert.match(told('My answer on "Pick only": A: Tabs'), /^"Pick only" is closed: do what the user picked/);
   assert.doesNotMatch(told(menu), /menu|Tabs/, 'Told once');
-  const oneReply = stop('Q:  First reply  \nA: First response.');
+  // A reply names tasks too, found after the hook let the agent go; a pick alone names none (the user, 2026-12-24).
+  const tasks = () => JSON.parse(readFileSync(join(state, 'questions', terminalId + '.json'), 'utf8')).tasks ?? [];
+  for (let i = 0; i < 100 && !tasks().length; i++) await sleep(50);
+  assert.deepEqual(tasks().map(({ text, status }) => [text, status]), [['Keep the menu', 'not started']]);
+  assert.match(run(process.execPath, ['scripts/hooks/prompt-questions.ts'], typed('My answer on "Pick only": A: Tabs')), /T: Keep the menu: done/);
+  // An agent's own "done" is listed; any other status of a task nobody asked for is not.
+  const shown = (id, delta) => run(process.execPath, ['scripts/hooks/message.ts'], JSON.stringify({ ...hook, message_id: id, index: 0, final: true, delta }));
+  shown('own', 'T: Sort the imports: done\nT: Sort the exports: half way\nT: Keep the menu: done\n');
+  assert.deepEqual(tasks().map(({ text, status }) => [text, status]), [['Keep the menu', 'done'], ['Sort the imports', 'done']]);
+  shown('off', 'T: Keep the menu: cancelled\nT: Sort the exports: cancelled\n');
+  assert.deepEqual(tasks().map(({ text, status }) => [text, status]), [['Keep the menu', 'cancelled'], ['Sort the imports', 'done']]);
+  // A closed task stays on the list with the user's next message; asked for again, it is a new one.
+  run(process.execPath, ['scripts/hooks/prompt-questions.ts'], typed('My answer on "Pick only": Shoud we?'));
+  for (let i = 0; i < 100 && tasks().length < 3; i++) await sleep(50);
+  assert.deepEqual(tasks().map(({ text, status }) => [text, status]), [['Keep the menu', 'cancelled'], ['Sort the imports', 'done'], ['Keep the menu', 'not started']]);
+  shown('again', 'T: Keep the menu: done\n');
+  assert.deepEqual(tasks().map(({ status }) => status), ['cancelled', 'done', 'done']);
+  // The line of dashes ends an answer: what comes after it is not part of it.
+  const oneReply = stop('Q:  First reply  \nA: First response.\n\n---------------------------------------\nI go on with the tests.');
+  const published = readdirSync(join(state, 'artifacts')).map((id) => join(state, 'artifacts', id, 'file')).filter((folder) => existsSync(folder))
+    .flatMap((folder) => readdirSync(folder).map((name) => readFileSync(join(folder, name), 'utf8')));
+  assert.deepEqual(published.filter((text) => text.startsWith('First response')), ['First response.\n']);
   assert.doesNotMatch(oneReply.reason, /First reply/);
   assert.match(oneReply.reason, /Second reply/);
   let visible = await api.overview(null, [dir]);
@@ -149,6 +172,7 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   for (let i = 0; i < 100 && !listed(join(state, 'questions', terminalId + '.json')).includes('Dude!'); i++) await sleep(50);
   assert.ok(listed(join(state, 'questions', terminalId + '.json')).includes('Dude!'));
   assert.equal(stop('Finished.'), null, 'Still being read: the agent gets the message itself');
+  assert.ok(!(await api.overview(null, [dir])).some(row => row.artifact.question === 'Dude!'), 'No question before the model found one');
   reader.kill('SIGKILL');
   await once(reader, 'exit');
   assert.match(stop('Finished.').reason, /Q: Dude!\nA: <your answer>/);

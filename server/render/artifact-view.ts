@@ -105,6 +105,13 @@ const isQuestion = (row: ArtifactRow): boolean => !!row.artifact.question;
 /** A question's line: its newest answer only. A click opens the whole thread, every answer and reply in it, so an older answer's line would open the same thread again. */
 const isThread = (row: ArtifactRow): boolean => isQuestion(row) && row.artifact.version === row.artifact.versions;
 
+/** Something the user asked to be done, on one line, its state in front: a long one is cut, and whole under the mouse. A status of the agent's own words stands after it. */
+function taskLine({ question: text, task: status, taskState: state }: Artifact): string {
+  const own = state !== 'pending' || /^not started$/i.test(status!) ? '' : `: ${status}`;
+  const mark = { pending: 'Pending:', done: 'Done:', cancelled: 'Cancelled:' }[state!];
+  return `<div class="t-row${state === 'pending' ? '' : ' t-closed'}" data-testid="task" title="${escapeHtml(text + own)}"><span class="qa-mark">${mark}</span> ${escapeHtml(text)}<span class="t-status">${escapeHtml(own)}</span></div>`;
+}
+
 /**
  * One answered question: the question, then the start of its answer as
  * Markdown, cut to a few lines. A click opens the whole answer in a dialog
@@ -112,10 +119,11 @@ const isThread = (row: ArtifactRow): boolean => isQuestion(row) && row.artifact.
  */
 function questionLine(query: string, { checkout, artifact, terminated }: ArtifactRow): string {
   const waiting = `<span class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</span>`;
+  if (artifact.task !== undefined) return taskLine(artifact);
   // Just typed: there is no thread to open and nothing to hide yet.
   if (artifact.unanswered) {
     return `<div class="q-row" data-testid="question-asked"><div class="q-open q-asked">`
-      + `<span class="q-text" data-testid="question-text" title="${escapeHtml(artifact.question)}">${escapeHtml(artifact.question)}</span>${waiting}</div></div>`;
+      + `<span class="q-text" data-testid="question-text" title="${escapeHtml(artifact.question)}"><span class="qa-mark">Q:</span> ${escapeHtml(artifact.question)}</span>${waiting}</div></div>`;
   }
   const when = `${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`;
   return (
@@ -123,8 +131,8 @@ function questionLine(query: string, { checkout, artifact, terminated }: Artifac
       // A div, not a link: the answer's Markdown may hold links of its own, and a link in a link breaks apart.
       + `<div class="q-open" role="button" data-testid="question-open" title="${escapeHtml(`Open the whole answer\n${when}`)}"`
         + ` data-on:click="${attr(`evt.target.closest('a') || @get('${href('/api/question', { checkout, id: artifact.id }, query)}')`)}">`
-        + `<span class="q-text" data-testid="question-text">${escapeHtml(artifact.question)}</span>`
-        + `<span class="q-answer md-mini" data-testid="question-answer">${markdown(artifact.answerHead)}</span>`
+        + `<span class="q-text" data-testid="question-text"><span class="qa-mark">Q:</span> ${escapeHtml(artifact.question)}</span>`
+        + `<span class="q-answer md-mini" data-testid="question-answer"><span class="qa-mark a-mark">A:</span> ${markdown(artifact.answerHead)}</span>`
         // The user replied to its newest answer: the agent's next answer is on its way. An older version's reply was answered.
         + (artifact.replied && !terminated && artifact.version === artifact.versions ? waiting : '')
       + `</div>`
@@ -430,6 +438,10 @@ export const ARTIFACT_CSS = `
         /* Chrome's find-in-page searches a closed <details> and opens it on a match; display:none keeps the older ones out of the search. */
         .art-older:not([open]) > :not(summary) { display:none; }
         .questions-col { width:16%;font-size:11px;vertical-align:top; }
+        /* Among the questions, by time: its state stands under their letters. One line, never broken (the user, 2026-12-24). */
+        .t-row { margin-bottom:6px;padding-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e3b341;font-weight:600; }
+        .t-closed { color:#8b949e; } .t-status { color:#8b949e;font-weight:400; }
+        .a-mark + p { display:inline; }
         /* A question in bold, the start of its answer under it in grey, cut to three lines: a click opens the whole answer in a dialog. */
         .q-row { margin-bottom:6px;display:flex;align-items:flex-start;gap:6px; }
         .q-open { flex:1;min-width:0;cursor:pointer;border-left:2px solid #a371f7;padding-left:6px; }

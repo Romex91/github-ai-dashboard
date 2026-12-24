@@ -40,7 +40,7 @@ import { mainDown, mainDownPage, otherVersion, otherVersionPage, pickMainPage, t
 import { agentSetupOffer, agentSetupSetting } from './render/agent-setup-view.ts';
 import { unsentAnswers } from './render/unsent-view.ts';
 import { reportChatPage, reportChatSent } from './render/report-chat-view.ts';
-import { cloneAddr, parseCheckoutId, type DashItem, type Todo, type RowKind, type HostSkills, type BranchLeave, type HunkPick, type LeaveWork, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
+import { cloneAddr, parseCheckoutId, type DashItem, type QuestionThread, type Writing, type Todo, type RowKind, type HostSkills, type BranchLeave, type HunkPick, type LeaveWork, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, href, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
@@ -1486,19 +1486,24 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     });
   } else if (pathname === '/api/question-live' && req.method === 'GET') {
     // Held open by the spinner of a thread that waits for its agent, on whichever page shows it: the thread again on connect and
-    // with each answer. The one without a spinner ends this. After a restart it waits for the thread's machine to be read.
+    // with each answer, the one still being written with each line of it. The one without a spinner ends this. After a restart
+    // it waits for the thread's machine to be read.
     sendPatches(req, res, async (patch) => {
-      let open = true;
-      req.on('close', () => { open = false; });
-      let sent = '';
+      let open = true, sent = '';
+      let writing: Writing | null = null, news = false, thread: QuestionThread | undefined;
+      let wake = (): void => {}, stop = (): void => {};
+      req.on('close', () => { open = false; stop(); wake(); });
       while (open) {
         const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
         const mark = githubService.threadMark(addr, param(req, 'id'));
-        if (mark && mark !== sent) {
-          patch.patchElements(threadPatch(await githubService.threadOf(addr, param(req, 'id')), requestQuery(req)));
+        if (mark && !sent && open) stop = githubService.followThread(addr, param(req, 'id'), (text) => { writing = text; news = true; wake(); });
+        if (mark && (mark !== sent || news)) {
+          news = false;
+          if (mark !== sent) thread = await githubService.threadOf(addr, param(req, 'id'));
           sent = mark;
+          patch.patchElements(threadPatch(githubService.withWriting(thread!, writing), requestQuery(req)));
         }
-        await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
+        if (open && !news) await new Promise<void>((resolve) => { wake = resolve; setTimeout(resolve, LIVE_MS); });
       }
     });
   } else if (pathname === '/api/question-reply' && req.method === 'POST') {

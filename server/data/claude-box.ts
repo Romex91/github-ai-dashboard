@@ -28,12 +28,17 @@ export function readBox(screen: string): Box | null {
   const top = lines.slice(0, Math.max(bottom, 0)).findLastIndex((line) => RULER.test(line));
   if (top < 0 || !(lines[top + 1] + '\u00a0').startsWith(PROMPT)) return null;
   const first = raw[top + 1]!;
-  const typed = first.slice(first.indexOf(PROMPT) + PROMPT.length).replace(EDITOR, '');
-  const hint = FAINT.test(typed);
+  const [before = '', ...after] = first.split(PROMPT);
+  const shown = after.join(PROMPT);
+  const typed = shown.replace(EDITOR, '');
+  // "Press up to edit queued messages" has no colour of its own: it goes on in the ❯'s grey (2026-12-24).
+  const hint = FAINT.test(shown.startsWith('\x1b') ? typed : before + typed);
   return {
     text: hint ? '' : [typed.replace(SGR, ''), ...lines.slice(top + 2, bottom)].join('\n').trim(),
-    // Under the box, or in the line right above it, with whatever else Claude Code says there: before or after a "·", or alone at the right edge.
-    stashed: [...lines.slice(Math.max(top - 1, 0), top), ...lines.slice(bottom + 1)].some((line) => /(?:^|· | {2})\s*draft stashed(?: ·|$)/.test(line)),
+    // Under the box after anything Claude Code says there ("/restart to apply draft stashed"). In the line right above it, which
+    // may be the agent's own words, only before or after a "·", or alone at the right edge.
+    stashed: lines.slice(bottom + 1).some((line) => /(?:^|\s)draft stashed(?: ·|$)/.test(line))
+      || /(?:^|· | {2})\s*draft stashed(?: ·|$)/.test(lines[top - 1] ?? ''),
   };
 }
 

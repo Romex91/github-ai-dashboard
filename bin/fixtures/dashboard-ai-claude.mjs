@@ -1,7 +1,7 @@
 // Record at the CLI boundary, after the dashboard has assembled the real request.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { askOnce } from './dashboard-ai-cache.mjs';
 
 const args = process.argv.slice(2);
@@ -25,12 +25,18 @@ const input = readFileSync(0, 'utf8');
 if (!operation || !capture) throw new Error('Model request is missing its trace operation');
 
 if (!live) throw new Error('A real Claude CLI is required for helper requests');
+// Every question as it starts, also one that gets no answer because the scenario took the models away (`models-down`).
+appendFileSync(join(dirname(capture), 'asked.jsonl'), JSON.stringify(input) + '\n');
+if (existsSync(join(dirname(capture), 'models-down'))) {
+  console.error('The scenario took the models away');
+  process.exit(1);
+}
 const response = await askOnce({ live, args, input, env, root: dirname(capture), fresh: fresh === '1' });
 // Models rarely break a length limit, so the scenario names a prompt whose first real answer is made too long here.
 const stretched = Boolean(stretch) && response.status === 0 && input.includes(stretch) && !input.includes('# Your previous answer broke the length limit');
 if (stretched) {
   const reply = JSON.parse(response.stdout);
-  const answer = JSON.parse(reply.result.match(/\{[^]*\}/)[0]);
+  const answer = reply.structured_output;
   answer.statusText = Array(4).fill(answer.statusText).join(' ');
   response.stdout = JSON.stringify({ ...reply, result: JSON.stringify(answer) });
 }

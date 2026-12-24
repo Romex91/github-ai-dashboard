@@ -69,9 +69,9 @@ test('one review uses the active thread and a reset excludes earlier discussions
   report('ask');
   writeFileSync(join(latest(), 'answer'), 'How long?');
   run(process.execPath, ['--input-type=module', '-e', `
-    import { pendingQuestions, publishAnswers } from './scripts/hooks/questions.ts';
+    import { publishMessage } from './scripts/hooks/questions.ts';
     const where = { dir: process.env.REPORT_TEST_STATE, terminalId: '', name: 'test' };
-    publishAnswers(where, process.cwd(), 'Q: How long?\\nA: Twenty minutes', pendingQuestions(where));
+    publishMessage(where, process.cwd(), 'Q: How long?\\nA: Twenty minutes', Date.now());
   `]);
   report('set', ['--title', 'Wait for tests?']);
   report('ask');

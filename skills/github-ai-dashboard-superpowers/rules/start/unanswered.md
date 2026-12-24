@@ -9,6 +9,14 @@ BAD:
 GOOD:
 {"found": ["ChatGBT, where is my glasses"]}
 
+# A short message with a question in it is registered whole
+
+User wrote: "What change?? I don't remember rejecting anything"
+BAD:
+{"found": ["What change??"]}
+GOOD:
+{"found": ["What change?? I don't remember rejecting anything"]}
+
 # Two unrelated questions are two questions
 
 User wrote: "Which model runs the check? And why is the save button grey?"
@@ -31,7 +39,7 @@ User wrote: "Check hook failure in tmux terminals in mac:~/aquaphore-filters"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"]}
+{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in mac:~/aquaphore-filters"]}
 
 # A request worded as a question is a question too
 
@@ -39,7 +47,7 @@ User wrote: "can you fix the test?"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["can you fix the test?"]}
+{"found": ["can you fix the test?"], "tasks": ["Fix the test"]}
 
 # A question asked again is a question again
 
@@ -55,10 +63,34 @@ User wrote: "Rename the button to Save. I want the label shorter."
 BAD:
 {"found": ["Rename the button to Save. I want the label shorter."]}
 GOOD:
-{"found": []}
+{"found": [], "tasks": ["Rename the button to Save"]}
 
 User wrote: "The same QA Judge should register the new questions with the JSON API."
 BAD:
 {"found": ["The same QA Judge should register the new questions with the JSON API."]}
 GOOD:
-{"found": []}
+{"found": [], "tasks": ["Register new questions with the JSON API"]}
+
+# What the user tells the agent to do is a task, named in at most 8 of their words
+
+User wrote: "Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."
+BAD:
+{"found": [], "tasks": ["Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."]}
+GOOD:
+{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux-fast"]}
+
+# A question is no task, unless it asks for something to be done
+
+User wrote: "why is the save button grey? can you fix the test?"
+BAD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Explain the grey save button", "Fix the test"]}
+GOOD:
+{"found": ["why is the save button grey?", "can you fix the test?"], "tasks": ["Fix the test"]}
+
+# How to work, a go-ahead or a thank-you is no task
+
+User wrote: "Sorry, proceed. In quartets, and keep it short"
+BAD:
+{"found": [], "tasks": ["Proceed in quartets"]}
+GOOD:
+{"found": [], "tasks": []}

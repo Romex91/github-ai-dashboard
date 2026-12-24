@@ -49,7 +49,7 @@ import { dataOf, Notifications } from './notifications.ts';
 import { SkillInstaller } from './skill-install.ts';
 import { AgentSetup } from './agent-setup.ts';
 import { Focus } from './focus.ts';
-import { answer as answerArtifact, releaseHeld, showQueued, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, hide as hideArtifactFile, clearAll as clearArtifactFiles, overview as artifactOverview } from './artifacts.ts';
+import { answer as answerArtifact, releaseHeld, showQueued, count as countArtifacts, file as artifactFile, replies as artifactReplies, reply as replyArtifact, followWriting, hide as hideArtifactFile, clearAll as clearArtifactFiles, overview as artifactOverview } from './artifacts.ts';
 import { SkillSync } from './skill-sync.ts';
 import type { SystemEvent } from '../../shared/plugin.ts';
 import { bringVsCodeForward, desktopEnv, hasVsCode, vscodeArgs, vscodeEnv } from '../lib/vscode.ts';
@@ -59,7 +59,7 @@ import { loadRepoNicknames, updateRepoNicknames, type RepoNicknames } from './re
 import { Voice } from './voice.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow, type Attention,
-  checkoutId, CLEAN_MAIN, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type QuestionThread, type CommentStamp, type BranchChoice, type CheckoutBranches, type CheckoutLoss, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  checkoutId, CLEAN_MAIN, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type Writing, type QuestionThread, type CommentStamp, type BranchChoice, type CheckoutBranches, type CheckoutLoss, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type ModelPick, type PeriodValue, type PortForward, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StatusClass, type PickState, type ReportChat, type NextAsk, type Artifact, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
   type AgentSetupView,
 } from '../../shared/types.ts';
@@ -356,7 +356,7 @@ export class GithubService {
   private unanswered: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[] = [];
   /** The decisions queued behind another of their terminal, in their order, by chainKey: no page lists them (hooks/chain.ts of the skill). */
   private queues = new Map<string, { addr: string; artifacts: Artifact[] }>();
-  /** By address and id: a decision picked without words, until its agent says what is next or HOLD_MS pass. */
+  /** By address and id: a decision picked without words while its agent was free, until its agent says what is next or HOLD_MS pass. */
   private holds = new Map<string, NodeJS.Timeout>();
   /** By clone address: when what is attached to it last read differently — see artifactsChangedSince. */
   private artifactsAt = new Map<string, number>();
@@ -1218,7 +1218,7 @@ export class GithubService {
     const drawn = (rows: Omit<ArtifactRow, 'group' | 'terminated' | 'pending'>[]): Map<string, string> => {
       const by = new Map<string, string>();
       // An asked decision that got its answer, or that its agent stopped waiting on, reads differently too.
-      for (const { addr, artifact, fresh } of rows) by.set(addr, `${by.get(addr) ?? ''}${artifact.id}${fresh ? '+' : '-'}${artifact.ask ? (artifact.answer ? 'a' : artifact.waiting ? '?' : 's') : ''}${artifact.replied ? 'r' : ''} `);
+      for (const { addr, artifact, fresh } of rows) by.set(addr, `${by.get(addr) ?? ''}${artifact.id}${fresh ? '+' : '-'}${artifact.ask ? (artifact.answer ? 'a' : artifact.waiting ? '?' : 's') : ''}${artifact.replied ? 'r' : ''}${artifact.task === undefined ? '' : `${artifact.question}: ${artifact.task}`} `);
       return by;
     };
     const was = drawn([...this.artifacts, ...this.unanswered]);
@@ -1245,11 +1245,11 @@ export class GithubService {
 
   /**
    * After a read: an answered decision's page waits for its agent to say what is next. After a pick without words,
-   * HOLD_MS at most; words may be a question, and wait (the user, 2026-12-23).
+   * HOLD_MS at most; words may be a question, and wait (the user, 2026-12-23). An agent that was busy has no limit.
    */
   private holdChains(): void {
     const held = this.artifacts.filter((row) => this.isHeld(row));
-    const limited = new Map(held.filter(({ artifact }) => !artifact.chatQuestion).map((row) => [`${row.addr}\n${row.artifact.id}`, row]));
+    const limited = new Map(held.filter(({ artifact }) => !artifact.chatQuestion && !artifact.busy).map((row) => [`${row.addr}\n${row.artifact.id}`, row]));
     for (const [key, timer] of this.holds) if (!limited.has(key)) { clearTimeout(timer); this.holds.delete(key); }
     for (const [key, { addr, artifact }] of limited) if (!this.holds.has(key)) this.holds.set(key, setTimeout(() => {
       const queue = this.queues.get(chainKey(addr, artifact))?.artifacts ?? [];
@@ -1841,7 +1841,7 @@ export class GithubService {
       state,
       questionPending: artifact.chatQuestion ? !terminated && !this.artifacts.some(row =>
         row.addr === addr && row.artifact.terminalId === artifact.terminalId && row.artifact.questionId === `chat-${id}`) : undefined,
-      held: this.isHeld({ addr, artifact }),
+      held: !artifact.busy && this.isHeld({ addr, artifact }),
       reply: this.lastReply(addr, artifact),
       pendingHere: this.askedDecisions(addr).length,
       // The page's tab icon. A decision waiting for its pick is red, blocked by the user, whatever the checkout's
@@ -1999,14 +1999,14 @@ export class GithubService {
     const words = note.trim() ? note : '';
     if (!option && !words) throw new Error('Pick an option or write something.');
     const text = option ? `${option.key}: ${option.name}${words ? ` — ${words}` : ''}` : words;
-    await answerArtifact(addr, id, text, words);
+    const busy = await answerArtifact(addr, id, text, words);
     this.tellAgent(addr, artifact, `My answer on "${artifact.title}": ${text}`, `${id}/answer.told`);
     this.noteAnswer(addr, Date.now());
     // A pick is a touch of the checkout, like opening its artifact (the Decisions order, part 6).
     this.noteActive(addr, 'artifact', id);
     // Said on every page now, not after a read of every machine: the decision waits on its agent, no more on the user.
     this.answersGiven++;
-    Object.assign(artifact, { answer: text, held: true, waiting: false, chatQuestion: !!words });
+    Object.assign(artifact, { answer: text, held: true, busy, waiting: false, chatQuestion: !!words });
     this.artifactsAt.set(addr, Date.now());
     this.holdChains();
     this.restateAt(addr);
@@ -2166,11 +2166,22 @@ export class GithubService {
     const row = this.artifactOf(addr, versions.at(-1)!.id);
     const answered = new Set(versions.map(each => each.questionId));
     const replies = (await artifactReplies(addr, versions.map(each => each.id))).map(({ id, at, text, legacy }) => ({
-      who: 'user' as const, at, text,
+      who: 'user' as const, at, text, id,
       pending: !row.terminated && !answered.has(id)
         && !(legacy && versions.some(each => !each.questionId && Date.parse(each.created) > at)),
     }));
     return { row, posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
+  }
+
+  /** What the terminal that answers a thread writes, as it writes it, until the returned function is called. */
+  followThread(addr: string, id: string, onText: (writing: Writing) => void): () => void {
+    return followWriting(addr, this.artifactOf(addr, id).artifact.terminalId, onText);
+  }
+
+  /** A thread with the answer its agent is writing right now, when it is one the thread waits for. */
+  withWriting(thread: QuestionThread, writing: Writing | null): QuestionThread {
+    return writing && thread.posts.some((post) => post.pending && post.id === writing.question)
+      ? { ...thread, posts: [...thread.posts, { who: 'agent', at: Date.now(), text: writing.text }] } : thread;
   }
 
   /** Every answer to the question that `asked` answers, oldest first. */
@@ -2248,14 +2259,16 @@ export class GithubService {
     this.artifactsAt.set(addr, Date.now());
   }
 
-  /** "clear all" on an ended terminal: every artifact it attached in the checkout at `addr`, answers included, is cleared away. */
+  /** "clear all" on an ended terminal: every artifact it attached in the checkout at `addr`, answers and tasks included, is cleared away. */
   async hideTerminalArtifacts(addr: string, terminalId: string): Promise<void> {
     this.requireConnected(addr);
-    const ids = new Set(this.artifacts.filter((each) => each.addr === addr && each.artifact.terminalId === terminalId).map((each) => each.artifact.id));
-    if (!ids.size) throw new Error(`No artifacts of that terminal in ${addr}. Reload the page.`);
+    const its = (each: { addr: string; artifact: Artifact }): boolean => each.addr === addr && each.artifact.terminalId === terminalId;
+    const ids = new Set(this.artifacts.filter(its).map((each) => each.artifact.id));
+    if (!ids.size && !this.unanswered.some(its)) throw new Error(`No artifacts of that terminal in ${addr}. Reload the page.`);
     // All of them in one command, then off the list in one step: nothing reads the list in between.
-    await clearArtifactFiles(addr, [...ids]);
+    await clearArtifactFiles(addr, terminalId, [...ids]);
     this.artifacts = this.artifacts.filter((each) => each.addr !== addr || !ids.has(each.artifact.id));
+    this.unanswered = this.unanswered.filter((each) => !its(each));
     this.artifactsAt.set(addr, Date.now());
   }
 
@@ -2335,11 +2348,11 @@ export class GithubService {
     return this.drawnRows().filter(({ addr }) => { const { host } = parseCloneAddr(addr); return host === null || hosts.includes(host); });
   }
 
-  /** What the pages draw: the questions still waiting in a terminal that is open, newest first, then every artifact. */
+  /** What the pages draw: the questions and the tasks in one list by time, newest first; a question nobody answered leaves with its terminal, a task stays (the user, 2026-12-24); then every other artifact. */
   private drawnRows(): ArtifactRow[] {
-    const waiting = this.unanswered.map((row) => this.grouped(row)).filter((row) => row.group && !row.terminated)
-      .sort((a, b) => b.artifact.created.localeCompare(a.artifact.created));
-    return [...waiting, ...this.artifacts.map((row) => this.grouped(row))];
+    const waiting = this.unanswered.map((row) => this.grouped(row)).filter((row) => row.group && (!row.terminated || row.artifact.task !== undefined));
+    const rows = this.artifacts.map((row) => this.grouped(row));
+    return [...[...waiting, ...rows.filter((row) => row.artifact.question)].sort((a, b) => b.artifact.created.localeCompare(a.artifact.created)), ...rows.filter((row) => !row.artifact.question)];
   }
 
   /** The clones the walks found — here, and on each of `hosts` — as dashboard rows. */

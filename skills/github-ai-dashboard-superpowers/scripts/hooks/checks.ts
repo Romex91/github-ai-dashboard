@@ -10,7 +10,7 @@
 import { lastSpoke, type HookContext } from './context.ts';
 
 /** A piece of the turn a check may read. */
-export type Part = 'goal' | 'user' | 'answered' | 'asking' | 'unlogged-actions' | 'pending-decisions' | 'running-shells' | 'artifacts' | 'todo' | 'cooperation-log' | 'last-message';
+export type Part = 'goal' | 'user' | 'answered' | 'asking' | 'unlogged-actions' | 'pending-decisions' | 'open-tasks' | 'running-shells' | 'artifacts' | 'todo' | 'cooperation-log' | 'last-message';
 
 export interface Check {
   /** The dashboard's prompt id for its rule (checkFile). */
@@ -33,14 +33,15 @@ export const CHECKS = {
   // On each prompt (prompt-questions.ts): reads only the words just typed, and puts their questions on the terminal's
   // list (questions.ts). Which are answered is code, at the stop (open()); the refusal is code too (stop-hook.ts).
   // Its prompt id keeps its old name: a rule the user saved under it stays theirs.
-  unanswered: { id: 'stopUnanswered', title: 'New questions', reads: [], finds: '<the question, in the user\'s words>', level: 'start' },
+  unanswered: { id: 'stopUnanswered', title: 'New questions', reads: [], finds: '<the question, in the user\'s words>', level: 'start',
+    answers: '{"found": ["<the question, in the user\'s words>", …], "tasks": ["<the task, at most 8 words>", …]}\nEach [] when the rule finds nothing there.' },
   // The last message only (the user's pick, 2026-12-15): it never runs while a report waits for their pick, so the
   // ~100 artifact titles told it nothing; they were 11,700 of its 13,000 characters.
   needs: { id: 'stopNeeds', title: 'Needs the user', reads: ['asking', 'last-message'], finds: 'what it needs', key: 'needs', level: 'stop' },
   // No artifacts but the decisions waiting for the user, plus the shells still running (their pick, 2026-12-15): ~100 old titles were 11,000 of its 13,000 characters.
   // What was asked for, too: without it, undone work listed as "limits" passed as done (the user, 2026-12-23).
   stalling: {
-    id: 'stopStalling', title: 'Stalling', reads: ['goal', 'user', 'pending-decisions', 'running-shells', 'last-message'], finds: 'what it left undone or asked', key: 'stalled', level: 'stop',
+    id: 'stopStalling', title: 'Stalling', reads: ['goal', 'user', 'open-tasks', 'pending-decisions', 'running-shells', 'last-message'], finds: 'what it left undone or asked', key: 'stalled', level: 'stop',
   },
   // No answers (the user's pick, 2026-12-15): their full text was 62,000 of its 76,000 characters.
   // Both told what a running `report ask` is asking (the user's pick, 2026-12-15): it was 37 of 80 refusals that day.
@@ -151,6 +152,8 @@ export function turnText(of: HookContext, reads: readonly Part[]): string {
     }).join('\n\n'),
     // The reports still waiting for the user's pick, by title: an agent waiting on one is not stalling.
     'pending-decisions': () => of.artifacts.filter((a) => a.waiting || a.queued === 'behind').map((a) => `- ${a.title} (asked, ${a.waiting ? 'waiting for the user\'s pick' : 'queued: shown to the user after the one before it'})`).join('\n'),
+    // What the user asked to be done and the agent has not called done (their pick, 2026-12-24).
+    'open-tasks': () => of.tasks.map((task) => `- ${task.text}`).join('\n'),
     // The background shells still running, by what they do: an agent waiting on one is not stalling.
     'running-shells': () => of.running.map((one) => `- ${one}`).join('\n'),
     todo: () => of.todo.map((item) => `- [${item.done ? 'x' : ' '}] ${item.text}`).join('\n'),

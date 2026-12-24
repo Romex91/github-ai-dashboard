@@ -59,17 +59,25 @@ globalThis.setInterval = (fn, ms, ...args) => interval(fn, ms === 60000 ? 250 : 
   const port = await ports();
   const origin = `http://127.0.0.1:${port}`;
   const log = join(root, 'dashboard.log');
-  const child = spawn(process.execPath, ['--import', preload, 'server/server.ts'], {
-    cwd: serverPath, env: {
-      ...process.env, GHD_MACHINE_NAME: machine, PORT: String(port), TWIN_SERVERS: 'true',
-      DASHBOARD_AI_OPERATION: String(operation),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  let child;
   let logs = '';
   const logChunk = chunk => { logs += chunk; writeFileSync(log, logs); };
-  child.stdout.on('data', logChunk);
-  child.stderr.on('data', logChunk);
+  async function start() {
+    const from = logs.length;
+    child = spawn(process.execPath, ['--import', preload, 'server/server.ts'], {
+      cwd: serverPath, env: {
+        ...process.env, GHD_MACHINE_NAME: machine, PORT: String(port), TWIN_SERVERS: 'true',
+        DASHBOARD_AI_OPERATION: String(operation),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.on('data', logChunk);
+    child.stderr.on('data', logChunk);
+    await until(() => {
+      if (child.exitCode !== null) throw new Error(`Dashboard exited:\n${logs}`);
+      return logs.includes('GitHub AI Dashboard server running', from);
+    }, 'dashboard listener');
+  }
   async function close() {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, 'exit');
@@ -78,11 +86,8 @@ globalThis.setInterval = (fn, ms, ...args) => interval(fn, ms === 60000 ? 250 : 
     }
   }
   try {
-    await until(() => {
-      if (child.exitCode !== null) throw new Error(`Dashboard exited:\n${logs}`);
-      return logs.includes('GitHub AI Dashboard server running');
-    }, 'dashboard listener');
-    return { origin, log, close };
+    await start();
+    return { origin, log, close, restart: async () => { await close(); await start(); } };
   } catch (error) {
     await close();
     throw error;

@@ -3,7 +3,8 @@
 // Whatever the user answers, a pick or words, keeps that decision's page open until its agent says what is next: the
 // dashboard leaves a `held` file in its folder, and the agent answers on the page, moves on, or says what it works on
 // (CHOICES). Only a pick without words has a limit: 10 seconds, then the dashboard discards the queue (holdChains in
-// github-service.ts). Words may be a question, and wait.
+// github-service.ts). Words may be a question, and wait. An agent that was busy when the user answered has no limit either,
+// and keeps its queue: the page waits for no quick reply (`busy`, answer in artifacts.ts).
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { live, waits } from './context.ts';

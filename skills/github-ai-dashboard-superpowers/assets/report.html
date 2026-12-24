@@ -269,15 +269,13 @@
   .problem b { color: #f0883e; }
   button.tool, #pickbar .next, .askstate .next, a.closereport, .section > h2 > button.fold { color: var(--ink); background: var(--panel-2); border-color: var(--line); }
   button.tool:hover, a.closereport:hover, .section > h2 > button.fold:hover { background: #30363d; }
-  /* The option cards: a key and a border in the option's color; the recommended one wears a tab. */
+  /* The option cards: a key and a border in the option's color; the recommended one wears a green tab, and no green border: the frame around the picked column is the only one. */
   .option { position: relative; padding: 16px 18px 16px 64px; min-height: 52px; background: var(--panel); border-radius: 14px; }
   .option .key { position: absolute; left: 16px; top: 16px; width: 36px; min-width: 0; height: 36px; margin: 0; padding: 0; border-radius: 10px; font: 800 18px/36px system-ui, sans-serif; color: #0d1117; background: var(--muted); }
   .option b { color: var(--ink); font-size: 18px; }
   .option > div { margin-top: 3px; color: var(--muted); }
   .option[data-tone="bad"] { border-color: rgba(248,81,73,.45); }
-  .option[data-tone="good"] { border-color: rgba(63,185,80,.6); }
   .option[data-tone="bad"] .key { background: var(--bad); } .option[data-tone="good"] .key { background: var(--good); }
-  .option.rec { box-shadow: 0 0 0 1px rgba(63,185,80,.35); }
   .option .rec-chip { position: absolute; top: -10px; right: 14px; margin: 0; padding: 2px 9px; color: #0d1117; background: var(--good); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
   /* Sections: no box, a quiet uppercase title. */
   .section { border: 0; padding: 8px 0; }
@@ -286,7 +284,6 @@
   .section.folded > h2 { border-radius: 0; }
   .floats.floating { background: rgba(13,17,23,.94); box-shadow: 0 1px 5px rgba(0,0,0,.6); }
   .shotstage .frame { background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 10px 30px rgba(0,0,0,.5); }
-  .shotbox.rec .frame { box-shadow: 0 0 0 2px var(--good), 0 10px 30px rgba(0,0,0,.5); }
   .sizer i { background: var(--line); } .sizer:hover i, .sizer.dragging i { background: var(--muted); }
   code[data-copy] { background: var(--panel-2); } code[data-copy]:hover { background: #30363d; } code[data-copy].copied { background: rgba(46,160,67,.3); }
   /* What each option shows, under its column, in its color. */
@@ -311,6 +308,8 @@
   #sending { background: #0d1117d9; } #sending .spin, #waitnext .spin { border-color: var(--line); border-top-color: var(--good); }
   #waitnext { color: var(--ink); } #sending .retry { color: #d29922; }
   .askstate { color: #e3b341; background: rgba(187,128,9,.15); border-color: rgba(187,128,9,.4); }
+  /* What went wrong (an answer not sent, no dashboard): over the page, so big and solid. */
+  #trouble { box-sizing: border-box; width: max-content; max-width: calc(100vw - 32px); padding: 16px 24px; font-size: 20px; color: #ffdcd7; background: #2d1214; border: 2px solid var(--bad); box-shadow: 0 10px 40px #000a; }
   svg.overlay g.ann:hover rect.box { stroke: #58a6ff; }
   svg.overlay text.hint { fill: #6e7681; }
 </style>
@@ -653,7 +652,6 @@
           `<span class="key">${esc(o.key)}</span><b>${rich(o.name)}</b>${o.recommended ? '<span class="rec-chip">recommended</span>' : ''}<div class="says">${optionText(o.summary)}</div>`);
         card.dataset.side = R.options.indexOf(o);
         card.dataset.tone = TONE[o.color] || 'muted';
-        if (o.recommended) card.classList.add('rec');
         box.append(card);
       }
     } catch (err) { fail(box, err); }
@@ -1467,7 +1465,6 @@
     const frames = s.shots.map((shot, i) => {
       const box = el('div', 'shotbox');
       box.dataset.side = i;
-      if (R.kind === 'decision' && R.options[i]?.recommended) box.classList.add('rec');
       // Headed by its side, nothing under it: what it shows is said by the marks.
       box.append(el('div', 'cap floats', sideHead(SIDES[i])));
       const frame = el('div', 'frame');
@@ -1989,7 +1986,9 @@
     let nextStream = null;
     // Never in the middle of a word: letters typed while a page opens reach neither page. It opens once the user stops for a second.
     let typedAt = 0;
-    const openNext = (path) => { const wait = typedAt + 1000 - Date.now(); if (wait > 0) setTimeout(openNext, wait, path); else location.href = path; };
+    // Nor over a question's thread open in a frame here (the row, the terminals under the spinner): its reply would be lost. It opens once the thread is closed.
+    const threadOpen = () => [...document.querySelectorAll('iframe')].some((frame) => frame.contentDocument?.querySelector('#q-modal:not(:empty)'));
+    const openNext = (path) => { const wait = threadOpen() ? 1000 : typedAt + 1000 - Date.now(); if (wait > 0) setTimeout(openNext, wait, path); else location.href = path; };
     addEventListener('input', () => { typedAt = Date.now(); });
     addEventListener('message', (e) => { if (e.source === thread.contentWindow && e.data?.ghd === 'chat-typing') typedAt = Date.now(); });
     const awaitNext = () => { nextStream = listen('/api/pick-next', (next, stream) => { stream.close(); openNext(next.path); }); };

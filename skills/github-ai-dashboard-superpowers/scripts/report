@@ -254,7 +254,7 @@ function sayIn({ folder }, words) {
   const { meta } = terminalArtifacts(terminalId()).find((row) => row.folder === folder);
   const typed = join(folder, 'chat-question');
   const text = readFileSync(existsSync(typed) ? typed : join(folder, 'answer'), 'utf8');
-  publishAnswer({ dir: dirname(STORE), terminalId: terminalId(), name: meta.terminal }, process.cwd(), { id: heldId({ held: { folder } }), text }, words);
+  publishAnswer({ dir: dirname(STORE), terminalId: terminalId(), name: meta.terminal }, process.cwd(), { id: heldId({ held: { folder } }), text, at: Date.now() }, words);
 }
 
 /** The work it said it was on is done: its chat says so, and its agent owes nothing there. */

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { decisions } from './fixtures/decisions.mjs';
 
 test('decisions queue behind the one the user sees, and each answer waits for the agent to say what is next', (t) => {
@@ -178,4 +179,25 @@ test('a decision its agent redoes closes, nothing else of the terminal opens mea
   assert.match(report(['show-next-decision'], 1), /takes one text in quotes: what you did/);
   assert.match(report(['show-next-decision', 'Built.']), /"Decide: Layout" is shown/);
   assert.ok(said('Done: Built.'));
+});
+
+test('an answer to an agent in the middle of a turn is marked: no quick reply is expected', async (t) => {
+  const { dir, folder, has, ask } = decisions(t);
+  // The dashboard's own command, on this checkout's folder.
+  const state = join(dir, '.local/state/github-ai-dashboard/checkouts', dir.replaceAll('/', '%'));
+  mkdirSync(join(state, '..'), { recursive: true });
+  symlinkSync(join(dir, 'state'), state);
+  mkdirSync(join(dir, 'state/sessions'));
+  for (const [name, turn, busy] of [['colors', 'working', true], ['layout', 'ended', false], ['fonts', '', false]]) {
+    ask(name);
+    const meta = join(folder(name), 'meta');
+    // Asked outside tmux, a decision names no terminal.
+    writeFileSync(meta, `${readFileSync(meta, 'utf8').replace(/^terminal_id=.*\n/m, '')}terminal_id=$7@${name}\n`);
+    if (turn) writeFileSync(join(dir, `state/sessions/$7@${name}`), `${turn}\t1\n`);
+    const said = spawnSync(process.execPath, ['--input-type=module', '-e', `import { answer } from ${JSON.stringify(new URL('../server/data/artifacts.ts', import.meta.url).href)};
+      console.log('busy', await answer(process.argv[1], process.argv[2], 'A: One'));`, dir, folder(name).split('/').at(-1)], { cwd: dir, env: { ...process.env, HOME: dir }, encoding: 'utf8' });
+    assert.match(said.stdout, new RegExp(`^busy ${busy}$`, 'm'), name + said.stdout + said.stderr);
+    assert.equal(has(name, 'busy'), busy, name);
+    assert.ok(has(name, 'answer') && has(name, 'held'), name);
+  }
 });

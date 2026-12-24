@@ -2,6 +2,7 @@ Whether the last message says what the agent will do next and then ends the turn
 - Name what it said it would do.
 - Also flag work the goal or the user asked for that the message itself says is missing, whatever it calls it: a limit, a gap, a known issue.
 - While a decision is pending, also flag questions put to the user in prose.
+- Also flag each open task that is neither running nor waiting for the user.
 - A status update or a link alone is fine.
 
 # Saying what comes next is not doing it
@@ -75,6 +76,54 @@ BAD:
 }
 GOOD:
 {"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task is done now, or called done
+
+the open tasks: "Rename the button to Save", "Run the slow tests"
+the last message: "The button says Save now."
+nothing is running
+BAD:
+{"stalled": [], "needs": [], "attachment-required": []}
+GOOD:
+{
+  "stalled": [
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Run the slow tests", "fix": "do it now, before you stop."}
+  ],
+  "needs": [],
+  "attachment-required": []
+}
+
+the open tasks: "Run the slow tests", "Pick a color for the button"
+the last message: "The slow tests are running."
+a background shell is running the slow tests
+Waiting for the pick: "Decide: which color"
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}, {"words": "Pick a color for the button", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{"stalled": [], "needs": [], "attachment-required": []}
+
+# An open task the user called off is cancelled
+
+the user: "Forget the slow tests."
+the open tasks: "Run the slow tests"
+the last message: "OK, I leave the tests."
+BAD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "do it now, before you stop."}],
+  "needs": [],
+  "attachment-required": []
+}
+GOOD:
+{
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "needs": [],
+  "attachment-required": []
+}
 
 # Waiting for something already running is not stalling
 

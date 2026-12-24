@@ -16,9 +16,10 @@
 //     file/<name>       a copy of the artifact, as it was when attached
 //     dir               a link to the folder it was attached from (not for piped input)
 //     status            `git status --short` when it was attached
-import { runIn } from '../lib/helpers.ts';
+import { spawn } from 'node:child_process';
+import { runIn, shq, spawnSsh } from '../lib/helpers.ts';
 import { DIR } from './checkout-dir.ts';
-import { cloneAddr, type Artifact, type ArtifactKind, type ArtifactRow, type ReportAsk } from '../../shared/types.ts';
+import { cloneAddr, parseCloneAddr, type Artifact, type ArtifactKind, type ArtifactRow, type ReportAsk, type Writing } from '../../shared/types.ts';
 
 /** How much of an answer the listing carries: enough for the line that shows it, never the whole answer. */
 const ANSWER_HEAD = 600;
@@ -73,6 +74,8 @@ BEGIN {
     if (there(a "/queued")) print "queued=" slurp(a "/queued")
     # Answered, and its page waits for its agent to say what is next.
     if (there(a "/held")) print "held=1"
+    # Answered while its agent was at other work: no quick reply is expected (answer() below).
+    if (there(a "/busy")) print "busy=1"
     o = line(meta[i], "open")
     gsub(/\001/, "\n", meta[i]); print meta[i]
     # Its page in the folder it was attached from is gone (the report was removed or is being rebuilt): it opens its kept copy.
@@ -81,7 +84,7 @@ BEGIN {
 }`;
 /** Prints the terminals' lists of questions of the checkout the shell is in, then its artifacts. Prints no artifact when there are none, or it is no checkout. */
 const LIST = `${DIR} && {
-  for q in "$d"/questions/*.json; do [ -f "$q" ] || continue; a=\${q##*/}; printf '\\037%s\\n' "\${a%.json}"; cat "$q"; done
+  for q in "$d"/questions/*.json; do [ -f "$q" ] || continue; a=\${q##*/}; a=\${a%.json}; printf '\\037%s\\t%s\\n' "$a" "$(awk -F'\\t' -v id="$a" '$1 == id { name = $2 } END { print name }' "$d/agents.tsv" 2>/dev/null)"; cat "$q"; done
   printf '\\037'
   [ -d "$d/artifacts" ] && cd "$d/artifacts" && {
     set --
@@ -130,17 +133,20 @@ const lines = (value: string): string => value.replaceAll('\x01', '\n');
 
 /**
  * The questions the user typed in a terminal that no artifact answers yet, newest first, each as the answer it waits for:
- * the Questions column draws them all alike. `lists`: per terminal, its id and the hook's list of them.
+ * the Questions column draws them all alike. `lists`: per terminal, its id and the hook's list of them. A message (`reading`)
+ * shows only once the hook's model found a question in it (the user, 2026-12-24).
  */
 function unanswered(lists: string[], answered: Set<string>): Artifact[] {
   return lists.flatMap((list) => {
     const end = list.indexOf('\n');
-    const { questions } = JSON.parse(list.slice(end + 1)) as { questions: { id?: string; text: string; at: number; answeredBy?: string }[] };
-    return questions.filter(({ id, answeredBy }) => id && isId(id) && !answeredBy && !answered.has(id)).map(({ id, text, at }): Artifact => ({
-      id: id!, question: text, questionId: '', created: new Date(at).toISOString(), terminalId: list.slice(0, end), replied: true, unanswered: true,
-      title: text, file: '', kind: 'text', commit: '', branch: '', path: '', open: '', source: '', changedFiles: 0, bytes: 0, seen: '', terminal: '', hidden: false,
-      chatQuestion: false, answerHead: '', ask: null, answer: '', waiting: false, queued: 0, held: false, chatSince: '', version: 1, versions: 1,
-    }));
+    const [terminalId = '', name] = list.slice(0, end).split('\t');
+    const { questions, tasks = [] } = JSON.parse(list.slice(end + 1)) as { questions: { id?: string; text: string; at: number; answeredBy?: string; reading?: true }[]; tasks?: { text: string; status: string; asked: number }[] };
+    const row = (id: string, text: string, at: number): Artifact => ({
+      id, question: text, questionId: '', created: new Date(at).toISOString(), terminalId, replied: true, unanswered: true,
+      title: text, file: '', kind: 'text', commit: '', branch: '', path: '', open: '', source: '', changedFiles: 0, bytes: 0, seen: '', terminal: name || terminalId, hidden: false,
+      chatQuestion: false, answerHead: '', ask: null, answer: '', waiting: false, queued: 0, held: false, busy: false, chatSince: '', version: 1, versions: 1,
+    });
+    return [...tasks.map(({ text, status, asked }, i) => ({ ...row(`task-${i}`, text, asked), replied: false, task: status, taskState: (/^(done|cancelled)\b/i.exec(status)?.[1]!.toLowerCase() ?? 'pending') as Artifact['taskState'] })), ...questions.filter(({ id, answeredBy, reading }) => id && isId(id) && !answeredBy && !reading && !answered.has(id)).map(({ id, text, at }) => row(id!, text, at))];
   }).sort((a, b) => (a.created < b.created ? 1 : -1));
 }
 
@@ -182,6 +188,7 @@ function parse(printed: string): { listed: Artifact[]; queued: Artifact[]; asked
       waiting: field.has('waiting'),
       queued: Number(field.get('queued') ?? 0),
       held: field.has('held'),
+      busy: field.has('busy'),
       replied: false,
       unanswered: false,
       chatSince: text('chat_since'),
@@ -259,7 +266,9 @@ done`, paths, `artifacts of ${paths.length} checkouts${host ? ` on ${host}` : ''
     // A hidden artifact is listed no more; a hidden answer stays, under "older questions": the user's question is not thrown away.
     return [...all.filter((artifact) => !artifact.hidden || artifact.question).map((artifact) => ({ addr, artifact, fresh: !artifact.hidden && isFresh(artifact, all) })),
       ...queued.map((artifact) => ({ addr, artifact, fresh: false })),
-      ...asked.map((artifact) => ({ addr, artifact, fresh: true }))];
+      // A closed task folds under "older" as an answered question does, measured from its terminal's newest of both.
+      ...asked.map((artifact) => ({ addr, artifact, fresh: artifact.taskState === undefined || artifact.taskState === 'pending'
+        || Math.max(...[...all, ...asked].filter((each) => each.question && each.terminalId === artifact.terminalId).map((each) => Date.parse(each.created))) - Date.parse(artifact.created) <= FRESH_MS }))];
   });
 }
 
@@ -298,32 +307,37 @@ ${MARK_SH}`, [id], `hide artifact ${id}`);
 }
 
 /**
- * "clear all": every one of `ids` cleared in ONE command. One command per
+ * "clear all": the tasks of the ended terminal `terminalId`, and every one of `ids`, cleared in ONE command. One command per
  * artifact was one ssh round trip each, and the list read again between two of
  * them ended the loop half way ("No artifact … Reload the page", 2026-12-18).
  * An artifact that is gone already is skipped: gone is what was asked for.
  */
-export async function clearAll(addr: string, ids: string[]): Promise<void> {
+export async function clearAll(addr: string, terminalId: string, ids: string[]): Promise<void> {
   ids.forEach(assertId);
-  await sh(addr, `${STORE}; mark=cleared
+  await sh(addr, `${STORE}; mark=cleared; q="$s/../questions/$1.json"; shift
+[ ! -f "$q" ] || mv "$q" "$q.cleared" || exit 1
 for id; do d="$s/$id"; [ -d "$d" ] || continue
 ${MARK_SH}
-done`, ids, `clear ${ids.length} artifacts`);
+done`, [terminalId.replace(/[^$@\w]/g, ''), ...ids], `clear ${ids.length} artifacts`);
 }
 
 /**
  * The user's pick for a decision asked with `report ask`: written to the
  * artifact's `answer` file, which the skill's hooks read. Its `held`
  * mark keeps the page open until that agent says what is next (hooks/chain.ts).
+ * Returns whether that agent was busy, in a turn of its own (hooks/turn-state.ts): `busy` then marks that no quick
+ * reply is expected, so nobody waits for one and no time limit runs (the user, 2026-12-24).
  */
-export async function answer(addr: string, id: string, text: string, question = ''): Promise<void> {
+export async function answer(addr: string, id: string, text: string, question = ''): Promise<boolean> {
   assertId(id);
-  await sh(addr, `${STORE}; d="$s/$1"
+  return (await sh(addr, `${STORE}; d="$s/$1"
 [ -f "$d/ask" ] || { echo "artifact $1 asks nothing" >&2; exit 1; }
 [ -e "$d/answer" ] && { echo "artifact $1 is answered already" >&2; exit 1; }
 if [ -n "$3" ]; then printf %s "$3" > "$d/chat-question.part" && mv "$d/chat-question.part" "$d/chat-question" || exit 1; fi
 : > "$d/held" || exit 1
-printf %s "$2" > "$d/answer.part" && mv "$d/answer.part" "$d/answer"`, [id, text, question], `answer the decision ${id}`);
+turn="$s/../sessions/$(sed -n "s/^terminal_id=//p" "$d/meta")"
+if [ -f "$turn" ] && grep -q "^working" "$turn"; then : > "$d/busy" && echo busy || exit 1; fi
+printf %s "$2" > "$d/answer.part" && mv "$d/answer.part" "$d/answer"`, [id, text, question], `answer the decision ${id}`)).trim() === 'busy';
 }
 
 /** The queued decision `id` is shown to the user: listed from the next read on. Shown or gone already: nothing to do. */
@@ -363,6 +377,32 @@ export async function replies(addr: string, ids: string[]): Promise<{ id: string
     const text = Buffer.from(body, 'base64').toString('utf8');
     return { id: `reply-${artifact}-${stem}`, at: Number(stem.split('-')[0]), text: legacy ? text.replace(/\n$/, '') : text, legacy };
   }).sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Follows what the terminal `terminalId` of the checkout at `addr` writes, line by line, until the returned function is called:
+ * the file its message hook appends to (writingFile in hooks/questions.ts). One `tail -F` on the checkout's own machine, so
+ * a line is here as soon as it is there. On an ssh host it ends with the next line it cannot send.
+ */
+export function followWriting(addr: string, terminalId: string, onText: (writing: Writing) => void): () => void {
+  const { host, path } = parseCloneAddr(addr);
+  const file = `"$d/writing/"${shq(`${terminalId.replace(/[^$@\w]/g, '')}.jsonl`)}`;
+  const script = `cd ${shq(path)} && ${DIR} && mkdir -p "$d/writing" && : >> ${file} && exec tail -n 1 -F ${file} 2>/dev/null`;
+  const child = host === null ? spawn('sh', ['-c', script], { stdio: ['ignore', 'pipe', 'pipe'] }) : spawnSsh(host, [], script);
+  let pending = '', message = '', part = 0;
+  child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
+    const lines = (pending + chunk).split('\n');
+    pending = lines.pop()!;
+    for (const line of lines) {
+      const read = JSON.parse(line) as Writing & { message: string; part: number };
+      if (read.message === message && read.part <= part) continue;
+      ({ message, part } = read);
+      onText({ question: read.question, text: read.text });
+    }
+  });
+  child.stderr!.on('data', (said: Buffer) => console.error(`following an answer in ${addr}:`, String(said).trim()));
+  child.on('error', (err) => console.error(`following an answer in ${addr}: could not start —`, err.message));
+  return () => { child.kill(); };
 }
 
 /** One file of an artifact's directory, whole. base64 on the way, because a command's output is text. */

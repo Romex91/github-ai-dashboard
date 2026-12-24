@@ -5,6 +5,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { openTasks, type Task } from './questions.ts';
 
 /** What Claude Code hands every hook on stdin (the fields the hooks use). */
 export interface HookInput {
@@ -77,6 +78,8 @@ export interface HookContext {
   answers: { title: string; text: string; at: number }[];
   /** This terminal's artifacts, reports and answers to the user's questions among them. */
   artifacts: Artifact[];
+  /** What the user asked this terminal's agent to do and it has not called done. */
+  tasks: Task[];
   /** The checkout's TODO list, in order. */
   todo: TodoItem[];
   /** The last lines of the checkout's cooperation log: every agent, and the user's lines from every terminal. */
@@ -119,6 +122,7 @@ export function loadContext(input: HookInput): HookContext | null {
     terminalId,
     ...pick(readTranscript(input.transcript_path)),
     ...artifacts(join(dir, 'artifacts'), terminalId),
+    tasks: openTasks({ dir, terminalId }),
     todo: lines(join(dir, 'todo.md')).flatMap((line) => {
       const [, mark, text] = /^- \[( |x)\] (.*)$/.exec(line) ?? [];
       return text === undefined ? [] : [{ done: mark === 'x', text }];

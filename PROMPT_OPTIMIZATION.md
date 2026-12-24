@@ -48,7 +48,10 @@ repository, three pull requests, two issues, four notifications, a status
 marked bad and a new terminal. A TODO item added by the user makes an in-depth
 check go on in its session, with only what changed. One real reply is made too
 long by the test, because models rarely break the limit, so its retry is
-recorded too. Prompts of plugins are left out. The capture ends at the Claude
+recorded too. The scenario ends with what must ask no model again: opening the
+page, Refresh and a restart. A prompt saved while the models do not answer asks
+only about its own rows, again on every page view until they do.
+Prompts of plugins are left out. The capture ends at the Claude
 CLI boundary. Context added internally by the CLI or provider is outside that
 capture.
 
