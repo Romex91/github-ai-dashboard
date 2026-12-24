@@ -55,19 +55,19 @@ function chatDraftKey(decision: string): string {
   return `ghd-draft:chat:${decision}`;
 }
 
-// The report's look, not the dashboard's: the column stands among the report's white columns, with no frame of its own.
+// The report's look, not the dashboard's: the column stands among the report's dark columns, with no frame of its own.
 const CHAT_CSS = `
-        body { margin: 0; background: #fff; color: #1f2328; font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+        body { margin: 0; background: #0d1117; color: #e6edf3; font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
         /* As tall as what it holds, up to the frame: then the posts scroll, the box under them stays. */
-        .qa-page { position: static; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; padding: 0; background: #fff; color: #1f2328; display: flex; flex-direction: column; }
+        .qa-page { position: static; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; padding: 0; background: #0d1117; color: #e6edf3; display: flex; flex-direction: column; }
         .qa-page .qa { flex: none; overflow: visible; max-width: none; margin: 0; font-size: 14px; }
-        .qa-page .qa-a + .qa-a { border-top-color: #d0d7de; }
-        .qa-page .qa-a.qa-user { background: #f6f8fa; border-left-color: #1a7f37; }
-        .qa-page .qa-tag { color: #8250df; } .qa-page .qa-user .qa-tag { color: #1a7f37; }
-        .qa-page .md code, .qa-page .md pre { background: #f6f8fa; }
-        .qa-page .qa-empty, .qa-page .qa-version, .qa-page .qa-keys { color: #57606a; }
+        .qa-page .qa-a + .qa-a { border-top-color: #30363d; }
+        .qa-page .qa-a.qa-user { background: #161b22; border-left-color: #3fb950; }
+        .qa-page .qa-tag { color: #a371f7; } .qa-page .qa-user .qa-tag { color: #3fb950; }
+        .qa-page .md code, .qa-page .md pre { background: #161b22; }
+        .qa-page .qa-empty, .qa-page .qa-version, .qa-page .qa-keys { color: #8b949e; }
         .qa-page .qa-empty { margin: 0 0 8px; }
         .qa-page .qa-reply { flex: none; margin-top: 8px; }
-        .qa-page .qa-reply textarea { background: #fff; color: #1f2328; border-color: #d0d7de; font-size: 14px; }
+        .qa-page .qa-reply textarea { background: #0d1117; color: #e6edf3; border-color: #30363d; font-size: 14px; }
         .qa-page .qa-keys { flex: none; }
 `;
