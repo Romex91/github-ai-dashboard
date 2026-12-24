@@ -13,6 +13,7 @@ import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput } from '
 import { chainOf, demand, needsTime, owed } from './chain.ts';
 import { CHECKS, judgePrompt, TURN_CHECKS, TURN_SCHEMA, turnPrompt, turnText, type CheckName } from './checks.ts';
 import { publishTranscriptAnswers, responseFormat, takeUpdates, heldId } from './questions.ts';
+import { capped, type Demand } from './repeats.ts';
 import { readCheck, refusal } from './rules.ts';
 import { writeTurnState } from './turn-state.ts';
 
@@ -94,16 +95,19 @@ async function judgeLog(): Promise<{ name: CheckName; found: string[] }[]> {
 
 // 'Cooperation log written' judges what the agent did since it last logged: with nothing done, no call.
 const found = (await Promise.all([judgeTurn(), ...(context.unlogged.length > 0 ? [judgeLog()] : [])])).flat();
-const reasons = found.filter(({ found: what }) => what.length)
-  .map(({ name, found: what }) => refusal(readCheck(name), fill[name]?.(what) ?? { found: what.join('; ') }));
+const demands: Demand[] = found.filter(({ found: what }) => what.length)
+  .map(({ name, found: what }) => ({ check: name, text: refusal(readCheck(name), fill[name]?.(what) ?? { found: what.join('; ') }) }));
 // Checked in code, no judge: the message ends with a link to everything attached since the user last spoke and to every
 // decision still waiting, each the dashboard's own (scripts/artifact url), so a VS Code terminal opens it with a click too.
 // Not an answer to the user's question: the Questions column shows it, and its link is the agent's to give or not.
 const links = context.artifacts.filter((a) => a.kind !== 'answer' && !a.queued && (Date.parse(a.created) >= lastSpoke(turn) || a.waiting))
   .map((a) => ({ title: a.title, url: linkOf(a.id, input.cwd) }));
 if (links.some((link) => !context.lastMessage.includes(link.url))) {
-  reasons.push(`Add links to the end of the message when attaching artifacts:\n\nLinks:\n${links.map((link) => `- ${link.title}: ${link.url}`).join('\n')}`);
+  demands.push({ check: 'links', text: `Add links to the end of the message when attaching artifacts:\n\nLinks:\n${links.map((link) => `- ${link.title}: ${link.url}`).join('\n')}` });
 }
+// The same check sends the agent back three times at most, then its turn may end, and the user reads what was let go.
+const { made: reasons, dropped } = capped(context, !!input.stop_hook_active && !transcript.heard, demands);
 // The status line hears it: a turn sent back goes on, one let through is over (turn-state.ts).
 writeTurnState(input, reasons.length ? 'working' : 'ended');
-if (reasons.length) process.stdout.write(JSON.stringify({ decision: 'block', reason: reasons.join('\n\n') }));
+if (reasons.length) process.stdout.write(JSON.stringify({ decision: 'block', reason: reasons.map(({ text }) => text).join('\n\n') }));
+else if (dropped.length) process.stdout.write(JSON.stringify({ systemMessage: `The stop hook let go of what it asked 3 times: ${dropped.map(({ text }) => text).join('\n\n')}` }));

@@ -6,7 +6,8 @@
 # machine it only links it.
 #
 #   ports forward <port> [your-name]   ask for it, and wait until it opens at that same number on every machine
-#                                      the user looks from (once is enough: it stays until closed). A port busy
+#                                      the user looks from (once is enough: it stays until closed,
+#                                      or until nothing served it for 10 minutes). A port busy
 #                                      on one of them is refused: pick another port for your server
 #   ports close <port>                 stop forwarding it
 #   ports list                         the ports asked for, and the URL the user opens each at

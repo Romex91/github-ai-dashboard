@@ -141,7 +141,7 @@ If you don't answer immediately without thinking, the user will have to wait! To
 **The agent is told**
 
 ```text
-The user picked "A: Colors A" on "Decide: Colors".
+The user picked "A: Colors A" on "Decide: Colors". That decision is closed: do what they picked, and never ask it again or add to it. A new change is a new decision, without what they turned down.
 
 "Decide: Layout", "Decide: Fonts" were discarded, queue them again using `report ask --report layout`, `report ask --report fonts` if you want them to reach the user.
 

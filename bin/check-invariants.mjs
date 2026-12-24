@@ -1637,7 +1637,7 @@ check('the A/B containers can only "ssh" to the fake host',
   // No agent keeps a listener (the user, 2026-12-23): the dashboard types the answer into its terminal, as the user would.
   check('report ask returns once asked; the dashboard types the answer into the agent\'s terminal',
     !/setTimeout\(done, 1000\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
-      &&  /The user \$\{isPick\(folder, answer\) \? 'picked' : 'replied'\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
+      &&  /The user \$\{pick \? 'picked' : 'replied'\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
       && (svc.match(/^    this\.tellAgent\(addr, /gm) ?? []).length === 2
       && !/untracked/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
     'an answer on the dashboard reaches nobody until the user types in the terminal');
@@ -2085,6 +2085,9 @@ check('a reload opens on the last tab: the server reads the tab cookie, the page
       && boxed('\x1b[39m❯\u00a0my half draft', '  second line')?.text === 'my half draft\n  second line'
       && boxed('\x1b[38;5;240m❯\u00a0\x1b[39mhalf draft')?.text === 'half draft'
       && stashed?.text === '' && stashed.stashed
+      // The file VS Code has open, shown in the box: no draft (2026-12-23: it kept every answer from being typed).
+      && boxed('\x1b[39m❯\u00a0\x1b[38;2;25;76;180m[⧉ In SKILL.md] \x1b[38;2;95;95;95mTry "fix typecheck errors"\x1b[39m')?.text === ''
+      && boxed('\x1b[39m❯\u00a0\x1b[38;2;25;76;180m[⧉ In SKILL.md] \x1b[39mmy draft')?.text === 'my draft'
       && readBox(['  tmux focus-events off · draft stashed', ruler, '❯\u00a0', ruler].join('\n'))?.stashed && !readBox(['⏺ I saw draft stashed there', ruler, '❯\u00a0', ruler].join('\n'))?.stashed
       && readBox(` Do you want to proceed?\n ❯ 1. Yes\n   2. No`) === null && boxed(' ❯ 1. Yes') === null && readBox('bash-5.2$ ') === null
       && holds({ text: 'B:\n  Blue' }, 'B: Blue') && !holds({ text: 'ftB: Blue' }, 'B: Blue') && !holds({ text: '' }, 'B: Blue')
@@ -2330,7 +2333,7 @@ check('the coop-write check answers edited, ran and started, and code words the 
   /answers: '\{"edited": \[/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts'))
     && /async function judgeLog\(\)[\s\S]*?listed\('edited'\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
     && /You edited \$\{file\}[\s\S]*?listed\('started'\)[\s\S]*?Log its PID/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts'))
-    && /over\.has\(one\.id\) \? ' \(in the background, ended\)' : ' \(in the background\)'/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
+    && /gone\(one\) \? ' \(in the background, ended\)' : ' \(in the background\)'/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/context.ts')),
   'the AI writes the coop-write refusal in its own words again');
 
 // Earlier answers do not settle a newer question. Exercise the CLI in report-feedback.test.mjs.

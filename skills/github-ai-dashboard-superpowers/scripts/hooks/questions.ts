@@ -215,7 +215,10 @@ export function takeUpdates(where: Where): string {
     if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || existsSync(join(folder, 'answer.told'))) return [];
     writeFileSync(join(folder, 'answer.told'), '');
     const answer = read(join(folder, 'answer'));
-    return [`The user ${isPick(folder, answer) ? 'picked' : 'replied'} "${answer}" on "${meta.title}".`];
+    const pick = isPick(folder, answer);
+    // Told late, next to the user's next message, a bare line was overlooked and the decision asked again (2026-12-23).
+    const closed = pick && !wanted ? ' That decision is closed: do what they picked, and never ask it again or add to it. A new change is a new decision, without what they turned down.' : '';
+    return [`The user ${pick ? 'picked' : 'replied'} "${answer}" on "${meta.title}".${closed}`];
   });
   const questions = pendingQuestions(where).filter(q => q.notice && !existsSync(q.notice));
   for (const q of questions) writeFileSync(q.notice!, '');

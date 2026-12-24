@@ -17,6 +17,9 @@ const SGR = /\x1b\[([\d;]*)m/g;
 /** The hint of an empty box is grey or dim; the user's words start in the terminal's own colour. */
 const FAINT = /^(?:\x1b\[[\d;]*m)*\x1b\[(?:2|90|38;5;2[34]\d|38;2;(\d+);\1;\1)m/;
 
+/** What the editor has open, which Claude Code shows in the box before the user's words: `[⧉ In SKILL.md] `. Not a draft. */
+const EDITOR = /^(?:\x1b\[[\d;]*m)*\[⧉ [^\]]*\](?:\x1b\[[\d;]*m)* ?/;
+
 /** The box on `screen` (tmux capture-pane -e), or null when the terminal shows none. */
 export function readBox(screen: string): Box | null {
   const raw = screen.split('\n');
@@ -25,9 +28,10 @@ export function readBox(screen: string): Box | null {
   const top = lines.slice(0, Math.max(bottom, 0)).findLastIndex((line) => RULER.test(line));
   if (top < 0 || !(lines[top + 1] + '\u00a0').startsWith(PROMPT)) return null;
   const first = raw[top + 1]!;
-  const hint = FAINT.test(first.slice(first.indexOf(PROMPT) + PROMPT.length));
+  const typed = first.slice(first.indexOf(PROMPT) + PROMPT.length).replace(EDITOR, '');
+  const hint = FAINT.test(typed);
   return {
-    text: hint ? '' : [lines[top + 1]!.slice(PROMPT.length), ...lines.slice(top + 2, bottom)].join('\n').trim(),
+    text: hint ? '' : [typed.replace(SGR, ''), ...lines.slice(top + 2, bottom)].join('\n').trim(),
     // Under the box, or in the line right above it, with whatever else Claude Code says there.
     stashed: [...lines.slice(Math.max(top - 1, 0), top), ...lines.slice(bottom + 1)].some((line) => /(?:^|· )\s*draft stashed$/.test(line)),
   };

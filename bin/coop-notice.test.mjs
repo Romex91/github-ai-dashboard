@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -14,7 +14,7 @@ function checkout(t) {
   writeFileSync(join(dir, 'scripts/checkout-dir'), `echo '${state}'\n`);
   writeFileSync(join(dir, 'scripts/dashboard-terminal'), 'echo %1\n');
   writeFileSync(join(dir, 'scripts/tmux'), `case "$*" in *session_name*|*'#S'*) printf '$1\\t1\\tdemo\\n';; *) printf '$1@1\\n';; esac\n`);
-  const env = { ...process.env, TMUX: 'fake', TMUX_PANE: '%1' };
+  const env = { ...process.env, HOME: dir, TMUX: 'fake', TMUX_PANE: '%1' };
   delete env.GHD_STOP_HOOK;
   spawnSync('git', ['init', '-q'], { cwd: dir });
   const hook = (script, input) => {
@@ -47,7 +47,7 @@ test('an agent\'s first prompt carries the end of the cooperation log, and later
   assert.equal(told('UserPromptSubmit', 'two').at(-2), line(71), 'A new session in the same terminal has read nothing');
 });
 
-test('an agent that left a server running is told to log its PID, until it logs it or the server ends', (t) => {
+test('an agent that left a server running is told to log its PID, until it logs it or the server ends', async (t) => {
   const { dir, hook } = checkout(t);
   // The judge, scripted: it lists what the hook marked as running in the background.
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
@@ -57,14 +57,19 @@ test('an agent that left a server running is told to log its PID, until it logs 
     }
   `);
   const transcript = join(dir, 'transcript.jsonl');
-  const ran = (command, background) => JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(),
+  // Not `sleep`: macOS hides the environment of its own programs.
+  // A real process of the session, as the hook looks for what is still running; every command below is taken for the one that started it.
+  const session = `test-${process.pid}`, at = new Date().toISOString();
+  const left = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { env: { ...process.env, CLAUDE_CODE_SESSION_ID: session }, stdio: 'ignore' });
+  t.after(() => left.kill());
+  const ran = (command, background) => JSON.stringify({ type: 'assistant', sessionId: session, timestamp: at,
     message: { content: [{ type: 'tool_use', id: command, name: 'Bash', input: { command, run_in_background: background } }] } });
   const refusal = (...entries) => {
     writeFileSync(transcript, entries.join('\n'));
     return hook('stop-hook', { session_id: 'one', transcript_path: transcript, last_assistant_message: 'Done.' }).reason ?? '';
   };
   const server = ran('python3 -m http.server 8931', true);
-  const said = (content) => JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { content } });
+  const said = (content) => JSON.stringify({ type: 'user', timestamp: at, message: { content } });
   const began = said([{ type: 'tool_result', tool_use_id: 'python3 -m http.server 8931', content: 'Command running in background with ID: abc1' }]);
   const pidless = ran('sh scripts/coop log me "Demo on 8931"');
   assert.match(refusal(server), /You started `python3 -m http\.server 8931`\. Log its PID with `coop log <your name> "… PID <pid>"`, so another agent can kill it\./);
@@ -80,4 +85,21 @@ test('an agent that left a server running is told to log its PID, until it logs 
   assert.match(logs('Perf run, PID 42'), /You started `python3/, 'The one named is the latest started');
   for (const both of ['Demo PID 41, perf PID 42', 'PIDs 41 and 42', 'PIDs 41 (port 8931), 42 (perf)', 'demo pid=$DEMO, perf pid=$!']) assert.equal(asked(both), 0, both);
   assert.match(refusal(ran('bin/dev > dev.log 2>&1 & sh scripts/coop log me "Dev server up"')), /You started `bin\/dev/, 'Started and logged in one command');
+  // The same check sends the agent back three times in a turn, then lets go and tells the user.
+  const blocked = JSON.stringify({ type: 'attachment', timestamp: at, attachment: { type: 'hook_blocking_error', hookEvent: 'Stop' } });
+  writeFileSync(transcript, [server, began, pidless, blocked].join('\n'));
+  const next = (active) => hook('stop-hook', { session_id: 'one', transcript_path: transcript, last_assistant_message: 'Done.', stop_hook_active: active });
+  assert.match(next(false).reason, /Log its PID/, 'A new turn counts from the start');
+  assert.match(next(true).reason, /Log its PID/);
+  assert.match(next(true).reason, /Log its PID/);
+  const fourth = next(true);
+  assert.equal(fourth.decision, undefined, 'The turn ends');
+  assert.match(fourth.systemMessage, /^The stop hook let go of what it asked 3 times: You started `python3/);
+  // Its session closed and it with it: no end notice, and no PID to log.
+  const forgotten = [server, began, pidless], other = ran('bin/dev &').replaceAll(session, 'another-session');
+  assert.match(refusal(...forgotten), /You started `python3/);
+  assert.doesNotMatch(refusal(other, pidless), /PID/, 'A process of another session is not this one\'s');
+  left.kill('SIGKILL');
+  await new Promise((resolve) => left.once('exit', resolve));
+  assert.doesNotMatch(refusal(...forgotten), /PID/, 'Nothing it started still runs');
 });

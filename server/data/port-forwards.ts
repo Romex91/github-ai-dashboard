@@ -19,7 +19,10 @@
 //
 // What is held follows what is asked, every round (refresh()): a port asked
 // for and not held is opened, one held and no longer asked for is closed, one
-// whose ssh ended is opened again at the next round. Where each one opens is
+// whose ssh ended is opened again at the next round. One that no server answered
+// on its machine for UNSERVED_MS is no longer asked for: its agent stopped the
+// server and forgot the port, or ended (the user, 2026-12-23: two such ports kept
+// another agent's servers off this machine for days). Where each one opens is
 // written back next to the list, `ports-open.md` (port, URL or -, state), for
 // `scripts/ports`: its state is the worst of here and every display's.
 import { createServer } from 'node:net';
@@ -34,8 +37,11 @@ const PORTS_DIR = '"$HOME/.local/state/github-ai-dashboard"';
 /** An ssh that still stands this long after it started has its forward: ExitOnForwardFailure ends it at once otherwise. */
 const SETTLE_MS = 1500;
 
-/** One port a machine asks to show the user. */
-interface PortAsk { port: number; by: string }
+/** Time enough to start a server after asking for its port, or to restart it. */
+const UNSERVED_MS = 10 * 60_000;
+
+/** One port a machine asks to show the user, and whether a server there answers on it now. */
+interface PortAsk { port: number; by: string; served: boolean }
 
 interface Held extends PortForward { child: ChildProcess | null }
 
@@ -44,11 +50,13 @@ const where = (host: string | null): string => (host ? ` on ${host}` : '');
 /** The ports `host` (null: this machine) asks for. One command. */
 async function portAsks(host: string | null): Promise<PortAsk[]> {
   const reason = `ports asked for${where(host)}`;
-  const text = await shOn(host, `cat ${PORTS_DIR}/ports.md 2>/dev/null; true`, { reason, display: reason });
+  // bash, for its /dev/tcp: `localhost` as the forward's ssh reaches it, on IPv4 or IPv6.
+  const script = `[ -f ${PORTS_DIR}/ports.md ] || exit 0; while IFS='\t' read -r port by at; do bash -c '</dev/tcp/localhost/$1' bash "$port" 2>/dev/null && served=1 || served=0; printf '%s\\t%s\\t%s\\n' "$port" "$by" "$served"; done < ${PORTS_DIR}/ports.md`;
+  const text = await shOn(host, script, { reason, display: reason });
   return text.split('\n').flatMap((line) => {
-    const [port = '', by = ''] = line.split('\t');
+    const [port = '', by = '', served = ''] = line.split('\t');
     const number = Number(port);
-    return Number.isInteger(number) && number >= 1 && number <= 65535 ? [{ port: number, by: by || 'agent' }] : [];
+    return Number.isInteger(number) && number >= 1 && number <= 65535 ? [{ port: number, by: by || 'agent', served: served === '1' }] : [];
   });
 }
 
@@ -139,9 +147,22 @@ export class PortForwards {
       .map(({ port, by, url, state, error }) => ({ port, by, url, state, ...(error ? { error } : {}) }));
   }
 
-  /** Read what `host` asks for now, and hold exactly that. */
+  /** Since when no server answers on a port asked for, by machine and port. */
+  private readonly unserved = new Map<string, number>();
+
+  /** Read what `host` asks for now, and hold exactly that, less what nobody serves any more. */
   async refresh(host: string | null): Promise<void> {
-    await this.want(host, await portAsks(host));
+    const asks = await portAsks(host);
+    const kept: PortAsk[] = [];
+    for (const ask of asks) {
+      const key = `${host ?? ''}\0${ask.port}`;
+      if (ask.served) this.unserved.delete(key);
+      else if (!this.unserved.has(key)) this.unserved.set(key, Date.now());
+      if (Date.now() - (this.unserved.get(key) ?? Date.now()) < UNSERVED_MS) { kept.push(ask); continue; }
+      this.unserved.delete(key);
+      await changePort(host, ask.port, 'close', ask.by);
+    }
+    await this.want(host, kept);
   }
 
   /** The user asked from a terminals page to show `port` of `host`, or to stop: written where the agents ask too, and held at once. */
