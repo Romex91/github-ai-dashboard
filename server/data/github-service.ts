@@ -59,7 +59,7 @@ import { loadRepoNicknames, updateRepoNicknames, type RepoNicknames } from './re
 import { Voice } from './voice.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { type ActionRow, type Attention,
-  checkoutId, CLEAN_MAIN, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type QuestionThread, type CommentStamp, type CheckoutBranches, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
+  checkoutId, CLEAN_MAIN, cloneAddr, DASH_EVENT_KINDS, isCheckPrompt, MANUAL_REVIEW, parseCheckoutId, parseCloneAddr, rowKey, shownPath, type AiJob, type AiVerdict, type ArtifactRow, type QuestionThread, type CommentStamp, type BranchChoice, type CheckoutBranches, type CheckoutLoss, type Clone, type CloneIndex, type DashEvent, type DashEventKind, type DashItem, type DashboardModel, type GithubItem, type NextStep, type Notice, type ReadMark,
   type ModelPick, type PeriodValue, type PortForward, type PromptDoc, type PromptId, type AnyPromptId, type RowClone, type Scan, type ScannedClone, type Section, type HostLoad, type HostSkills, type MachineLoad, type SkillDecision, type SshHost, type SshState, type StackPlace, type StatusClass, type PickState, type ReportChat, type NextAsk, type Artifact, type BranchLeave, type StretchOfWork, type TerminalActivities, type TerminalArtifacts, type TerminalList, type Todo, type TodoChange, type TodoGroup, type UpdateInfo,
   type AgentSetupView,
 } from '../../shared/types.ts';
@@ -110,6 +110,8 @@ const ARTIFACTS_MS = 60 * 1000;
 const DONE_SHOWN_MS = 12 * 60 * 60 * 1000;
 /** How long `code` is given to hand a folder to VS Code and exit, before the button stops waiting for it. */
 const VS_CODE_WAIT_MS = 15 * 1000;
+/** Creating a worktree writes every file of a big repository, and deleting one takes its node_modules: minutes. Stopped halfway, it is no checkout to delete again. */
+const WORKTREE_MS = 10 * 60 * 1000;
 /** Terminals at work that I have not looked at for this long: the TODO asks whether that work is stuck. Until then it is going on, and nothing of mine to do. */
 const UNSEEN_MS = 60 * 60 * 1000;
 const DONE_SHOWN = 3;
@@ -364,8 +366,6 @@ export class GithubService {
    * one told the plugins and the judge that all its 700 reports were just attached, which froze the server for a minute.
    */
   private artifactsReadOn = new Set<string | null>();
-  /** By question (its checkout, terminal and words): its newest answer, and when the read found it: an open thread of it is drawn again (answeredSince). */
-  private questionAnswers = new Map<string, { at: number; addr: string; id: string }>();
   /** Settles once the artifacts were read on every machine: a report page open across a restart waits for it, rather than being told its decision is unknown. */
   private artifactsReadDone: () => void = () => {};
   private readonly firstArtifactsRead = new Promise<void>((resolve) => { this.artifactsReadDone = resolve; });
@@ -1229,7 +1229,6 @@ export class GithubService {
     const attached = now.filter(({ addr, artifact }) => this.artifactsReadOn.has(parseCloneAddr(addr).host) && !known.has(`${addr} ${artifact.id}`));
     for (const addr of new Set(attached.map(({ addr }) => addr))) this.hasNews(addr);
     for (const { addr, artifact } of attached) this.happened(addr, { kind: 'attached', artifact: { id: artifact.id, title: artifact.title }, terminal: artifact.terminal });
-    for (const { addr, artifact } of attached) if (artifact.question) this.questionAnswers.set(`${addr}\n${artifact.terminalId}\n${artifact.question}`, { at: Date.now(), addr, id: artifact.id });
     this.artifactsReadOn = covered;
     this.artifacts = now;
     this.unanswered = unanswered;
@@ -1287,14 +1286,6 @@ export class GithubService {
   }
 
   /** The checkouts here and on `hosts` whose artifacts read differently since `since`: what an open page draws again. */
-  /** The questions answered again since `since`, on these hosts: the newest answer of each, whose thread a page may have open. */
-  answeredSince(since: number, hosts: string[]): { addr: string; id: string }[] {
-    return [...this.questionAnswers.values()].filter(({ at, addr }) => {
-      const { host } = parseCloneAddr(addr);
-      return at > since && (host === null || hosts.includes(host));
-    }).map(({ addr, id }) => ({ addr, id }));
-  }
-
   artifactsChangedSince(since: number, hosts: string[]): string[] {
     return [...this.artifactsAt].filter(([addr, at]) => {
       const { host } = parseCloneAddr(addr);
@@ -2024,8 +2015,8 @@ export class GithubService {
 
   /**
    * What the user wrote or picked on the dashboard, typed into the terminal of the agent it is for. The page does not
-   * wait for it. Not typed where that is not safe (typeToAgent): the answer's file is there already, and the skill's hook
-   * reads it to the agent at its next step. `told` is the file the hook then leaves (outbox.ts). `My answer on "` and `My reply on "` start it: prompt-questions.ts knows them.
+   * wait for it. Where that is not safe yet (typeToAgent), it waits in the outbox: the user's words reach an agent in no
+   * other way. `told` is the file the skill's hook leaves once the message was sent (outbox.ts). `My answer on "` and `My reply on "` start it: prompt-questions.ts knows them.
    */
   private tellAgent(addr: string, { terminalId, title }: Artifact, words: string, told: string): void {
     this.outbox.add({ addr, terminalId, title, words, told });
@@ -2170,8 +2161,7 @@ export class GithubService {
   async threadOf(addr: string, id: string): Promise<QuestionThread> {
     const asked = this.artifactOf(addr, id).artifact;
     if (!asked.question) throw new Error(`Artifact ${id} in ${addr} answers no question.`);
-    const versions = this.artifacts.filter((row) => row.addr === addr && row.artifact.question === asked.question && row.artifact.terminalId === asked.terminalId)
-      .map((row) => row.artifact).sort((a, b) => a.created.localeCompare(b.created));
+    const versions = this.answersTo(addr, asked);
     const answers = await Promise.all(versions.map(async (each) => ({ who: 'agent' as const, at: Date.parse(each.created), version: each.version, text: (await artifactFile(addr, each.id, each.open)).toString('utf8') })));
     const row = this.artifactOf(addr, versions.at(-1)!.id);
     const answered = new Set(versions.map(each => each.questionId));
@@ -2181,6 +2171,18 @@ export class GithubService {
         && !(legacy && versions.some(each => !each.questionId && Date.parse(each.created) > at)),
     }));
     return { row, posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
+  }
+
+  /** Every answer to the question that `asked` answers, oldest first. */
+  private answersTo(addr: string, asked: Artifact): Artifact[] {
+    return this.artifacts.filter((row) => row.addr === addr && row.artifact.question === asked.question && row.artifact.terminalId === asked.terminalId)
+      .map((row) => row.artifact).sort((a, b) => a.created.localeCompare(b.created));
+  }
+
+  /** Changes when a thread has a new answer, or its terminal ended: what an open thread that waits is drawn again on. Null before its machine was read. */
+  threadMark(addr: string, id: string): string | null {
+    const row = this.artifacts.find((each) => each.addr === addr && each.artifact.id === id);
+    return row ? `${this.answersTo(addr, row.artifact).map((each) => each.id).join(' ')} ${this.grouped(row).terminated}` : null;
   }
 
   /**
@@ -2358,6 +2360,7 @@ export class GithubService {
           // Every checkout under its machine's name, this one's too: two dashboards draw the same row the same way.
           _checkoutDisplayPath: clone.shown,
           _checkoutBranch: clone.currentBranch,
+          _checkoutLinked: clone.linked,
           _checkoutDirty: clone.dirty,
           _checkoutChangedFiles: clone.changedFiles.length,
           // No PR to look for: a default branch, a detached HEAD, or no GitHub repo at all.
@@ -3163,6 +3166,33 @@ export class GithubService {
     this.setClones(item, [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, shown: this.shownOf(clonePath), dirty: false, changedFiles: [], divergeStatus: null }]);
   }
 
+  /** The PR's branch in a new linked worktree at `path`, made from the clone at `from`: the same machine, sharing its commits. */
+  async createWorktree(item: DashItem, from: string, path: string): Promise<void> {
+    this.requireConnected(from);
+    const branch = item.ai?.branch;
+    if (!branch) throw new Error('No branch to check out — cannot create a worktree.');
+    if (parseCloneAddr(from).host !== parseCloneAddr(path).host) throw new Error('A worktree is made on the machine of its clone.');
+    if (await hasOrigin(from)) await this.fetchOrigin(from);
+    await runIn(from, 'git', ['worktree', 'add', parseCloneAddr(path).path, branch], { timeout: WORKTREE_MS });
+    await this.rereadCheckout(path);
+    this.setClones(item, [...(item.clones ?? []).filter((c) => c.path !== path), { path, shown: this.shownOf(path), dirty: false, changedFiles: [], divergeStatus: null }]);
+  }
+
+  /** `branch` in a new linked worktree next to a checkout: the first free of `<its folder>_2`, `_3`, … `fresh`: a new branch, from origin's newest main or master; with no origin, from the checkout's commit. */
+  async branchWorktree(item: DashItem, branch: string, fresh: boolean): Promise<void> {
+    const addr = this.cloneAddr(item._checkoutPath ?? '');
+    if (!branch) throw new Error('No branch to create a worktree for.');
+    if (await hasOrigin(addr)) await this.fetchOrigin(addr);
+    const { host, path } = parseCloneAddr(addr);
+    const free = await runIn(addr, 'sh', ['-c', 'n=2; while [ -e "$1_$n" ]; do n=$((n+1)); done; printf %s "$1_$n"', 'sh', path.replace(/_\d+$/, '')], { reason: `a free folder next to ${addr}` });
+    // Asked again after the fetch: the page may not have known yet of a branch on origin, and that one is opened, not started anew.
+    const refs = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
+    const exists = (await runIn(addr, 'git', ['for-each-ref', '--format=%(refname)', ...refs])).split('\n').some((ref) => refs.includes(ref.trim()));
+    const start = fresh && !exists ? (await runIn(addr, 'git', ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/main', 'refs/remotes/origin/master'])).split('\n')[0]!.trim() || 'HEAD' : '';
+    await runIn(addr, 'git', start ? ['worktree', 'add', '--no-track', '-b', branch, free, start] : ['worktree', 'add', free, branch], { timeout: WORKTREE_MS });
+    await this.rereadCheckout(host ? cloneAddr(host, free) : free);
+  }
+
   /**
    * A new git project: the folder `name` in the home of `host` (null: this
    * machine), made and `git init`ed there, then read like any checkout so the
@@ -3240,6 +3270,31 @@ export class GithubService {
     return fetch;
   }
 
+  /** The worktrees of the repository of the checkout at `addr`, the main one first. `gone`: its folder is no longer there. */
+  private async worktrees(addr: string): Promise<{ addr: string; branch: string | null; gone: boolean }[]> {
+    const { host } = parseCloneAddr(addr);
+    const out = await runIn(addr, 'git', ['worktree', 'list', '--porcelain'], { reason: `worktrees: ${addr}` });
+    return out.split('\n\n').filter((record) => record.trim()).map((record) => {
+      const path = record.match(/^worktree (.+)$/m)![1]!;
+      return { addr: host ? cloneAddr(host, path) : path, branch: record.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? null, gone: /^prunable/m.test(record) };
+    });
+  }
+
+  /** A worktree as the dialogs name it: also one the walks do not list. */
+  private shownWorktree(addr: string): string {
+    return this.whereIs(addr)?.clone.shown ?? parseCloneAddr(addr).path;
+  }
+
+  /** End the terminals of the checkout at `addr`, and forget what the dashboard keeps about its stretch of work. */
+  private async endWork(addr: string): Promise<void> {
+    await killAll(addr);
+    // The log, statuses, TODO list: what the agents kept about the stretch of work that is leaving.
+    await clearWork(addr);
+    // A checkout with no pull request keeps its checklist under its path: it described the branch that left.
+    this.progress.forget(`checkout:${addr}`);
+    this.withTerminals.delete(addr);
+  }
+
   /**
    * Check `branch` out in a clone. Another branch is another stretch of work,
    * and what belongs to this one is asked about in two parts, each in a dialog
@@ -3249,6 +3304,9 @@ export class GithubService {
    */
   private async switchBranch(addr: string, branch: string, leave: BranchLeave): Promise<StretchOfWork | null> {
     const leaving = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() !== branch;
+    // Before any question: git refuses a branch another worktree is on, whatever the answers.
+    const holder = leaving ? (await this.worktrees(addr)).find((tree) => tree.branch === branch) : undefined;
+    if (holder && !holder.gone) throw new Error(`${branch} is checked out in ${this.shownWorktree(holder.addr)}, and git lets only one worktree have a branch. Delete that worktree or change its branch first.`);
     if (leaving && leave.terminals === 'ask') {
       // The artifacts are counted too: their question comes next, and this one says so.
       const [sessions, log, artifacts] = await Promise.all([terminalsOf(addr), heldCooperation(addr), countArtifacts(addr)]);
@@ -3259,17 +3317,12 @@ export class GithubService {
       if (artifacts) return { ask: 'artifacts', sessions: [], artifacts, log: false };
     }
     if (await hasOrigin(addr)) await this.fetchOrigin(addr);
+    // A worktree whose folder was deleted by hand keeps its branch taken until git is told.
+    if (holder) await runIn(addr, 'git', ['worktree', 'remove', '--force', parseCloneAddr(holder.addr).path]);
     await runIn(addr, 'git', ['checkout', branch]);
     // Only now, on the new branch. A fetch that timed out or a checkout git
     // refused leaves the clone where it was — with everything it had.
-    if (leaving && leave.terminals !== 'keep') {
-      await killAll(addr);
-      // The log, statuses, TODO list: what the agents kept about the stretch of work that is leaving.
-      await clearWork(addr);
-      // A checkout with no pull request keeps its checklist under its path: it described the branch that left.
-      this.progress.forget(`checkout:${addr}`);
-      this.withTerminals.delete(addr);
-    }
+    if (leaving && leave.terminals !== 'keep') await this.endWork(addr);
     if (leaving && leave.artifacts !== 'keep') await clearArtifacts(addr);
     return null;
   }
@@ -3283,11 +3336,25 @@ export class GithubService {
   async branches(item: DashItem, fetch: boolean): Promise<CheckoutBranches> {
     const addr = this.cloneAddr(item._checkoutPath ?? '');
     if (fetch && await hasOrigin(addr)) await this.fetchOrigin(addr);
+    const [main, ...linked] = (await this.worktrees(addr)).filter((tree) => !tree.gone);
+    const trees = [main!, ...linked].filter((tree) => tree.addr !== addr);
+    // The other clones of the repository, on every machine: git lets them share a branch, and the user may want to go there instead.
+    const clones = [this.clones, ...this.walks(this.allHosts).map((walk) => walk.index)].flatMap((index) => index.get(item.repo.toLowerCase()) ?? [])
+      .filter((clone) => clone.path !== addr && !trees.some((tree) => tree.addr === clone.path));
+    const choice = (name: string): BranchChoice => {
+      const tree = trees.find((each) => each.branch === name);
+      const key = `checkout\0${tree?.addr}`;
+      return {
+        name, taken: !!tree, deleteKey: tree && tree !== main && this.rows.has(key) ? key : null,
+        at: [...(tree ? [{ addr: tree.addr, shown: this.shownWorktree(tree.addr) }] : []),
+          ...clones.filter((clone) => clone.currentBranch === name).map((clone) => ({ addr: clone.path, shown: clone.shown }))],
+      };
+    };
     const refs = await runIn(addr, 'git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin']);
     const names = [...new Set(refs.split('\n').filter(Boolean).map((ref) => ref.replace(/^refs\/(heads|remotes\/origin)\//, '')))].filter((name) => name !== 'HEAD');
     const head = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
     const first = ['main', 'master'].filter((name) => names.includes(name));
-    return { current: head === 'HEAD' ? null : head, branches: [...first, ...names.filter((name) => !first.includes(name))] };
+    return { current: head === 'HEAD' ? null : head, branches: [...first, ...names.filter((name) => !first.includes(name))].map(choice) };
   }
 
   /** A checkout row's "checkout" dialog picked a branch. What it would end comes back unchanged, for the user to agree to. */
@@ -3299,16 +3366,27 @@ export class GithubService {
     return open;
   }
 
-  /** How many files are changed or untracked in a checkout right now: what its delete question warns about. */
-  async uncommitted(item: DashItem): Promise<number> {
+  /** What a checkout's delete question warns about, as it is right now. */
+  async checkoutLoss(item: DashItem): Promise<CheckoutLoss> {
     const addr = this.cloneAddr(item._checkoutPath ?? '');
-    return (await runIn(addr, 'git', ['--no-optional-locks', 'status', '--porcelain'])).split('\n').filter(Boolean).length;
+    const [status, [main, ...linked], here] = await Promise.all([
+      runIn(addr, 'git', ['--no-optional-locks', 'status', '--porcelain']), this.worktrees(addr), runIn(addr, 'pwd', ['-P']),
+    ]);
+    const own = linked.find((tree) => parseCloneAddr(tree.addr).path === here.trim());
+    return {
+      changedFiles: status.split('\n').filter(Boolean).length,
+      linked: own ? { branch: own.branch, mainAt: this.shownWorktree(main!.addr) } : null,
+      dependents: own ? [] : linked.filter((tree) => !tree.gone).map((tree) => this.shownWorktree(tree.addr)),
+    };
   }
 
   /**
    * Delete a checkout from disk, after its terminals. Only a checkout row's own
    * path, and only when that path IS the top of its working tree: anything
-   * else reaching `rm -rf` here would be a bug, and it fails instead.
+   * else reaching `rm -rf` here would be a bug, and it fails instead. A linked
+   * worktree is removed by git, from the main one: after `rm` its branch would
+   * stay taken. A main one takes its linked ones out of use: their files stay,
+   * and what the dashboard keeps about them goes, as the question said.
    */
   async deleteCheckout(item: DashItem): Promise<void> {
     if (item.section !== 'checkout') throw new Error('Only a checkout can be deleted.');
@@ -3317,10 +3395,19 @@ export class GithubService {
     const top = (await runIn(addr, 'git', ['rev-parse', '--show-toplevel'])).trim();
     const here = (await runIn(addr, 'pwd', ['-P'])).trim();
     if (top !== here) throw new Error(`${path} is not the top of a git checkout (that is ${top}); not deleting it.`);
+    const [main, ...linked] = await this.worktrees(addr);
+    const isLinked = linked.some((tree) => parseCloneAddr(tree.addr).path === here);
     await killAll(addr);
     this.withTerminals.delete(addr);
-    await runIn(addr, 'rm', ['-rf', here]);
+    if (isLinked) await runIn(main!.addr, 'git', ['worktree', 'remove', '--force', here], { timeout: WORKTREE_MS });
+    else await runIn(addr, 'rm', ['-rf', here]);
     await this.rereadCheckout(addr);
+    if (isLinked) return;
+    for (const tree of linked.filter(({ gone }) => !gone)) {
+      await this.endWork(tree.addr);
+      await clearArtifacts(tree.addr);
+      await this.rereadCheckout(tree.addr);
+    }
   }
 
   /**

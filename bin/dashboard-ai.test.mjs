@@ -137,7 +137,8 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   begin('The user picks an option and replies in Questions');
   const picked = await readUpdates(async () => assert.equal((await decisionState(askedId, 'B', '')).state, 'answered'));
   assert.match(picked.text, /^My answer on ".*": B: Review during smoke tests$/);
-  assert.match(picked.told, /B: Review during smoke tests/);
+  assert.doesNotMatch(picked.told, /B: Review during smoke tests/, 'The words are the user\'s message alone');
+  assert.match(picked.told, /`show-next-decision`/);
   assert.doesNotMatch(picked.told, /^Q:/m);
   const answerWith = (...args) => bash(`node scripts/report ${args.map(arg => /\s/.test(arg) ? `"${arg}"` : arg).join(' ')}`, () => run(process.execPath, [join(scripts, 'report'), ...args]));
   assert.match(answerWith('show-next-decision'), /is closed/);
@@ -162,7 +163,8 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   const revisedId = revision.decisions.find(id => id !== askedId);
   const chat = 'Can the full suite run later?';
   const chatResult = await readUpdates(async () => assert.equal((await decisionState(revisedId, '', chat)).questionPending, true));
-  assert.match(chatResult.told, /The user replied "Can the full suite run later\?"/);
+  assert.match(chatResult.text, /Can the full suite run later\?$/);
+  assert.match(chatResult.told, /`answer-question "<your answer>"`/);
   assert.match(stop('The full suite can wait.')[0]?.reason, /answer-question/, 'The turn cannot end while the user waits');
   assert.match(answerWith('answer-question', 'Yes. The full suite can run after the smoke check.'), /with your answer/);
   const again = (await terminalBar(({ questions, decisions }) => questions.length === 3 && !decisions.includes(revisedId))).decisions[0];

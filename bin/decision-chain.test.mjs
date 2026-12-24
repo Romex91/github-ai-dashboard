@@ -15,9 +15,11 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   assert.deepEqual(shown(), ['Colors']);
 
   answer('colors', 'B: Colors B');
-  assert.match(report(['ask', '--report', 'fonts'], 1), /the user answered "Decide: Colors"\. If you don't answer immediately/);
+  assert.match(report(['ask', '--report', 'fonts'], 1), /the user answered "Decide: Colors", and their message is on its way to this chat/);
+  assert.equal(news(''), '', 'No hook hands over the answer before it was typed');
   const told = news();
-  assert.match(told, /^The user picked "B: Colors B" on "Decide: Colors"\.\n\nIf you don't answer immediately without thinking, the user will have to wait! .*`let-user-know-it-needs-time`\. Run one of these with `node .*report`:\n- `answer-question "<your answer>"`: .* Preferred: `from my current understanding <immediate answer>, want me to double-check\?`\n- `show-next-decision`: "Decide: Layout" opens\.\n- `discard-queue`: .*\n- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" closes, and its chat says "On it: <what you do>"\./);
+  assert.match(report(['ask', '--report', 'fonts'], 1), /the user answered "Decide: Colors"\. If you don't answer immediately/);
+  assert.match(told, /^If you don't answer immediately without thinking, the user will have to wait! .*`let-user-know-it-needs-time`\. Run one of these with `node .*report`:\n- `answer-question "<your answer>"`: .* Preferred: `from my current understanding <immediate answer>, want me to double-check\?`\n- `show-next-decision`: "Decide: Layout" opens\.\n- `discard-queue`: .*\n- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" closes, and its chat says "On it: <what you do>"\./);
   assert.equal(news(), '', 'Told once');
   assert.match(report(['show-next-decision']), /"Decide: Layout" is shown/);
   assert.deepEqual(shown(), ['Layout']);
@@ -53,7 +55,7 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   assert.match(ask('fonts'), /^asked /);
   // A note with a pick may be a question too.
   answer('fonts', 'B: Fonts B — Slower?', 'Slower?');
-  assert.match(news(), /^The user picked "B: Fonts B — Slower\?" on "Decide: Fonts"\./);
+  assert.match(news(), /^If you don't answer immediately/);
   assert.match(report(['answer-question', 'No.']), /^asked /);
   answer('fonts', 'B: Fonts B');
   assert.match(report(['discard-queue']), gone);
@@ -75,7 +77,7 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   for (const name of ['colors', 'layout']) writeFileSync(join(folder(name), 'stopped'), 'no answer in 10 seconds');
   rmSync(join(folder('fonts'), 'held'));
   const late = news();
-  assert.match(late, /^The user picked "A: Fonts A" on "Decide: Fonts"\./);
+  assert.match(late, /^"Decide: Fonts" is closed: do what the user picked/);
   assert.match(late, gone);
   assert.match(late, /You made the user wait for 10 seconds\. Please, respond faster the next time\./);
   assert.match(ask('layout'), /^asked /);
@@ -101,7 +103,7 @@ test('a decision the user just answered is not asked again before its agent hear
   answer('colors', 'B: Colors B');
   assert.match(report(['ask', '--report', 'colors'], 1), /the user answered "Decide: Colors"/);
   assert.deepEqual(shown(), []);
-  assert.match(news(), /^The user picked "B: Colors B"/);
+  assert.match(news(), /^If you don't answer immediately/);
   assert.match(ask('colors'), /^asked /);
 });
 
@@ -114,7 +116,7 @@ test('an answer that arrives while the next decision is being queued still waits
   writeFileSync(script, `if [ ! -e '${folder('colors')}/answer' ]; then : > '${folder('colors')}/held'; printf 'A: Colors A' > '${folder('colors')}/answer'; fi\nexec sh "$0.real" "$@"\n`);
   assert.match(ask('layout'), /^queued /);
   assert.ok(has('colors', 'held'), 'The page still waits for the agent');
-  assert.match(news(), /show-next-decision`: "Decide: Layout" opens/);
+  assert.match(news('My answer on "Decide: Colors": A: Colors A'), /show-next-decision`: "Decide: Layout" opens/);
   report(['show-next-decision']);
   assert.deepEqual(shown(), ['Layout']);
 });

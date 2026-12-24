@@ -103,16 +103,20 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   writeFileSync(join(purePick, 'ask'), '{"options":[{"key":"A","name":"Tabs"}]}');
   await api.answer(dir, '20260101-010102-501', 'A: Tabs');
   rmSync(join(purePick, 'held'));
-  // The dashboard typed the last one: the hook hands over the words with what to do, once, and takes no typed answer for a new question.
-  const typed = JSON.stringify({ ...hook, hook_event_name: 'UserPromptSubmit', prompt: 'My answer on "Decide: Menu": Shoud we\nkeep the menu?' });
-  assert.equal(run(process.execPath, ['scripts/hooks/prompt-questions.ts'], typed), '');
-  const told = () => { const out = run(process.execPath, ['scripts/hooks/notices.ts'], typed); return out && JSON.parse(out).hookSpecificOutput.additionalContext; };
-  const notice = told();
-  assert.match(notice, /Q:  First reply  \nA:/);
-  assert.match(notice, /Q: Second reply\nwith a typo teh\nA:/);
-  assert.match(notice, /Q: Shoud we\nkeep the menu\?\nA:/);
-  assert.doesNotMatch(notice, /^Q: A: Tabs/m);
-  assert.doesNotMatch(told(), /First reply|Tabs/, 'Told once');
+  // The user's words reach the agent as their own message alone, typed by the dashboard: the hook adds what to do about it, once, and
+  // says nothing of an answer still on its way (the user, 2026-12-24).
+  const typed = (prompt) => JSON.stringify({ ...hook, hook_event_name: 'UserPromptSubmit', prompt });
+  const told = (prompt, more = {}) => { const out = run(process.execPath, ['scripts/hooks/notices.ts'], JSON.stringify({ ...JSON.parse(typed(prompt)), ...more })); return out && JSON.parse(out).hookSpecificOutput.additionalContext; };
+  const menu = 'My answer on "Pick a layout": A: Tabs — Shoud we\nkeep the menu?';
+  assert.equal(run(process.execPath, ['scripts/hooks/prompt-questions.ts'], typed(menu)), '');
+  assert.doesNotMatch(toolEvent('notices', 'PostToolUse') + told('Go on'), /reply|menu|Tabs/, 'Not typed yet');
+  assert.doesNotMatch(stop('Done.')?.reason ?? '', /reply|menu/, 'Nor asked for at the end of the turn');
+  const thread = /^question=(.*)$/m.exec(readFileSync(join(state, 'artifacts', artifact, 'meta'), 'utf8'))[1];
+  assert.match(told(`My reply on "${thread}":  First reply  `), /Q:  First reply  \nA:/);
+  assert.match(told(`My reply on "${thread}": Second reply\nwith a typo teh`), /Q: Second reply\nwith a typo teh\nA:/);
+  assert.match(told(menu), /Q: Shoud we\nkeep the menu\?\nA:/);
+  assert.match(told('My answer on "Pick only": A: Tabs'), /^"Pick only" is closed: do what the user picked/);
+  assert.doesNotMatch(told(menu), /menu|Tabs/, 'Told once');
   const oneReply = stop('Q:  First reply  \nA: First response.');
   assert.doesNotMatch(oneReply.reason, /First reply/);
   assert.match(oneReply.reason, /Second reply/);
@@ -158,13 +162,21 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   assert.equal(pre('sleep 60; node /x/scripts/report answer-question "Yes"').permissionDecision, 'deny', 'Nothing slow before the answer');
   for (const answer of ['node /x/scripts/report answer-question "Yes"', 'cd /x && node ~/.claude/x/scripts/report let-user-know-it-needs-time "Tests"; npm test', 'node "/x/scripts/report" show-next-decision']) assert.equal(pre(answer), '', answer);
   assert.equal(pre('git status', { agent_id: 'sub' }), '', 'A subagent goes on');
-  // An answer told to a subagent counted as told, and the agent that asked never got it.
-  const afterTool = (more = {}) => run(process.execPath, ['scripts/hooks/notices.ts'], JSON.stringify({ ...hook, hook_event_name: 'PostToolUse', ...more }));
-  rmSync(join(decision, 'answer.told'), { force: true });
-  afterTool({ agent_id: 'sub' });
-  assert.ok(!existsSync(join(decision, 'answer.told')), 'A subagent does not take the answer');
-  afterTool();
-  assert.ok(existsSync(join(decision, 'answer.told')), 'The agent that asked does');
+  // Not typed to it yet: no hook speaks of it.
+  rmSync(join(decision, 'answer.told'));
+  assert.equal(pre('git status'), '');
+  assert.match(told(menu), /^If you don't answer immediately/);
+  assert.equal(pre('git status').permissionDecision, 'deny');
+  // The prompt's hook ran out of time: the next one finds the message in the transcript, sent at a turn's start or in the middle of one.
+  for (const said of [{ type: 'user', message: { content: menu } }, { type: 'attachment', attachment: { type: 'queued_command', prompt: menu } }]) {
+    rmSync(join(decision, 'answer.told'));
+    writeTranscript({ type: 'user', message: { content: 'Go on' } });
+    toolEvent('notices', 'PostToolUse');
+    assert.equal(pre('git status'), '');
+    writeTranscript(said);
+    assert.match(toolEvent('notices', 'PostToolUse'), /If you don't answer immediately/);
+    assert.equal(pre('git status').permissionDecision, 'deny');
+  }
   rmSync(join(decision, 'held'));
   assert.equal(pre('git status'), '', 'Nobody waits');
 

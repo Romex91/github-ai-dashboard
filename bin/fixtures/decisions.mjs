@@ -21,15 +21,17 @@ export function decisions(t) {
     return done.stdout + done.stderr;
   };
   const report = (args, status) => run(process.execPath, ['scripts/report', ...args], status);
-  const news = () => run(process.execPath, ['--input-type=module', '-e', `import { takeUpdates } from './scripts/hooks/questions.ts';
-    process.stdout.write(takeUpdates({ dir: process.env.REPORT_TEST_STATE, terminalId: '' }));`]);
+  // What the dashboard typed last for the user, and what the hook adds to it. After a tool there is no message.
+  let typed = '';
+  const news = (prompt = typed) => run(process.execPath, ['--input-type=module', '-e', `import { takeUpdates } from './scripts/hooks/questions.ts';
+    process.stdout.write(takeUpdates({ dir: process.env.REPORT_TEST_STATE, terminalId: '' }, process.argv[1]));`, prompt]);
   const folder = (name) => join(store, readFileSync(join(dir, 'state/reports', name, 'asking'), 'utf8'));
   const has = (name, mark) => existsSync(join(folder(name), mark));
   const shown = () => readdirSync(store).filter((id) => !['queued', 'answer', 'stopped'].some((mark) => existsSync(join(store, id, mark))))
     .flatMap((id) => /^title=Decide: (.*)$/m.exec(readFileSync(join(store, id, 'meta'), 'utf8'))?.[1] ?? []);
   const ask = (name) => report(['ask', '--report', name]);
   // As the dashboard writes an answer: words are kept apart, and `held` keeps the page open (answer in server/data/artifacts.ts).
-  const answer = (name, text, words = '') => { for (const [mark, said] of [...(words ? [['chat-question', words]] : []), ['held', ''], ['answer', text]]) writeFileSync(join(folder(name), mark), said); };
+  const answer = (name, text, words = '') => { for (const [mark, said] of [...(words ? [['chat-question', words]] : []), ['held', ''], ['answer', text]]) writeFileSync(join(folder(name), mark), said); typed = `My answer on "${/^title=(.*)$/m.exec(readFileSync(join(folder(name), 'meta'), 'utf8'))[1]}": ${text}`; };
   mkdirSync(join(dir, 'state'));
   writeFileSync(join(dir, 'state/dashboard.json'), JSON.stringify({ machine: 'example', port: 7777 }));
   run('git', ['init', '-q']);
@@ -40,5 +42,5 @@ export function decisions(t) {
     for (const key of ['A', 'B']) report(['option', '--report', name, '--letter', key, '--name', `${title} ${key}`, '--summary', key]);
     report(['steps', '--report', name, '--step', 'Open', '--outcomes', 'One,Two']);
   }
-  return { dir, store, report, news, folder, has, shown, ask, answer };
+  return { dir, store, message: () => typed, report, news, folder, has, shown, ask, answer };
 }

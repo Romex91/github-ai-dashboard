@@ -9,7 +9,7 @@ import { decisions } from './fixtures/decisions.mjs';
 const snapshot = new URL('./snapshots/decision-answers.md', import.meta.url);
 
 test('an agent is told what the user answered and what it can do', (t) => {
-  const { dir, report, news, folder, ask, answer } = decisions(t);
+  const { dir, message, report, news, folder, ask, answer } = decisions(t);
   const parts = ['# What an agent gets when the user answers its decision\n\nWritten by `bin/decision-answers.test.mjs` from the real commands. No model is asked. Paths and ids are shortened.'];
   const plain = (text) => text.replaceAll(join(dir, 'scripts'), '<skill>/scripts').replaceAll(dir, '<checkout>').replace(/\b\d{8}-\d{6}-\d+\b/g, '<id>').trim();
   const block = (label, text) => parts.push(`**${label}**\n\n\`\`\`text\n${plain(text) || '(nothing)'}\n\`\`\``);
@@ -19,7 +19,7 @@ test('an agent is told what the user answered and what it can do', (t) => {
     for (const name of ['colors', ...queued]) ask(name);
     answer('colors', says, words);
   };
-  const told = () => block('The agent is told', news());
+  const told = () => { block('Typed into the agent\'s terminal', message()); block('Its hook adds', news()); };
   const run = (args, status) => block(`The agent runs \`report ${args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')}\``, report(args, status));
   const clear = (...names) => names.forEach((name) => report(['withdraw', '--report', name]));
 

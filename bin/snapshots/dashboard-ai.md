@@ -4,7 +4,7 @@ Content delivered to the scripted main agent and prompts supplied by the dashboa
 
 | Model calls | Uncached input | Cache write | Cache read | Output | Cost |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 12 | 24 | 47352 | 5823 | 2511 | $0.2066 |
+| 12 | 24 | 48042 | 5823 | 2397 | $0.2082 |
 
 ## Dashboard startup
 
@@ -808,7 +808,7 @@ added s1
 }
 ```
 
-#### report-ask-sonnet-5.378k-input-tokens-0.199k-output-tokens
+#### report-ask-sonnet-5.723k-input-tokens-0.244k-output-tokens
 
 **System prompt**
 
@@ -994,6 +994,20 @@ GOOD:
 The report: “auth.js — A: if (token). B: if (token && !expired). Note: Expired tokens now trigger sign-in.”
 BAD:
 {"found": ["Use `report code --file auth.js --option-version HEAD --option-version worktree` and target the guard with `report note --target-option 2 --target-line-containing`."]}
+GOOD:
+{"found": []}
+
+## Give today's code option A and the change option B
+
+The report: “A: Ship as PR 1. B: Fold into the QA PR. The diff adds the task, and its marks say A: no task, B: new task.”
+BAD:
+{"found": ["Label the sides “master” and “with the task”, or drop A and B from the marks."]}
+GOOD:
+{"found": ["Swap the options, not the diff: `report option --letter A --name \"Fold into the QA PR\"` and `--letter B --name \"Ship as PR 1\"`. Then the diff adds what B ships."]}
+
+The report: “A: Fold into the QA PR. B: Ship as PR 1. The diff adds the task. Marks: A: not until the last PR, B: ships in PR 1.”
+BAD:
+{"found": ["Swap the options, not the diff: `report option --letter A --name \"Fold into the QA PR\"` and `--letter B --name \"Ship as PR 1\"`. Then the diff adds what B ships."]}
 GOOD:
 {"found": []}
 
@@ -1376,7 +1390,7 @@ added s1
 }
 ```
 
-#### report-ask-sonnet-5.382k-input-tokens-0.168k-output-tokens
+#### report-ask-sonnet-5.727k-input-tokens-0.009k-output-tokens
 
 **System prompt**
 
@@ -1562,6 +1576,20 @@ GOOD:
 The report: “auth.js — A: if (token). B: if (token && !expired). Note: Expired tokens now trigger sign-in.”
 BAD:
 {"found": ["Use `report code --file auth.js --option-version HEAD --option-version worktree` and target the guard with `report note --target-option 2 --target-line-containing`."]}
+GOOD:
+{"found": []}
+
+## Give today's code option A and the change option B
+
+The report: “A: Ship as PR 1. B: Fold into the QA PR. The diff adds the task, and its marks say A: no task, B: new task.”
+BAD:
+{"found": ["Label the sides “master” and “with the task”, or drop A and B from the marks."]}
+GOOD:
+{"found": ["Swap the options, not the diff: `report option --letter A --name \"Fold into the QA PR\"` and `--letter B --name \"Ship as PR 1\"`. Then the diff adds what B ships."]}
+
+The report: “A: Fold into the QA PR. B: Ship as PR 1. The diff adds the task. Marks: A: not until the last PR, B: ships in PR 1.”
+BAD:
+{"found": ["Swap the options, not the diff: `report option --letter A --name \"Fold into the QA PR\"` and `--letter B --name \"Ship as PR 1\"`. Then the diff adds what B ships."]}
 GOOD:
 {"found": []}
 
@@ -2350,7 +2378,7 @@ My answer on "Decide: When should smoke tests run?": B: Review during smoke test
 {
   "hookSpecificOutput": {
     "hookEventName": "UserPromptSubmit",
-    "additionalContext": "The user picked \"B: Review during smoke tests\" on \"Decide: When should smoke tests run?\".\n\nIf you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision`: \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what you do>\"`: \"Decide: When should smoke tests run?\" closes, and its chat says \"On it: <what you do>\". Do the work, then run `ask --report smoke` for a new version, `show-next-decision \"<what you did>\"` or `answer-question \"<what you did>\"`: its chat says \"Done: <what you did>\"."
+    "additionalContext": "If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision`: \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what you do>\"`: \"Decide: When should smoke tests run?\" closes, and its chat says \"On it: <what you do>\". Do the work, then run `ask --report smoke` for a new version, `show-next-decision \"<what you did>\"` or `answer-question \"<what you did>\"`: its chat says \"Done: <what you did>\"."
   }
 }
 ```
@@ -2924,9 +2952,9 @@ You only judge: what the agent is told comes from your findings.
 
 [12:00:40] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
 
-[12:00:40] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
+[12:01:00] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
 
-[12:01:00] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
+[12:01:20] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
 the same report link?
 </user>
 
@@ -3016,7 +3044,7 @@ My answer on "Decide: When should smoke tests run?": Can the full suite run late
 {
   "hookSpecificOutput": {
     "hookEventName": "UserPromptSubmit",
-    "additionalContext": "The user replied \"Can the full suite run later?\" on \"Decide: When should smoke tests run?\".\n\nIf you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision \"<your answer>\"`: the user reads your answer, and \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what you do>\"`: \"Decide: When should smoke tests run?\" closes, and its chat says \"On it: <what you do>\". Do the work, then run `ask --report smoke` for a new version, `show-next-decision \"<what you did>\"` or `answer-question \"<what you did>\"`: its chat says \"Done: <what you did>\"."
+    "additionalContext": "If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node /Users/alex/.claude/skills/github-ai-dashboard-superpowers/scripts/report`:\n- `answer-question \"<your answer>\"`: \"Decide: When should smoke tests run?\" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`\n- `show-next-decision \"<your answer>\"`: the user reads your answer, and \"Decide: When should smoke tests run?\" closes: you have nothing more to ask there.\n- `let-user-know-it-needs-time \"<what you do>\"`: \"Decide: When should smoke tests run?\" closes, and its chat says \"On it: <what you do>\". Do the work, then run `ask --report smoke` for a new version, `show-next-decision \"<what you did>\"` or `answer-question \"<what you did>\"`: its chat says \"Done: <what you did>\"."
   }
 }
 ```
@@ -3592,14 +3620,14 @@ You only judge: what the agent is told comes from your findings.
 
 [12:00:40] USER, on the dashboard, to "Decide: When should smoke tests run?": B: Review during smoke tests
 
-[12:00:40] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
+[12:01:00] USER: My answer on "Decide: When should smoke tests run?": B: Review during smoke tests
 
-[12:01:00] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
+[12:01:20] USER: My reply on "ChatGBT, do saved report links still open?": Shoud I reopen
 the same report link?
 
-[12:01:20] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
+[12:01:40] USER, on the dashboard, to "Decide: When should smoke tests run?": Can the full suite run later?
 
-[12:01:20] USER: My answer on "Decide: When should smoke tests run?": Can the full suite run later?
+[12:01:40] USER: My answer on "Decide: When should smoke tests run?": Can the full suite run later?
 </user>
 
 <pending-decisions>

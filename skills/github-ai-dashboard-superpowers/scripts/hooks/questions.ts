@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
-import { chainOf, demand, takeTimeout, type Chain } from './chain.ts';
+import { chainOf, demand, heard, takeTimeout, type Chain } from './chain.ts';
 import { judgePrompt } from './checks.ts';
 import { readCheck } from './rules.ts';
 
@@ -146,7 +146,8 @@ export function publishTranscriptAnswers(where: Terminal, cwd: string, transcrip
   const artifacts = terminalArtifacts(where);
   const questions = registeredQuestions(where, artifacts);
   const published = new Map(artifacts.map(a => [a.meta.question_id, a.meta.answer_source]));
-  const pending = () => questions.filter(q => !published.has(q.id));
+  // A reply still on its way to the agent is not asked of it.
+  const pending = () => questions.filter(q => !published.has(q.id) && (!q.notice || existsSync(q.notice)));
   if (!pending().length) return [];
   const message = (text: string, at: number) => {
     const source = digest(JSON.stringify([at, text]));
@@ -207,22 +208,44 @@ export function publishAnswer(where: Terminal, cwd: string, question: Question, 
 /** The question registered for the user's words on the held decision. */
 export const heldId = ({ held }: Pick<Chain, 'held'>): string => held ? `chat-${basename(held.folder)}` : '';
 
-/** Called by notices.ts and the stop hook. A notice never marks a question answered. */
-export function takeUpdates(where: Where): string {
-  const chain = chainOf(where.dir, where.terminalId);
-  const wanted = demand(chain);
+const squeeze = (words: string): string => words.replace(/\s+/g, '');
+/** What the dashboard typed for the user in this session, as Claude Code wrote it down: at a turn's start, or in the middle of one. */
+function typedBefore(transcript: string): string[] {
+  return read(transcript).split('\n').filter(line => line.includes('My answer on ') || line.includes('My reply on ')).flatMap(line => {
+    let entry;
+    try { entry = JSON.parse(line); } catch { return []; } // The transcript may still be receiving this line.
+    const content = entry.type === 'user' ? entry.message?.content : entry.attachment?.type === 'queued_command' ? entry.attachment.prompt : '';
+    return typeof content === 'string' ? [content] : (content ?? []).filter((part: { type: string }) => part.type === 'text').map((part: { text: string }) => part.text);
+  });
+}
+/**
+ * Called by notices.ts. The user's picks and replies reach the agent as their own message alone, typed by the dashboard
+ * (tellAgent in github-service.ts), never in a hook's words: Claude Code's permission check does not take those for the
+ * user's, and asks them again (the user, 2026-12-24). So a message sent is what tells an answer, `prompt` or one of
+ * the `transcript` (on a busy machine the prompt's own hook ran out of its 30 s, 2026-12-24): it gets its `.told` file,
+ * which takes it out of the dashboard's outbox, and the agent hears here what to do about it.
+ */
+export function takeUpdates(where: Where, prompt = '', transcript = ''): string {
+  let all: Set<string> | undefined;
+  // Read only when an answer waits for it.
+  const sent = (words: string): boolean => (all ??= new Set([prompt, ...typedBefore(transcript)].map(squeeze))).has(squeeze(words));
   const picks = terminalArtifacts(where).flatMap(({ folder, meta }) => {
     if (!existsSync(join(folder, 'ask')) || !existsSync(join(folder, 'answer')) || existsSync(join(folder, 'answer.told'))) return [];
-    writeFileSync(join(folder, 'answer.told'), '');
     const answer = read(join(folder, 'answer'));
-    const pick = isPick(folder, answer);
-    // Told late, next to the user's next message, a bare line was overlooked and the decision asked again (2026-12-23).
-    const closed = pick && !wanted ? ' That decision is closed: do what they picked, and never ask it again or add to it. A new change is a new decision, without what they turned down.' : '';
-    return [`The user ${pick ? 'picked' : 'replied'} "${answer}" on "${meta.title}".${closed}`];
+    if (!sent(`My answer on "${meta.title}": ${answer}`)) return [];
+    writeFileSync(join(folder, 'answer.told'), '');
+    // The words typed with it are the same message.
+    if (existsSync(join(folder, 'chat-question'))) writeFileSync(join(folder, 'chat-question.told'), '');
+    return [{ folder, title: meta.title, pick: isPick(folder, answer) }];
   });
-  const questions = pendingQuestions(where).filter(q => q.notice && !existsSync(q.notice));
-  for (const q of questions) writeFileSync(q.notice!, '');
+  const chain = chainOf(where.dir, where.terminalId);
+  const wanted = heard(chain) ? demand(chain) : '';
+  // Next to other work, a bare pick was overlooked and the decision asked again (2026-12-23).
+  const closed = wanted ? [] : picks.filter(({ pick }) => pick).map(({ title }) => `"${title}" is closed: do what the user picked, and never ask it again or add to it. A new change is a new decision, without what they turned down.`);
+  const asked = pendingQuestions(where).filter(q => picks.some(({ folder }) => q.id === `chat-${basename(folder)}`)
+    || (q.thread && !existsSync(q.notice!) && sent(`My reply on "${q.thread.title}": ${q.text}`)));
+  for (const q of asked) writeFileSync(q.notice!, '');
   // Words on the held decision are answered with a command: it opens the decision again.
-  const elsewhere = questions.filter(q => !wanted || q.id !== heldId(chain));
-  return [...picks, picks.length ? wanted : '', takeTimeout(where.dir, where.terminalId), responseFormat(elsewhere)].filter(Boolean).join('\n\n');
+  const elsewhere = asked.filter(q => !wanted || q.id !== heldId(chain));
+  return [...closed, picks.length ? wanted : '', takeTimeout(where.dir, where.terminalId), responseFormat(elsewhere)].filter(Boolean).join('\n\n');
 }

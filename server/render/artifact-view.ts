@@ -340,7 +340,7 @@ export function answerDialogHost(): string {
  * the agent that answered (`replyTo`), and the thread comes back with it. Its
  * cross is a dialog's cross, so Esc closes it (ESC_CLOSES).
  */
-export function answerDialog(thread: QuestionThread, query: string): string {
+export function answerDialog(thread: QuestionThread, query: string, live: boolean): string {
   const { row: { checkout, artifact }, posts } = thread;
   return (
     `<div id="q-modal" class="q-modal" data-testid="q-modal">`
@@ -348,17 +348,21 @@ export function answerDialog(thread: QuestionThread, query: string): string {
       + threadView(artifact.question, posts, thread.row.terminated ? null : {
         send: `@post('${href('/api/question-reply', { checkout, id: artifact.id }, query)}', {filterSignals: {include: /^_qReply$/, exclude: /^$/}})`,
         signal: '_qReply', hint: 'Reply: the agent that answered must answer it',
-      }, '', threadId(thread.row))
+      }, '', threadId(thread.row), live ? threadLive(thread, query) : '')
     + `</div>`
   );
 }
 
-/** A question's thread, the same id for all its answers: what the live stream draws again when the next answer comes. */
+/** The stream a waiting thread holds open: it brings the thread with the agent's answer, on every page the dialog opens on. */
+const threadLive = ({ row: { checkout, artifact } }: QuestionThread, query: string): string =>
+  `@get('${href('/api/question-live', { checkout, id: artifact.id }, query)}', {requestCancellation: 'cleanup', retryMaxCount: Infinity})`;
+
+/** A question's thread, the same id for all its answers: what its stream draws again when the next answer comes. */
 const threadId = ({ addr, artifact }: ArtifactRow): string => `qa-thread-${rowSlot(`${addr}\n${artifact.terminalId}\n${artifact.question}`)}`;
 
 /** A question's thread without its reply box, for an open dialog of it: a new answer is in, and the spinner goes. */
-export function threadPatch(thread: QuestionThread): string {
-  return threadView(thread.row.artifact.question, thread.posts, null, '', threadId(thread.row));
+export function threadPatch(thread: QuestionThread, query: string): string {
+  return threadView(thread.row.artifact.question, thread.posts, null, '', threadId(thread.row), threadLive(thread, query));
 }
 
 /** Where a thread's box sends what is typed: `send` is the request (it reads `signal`), run only when something was typed. */
@@ -370,9 +374,10 @@ export interface ThreadReply { send: string; signal: string; hint: string }
  * write in. The ONE view of it: a question's dialog, and a decision report's
  * "Chat about it" (reportChatPage). Keyed as Claude Code's prompt: Enter
  * sends; Shift+Enter, Alt+Enter, or Enter after a \ at the end (which it
- * replaces) is a new line. No box when nothing can be sent.
+ * replaces) is a new line. No box when nothing can be sent. `live` runs
+ * for as long as the thread shows that it waits for the agent.
  */
-export function threadView(question: string | null, posts: QuestionThread['posts'], reply: ThreadReply | null, empty = '', id = ''): string {
+export function threadView(question: string | null, posts: QuestionThread['posts'], reply: ThreadReply | null, empty = '', id = '', live = ''): string {
   const send = reply && `$${reply.signal}.trim() && ${reply.send}`;
   return (
     `<article class="md qa" data-testid="question-whole"${id ? ` id="${id}"` : ''}>`
@@ -383,7 +388,7 @@ export function threadView(question: string | null, posts: QuestionThread['posts
           + `<div>${post.version ? `<div class="qa-version">version ${post.version}</div>` : ''}${markdown(post.text)}</div>`
         + `</div>`).join('') : empty && `<p class="qa-empty">${escapeHtml(empty)}</p>`)
       // The user spoke last: the agent has not answered yet, and the thread says it is waiting.
-      + (posts.some(post => post.pending === true) ? `<div class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</div>` : '')
+      + (posts.some(post => post.pending === true) ? `<div class="qa-wait" data-testid="question-waiting"${live ? ` data-init="${attr(live)}"` : ''}><span class="qa-spinner"></span> waiting for the agent…</div>` : '')
     + `</article>`
     + (reply && send ? `<div class="qa-reply">`
       + `<textarea data-testid="question-reply" rows="3" placeholder="${attr(reply.hint)}" data-bind:${reply.signal.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`

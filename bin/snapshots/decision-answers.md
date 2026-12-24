@@ -4,11 +4,15 @@ Written by `bin/decision-answers.test.mjs` from the real commands. No model is a
 
 ## The user picks, and two decisions are queued
 
-**The agent is told**
+**Typed into the agent's terminal**
 
 ```text
-The user picked "B: Colors B" on "Decide: Colors".
+My answer on "Decide: Colors": B: Colors B
+```
 
+**Its hook adds**
+
+```text
 If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision`: "Decide: Layout" opens.
@@ -24,11 +28,15 @@ If you don't answer immediately without thinking, the user will have to wait! To
 
 ## The user picks with a note
 
-**The agent is told**
+**Typed into the agent's terminal**
 
 ```text
-The user picked "B: Colors B — Does it work in dark mode?" on "Decide: Colors".
+My answer on "Decide: Colors": B: Colors B — Does it work in dark mode?
+```
 
+**Its hook adds**
+
+```text
 If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Layout" opens.
@@ -46,11 +54,15 @@ The answer reaches you by itself: go on with other work, or end your turn.
 
 ## The user types instead of picking, and the agent needs time
 
-**The agent is told**
+**Typed into the agent's terminal**
 
 ```text
-The user replied "Show me a third option" on "Decide: Colors".
+My answer on "Decide: Colors": Show me a third option
+```
 
+**Its hook adds**
+
+```text
 If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Layout" opens.
@@ -76,11 +88,15 @@ The answer reaches you by itself: go on with other work, or end your turn.
 
 ## The user types what to do, and there is nothing more to decide
 
-**The agent is told**
+**Typed into the agent's terminal**
 
 ```text
-The user replied "Repeat every question" on "Decide: Colors".
+My answer on "Decide: Colors": Repeat every question
+```
 
+**Its hook adds**
+
+```text
 If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Colors" closes: you have nothing more to ask there.
@@ -101,11 +117,15 @@ report: refused, nothing changed: report show-next-decision takes one text in qu
 
 ## The answer makes the queued decisions outdated
 
-**The agent is told**
+**Typed into the agent's terminal**
 
 ```text
-The user picked "A: Colors A" on "Decide: Colors".
+My answer on "Decide: Colors": A: Colors A
+```
 
+**Its hook adds**
+
+```text
 If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision`: "Decide: Layout" opens.
@@ -121,11 +141,15 @@ If you don't answer immediately without thinking, the user will have to wait! To
 
 ## Nothing is queued
 
-**The agent is told**
+**Typed into the agent's terminal**
 
 ```text
-The user picked "A: Colors A" on "Decide: Colors".
+My answer on "Decide: Colors": A: Colors A
+```
 
+**Its hook adds**
+
+```text
 If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
 - `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
 - `show-next-decision`: "Decide: Colors" closes: you have nothing more to ask there.
@@ -140,10 +164,16 @@ If you don't answer immediately without thinking, the user will have to wait! To
 
 ## The agent says nothing for 10 seconds after a pick without words
 
-**The agent is told**
+**Typed into the agent's terminal**
 
 ```text
-The user picked "A: Colors A" on "Decide: Colors". That decision is closed: do what they picked, and never ask it again or add to it. A new change is a new decision, without what they turned down.
+My answer on "Decide: Colors": A: Colors A
+```
+
+**Its hook adds**
+
+```text
+"Decide: Colors" is closed: do what the user picked, and never ask it again or add to it. A new change is a new decision, without what they turned down.
 
 "Decide: Layout", "Decide: Fonts" were discarded, queue them again using `report ask --report layout`, `report ask --report fonts` if you want them to reach the user.
 

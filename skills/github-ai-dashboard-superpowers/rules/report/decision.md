@@ -176,6 +176,20 @@ BAD:
 GOOD:
 {"found": []}
 
+## Give today's code option A and the change option B
+
+The report: “A: Ship as PR 1. B: Fold into the QA PR. The diff adds the task, and its marks say A: no task, B: new task.”
+BAD:
+{"found": ["Label the sides “master” and “with the task”, or drop A and B from the marks."]}
+GOOD:
+{"found": ["Swap the options, not the diff: `report option --letter A --name \"Fold into the QA PR\"` and `--letter B --name \"Ship as PR 1\"`. Then the diff adds what B ships."]}
+
+The report: “A: Fold into the QA PR. B: Ship as PR 1. The diff adds the task. Marks: A: not until the last PR, B: ships in PR 1.”
+BAD:
+{"found": ["Swap the options, not the diff: `report option --letter A --name \"Fold into the QA PR\"` and `--letter B --name \"Ship as PR 1\"`. Then the diff adds what B ships."]}
+GOOD:
+{"found": []}
+
 ## Show generated text as a file diff or measure its effect
 
 The report: “The console screenshot shows the AI judge’s answer.”

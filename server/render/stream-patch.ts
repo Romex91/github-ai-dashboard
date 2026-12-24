@@ -93,7 +93,7 @@ function patchDetails(patch: Patcher, item: DashItem, ctx: RowCtx): void {
     // A PR row keeps the chips of its clones: the verdict redraws the cell they sit in.
     const slot = item.section === 'checkout' ? undefined : cloneDecorations(ctx, item.clones ?? []).chips;
     patch.patchElements(cell(item, ctx, 'branch-col', branchCell(ctx.i, branch ? branchName(ctx.i, branch) + chips : chips, false, slot)));
-    patch.patchElements(cell(item, ctx, 'ci-col', ciCell(ctx.i, ai?.failing ?? [])));
+    patch.patchElements(cell(item, ctx, 'ci-col', ciCell(ctx.i, ai?.failing ?? [], false, rowKindOf(item) === 'Pr' && ai?.ci === 'none')));
   }
   if (item.section === 'checkout') {
     // A checkout row IS its clone: it was painted with its path, chips and

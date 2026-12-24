@@ -349,14 +349,15 @@ export function branchCell(index: number, inner: string, loading = false, chips 
   return `<td class="branch-col${attr(loading ? ' status-loading' : '')}" id="branch-${index}" data-testid="branch">${inner}${chips}</td>`;
 }
 
-export function ciCell(index: number, failing?: FailingCheck[] | null, loading = false): string {
+/** `none`: this pull request has no checks at all, said with a dash; a row without one has checks that do not fail. */
+export function ciCell(index: number, failing?: FailingCheck[] | null, loading = false, none = false): string {
   if (loading) return `<td class="ci-col status-loading" id="ci-${index}" data-testid="ci">queued...</td>`;
   const inner = (failing ?? []).map(check => {
     const name = escapeHtml((check.name || check.context || 'ci').replace(/^ci\/circleci:\s*/i, ''));
     const url = check.detailsUrl || check.targetUrl || '';
-    return url ? `<a class="ci-link" href="${escapeHtml(url)}">${name}</a>` : `<span class="ci-link">${name}</span>`;
-  }).join(`<br/>`);
-  return `<td class="ci-col" id="ci-${index}" data-testid="ci">${inner}</td>`;
+    return url ? `<a class="ci-link" href="${escapeHtml(url)}" title="${name}">${name}</a>` : `<span class="ci-link" title="${name}">${name}</span>`;
+  }).join('');
+  return `<td class="ci-col" id="ci-${index}" data-testid="ci">${none ? '<span class="ci-none" title="No checks">–</span>' : inner}</td>`;
 }
 
 /**
@@ -455,7 +456,7 @@ export function statusCell(item: DashItem, ctx: RowCtx, failed = false): string 
       + `<br/>`
       + `<span id="inline-actions-${i}" data-testid="inline-actions">${rowActions(item, ctx)}</span> `
       + `${archiveBtn} `
-      + (item.section === 'checkout' ? checkoutActions(key, query) : '')
+      + (item.section === 'checkout' ? checkoutActions(key, !!item._checkoutLinked, query) : '')
       + (showCheckout ? `<span class="action-btn action-btn-accent" data-testid="checkout-btn" data-on:click="$_dialogFor = ${attr(jsString(key))}; $_dialogReady = false; $_dialogOpen = true; ${attr(pickerGet(key, query))}">checkout</span>` : '')
       + toastSlot(`p${i}`)
     + `</td>`
@@ -739,7 +740,9 @@ export const ROW_CSS = `
         .days-good { color: #3fb950; }
         .days-warning { color: #d29922; }
         .days-bad { color: #f85149; }
-        .ci-link { color: #f85149; font-size: 11px; }
+        /* One line per failed job, so their number shows at a glance: a long name is cut, and whole in its tooltip (the user, 2026-12-24). */
+        .ci-link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f85149; font-size: 11px; }
+        .ci-none { color: #6e7681; }
         .branch-name { cursor: pointer; color: #8b949e; }
         .branch-name:hover { color: #58a6ff; }
         .copy-toast { position: absolute; bottom: 100%; left: 0; background: #1a3a1a; border: 1px solid #3fb950; border-radius: 4px; padding: 2px 8px; color: #3fb950; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
@@ -884,7 +887,7 @@ export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAutho
         + `</td>`,
         'branch-col': pr.ai ? branchCell(i, branchName(i, pr.ai.branch), false, clone.chips) : branchCell(i, 'queued...', true, clone.chips),
         'status-col': statusCell(pr, ctx),
-        'ci-col': pr.ai ? ciCell(i, pr.ai.failing) : ciCell(i, null, true),
+        'ci-col': pr.ai ? ciCell(i, pr.ai.failing, false, pr.ai.ci === 'none') : ciCell(i, null, true),
         'days-col': daysCell(null, pr),
       })
     + `</tr>`

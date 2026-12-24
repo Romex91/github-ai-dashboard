@@ -15,7 +15,7 @@ function shownPath(shown: string): string {
   return `<span class="${hostClass(name)}">${escapeHtml(name)}</span>:${escapeHtml(path)}`;
 }
 
-function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, vscode: boolean, n: number): string {
+function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, vscode: boolean, n: number, worktreeAt: string | undefined): string {
   // The dialog spells the dirty chip out; the row version is terser.
   const chips = cloneChips(clone, (count) => `dirty: ${count} file${count !== 1 ? 's' : ''}`);
 
@@ -40,6 +40,13 @@ function cloneRow(clone: ScannedClone, branch: string, key: string, query: strin
     );
   } else {
     actions = chip('ready', 'green');
+  }
+
+  // The clone keeps its branch and its files: the PR's branch goes in a folder of its own.
+  if (worktreeAt) {
+    actions += ` <button class="dlg-btn" data-testid="dlg-worktree" data-indicator="_worktree${n}" data-attr:disabled="$_worktree${n}"`
+      + ` title="${attr(`In ${parseCloneAddr(worktreeAt).path}`)}" data-text="$_worktree${n} ? 'Creating…' : 'Create worktree'"`
+      + ` data-on:click="${attr(`@post('${href('/api/worktree-create', { key, from: clone.path, path: worktreeAt }, query)}')`)}">Create worktree</button>`;
   }
 
   return (
@@ -105,7 +112,7 @@ export function repoPicker(data: PickerData): string {
       `<div class="dlg-host ${hostClass(name)}" data-testid="dlg-host">`
         + `<div class="dlg-host-head"><span class="dlg-host-label">${PC_ICON}${hostName(name)}</span> ${hostLoadLine(host)}${here}</div>`
         + (mine.length
-          ? `<ul class="dlg-clone-list">${mine.map(({ clone, n }) => cloneRow(clone, branch, data.key, data.query, data.vscode, n)).join('')}</ul>`
+          ? `<ul class="dlg-clone-list">${mine.map(({ clone, n }) => cloneRow(clone, branch, data.key, data.query, data.vscode, n, branch && !mine.some((each) => each.clone.onPRBranch) ? target : undefined)).join('')}</ul>`
           : `<div class="dlg-empty">No clone of ${escapeHtml(data.repo)} here.</div>`)
       + `</div>`
     );

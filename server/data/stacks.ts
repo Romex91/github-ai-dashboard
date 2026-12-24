@@ -10,8 +10,9 @@
 //   checkout (its `stacks[].number` is GitHub's stack number once submitted).
 //   Read from the checkouts of this machine only; an ssh host's are not read.
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { gitDirs } from '../lib/git-dir.ts';
 import { gh } from '../lib/helpers.ts';
 import { parseCloneAddr, type CloneIndex, type GithubItem, type PrStack } from '../../shared/types.ts';
 
@@ -58,24 +59,13 @@ interface LocalStack { number: number | null; base: string; prs: number[] }
 
 interface StackFile { stacks?: { number?: number; trunk?: { branch?: string }; branches?: { pullRequest?: { number?: number } }[] }[] }
 
-/** The git directory a checkout shares with its worktrees, where `gh stack` keeps its file. Null when there is none. */
-function commonGitDir(path: string): string | null {
-  const dotGit = join(path, '.git');
-  if (!existsSync(dotGit)) return null;
-  if (statSync(dotGit).isDirectory()) return dotGit;
-  // A worktree: `.git` is a file naming its own git dir, which names the shared one.
-  const own = resolve(path, readFileSync(dotGit, 'utf8').replace(/^gitdir:\s*/, '').trim());
-  const common = join(own, 'commondir');
-  return existsSync(common) ? resolve(own, readFileSync(common, 'utf8').trim()) : dirname(dirname(own));
-}
-
 /** Every stack `gh stack` keeps in the checkouts of `repo` on this machine. A file shared by worktrees is read once. */
 function localStacks(clones: CloneIndex, repo: string): LocalStack[] {
   const files = new Set<string>();
   // The index is keyed by the repo lowercased (repo-scan.ts).
   for (const clone of clones.get(repo.toLowerCase()) ?? []) {
     const { host, path } = parseCloneAddr(clone.path);
-    const dir = host === null ? commonGitDir(path) : null;
+    const dir = host === null ? gitDirs(path)?.common : null;
     if (dir && existsSync(join(dir, 'gh-stack'))) files.add(join(dir, 'gh-stack'));
   }
   return [...files].flatMap((file) => (JSON.parse(readFileSync(file, 'utf8')) as StackFile).stacks ?? [])

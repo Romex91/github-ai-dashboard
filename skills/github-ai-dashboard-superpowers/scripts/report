@@ -9,7 +9,7 @@ import { inflateSync } from 'node:zlib';
 import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chainOf, demand, discarded, DONE, isChoice, keep, placeOf, promise, release, saysToo, show, stop, takeTimeout } from './hooks/chain.ts';
+import { chainOf, demand, discarded, DONE, heard, isChoice, keep, placeOf, promise, release, saysToo, show, stop, takeTimeout } from './hooks/chain.ts';
 import { heldId, publishAnswer } from './hooks/questions.ts';
 
 const HELP = `report — build a report for the user one call at a time, then attach it.
@@ -203,7 +203,8 @@ function postDecision(slug, out, title, ask, queued, chatSince) {
  * And not before its agent heard the answer: it would ask what the user just picked (2026-12-23).
  */
 function refuseOver(chain, slug) {
-  if (chain.held && (chain.held.report === slug ? !existsSync(join(chain.held.folder, 'answer.told')) : chain.queue.length)) refuse(`the user answered "${chain.held.title}". ${demand(chain)}`);
+  if (chain.held && !heard(chain) && (chain.held.report === slug || chain.queue.length)) refuse(`the user answered "${chain.held.title}", and their message is on its way to this chat. Read it first: go on with other work, or end your turn`);
+  if (chain.held && chain.held.report !== slug && chain.queue.length) refuse(`the user answered "${chain.held.title}". ${demand(chain)}`);
 }
 
 /** What the agent does about the user's answer (CHOICES in hooks/chain.ts). */

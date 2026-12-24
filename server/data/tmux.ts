@@ -21,7 +21,7 @@ import { prompts } from './prompts.ts';
 import { keepPasted } from './checkout-dir.ts';
 import { rememberSent, sentSubject } from './sent-prompts.ts';
 import { holds, readBox, type Box } from './claude-box.ts';
-import { parseCloneAddr, type TmuxSession } from '../../shared/types.ts';
+import { parseCloneAddr, type DraftAside, type TmuxSession } from '../../shared/types.ts';
 import type { Look } from './terminal-activity.ts';
 import type { Agent } from './cooperation.ts';
 
@@ -327,36 +327,116 @@ const PIECES = /.{1,300}/gu;
  * user, 2026-12-23): then it is their word, for the agent and for auto mode. A draft of theirs is put aside first
  * (Ctrl+S), and Claude Code puts it back once the message is sent. False, with nothing sent, when that is not safe:
  * no input box (a permission question, a shell), a second draft put aside already, or the user typing right now.
- * The skill's hook (notices.ts) then tells the agent at its next step.
+ * The outbox (outbox.ts) then tries again.
  */
 export async function typeToAgent(addr: string, key: string, text: string): Promise<boolean> {
   const { host } = parseCloneAddr(addr);
   const found = (await panes(host)).find((each) => `${each.id}@${each.created}` === key);
-  if (!found) return false;
-  // A client that reads, for as long as this types: with only stuck ones (a laptop asleep) the screen is an old one.
-  const reader = controlClient(host, found.id);
-  try {
-    await new Promise<void>((resolve, reject) => {
-      reader.stdout!.once('data', () => resolve()).resume();
-      reader.once('error', reject).once('close', () => resolve());
-    });
-    return await typeInBox(host, found.pane, text);
-  } finally {
-    reader.stdin!.end();
-    reader.kill();
-  }
+  return found ? drawn(host, found, () => typeInBox(host, found.pane, text)) : false;
 }
 
-/** typeToAgent, once the screen of `pane` is sure to be drawn. */
-async function typeInBox(host: string | null, pane: string, text: string): Promise<boolean> {
+/** `act` on the input box of a terminal, whose screen is sure to be drawn meanwhile. One at a time in a terminal, or two mix in its box. */
+function drawn<T>(host: string | null, { id, pane }: Pick<Pane, 'id' | 'pane'>, act: () => Promise<T>): Promise<T> {
+  const at = paneKey(host, pane);
+  const turn = (inBox.get(at) ?? Promise.resolve()).then(async () => {
+    // A client that reads, for as long as this acts: with only stuck ones (a laptop asleep) the screen is an old one.
+    const reader = controlClient(host, id);
+    // eslint-disable-next-line no-restricted-syntax -- no catch: an error goes on up, only the client is closed first.
+    try {
+      await new Promise<void>((resolve, reject) => {
+        reader.stdout!.once('data', () => resolve()).resume();
+        reader.once('error', reject).once('close', () => resolve());
+      });
+      return await act();
+    } finally {
+      reader.stdin!.end();
+      reader.kill();
+    }
+  });
+  // Claude Code puts a draft back a moment after the message was sent: until then its warning would only flash.
+  const over = turn.then(() => {}, () => {}).then(() => new Promise<void>((resolve) => { setTimeout(resolve, SETTLED_MS).unref(); }));
+  const last = over.then(() => { if (inBox.get(at) === last) inBox.delete(at); });
+  inBox.set(at, last);
+  return turn;
+}
+
+const paneKey = (host: string | null, pane: string): string => `${host ?? ''} ${pane}`;
+/** The terminals whose input box the dashboard is working in, each until the last such act is over. */
+const inBox = new Map<string, Promise<void>>();
+const SETTLED_MS = 1500;
+
+/** What the input box of a terminal shown on a page was last seen to hold. */
+interface SeenBox extends Box {
+  /** What the draft put aside says; '' when it was put aside unseen. */
+  draft: string;
+  /** What a Ctrl+S would put aside: the box as it was before it went empty. */
+  next: string;
+  /** The page sent a Ctrl+S with text in the box, or any other key, since the box was last seen. */
+  put: boolean;
+  keys: boolean;
+}
+const seenBoxes = new Map<string, SeenBox>();
+const UNSEEN: SeenBox = { text: '', stashed: false, draft: '', next: '', put: false, keys: false };
+
+/** Claude Code shows that a draft is put aside, never what it says: that is what the box held right before. */
+function noteBox(at: string, box: Box | null): void {
+  if (!box || inBox.has(at)) return;
+  const was = seenBoxes.get(at) ?? UNSEEN;
+  const draft = !box.stashed ? '' : !was.stashed || was.put ? was.next
+    // The box went empty with no key from here: cleared in another program, or a Ctrl+S there put its text in the draft's place.
+    : was.text && !box.text && !was.keys ? '' : was.draft;
+  seenBoxes.set(at, { ...box, draft, next: box.stashed ? '' : box.text || (was.put ? was.next : ''), put: false, keys: false });
+}
+
+/** The drafts put aside in the terminals of a checkout that a page shows, by session id: null for none. */
+export function draftsAside(addr: string): Record<string, DraftAside | null> {
+  return Object.fromEntries([...attached].filter(([sid]) => checkouts.get(sid) === addr).map(([, { session, at }]) => {
+    const seen = seenBoxes.get(at);
+    return [session, seen?.stashed ? { text: seen.draft, room: !seen.text } : null];
+  }));
+}
+
+/**
+ * Puts the draft put aside in a terminal back into its input box, or drops it. Ctrl+S in an empty box brings it back; with
+ * text in the box it takes the draft's place. So a draft is dropped by putting the box's text aside, and taking that back.
+ */
+export async function settleDraft(addr: string, id: string, drop: boolean): Promise<void> {
+  const { host } = parseCloneAddr(addr);
+  const session = await requireSession(addr, id);
+  await drawn(host, session, async () => {
+    const { look, until, press } = await boxIn(host, session.pane);
+    const step = async (keys: string, seen: BoxLook, ready: (box: Box) => boolean): Promise<BoxLook> => {
+      await press(keys, seen);
+      const next = await until(ready);
+      if (!next) throw new Error('The input box changed meanwhile. BoxLook at the terminal, and try again.');
+      return next;
+    };
+    const now = await look();
+    if (!now.box?.stashed) throw new Error('No draft is put aside in this terminal any more.');
+    if (!drop) {
+      if (now.box.text) throw new Error('There is text in the input box. Send or clear it first: it would take the place of the draft.');
+      await step('C-s', now, (box) => !!box.text && !box.stashed);
+      return;
+    }
+    const empty = !now.box.text;
+    const held = empty ? await step('x', now, (box) => box.text === 'x') : now;
+    const aside = await step('C-s', held, (box) => !box.text && box.stashed);
+    const back = await step('C-s', aside, (box) => !!box.text && !box.stashed);
+    if (empty) await step('BSpace', back, (box) => !box.text);
+  });
+  seenBoxes.delete(paneKey(host, session.pane));
+}
+
+/** The input box of the Claude Code in `pane`: read, waited for, and pressed on. */
+interface BoxLook { box: Box | null; cursor: string }
+async function boxIn(host: string | null, pane: string): Promise<{ look: () => Promise<BoxLook>; until: (ready: (box: Box) => boolean) => Promise<BoxLook | null>; press: (keys: string, seen: BoxLook) => Promise<string> }> {
   // Scrolled up, tmux takes the keys itself: back to the bottom first.
   await tmux(host, ['if-shell', '-t', pane, '-F', '#{pane_in_mode}', `send-keys -t ${pane} -X cancel`], 'leave the scrollback of an agent');
-  interface Look { box: Box | null; cursor: string }
-  const look = async (): Promise<Look> => {
+  const look = async (): Promise<BoxLook> => {
     const [cursor = '', ...screen] = (await tmux(host, ['display-message', '-p', '-t', pane, '#{cursor_x},#{cursor_y}', ';', 'capture-pane', '-e', '-p', '-t', pane], 'read the input box of an agent')).split('\n');
     return { box: readBox(screen.join('\n')), cursor };
   };
-  const until = async (ready: (box: Box) => boolean): Promise<Look | null> => {
+  const until = async (ready: (box: Box) => boolean): Promise<BoxLook | null> => {
     for (const end = Date.now() + DRAWN_MS; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, LOOK_MS))) {
       const now = await look();
       if (now.box && ready(now.box)) return now;
@@ -364,8 +444,14 @@ async function typeInBox(host: string | null, pane: string, text: string): Promi
     return null;
   };
   // Pressed only while the cursor is where the look found it: tmux checks and presses in one go, so a key of the user's in between stops it.
-  const press = (keys: string, { cursor }: Look): Promise<string> =>
+  const press = (keys: string, { cursor }: BoxLook): Promise<string> =>
     tmux(host, ['if-shell', '-t', pane, '-F', `#{==:#{cursor_x}-#{cursor_y},${cursor.replace(',', '-')}}`, `send-keys -t ${pane} ${keys}`], `press ${keys} for an agent`);
+  return { look, until, press };
+}
+
+/** typeToAgent, once the screen of `pane` is sure to be drawn. */
+async function typeInBox(host: string | null, pane: string, text: string): Promise<boolean> {
+  const { look, until, press } = await boxIn(host, pane);
   let now = await look();
   if (!now.box) return false;
   // All of it is there from a try that a restart cut off: only the Enter is missing.
@@ -383,7 +469,8 @@ async function typeInBox(host: string | null, pane: string, text: string): Promi
   };
   if (aside) {
     await press('C-s', now);
-    const empty = await until((box) => !box.text && box.stashed);
+    // An empty box is enough: the hint that says so is worded in many ways, and missing it once put a draft aside and back every 20 s (2026-12-24).
+    const empty = await until((box) => !box.text);
     if (!empty) return giveUp();
     now = empty;
   }
@@ -595,11 +682,18 @@ function controlClient(host: string | null, id: string): ChildProcess {
 }
 
 /** One page's hold on one terminal: a control-mode client, and what it is told. */
+/** How long the screen may go on changing before the input box on it is read. */
+const BOX_LOOK_MS = 300;
+const CTRL_S = 0x13;
+
 class Attached {
   readonly sid = randomUUID();
   private readonly child: ChildProcess;
   /** The tmux pane it shows (`%3`). */
   readonly pane: string;
+  /** Its session, and its key in seenBoxes. */
+  readonly session: string;
+  readonly at: string;
   /** The session's name when this attached: what the cooperation log calls the terminal. */
   private readonly name: string;
   /** What to do with each command's reply, in the order the commands were sent — replies come back in that order. */
@@ -610,6 +704,7 @@ class Attached {
   private primed = false;
   private stderr = '';
   private ended = false;
+  private boxLook: NodeJS.Timeout | undefined;
   /** The second this page last typed, as last told to tmux. */
   private typedAt = 0;
   private readonly onData: (bytes: Buffer) => void;
@@ -629,6 +724,8 @@ class Attached {
     this.onSize = onSize;
     this.onEnd = onEnd;
     this.pane = session.pane;
+    this.session = session.id;
+    this.at = paneKey(host, session.pane);
     this.name = session.name;
     this.child = controlClient(host, session.id);
     this.child.stdout!.on('data', (chunk: Buffer) => this.read(chunk));
@@ -675,6 +772,15 @@ class Attached {
       this.onData(Buffer.from(`\x1b[${y + 1};${x + 1}H`));
       this.primed = true;
     });
+    this.lookAtBox();
+  }
+
+  /** A moment after the screen changed, what the input box holds (noteBox). */
+  private lookAtBox(): void {
+    this.boxLook ??= setTimeout(() => {
+      this.boxLook = undefined;
+      this.command(`capture-pane -p -e -t ${this.pane}`, (lines) => noteBox(this.at, readBox(lines.join('\n'))));
+    }, BOX_LOOK_MS);
   }
 
   private command(line: string, onReply: (lines: string[]) => void = () => {}): void {
@@ -705,6 +811,7 @@ class Attached {
       this.block = [];
     } else if (text.startsWith(`%output ${this.pane} `)) {
       if (this.primed) this.onData(unescape(line.subarray(`%output ${this.pane} `.length)));
+      this.lookAtBox();
     } else if (text.startsWith('%layout-change ')) {
       // Another client resized the window, or this one did: the page follows (prime).
       this.prime();
@@ -717,6 +824,7 @@ class Attached {
   private end(reason: string, failed: boolean): void {
     if (this.ended) return;
     this.ended = true;
+    clearTimeout(this.boxLook);
     attached.delete(this.sid);
     checkouts.delete(this.sid);
     this.onEnd(reason, failed);
@@ -731,6 +839,13 @@ class Attached {
    * the text sent WITH the Enter (a paste): the shell has not echoed it yet.
    */
   write(data: Buffer, entered: (terminal: Agent, line: string) => void): void {
+    const seen = seenBoxes.get(this.at);
+    if (seen) seen.keys = true;
+    // Read in the same go, right before the key lands: the whole draft, also when it was typed a moment ago.
+    if (data.includes(CTRL_S)) this.command(`capture-pane -p -e -t ${this.pane}`, (lines) => {
+      const text = readBox(lines.join('\n'))?.text;
+      if (text) seenBoxes.set(this.at, { ...(seenBoxes.get(this.at) ?? UNSEEN), next: text, put: true });
+    });
     const enter = data.indexOf(0x0d);
     if (enter < 0) { this.send(data); } else {
       this.send(data.subarray(0, enter));
@@ -771,6 +886,7 @@ class Attached {
   /** The page let go. The session stays; only this client leaves. */
   close(): void {
     this.ended = true;
+    clearTimeout(this.boxLook);
     attached.delete(this.sid);
     checkouts.delete(this.sid);
     this.child.stdin!.end();

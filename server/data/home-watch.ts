@@ -25,6 +25,7 @@
 import { existsSync, readdirSync, realpathSync, watch } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, sep } from 'node:path';
+import { worktreeOf } from '../lib/git-dir.ts';
 import { ALL_DIRS } from './checkout-dir.ts';
 import { SKIP_HOME_DIRS } from './repo-scan.ts';
 
@@ -70,6 +71,13 @@ function isCheckoutChange(parts: string[]): boolean {
   return !parts.slice(0, git).some((part) => part.startsWith('.') || SKIP_HOME_DIRS.has(part));
 }
 
+/** The linked worktree whose HEAD or index this is: they are in `worktrees/<name>/` of the main one's `.git`, and not in its folder. Null for any other file, or a worktree just removed. */
+function linkedWorktree(home: string, parts: string[]): string | null {
+  const git = parts.indexOf('.git');
+  if (git < 1 || parts.length !== git + 4 || parts[git + 1] !== 'worktrees' || !['HEAD', 'index'].includes(parts[git + 3]!)) return null;
+  return worktreeOf(join(home, ...parts.slice(0, git + 3)));
+}
+
 /** The checkouts' folders (checkout-dir.ts), from the home directory, split. */
 const CHECKOUT_DIRS = ALL_DIRS.split('/');
 
@@ -112,6 +120,10 @@ export function watchHome(onSkills: () => void, onRepos: (dirs: string[]) => voi
     else if (isArtifactChange(file.split(sep))) artifacts();
     else if (!file.includes('.git')) return;
     else if (isCheckoutChange(file.split(sep))) repos(join(home, ...file.split(sep).slice(0, file.split(sep).indexOf('.git'))));
+    else {
+      const linked = linkedWorktree(home, file.split(sep));
+      if (linked) repos(linked);
+    }
   }).on('error', (err) => console.error('home watch: it stopped, so skills and checkouts are no longer followed as they change —', err.message));
   return true;
 }

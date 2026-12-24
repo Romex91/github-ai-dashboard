@@ -1099,7 +1099,7 @@ check('this machine\'s skills and checkouts are followed by one home-directory w
 // read it again, for ever.
 const gitStatusCalls = ['server/data/repo-scan.ts', 'server/data/github-service.ts'].map(read).join('\n').match(/'status', '--porcelain'|git\b[^\n]*\bstatus --porcelain/g) || [];
 check('the "N changed" chip follows a commit, by the index only, and the dashboard\'s own git status writes no index',
-  /inside\[0\] !== 'HEAD' && inside\[0\] !== 'index'/.test(homeWatch) && /stat -c %Y "\$g\/index"/.test(read('server/data/host-watch.ts'))
+  /inside\[0\] !== 'HEAD' && inside\[0\] !== 'index'/.test(homeWatch) && /stat -c %Y "\$o\/index"/.test(read('server/data/host-watch.ts'))
   && gitStatusCalls.length >= 3 && ['server/data/repo-scan.ts', 'server/data/github-service.ts'].map(read).join('\n').split('\n')
     .filter((line) => /'status', '--porcelain'|\bstatus --porcelain/.test(line)).every((line) => line.includes('--no-optional-locks')),
   'a chip that reads "27 changed" after the commit, or a git status that rewrites the index the watch is following');
@@ -1141,7 +1141,7 @@ check('an ssh host is watched by a read-only script that ends with its connectio
 // checkout again, never every checkout on every machine.
 check('the checkout dialogs draw from memory first, and an action re-reads only its own checkout',
   /if \(!TWIN_SERVERS\) patchPicker\(patch, item, ctx, await githubService\.scan\(item, hosts, true\)\);/.test(srv)
-  && /if \(!TWIN_SERVERS\) await draw\(false\);/.test(srv)
+  && /branchDialog\(\{[^\n]*githubService\.branches\(item, TWIN_SERVERS\)[\s\S]{0,300}?if \(!TWIN_SERVERS\) patch\.patchElements\(branchList\(\{[^\n]*githubService\.branches\(item, true\)/.test(srv)
   && /quick \? \(onPRBranch \? \{ localHead: clone\.localHead, trackingHead: clone\.trackingHead \} : none\)/.test(read('server/data/repo-scan.ts'))
   // The one walk of everything left on a click is the picker's, where the home directory cannot be watched.
   && (svc.match(/this\.rescanClones\(\)/g) || []).length === 1 && /else await this\.rescanClones\(\);/.test(svc)
@@ -1636,7 +1636,7 @@ check('the A/B containers can only "ssh" to the fake host',
   // No agent keeps a listener (the user, 2026-12-23): the dashboard types the answer into its terminal, as the user would.
   check('report ask returns once asked; the dashboard types the answer into the agent\'s terminal',
     !/setTimeout\(done, 1000\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
-      &&  /The user \$\{pick \? 'picked' : 'replied'\}/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
+      && !/The user \$\{pick/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
       && (svc.match(/^    this\.tellAgent\(addr, /gm) ?? []).length === 2
       && !/untracked/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
     'an answer on the dashboard reaches nobody until the user types in the terminal');
@@ -1807,7 +1807,8 @@ check('every terminal route answers this machine only',
   const svc = read('server/data/github-service.ts');
   check("a PR row draws its clones' path and chips at once, and every row of the PR learns a checkout",
     /const clone = cloneDecorations\(ctx, pr\.clones \?\? \[\]\)/.test(rowSrc) && /\$\{clone\.badges\}/.test(rowSrc)
-    && !/item\.clones = /.test(svc) && (svc.match(/this\.setClones\(/g) ?? []).length === 3,
+    && !/item\.clones = /.test(svc) && (svc.match(/this\.setClones\(/g) ?? []).length === 4
+    && /this\.setClones\(/.test(svc.match(/\n  async createWorktree\([\s\S]*?\n  \}\n/)?.[0] ?? ''),
     'a PR row waits for a scan to show where it is checked out, or a checkout reaches only the row it was made from');
 }
 // The terminals dialog's checkout row: a fixed height the user drags from its
@@ -2019,7 +2020,7 @@ check('artifacts are a column of links in the Checkouts table, read with one com
 // the same clone: git refused it ("cannot lock ref") and the checkout failed, most times in a big repository (2026-12-18).
 check('one `git fetch origin` per clone at a time: the checkout waits for the one its dialog started',
   /private fetchOrigin\(addr: string\): Promise<void> \{\s+const running = this\.fetching\.get\(addr\);\s+if \(running\) return running;/.test(svc)
-    && (svc.match(/await this\.fetchOrigin\(addr\)/g) || []).length === 2
+    && (svc.match(/await this\.fetchOrigin\(addr\)/g) || []).length === 3
     && !/runIn\(addr, 'git', \['fetch', 'origin'\]\)/.test(svc) && (svc.match(/'fetch', 'origin', '--prune', '--quiet'/g) || []).length === 1,
   'a checkout that fails with "cannot lock ref" whenever a branch is clicked while the dialog still fetches');
 // An artifact opens as a page of its own, in place of the dashboard (Back
@@ -2035,12 +2036,16 @@ check('one `git fetch origin` per clone at a time: the checkout waits for the on
       && /evt\.target\.closest\('a'\) \|\| @get\('\$\{href\('\/api\/question'/.test(artView)
       && /closeCross\('question-close', CLOSE_ANSWER\)/.test(artView) && /\$\{markdown\(post\.text\)\}/.test(artView)
       && pages.every((page) => /\+ answerDialogHost\(\)/.test(read(page)) && /_qOpen: false/.test(read(page)))
-      && /githubService\.noteActive\(addr, 'artifact', thread\.row\.artifact\.id\);\n\s*patch\.patchElements\(answerDialog\(thread, requestQuery\(req\)\)\);/.test(srv)
+      && /githubService\.noteActive\(addr, 'artifact', thread\.row\.artifact\.id\);\n\s*patch\.patchElements\(answerDialog\(thread, requestQuery\(req\), !TWIN_SERVERS\)\);/.test(srv)
       && /if \(req\.headers\['sec-fetch-dest'\] === 'document'\) githubService\.noteActive\(addr, 'artifact', id\);/.test(srv)
       && /res\.end\(bytes\);/.test(srv)
       && /if \(param\(req, 'start'\) === '1'\) githubService\.noteActive\(addr, 'terminals'\);/.test(srv),
     'Esc dies after a click in an artifact (a frame is back), an answer opens with no dialog or one Esc cannot close, or time spent reading is reported again (2026-12-10: the user wants the opening only)');
 }
+check('a thread that waits for its agent holds a stream of its own, on every page its dialog opens on, until the answer is in',
+  /data-testid="question-waiting"\$\{live \? ` data-init="\$\{attr\(live\)\}"` : ''\}/.test(artView) && /@get\('\$\{href\('\/api\/question-live'/.test(artView)
+  && (srv.match(/answerDialog\(thread, requestQuery\(req\), !TWIN_SERVERS\)/g) || []).length === 2 && /patch\.patchElements\(threadPatch\(await githubService\.threadOf\(/.test(srv),
+  '"waiting for the agent…" forever after the answer: only the main dashboard was told of it, and no page after a restart (2026-12-24)');
 // An agent says "attached" and the user looks at a page that is already open.
 // The watches say WHEN (this machine's, and the script on each host), the
 // service notes WHICH checkout reads differently, and the page's held-open
@@ -2091,6 +2096,8 @@ check('a reload opens on the last tab: the server reads the tab cookie, the page
       && stashed?.text === '' && stashed.stashed
       // Alone at the right edge, after the mode (2026-12-24: no answer was sent while the user had a draft).
       && readBox([ruler, '❯\u00a0', ruler, '  ⏵⏵ auto mode on (shift+tab to cycle)          draft stashed'].join('\n'))?.stashed
+      // Before another hint, in the line above the box.
+      && readBox(['      draft stashed · ✔ Update installed · /restart to apply', ruler, '❯\u00a0more', ruler].join('\n'))?.stashed
       // The file VS Code has open, shown in the box: no draft (2026-12-23: it kept every answer from being typed).
       && boxed('\x1b[39m❯\u00a0\x1b[38;2;25;76;180m[⧉ In SKILL.md] \x1b[38;2;95;95;95mTry "fix typecheck errors"\x1b[39m')?.text === ''
       && boxed('\x1b[39m❯\u00a0\x1b[38;2;25;76;180m[⧉ In SKILL.md] \x1b[39mmy draft')?.text === 'my draft'
@@ -2102,11 +2109,18 @@ check('a reload opens on the last tab: the server reads the tab cookie, the page
       && (read('server/data/outbox.ts').match(/typeToAgent\(/g) ?? []).length === 1 && !/typeToAgent\(/.test(svc),
     'an answer goes out with the user\'s half-written draft, or says yes to a permission question');
   const outbox = read('server/data/outbox.ts');
-  check('an answer stays in the outbox until the hooks tell it to its own agent, typed one at a time per terminal, again after a restart, and said on the pages meanwhile',
+  check('an answer reaches its agent typed as the user\'s message and in no other way, stays in the outbox until the prompt hook saw it sent, typed one at a time per terminal, again after a restart, and said on the pages meanwhile',
     /this\.typing\.get\(terminal\) \?\? Promise\.resolve\(\)\)\.then\(\(\) => this\.type\(entry\)\)/.test(outbox) && /if \(!entry\.typed\) void this\.send\(entry\);/.test(outbox)
+      && /\(entry\.typed \? this\.check\(entry\) : this\.send\(entry\)\)/.test(outbox) && !/takeUpdates/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts') + read('skills/github-ai-dashboard-superpowers/scripts/hooks/answer-first.ts'))
+      && /if \(!sent\(`My answer on "\$\{meta\.title\}": \$\{answer\}`\)\) return \[\];/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
       && /this\.outbox\.resume\(\);/.test(svc) && /writeFileSync\(join\(folder, 'answer\.told'\), ''\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
-      && /where && !input\.agent_id && takeUpdates\(where\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/notices.ts')) && (read('server/server.ts').match(/patch\.patchElements\(unsent\);/g) ?? []).length === 2,
-    'an answer lost to a subagent, to a restart or to another answer typed at once, and nobody told');
+      && /where && !input\.agent_id && takeUpdates\(where, input\.prompt, input\.transcript_path\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/notices.ts')) && (read('server/server.ts').match(/patch\.patchElements\(unsent\);/g) ?? []).length === 2,
+    'an answer in a hook\'s words, which the permission check asks the user again, or one lost to a restart or to another answer typed at once, and nobody told');
+  check('a draft put aside shows above its terminal, is cleared only after a question, and goes back only into an empty box; two acts never mix in one input box',
+    /showModal\(\)/.test(read('server/render/terminal-view.ts')) && /data-attr:disabled="!\$\{draft\}\.room"/.test(read('server/render/terminal-view.ts'))
+      && /if \(now\.box\.text\) throw new Error\('There is text in the input box/.test(tm) && (tm.match(/\bdrawn\(host, /g) ?? []).length === 2
+      && /if \(!box \|\| inBox\.has\(at\)\) return;/.test(tm),
+    'Ctrl+S with text in the box takes the place of the draft: the user loses it');
   check('a tmux client on an ssh host ends with its ssh, and an answer is typed with a client that reads attached',
     /\{ cat <&3; sleep 2; pkill -g 0 tmux; \} 2>\/dev\/null \| \{ "\$@" && kill \$\$ \|\| kill -USR1 \$\$; \} & wait'/.test(tm)
       && (tm.match(/'-C', 'attach-session'/g) ?? []).length === 1 && (tm.match(/controlClient\(host, /g) ?? []).length === 2,
@@ -2216,7 +2230,7 @@ check('a checkout to another branch asks about the terminals with their log, the
   && /const open = await this\.switchBranch\(clonePath, branch, leave\);\s*if \(open\) return \{ diverged: false, confirm: open \};/.test(flowSvc)
   && /const open = await this\.switchBranch\(addr, branch, leave\);/.test(flowSvc)
   // Nothing is ended before git has actually switched: a failed fetch must leave the clone with everything it had.
-  && /await runIn\(addr, 'git', \['checkout', branch\]\);[^;]*?if \(leaving && leave\.terminals !== 'keep'\) \{\s*await killAll\(addr\);[^;]*?await clearWork\(addr\);[\s\S]*?if \(leaving && leave\.artifacts !== 'keep'\) await clearArtifacts\(addr\);/.test(flowSvc)
+  && /await runIn\(addr, 'git', \['checkout', branch\]\);[^;]*?if \(leaving && leave\.terminals !== 'keep'\) await this\.endWork\(addr\);\s*if \(leaving && leave\.artifacts !== 'keep'\) await clearArtifacts\(addr\);/.test(flowSvc)
   && (flowSrv.match(/if \(answersLeave\(leave\)\) requireLocal\(req\);/g) || []).length === 2
   && /: keep \$\{lostWork\(sessions\.length, confirm\.log\)\}, or end /.test(flowView)
   && /const leave = \{ \.\.\.confirm\.leave, \[confirm\.ask\]: answer \};/.test(flowView),
@@ -2224,6 +2238,9 @@ check('a checkout to another branch asks about the terminals with their log, the
 check('deleting a checkout is asked for, this machine only, and rm -rf only ever gets the top of a working tree the walks found',
   /if \(item\.section !== 'checkout'\) throw/.test(flowSvc)
   && /if \(top !== here\) throw/.test(flowSvc) && /await runIn\(addr, 'rm', \['-rf', here\]\);/.test(flowSvc)
+  // A linked worktree goes through git, and a main one's question names the worktrees that break with it.
+  && /if \(isLinked\) await runIn\(main!\.addr, 'git', \['worktree', 'remove', '--force', here\]/.test(flowSvc)
+  && /data-testid="co-delete-dependents"/.test(read('server/render/checkout-actions-view.ts'))
   && /requireLocal\(req\);\s*await githubService\.deleteCheckout\(requireRow\(req\)\);/.test(flowSrv)
   && /Are you sure you want to permanently delete/.test(read('server/render/checkout-actions-view.ts')),
   'a crafted key or a subdirectory reaches rm -rf, a delete is accepted from another machine, or the button deletes without asking');
@@ -2481,8 +2498,10 @@ check('an unreachable host is walked again by itself, and an open page sees its 
   check('the picker\'s checkout and the change-branch dialog end a stretch of work through the same switchBranch()',
     /const open = await this\.switchBranch\(addr, branch, leave\);/.test(body('checkoutBranch'))
       && /const open = await this\.switchBranch\(clonePath, branch, leave\);/.test(body('sync'))
-      && /await killAll\(addr\);[^;]*?await clearWork\(addr\);\s*\/\/[^\n]*\n\s*this\.progress\.forget\(`checkout:\$\{addr\}`\);/.test(body('switchBranch'))
-      && !/clearWork\(|clearArtifacts\(/.test(svc.replace(body('switchBranch'), '').replace(/import[^\n]*clearWork[^\n]*/, '')),
+      && /await killAll\(addr\);[^;]*?await clearWork\(addr\);\s*\/\/[^\n]*\n\s*this\.progress\.forget\(`checkout:\$\{addr\}`\);/.test(body('endWork'))
+      && /await this\.endWork\(addr\);/.test(body('switchBranch'))
+      // Besides a branch change, only a deleted main checkout ends work: its linked worktrees', which its question names.
+      && !/endWork\(|clearWork\(|clearArtifacts\(/.test(svc.replace(body('switchBranch'), '').replace(body('deleteCheckout'), '').replace(body('endWork'), '').replace(/import[^\n]*clearWork[^\n]*/, '')),
     'one of the two ways to change a branch leaves the old branch\'s artifacts, terminals or log behind');
 }
 

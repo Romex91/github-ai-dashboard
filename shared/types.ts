@@ -56,6 +56,8 @@ export interface DashItem extends GithubItem {
   _checkoutPath?: string;
   _checkoutDisplayPath?: string;
   _checkoutBranch?: string | null;
+  /** A linked worktree (Clone.linked): it is deleted as one. */
+  _checkoutLinked?: boolean;
   _checkoutDirty?: boolean;
   _checkoutChangedFiles?: number;
   /** A default branch or a detached HEAD: no PR is looked for. The checkout is still judged in depth. */
@@ -292,6 +294,8 @@ export interface Clone {
   shown: string;
   /** The origin remote as the clone spells it, so a new clone on the same machine can reuse an address known to work there. '' when it has none. */
   originUrl: string;
+  /** A linked worktree (`git worktree add`): its commits and branches live in the main one. */
+  linked: boolean;
   currentBranch: string | null;
   dirty: boolean;
   changedFiles: string[];
@@ -898,12 +902,33 @@ export interface TerminalActivities {
   frozen: string[];
 }
 
-/** What the terminals page of a checkout shows. */
-/** What a checkout row's "checkout" dialog offers: the branch it is on (null when detached), and every other it could be on. */
+/** A branch of a "change branch" dialog, and every other checkout that is on it. */
+export interface BranchChoice {
+  name: string;
+  /** The checkouts on it, worktrees of this repository first: each one's address, and where it is as the dashboard shows it. */
+  at: { addr: string; shown: string }[];
+  /** Another worktree of the same repository is on it: git lets one of them have a branch at a time. */
+  taken: boolean;
+  /** That worktree's row, whose delete frees the branch. Null for the main worktree, which holds the others' commits, and for one the dashboard does not list. */
+  deleteKey: string | null;
+}
+
+/** What a checkout row's "change branch" dialog offers: the branch it is on (null when detached), and every other it could be on. */
 export interface CheckoutBranches {
   current: string | null;
-  branches: string[];
+  branches: BranchChoice[];
 }
+
+/** What deleting a checkout takes with it, for its question. */
+export interface CheckoutLoss {
+  changedFiles: number;
+  /** A linked worktree: its branch (null when detached), and where its main one is, which keeps the commits. */
+  linked: { branch: string | null; mainAt: string } | null;
+  /** The linked worktrees of a main one, which stop working without it. */
+  dependents: string[];
+}
+
+/** What the terminals page of a checkout shows. */
 
 export interface TerminalList {
   sessions: TmuxSession[];
@@ -912,8 +937,11 @@ export interface TerminalList {
 }
 
 /** A tmux session that belongs to a checkout, as the terminals page lists it. */
+/** A draft Claude Code holds put aside (Ctrl+S): what it says ('' when nobody saw it), and whether the input box has room to take it back. */
+export interface DraftAside { text: string; room: boolean }
+
 /** An answer of the user's that did not reach its agent (server/data/outbox.ts). */
-export interface UnsentAnswer { id: string; addr: string; terminalId: string; title: string }
+export interface UnsentAnswer { id: string; addr: string; terminalId: string; title: string; /** Enter was pressed, and its agent did not say it has it. */ typed: boolean }
 
 /** The dashboard's skills and hooks for coding agents, as the offer and the tray's Settings show them. */
 export interface AgentSetupView {

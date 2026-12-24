@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
+import { gitDirs, type GitDirs } from '../lib/git-dir.ts';
 import { runCmd, runIn, shOn, shq, ssh } from '../lib/helpers.ts';
 import { MACHINE_NAME_SH, machineName } from './machine-name.ts';
 import { cloneAddr, parseCloneAddr, shownPath, type Clone, type CloneIndex, type DivergeStatus, type Scan, type ScannedClone } from '../../shared/types.ts';
@@ -47,8 +48,9 @@ function readRef(gitDir: string, ref: string): string | null {
 
 /** A branch's local head and its origin tracking head in the local clone at `path`, read off the disk. A host's clones: readHostHeads. */
 function readHeads(path: string, branch: string): { localHead: string | null; trackingHead: string | null } {
-  const gitDir = join(path, '.git');
-  return { localHead: readRef(gitDir, `refs/heads/${branch}`), trackingHead: readRef(gitDir, `refs/remotes/origin/${branch}`) };
+  const dirs = gitDirs(path);
+  if (!dirs) throw new Error(`${path} is no longer a git checkout. Reload the page.`);
+  return { localHead: readRef(dirs.common, `refs/heads/${branch}`), trackingHead: readRef(dirs.common, `refs/remotes/origin/${branch}`) };
 }
 
 /** What one clone on a host says about the PR's branch: both heads, and the divergence against each candidate remote head. */
@@ -177,11 +179,10 @@ function addClone(index: CloneIndex, remoteRepo: string, clone: Clone, machine: 
 const EDITED_FILES = 50;
 
 /** One checkout as it is right now: which repo it is a clone of (listedUnder), its branch and what is changed in it. */
-async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clone }> {
-  const gitDir = join(dir, '.git');
-  const originUrl = readOriginUrl(gitDir) ?? '';
+async function readClone({ dir, own, common }: GitDirs & { dir: string }): Promise<{ remoteRepo: string; clone: Clone }> {
+  const originUrl = readOriginUrl(common) ?? '';
   const remoteRepo = listedUnder(originUrl, dir);
-  const currentBranch = readCurrentBranch(gitDir);
+  const currentBranch = readCurrentBranch(own);
   // `--no-optional-locks`: a plain `git status` may write .git/index, which the home watch (home-watch.ts) answers by reading the checkout again — for ever.
   const status = await runCmd('git', ['--no-optional-locks', 'status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
   const changedFiles = status ? status.split('\n') : [];
@@ -189,14 +190,15 @@ async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clon
   const committed = Number(await runCmd('git', ['log', '-1', '--format=%ct', '--branches'], { cwd: dir, reason: `last commit: ${remoteRepo}` })) * 1000;
   // A renamed file reads `old -> new`; one whose name git had to quote is not found, and does not count.
   const saved = changedFiles.slice(0, EDITED_FILES).map((line) => statSync(join(dir, line.slice(3).split(' -> ').pop()!), { throwIfNoEntry: false })?.mtimeMs ?? 0);
-  const localHead = currentBranch ? readRef(gitDir, `refs/heads/${currentBranch}`) : null;
-  const trackingHead = currentBranch ? readRef(gitDir, `refs/remotes/origin/${currentBranch}`) : null;
+  const localHead = currentBranch ? readRef(common, `refs/heads/${currentBranch}`) : null;
+  const trackingHead = currentBranch ? readRef(common, `refs/remotes/origin/${currentBranch}`) : null;
   const unpushed = !!localHead && !!trackingHead && localHead !== trackingHead
     && !!await runCmd('git', ['rev-list', '-n', '1', `${trackingHead}..${localHead}`], { cwd: dir, reason: `unpushed commits: ${remoteRepo}` });
   const clone: Clone = {
     path: dir,
     shown: shownPath(machineName(), homedir(), dir),
     originUrl,
+    linked: own !== common,
     currentBranch,
     dirty: !!status,
     changedFiles,
@@ -207,6 +209,10 @@ async function readClone(dir: string): Promise<{ remoteRepo: string; clone: Clon
   };
   return { remoteRepo, clone };
 }
+
+/** readClone() for each of `dirs` that is a checkout. A linked worktree whose main one was deleted is none: git refuses every command there. */
+const readClones = (dirs: string[]): Promise<{ remoteRepo: string; clone: Clone }[]> =>
+  Promise.all(dirs.flatMap((dir) => { const git = gitDirs(dir); return git ? [readClone({ dir, ...git })] : []; }));
 
 /** The paths of the clones of `repo` that `index` lists. */
 export const clonePaths = (index: CloneIndex, repo: string): string[] => (index.get(repo.toLowerCase()) ?? []).map((clone) => clone.path);
@@ -241,7 +247,7 @@ const nestedIn = (index: CloneIndex, path: string): boolean =>
  */
 export async function rereadClones(index: CloneIndex, dirs: string[]): Promise<void> {
   const wanted = [...new Set(dirs)].filter((dir) => !ignored(dir, machineName()) && !nestedIn(index, dir));
-  const found = await Promise.all(wanted.filter((dir) => existsSync(join(dir, '.git'))).map(readClone));
+  const found = await readClones(wanted);
   replaceClones(index, wanted, found, machineName());
 }
 
@@ -254,7 +260,7 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
   findGitRepos(home, SKIP_HOME_DIRS, dirs);
 
   // Awaited in walk order, so the index lists a repo's clones in that order.
-  const found = await Promise.all(dirs.map(readClone));
+  const found = await readClones(dirs);
   for (const repo of found) addClone(index, repo.remoteRepo, repo.clone, machineName());
 
   console.log(`Clone index: ${dirs.length} repos scanned, ${index.size} unique remotes`);
@@ -297,6 +303,12 @@ export const hostFindGits = (): string => {
 /** Reads checkout directories, one per line, and prints one record for each: with no origin, an empty url. */
 const HOST_RECORDS = `while IFS= read -r d; do
       [ -e "$d/.git" ] || continue
+      linked=
+      if [ -f "$d/.git" ]; then
+        # A linked worktree. One whose main one was deleted is no checkout: git refuses every command there.
+        own=$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null) || continue
+        if [ -f "$own/commondir" ]; then linked=1; fi
+      fi
       url=$(git -C "$d" config --get remote.origin.url 2>/dev/null)
       branch=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null)
       head=; tracking=; unpushed=
@@ -309,7 +321,7 @@ const HOST_RECORDS = `while IFS= read -r d; do
       fi
       status=$(git -C "$d" --no-optional-locks status --porcelain) || exit 1
       edited=$({ git -C "$d" log -1 --format=%ct --branches 2>/dev/null; printf '%s\\n' "$status" | cut -c4- | head -n ${EDITED_FILES} | while IFS= read -r f; do date -r "$d/\${f##* -> }" +%s 2>/dev/null; done; } | sort -n | tail -n 1)
-      printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$branch" "$head" "$tracking" "$unpushed" "$edited" "$status"
+      printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$linked" "$branch" "$head" "$tracking" "$unpushed" "$edited" "$status"
     done`;
 
 // First the home directory and the machine's name, then a record per checkout.
@@ -332,13 +344,14 @@ function parseHostRecords(host: string, out: string): { home: string; name: stri
   const [home = '', name = ''] = head.split('\x1f').map((part) => part.trim());
   const index: CloneIndex = new Map();
   for (const record of records) {
-    const [dir = '', originUrl = '', branch = '', head = '', tracking = '', unpushed = '', edited = '', status = ''] = record.split('\x1f');
+    const [dir = '', originUrl = '', linked = '', branch = '', head = '', tracking = '', unpushed = '', edited = '', status = ''] = record.split('\x1f');
     const remoteRepo = listedUnder(originUrl, dir);
     const changedFiles = status.split('\n').filter(Boolean);
     addClone(index, remoteRepo, {
       path: cloneAddr(host, dir),
       shown: shownPath(name, home, dir),
       originUrl,
+      linked: !!linked,
       currentBranch: branch || null,
       dirty: changedFiles.length > 0,
       changedFiles,

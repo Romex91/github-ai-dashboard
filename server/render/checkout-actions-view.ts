@@ -2,9 +2,9 @@
 // its branch, or delete it from disk. Both open a dialog in
 // #co-host, which the server fills; both buttons sit in the row's status cell.
 import { escapeHtml } from '../lib/helpers.ts';
-import { attr, chip, closeCross, href, jsString } from './row-render.ts';
+import { attr, chip, closeCross, href, jsString, rowSlot } from './row-render.ts';
 import { hostLoadLine, hostName } from './host-view.ts';
-import { parseCloneAddr, type CheckoutBranches } from '../../shared/types.ts';
+import { parseCloneAddr, type CheckoutBranches, type CheckoutLoss } from '../../shared/types.ts';
 
 /**
  * Ask for one of the dialogs. ONE URL per kind with the row in a header, for
@@ -18,9 +18,9 @@ function dialogGet(kind: 'branch' | 'delete', key: string, query: string): strin
 }
 
 /** The two buttons a checkout row's status cell carries. */
-export function checkoutActions(key: string, query: string): string {
+export function checkoutActions(key: string, linked: boolean, query: string): string {
   return `<span class="action-btn co-branch-btn" data-testid="co-branch-btn" data-on:click="${attr(dialogGet('branch', key, query))}">change branch</span> `
-    + `<span class="action-btn co-delete-btn" data-testid="co-delete-btn" data-on:click="${attr(dialogGet('delete', key, query))}">delete checkout</span>`;
+    + `<span class="action-btn co-delete-btn" data-testid="co-delete-btn" data-on:click="${attr(dialogGet('delete', key, query))}">${linked ? 'delete worktree' : 'delete checkout'}</span>`;
 }
 
 const LOADING = `<div class="dlg-title">Loading…</div><div style="padding:12px 0"><span class="dlg-spinner"></span></div>`;
@@ -54,44 +54,79 @@ function machineLoad(addr: string): string {
 }
 
 /**
+ * The dialog's branches, each with its button. `fetching`: these are the
+ * checkout's own refs, and origin is being fetched; the next patch replaces
+ * this list alone. The row is in its id, so a late one lands in no other dialog.
+ */
+export function branchList({ key, found, query, fetching }: { key: string; found: CheckoutBranches; query: string; fetching: boolean }): string {
+  const rows = found.branches.map(({ name, at, taken, deleteKey }) => {
+    const shown = `!$coBranch.trim() || ${jsString(name)}.includes($coBranch.trim())`;
+    const action = name === found.current ? chip('current', 'blue')
+      // Another worktree is on it: deleting that one is what frees it.
+      : taken ? (deleteKey === null ? '' : `<button class="dlg-btn co-delete-confirm" data-testid="co-branch-delete-worktree" data-attr:disabled="$_coBusy"`
+          + ` data-on:click="${attr(dialogGet('delete', deleteKey, query))}">delete worktree</button>`)
+      : `<button class="dlg-btn" data-testid="co-branch-worktree" data-attr:disabled="$_coBusy" data-indicator="_coBusy"`
+          + ` data-on:click="${attr(`@post('${href('/api/branch-worktree', { key, branch: name }, query)}')`)}">Create worktree</button>`
+        + `<button class="dlg-btn dlg-btn-primary" data-testid="co-branch-pick" data-attr:disabled="$_coBusy" data-indicator="_coBusy"`
+          + ` data-on:click="${attr(`@post('${href('/api/checkout-branch', { key, branch: name }, query)}')`)}">Change to it</button>`;
+    return `<li class="dlg-clone-row co-branch-row" data-testid="co-branch-row" data-show="${attr(shown)}">`
+      + `<span class="dlg-clone-path" title="${escapeHtml(name)}">${escapeHtml(name)}</span>`
+      + action
+      + at.map(({ addr, shown }) => `<div class="co-elsewhere" data-testid="co-branch-elsewhere">${chip(`already checked out in ${escapeHtml(shown)}`, 'yellow')}`
+        + ` <a class="inline-action" data-testid="co-branch-terminals" href="${href('/terminals', { clonePath: addr }, query)}">terminals</a></div>`).join('')
+      + `</li>`;
+  }).join('');
+  return (
+    `<div id="co-branches-${rowSlot(key)}" data-computed:_co-is-new="${attr(`$coBranch.trim() && !${JSON.stringify(found.branches.map(({ name }) => name)).replace(/</g, '\\u003c')}.includes($coBranch.trim())`)}">`
+      + `<div class="dlg-section">Branches${fetching ? ` <span data-testid="co-fetching"><span class="dlg-spinner"></span> fetching from origin…</span>` : ''}</div>`
+      + `<ul class="dlg-clone-list">${rows}`
+        + `<li class="dlg-clone-row" data-testid="co-new-row" style="display:none" data-show="$_coIsNew">`
+          + `<span class="dlg-clone-path">new branch <b data-text="$coBranch.trim()"></b>, from GitHub's latest main or master</span>`
+          + `<button class="dlg-btn dlg-btn-primary" data-testid="co-new-worktree" data-attr:disabled="$_coBusy" data-indicator="_coBusy"`
+            + ` data-on:click="${attr(`@post('${href('/api/branch-worktree', { key, fresh: 1 }, query)}')`)}">Create worktree</button></li>`
+      + `</ul>`
+    + `</div>`
+  );
+}
+
+/**
  * The "change branch" dialog: a filter that is also where an unlisted branch is typed
  * (Enter changes to it), then every branch with its button. The one the
  * checkout is on has none.
  */
-/** `fetching`: the list is the checkout's own refs, and origin is being fetched; the next patch replaces this one. */
 export function branchDialog({ key, addr, name, found, query, fetching }: { key: string; addr: string; name: string; found: CheckoutBranches; query: string; fetching: boolean }): string {
   const typed = `@post('${href('/api/checkout-branch', { key }, query)}')`;
-  const rows = found.branches.map((name) => {
-    const shown = `!$coBranch.trim() || ${jsString(name)}.includes($coBranch.trim())`;
-    const action = name === found.current ? chip('current', 'blue')
-      : `<button class="dlg-btn dlg-btn-primary" data-testid="co-branch-pick" data-attr:disabled="$_coBusy" data-indicator="_coBusy"`
-          + ` data-on:click="${attr(`@post('${href('/api/checkout-branch', { key, branch: name }, query)}')`)}">Change to it</button>`;
-    return `<li class="dlg-clone-row" data-testid="co-branch-row" data-show="${attr(shown)}">`
-      + `<span class="dlg-clone-path" title="${escapeHtml(name)}">${escapeHtml(name)}</span>${action}</li>`;
-  }).join('');
+  // What the list's "new branch" row does: Enter and its button are one.
+  const fresh = `@post('${href('/api/branch-worktree', { key, fresh: 1 }, query)}')`;
   return host(key, (
     `<div class="dlg-title">Change branch in ${fullPath(addr, name)}</div>`
       + machineLoad(addr)
       + `<div class="dlg-subtitle">On ${escapeHtml(found.current ?? '(detached)')}. Changing the branch asks first whether to keep this checkout's terminals and agent log, then its artifacts.</div>`
       + `<div class="dlg-clone-input-row">`
-        + `<input class="dlg-clone-input" data-testid="co-branch-input" data-bind="coBranch" placeholder="filter, or type a branch name and press Enter"`
+        + `<input class="dlg-clone-input" data-testid="co-branch-input" data-bind="coBranch" placeholder="filter, or type a branch name, also a new one"`
           + ` data-effect="$_coReady && queueMicrotask(() => el.focus())"`
-          + ` data-on:keydown="${attr(`evt.key === 'Enter' && $coBranch.trim() && !$_coBusy && ${typed}`)}"/>`
+          + ` data-on:keydown="${attr(`evt.key === 'Enter' && $coBranch.trim() && !$_coBusy && ($_coIsNew ? ${fresh} : ${typed})`)}"/>`
       + `</div>`
-      + `<div class="dlg-section">Branches${fetching ? ` <span data-testid="co-fetching"><span class="dlg-spinner"></span> fetching from origin…</span>` : ''}</div>`
-      + `<ul class="dlg-clone-list">${rows}</ul>`
+      + branchList({ key, found, query, fetching })
   ));
 }
 
 /** "Are you sure?" before a checkout is deleted from disk, saying what goes with it. */
-export function deleteDialog({ key, addr, name, changedFiles, query }: { key: string; addr: string; name: string; changedFiles: number; query: string }): string {
+export function deleteDialog({ key, addr, name, loss: { changedFiles, linked, dependents }, query }: { key: string; addr: string; name: string; loss: CheckoutLoss; query: string }): string {
+  const commits = !linked ? 'Unpushed commits and stashes go too.'
+    : linked.branch ? `The branch ${escapeHtml(linked.branch)}, its commits and the stashes stay in ${escapeHtml(linked.mainAt)}.`
+      : `It is on no branch: commits made there and on no other branch go too. Branches and stashes stay in ${escapeHtml(linked.mainAt)}.`;
   return host(key, (
-    `<div class="dlg-title" data-testid="co-delete-question">Are you sure you want to permanently delete ${fullPath(addr, name)}?</div>`
+    `<div class="dlg-title" data-testid="co-delete-question">Are you sure you want to permanently delete ${linked ? 'the worktree ' : ''}${fullPath(addr, name)}?</div>`
       + machineLoad(addr)
       + `<div class="dlg-subtitle">`
         + (changedFiles ? `<span style="color:#f85149">${changedFiles} uncommitted file${changedFiles !== 1 ? 's' : ''} will be lost.</span> ` : '')
-        + `Unpushed commits and stashes go too. Its terminals are ended.`
+        + `${commits} Its terminals are ended.`
       + `</div>`
+      + (dependents.length ? `<div class="dlg-subtitle" data-testid="co-delete-dependents">`
+        + `<span style="color:#f85149">${dependents.length === 1 ? 'This worktree keeps its commits here and stops' : `These ${dependents.length} worktrees keep their commits here and stop`} working:</span>`
+        + `<ul>${dependents.map((shown) => `<li>${escapeHtml(shown)}</li>`).join('')}</ul>`
+        + `Their terminals are ended and their artifacts, reports, agent log and TODO list are deleted. Their files stay on disk.</div>` : '')
       + `<div class="dlg-footer">`
         + `<button class="dlg-btn" data-testid="co-delete-cancel" data-on:click="$_coOpen = false">Cancel</button>`
         + `<button class="dlg-btn co-delete-confirm" data-testid="co-delete-confirm" data-indicator="_coBusy" data-attr:disabled="$_coBusy"`
@@ -102,6 +137,8 @@ export function deleteDialog({ key, addr, name, changedFiles, query }: { key: st
 }
 
 export const CHECKOUT_ACTIONS_CSS = `
+        .co-branch-row { flex-wrap:wrap; }
+        .co-elsewhere { width:100%; }
         .co-delete-btn, .co-branch-btn { color:#f85149;border-color:#da3633; }
         .co-delete-btn:hover, .co-branch-btn:hover { color:#ff7b72;border-color:#f85149;background:#3d0a0a; }
         .dlg-btn.co-delete-confirm { background:#da3633;border-color:#da3633;color:#fff; }

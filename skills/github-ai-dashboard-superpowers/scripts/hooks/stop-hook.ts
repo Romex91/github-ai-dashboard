@@ -10,9 +10,9 @@
 import { readFileSync } from 'node:fs';
 import { askJson } from './claude.ts';
 import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput } from './context.ts';
-import { chainOf, demand, owed } from './chain.ts';
+import { chainOf, demand, heard, owed } from './chain.ts';
 import { CHECKS, judgePrompt, TURN_CHECKS, TURN_SCHEMA, turnPrompt, turnText, type CheckName } from './checks.ts';
-import { publishTranscriptAnswers, responseFormat, takeUpdates } from './questions.ts';
+import { publishTranscriptAnswers, responseFormat } from './questions.ts';
 import { capped, type Demand } from './repeats.ts';
 import { readCheck, refusal } from './rules.ts';
 import { writeTurnState } from './turn-state.ts';
@@ -24,17 +24,16 @@ let context = loadContext(input);
 if (!context) process.exit(0);
 // Before anything slow: the user answered a decision and waits for this agent to say what is next.
 const chain = chainOf(context.dir, context.terminalId);
-const question = demand(chain);
+const question = heard(chain) ? demand(chain) : '';
 // It said that it is on it: its turn may end while something it started still runs. With nothing running, it forgot the user.
 if (owed(chain) && !readTranscript(input.transcript_path).running.length) {
   writeTurnState(input, 'working');
-  process.stdout.write(JSON.stringify({ decision: 'block', reason: [owed(chain), takeUpdates(context)].filter(Boolean).join('\n\n') }));
+  process.stdout.write(JSON.stringify({ decision: 'block', reason: owed(chain) }));
   process.exit(0);
 }
 if (question) {
-  const news = takeUpdates(context);
   writeTurnState(input, 'working');
-  process.stdout.write(JSON.stringify({ decision: 'block', reason: news.includes(question) ? news : [question, news].filter(Boolean).join('\n\n') }));
+  process.stdout.write(JSON.stringify({ decision: 'block', reason: question }));
   process.exit(0);
 }
 

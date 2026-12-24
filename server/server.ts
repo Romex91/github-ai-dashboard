@@ -45,7 +45,7 @@ import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes }
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, href, type RowCtx } from './render/row-render.ts';
 import { hostLoadSignals, type PageHosts } from './render/host-view.ts';
 import { buildTerminalsPageHtml } from './render/terminals-page-html.ts';
-import { attentionView, navFocus, portsView, tabStatus, terminalsTabTitle, tooManyViews, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
+import { attentionView, navFocus, portsView, tabStatus, terminalsTabTitle, tooManyViews, todoView, tabTitleOffer, terminalConnecting, terminalNameSignals, draftSignals, terminalDialog, terminalDialogClosed, terminalFrame, terminalRetry, terminalRow, type TerminalDialog } from './render/terminal-view.ts';
 import * as tmux from './data/tmux.ts';
 import { HeldViews, VIEWS_PER_CHECKOUT } from './lib/held-views.ts';
 import * as artifacts from './data/artifacts.ts';
@@ -58,7 +58,7 @@ import { notificationsJson } from './render/notification-view.ts';
 import { buildTrayHtml, todoOrderSetting, trayLive, type TrayView } from './render/tray-html.ts';
 import { promptDialog, promptMeta, promptPreview } from './render/prompt-view.ts';
 import { badAsk, badDialog, badPending } from './render/bad-output-view.ts';
-import { branchDialog, deleteDialog } from './render/checkout-actions-view.ts';
+import { branchDialog, branchList, deleteDialog } from './render/checkout-actions-view.ts';
 import { skillBar, skillDialogBody, skillDialogLooking, skillDecisions, skillDone, skillHunkPicks } from './render/skills-view.ts';
 
 // '..' not '.': this file lives in server/, and PROJECT_DIR must stay the
@@ -1011,8 +1011,6 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         for (const addr of attached) patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(artifacts.filter((row) => row.addr === addr), requestQuery(req), addr)));
         // An answered question is an artifact too: its column is drawn from the same rows.
         for (const addr of attached) patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'questions-col', questionsCell(artifacts.filter((row) => row.addr === addr), requestQuery(req), addr)));
-        // A question answered again: its thread, should this page have it open, with the new answer and no spinner.
-        for (const { addr, id } of githubService.answeredSince(since, hosts)) patch.patchElements(threadPatch(await githubService.threadOf(addr, id)));
         // A plugin's tab changed: its panel again, whole. (One that appeared after this page was drawn shows on the next load.)
         if (githubService.pluginTabsChangedSince(since)) for (const view of pluginTabsFor(req)) patch.patchElements(pluginPanel(view, now, requestQuery(req)));
         // A checkout appeared, went away or changed branch, here or on a host — or was hidden or unhidden, from
@@ -1483,8 +1481,25 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
       const thread = await githubService.threadOf(addr, param(req, 'id'));
       githubService.noteActive(addr, 'artifact', thread.row.artifact.id);
-      patch.patchElements(answerDialog(thread, requestQuery(req)));
+      patch.patchElements(answerDialog(thread, requestQuery(req), !TWIN_SERVERS));
       signals(patch, { _qOpen: true, _qReply: '' });
+    });
+  } else if (pathname === '/api/question-live' && req.method === 'GET') {
+    // Held open by the spinner of a thread that waits for its agent, on whichever page shows it: the thread again on connect and
+    // with each answer. The one without a spinner ends this. After a restart it waits for the thread's machine to be read.
+    sendPatches(req, res, async (patch) => {
+      let open = true;
+      req.on('close', () => { open = false; });
+      let sent = '';
+      while (open) {
+        const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
+        const mark = githubService.threadMark(addr, param(req, 'id'));
+        if (mark && mark !== sent) {
+          patch.patchElements(threadPatch(await githubService.threadOf(addr, param(req, 'id')), requestQuery(req)));
+          sent = mark;
+        }
+        await new Promise((resolve) => { setTimeout(resolve, LIVE_MS); });
+      }
     });
   } else if (pathname === '/api/question-reply' && req.method === 'POST') {
     // The user's reply in a question's thread: to the agent that answered, and the thread drawn again with it.
@@ -1492,7 +1507,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
       const thread = await githubService.replyTo(addr, param(req, 'id'), String(body._qReply ?? ''));
       await sendPatches(req, res, (patch) => {
-        patch.patchElements(answerDialog(thread, requestQuery(req)));
+        patch.patchElements(answerDialog(thread, requestQuery(req), !TWIN_SERVERS));
         signals(patch, { _qReply: '' });
       });
     });
@@ -1529,6 +1544,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sentTodo = '';
       let sentPorts = '';
       let sentNames = '';
+      let sentDrafts = '';
       let sentTitle = '';
       const sentArts = new Map<string, string>();
       while (open) {
@@ -1574,6 +1590,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
           sentArts.set(id, block);
         }
         // The terminals' titles, from where the artifacts take their terminals.
+        // Each terminal's draft put aside, for the warning above it.
+        const drafts = draftSignals(tmux.draftsAside(addr));
+        if (drafts !== sentDrafts) patch.patchSignals(drafts);
+        sentDrafts = drafts;
         const names = terminalNameSignals(githubService.terminalNames(addr));
         if (names !== sentNames) patch.patchSignals(names);
         sentNames = names;
@@ -1595,6 +1615,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       }
       const list = await githubService.terminals(addr, false);
       return sendPatches(req, res, (patch) => { patch.patchElements(terminalsDialog(req, { addr, list, tabTitle: githubService.tabTitleOffer() })); });
+    });
+  } else if ((pathname === '/api/terminals/draft-clear' || pathname === '/api/terminals/draft-restore') && req.method === 'POST') {
+    // The draft put aside in a terminal: gone, or back in its input box. The row's stream takes the warning away.
+    handlePost(req, res, async () => {
+      requireLocal(req);
+      await tmux.settleDraft(githubService.cloneAddr(param(req, 'clonePath')), param(req, 'id'), pathname === '/api/terminals/draft-clear');
+      return sendPatches(req, res, () => {});
     });
   } else if (pathname === '/api/terminals/ports' && req.method === 'POST') {
     // Show a port of the checkout here (over ssh from a host), or stop: the same ports.md the agents' `scripts/ports` writes.
@@ -1697,6 +1724,17 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         signals(patch, { _dialogOpen: false });
       });
     });
+  } else if (pathname === '/api/worktree-create' && req.method === 'POST') {
+    // The checkout dialog's "create worktree": the path is in the URL, or typed into the dialog's input.
+    handlePost(req, res, async (data) => {
+      const item = requireRow(req);
+      const ctx = rowCtx(req, item);
+      await githubService.createWorktree(item, param(req, 'from'), param(req, 'path') || String(data.clonePath ?? '').trim());
+      return sendPatches(req, res, (patch) => {
+        patchClones(patch, item, ctx);
+        signals(patch, { _dialogOpen: false });
+      });
+    });
   } else if (pathname === '/api/new-project' && req.method === 'POST') {
     // The Checkouts tab's "+ new project": the table gets the new checkout from the page's live stream.
     handlePost(req, res, async (data) => {
@@ -1768,17 +1806,14 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     const { name } = githubService.machinesOf([addr])[0]!;
     sendPatches(req, res, async (patch) => {
       if (param(req, 'kind') === 'delete') {
-        patch.patchElements(deleteDialog({ key: ctx.key, addr, name, changedFiles: await githubService.uncommitted(item), query: ctx.query }));
+        patch.patchElements(deleteDialog({ key: ctx.key, addr, name, loss: await githubService.checkoutLoss(item), query: ctx.query }));
         signals(patch, { coBranch: '', _coReady: true });
         return;
       }
-      const draw = async (fetch: boolean) => {
-        patch.patchElements(branchDialog({ key: ctx.key, addr, name, found: await githubService.branches(item, fetch), query: ctx.query, fetching: !fetch }));
-      };
-      if (!TWIN_SERVERS) await draw(false);
-      // Once, with the first draw: a second one must not empty what the user is typing.
+      patch.patchElements(branchDialog({ key: ctx.key, addr, name, found: await githubService.branches(item, TWIN_SERVERS), query: ctx.query, fetching: !TWIN_SERVERS }));
       signals(patch, { coBranch: '', _coReady: true });
-      await draw(true);
+      // The list alone: the user may have gone on to a worktree's delete question, and that must stay.
+      if (!TWIN_SERVERS) patch.patchElements(branchList({ key: ctx.key, found: await githubService.branches(item, true), query: ctx.query, fetching: false }));
     });
   } else if (pathname === '/api/checkout-branch' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
@@ -1801,6 +1836,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         });
       }
       // The row is another branch's now: its PR, status and buttons all start over.
+      return reloadPage(req, res);
+    });
+  } else if (pathname === '/api/branch-worktree' && req.method === 'POST') {
+    // The change-branch dialog's "create worktree": the checkout stays as it is, and the branch gets a folder of its own.
+    handlePost(req, res, async (data) => {
+      await githubService.branchWorktree(requireRow(req), param(req, 'branch') || String(data.coBranch ?? '').trim(), param(req, 'fresh') === '1');
       return reloadPage(req, res);
     });
   } else if (pathname === '/api/checkout-delete' && req.method === 'POST') {

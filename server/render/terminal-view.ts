@@ -10,7 +10,7 @@
 // not draw: `<tmux-term>` is a custom element (public/terminal.ts) that opens
 // the stream named in its attributes and hands the bytes to xterm.js.
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type Attention, type PortForward, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession, type StatusClass } from '../../shared/types.ts';
+import { parseCloneAddr, rowKey, type Attention, type PortForward, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession, type StatusClass, type DraftAside } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, ctxFor, href, jsString, promptGear, rowSlot } from './row-render.ts';
 import { artifactUrl, terminalArtifactBlocks, terminalBar } from './artifact-view.ts';
 import { addItem, checklistRows, checklistToggle, CHECKLIST_CSS, stepId, TERMINALS_PAGE } from './checklist-view.ts';
@@ -85,6 +85,40 @@ export function terminalNameSignals(names: Record<string, string>): string {
   return JSON.stringify({ _termNames: Object.fromEntries(Object.entries(names).map(([id, name]) => [nameKey(id), name])) });
 }
 
+/** The drafts put aside, as the `_drafts` signal their warnings read: '' for none. */
+export function draftSignals(drafts: Record<string, DraftAside | null>): string {
+  return JSON.stringify({ _drafts: Object.fromEntries(Object.entries(drafts).map(([id, draft]) => [nameKey(id), draft ? { on: true, room: draft.room, text: draftStart(draft.text) } : { on: false, room: false, text: '' }])) });
+}
+
+/** The beginning of a draft, on one line. */
+const DRAFT_SHOWN = 40;
+function draftStart(text: string): string {
+  const line = [...text.replace(/\s+/g, ' ').trim()];
+  return line.length > DRAFT_SHOWN ? `${line.slice(0, DRAFT_SHOWN).join('').trimEnd()}…` : line.join('');
+}
+
+/** The user put a draft aside (Ctrl+S): with a second one in the input box, their answers from the dashboard wait. The words are the user's (2026-12-24). */
+function draftWarning(at: { clonePath: string; id: string }, query: string): string {
+  const draft = `$_drafts.${nameKey(at.id)}`;
+  const dialog = `draft-clear-${at.id.replace(/\W/g, '')}`;
+  const named = `(${draft}.text ? ' "' + ${draft}.text + '"' : '')`;
+  return (
+    `<div class="term-draft" data-testid="term-draft" style="display:none" data-signals__ifmissing="${attr(`{_drafts: {${nameKey(at.id)}: {on: false, room: false, text: ''}}}`)}" data-show="${draft}.on">`
+      + `<span class="term-draft-text" data-text="${attr(`'Draft message' + ${named} + ' may block some features of the dashboard.'`)}"></span>`
+      + `<button class="inline-action term-draft-clear" data-testid="term-draft-clear" title="Delete the draft" data-on:click="document.getElementById('${dialog}').showModal()">clear</button>`
+      + `<button class="inline-action" data-testid="term-draft-restore" data-attr:disabled="!${draft}.room" data-attr:title="${attr(`${draft}.room ? 'Put the draft back into the input box' : 'Send or clear the text in the input box first'`)}" data-on:click="@post('${href('/api/terminals/draft-restore', at, query)}')">restore draft</button>`
+      + `<dialog class="term-draft-dialog" id="${dialog}" data-testid="term-draft-dialog">`
+        + `<div class="dlg-title" data-text="${attr(`'Are you sure you want to delete the draft' + ${named} + '?'`)}"></div>`
+        + `<div class="dlg-subtitle">It cannot be brought back. Text in the input box stays.</div>`
+        + `<div class="dlg-footer">`
+          + `<button class="dlg-btn" data-on:click="el.closest('dialog').close()">Cancel</button>`
+          + `<button class="dlg-btn co-delete-confirm" data-testid="term-draft-confirm" data-on:click="${attr(`el.closest('dialog').close(); @post('${href('/api/terminals/draft-clear', at, query)}')`)}">Delete draft</button>`
+        + `</div>`
+      + `</dialog>`
+    + `</div>`
+  );
+}
+
 /**
  * The top edge of the bar under every terminal (its artifacts and questions),
  * dragged to make the bar taller or shorter. One height for every terminal's
@@ -124,6 +158,7 @@ function card(addr: string, session: TmuxSession, query: string, historyKeys: bo
           + ` data-on:blur="$_termRenaming = ''">`
         + `<span class="inline-action term-kill" data-testid="term-kill" title="End this terminal and everything running in it" data-on:click="@post('${href('/api/terminals/kill', at, query)}')">terminate</span>`
       + `</div>`
+      + draftWarning(at, query)
       + `<tmux-term id="tmux-term-${domId(session)}" data-ignore-morph`
         + ` stream="${href('/api/terminals/stream', { clonePath: addr }, query)}" session="${attr(session.id)}"`
         + ` input="${href('/api/terminals/input', {}, query)}"${historyKeys ? ' history-keys' : ''}`
@@ -584,6 +619,13 @@ export const TERMINAL_CSS = `
         .term-list { flex:1;min-height:0;display:flex;gap:8px;overflow-x:auto; }
         .term-card { flex:0 0 auto;width:min(1000px, 100%, max(600px, calc((100% - 52px) / var(--terms, 1) - 8px)));min-width:300px;resize:horizontal;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117; }
         .term-title { display:flex;align-items:center;gap:6px;padding:4px 8px;background:#161b22;border-bottom:1px solid #30363d; }
+        .term-draft { display:flex;align-items:center;gap:8px;padding:3px 8px;background:#2b2111;border-bottom:1px solid #30363d;color:#d29922;font-size:12px; }
+        .term-draft-text { min-width:0;margin-right:auto;overflow-wrap:anywhere; }
+        .term-draft .inline-action { flex:none; }
+        .term-draft .inline-action:disabled { opacity:0.45;cursor:default; }
+        .term-draft-clear, .term-draft-clear:hover { color:#f85149;border-color:#f85149;background:#2d1517; }
+        .term-draft-dialog { background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;max-width:min(520px, 90vw); }
+        .term-draft-dialog::backdrop { background:rgba(0,0,0,0.6); }
         .term-label { display:flex;align-items:center;gap:6px;min-width:0;margin-right:auto; }
         .term-name-input { flex:1;min-width:0;margin-right:auto;font:inherit;color:#e6edf3;background:#0d1117;border:1px solid #58a6ff;border-radius:3px;padding:1px 4px; }
         .term-edit { cursor:pointer;color:#8b949e; }

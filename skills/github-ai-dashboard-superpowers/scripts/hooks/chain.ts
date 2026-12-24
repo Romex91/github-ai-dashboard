@@ -85,6 +85,8 @@ const CHOICES: Record<string, (held: Asked, next?: Asked) => string> = {
 export const saysToo = (command: string, held: Asked): boolean => ['show-next-decision', 'discard-queue'].includes(command) && typed(held);
 export const isChoice = (command: string): boolean => Object.keys(CHOICES).some((usage) => usage.split(' ')[0] === command);
 
+/** Its answer was typed to the agent, as the user's own message (takeUpdates in questions.ts). Until then no hook speaks of it. */
+export const heard = ({ held }: Chain): boolean => !!held && existsSync(join(held.folder, 'answer.told'));
 /** What the user waits for its agent to say: '' for nothing. */
 export function demand({ held, queue }: Chain): string {
   if (!held) return '';
