@@ -331,8 +331,24 @@ const PIECES = /.{1,300}/gu;
  */
 export async function typeToAgent(addr: string, key: string, text: string): Promise<boolean> {
   const { host } = parseCloneAddr(addr);
-  const pane = (await panes(host)).find((each) => `${each.id}@${each.created}` === key)?.pane;
-  if (!pane) return false;
+  const found = (await panes(host)).find((each) => `${each.id}@${each.created}` === key);
+  if (!found) return false;
+  // A client that reads, for as long as this types: with only stuck ones (a laptop asleep) the screen is an old one.
+  const reader = controlClient(host, found.id);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      reader.stdout!.once('data', () => resolve()).resume();
+      reader.once('error', reject).once('close', () => resolve());
+    });
+    return await typeInBox(host, found.pane, text);
+  } finally {
+    reader.stdin!.end();
+    reader.kill();
+  }
+}
+
+/** typeToAgent, once the screen of `pane` is sure to be drawn. */
+async function typeInBox(host: string | null, pane: string, text: string): Promise<boolean> {
   // Scrolled up, tmux takes the keys itself: back to the bottom first.
   await tmux(host, ['if-shell', '-t', pane, '-F', '#{pane_in_mode}', `send-keys -t ${pane} -X cancel`], 'leave the scrollback of an agent');
   interface Look { box: Box | null; cursor: string }
@@ -351,7 +367,13 @@ export async function typeToAgent(addr: string, key: string, text: string): Prom
   const press = (keys: string, { cursor }: Look): Promise<string> =>
     tmux(host, ['if-shell', '-t', pane, '-F', `#{==:#{cursor_x}-#{cursor_y},${cursor.replace(',', '-')}}`, `send-keys -t ${pane} ${keys}`], `press ${keys} for an agent`);
   let now = await look();
-  if (!now.box || (now.box.text && now.box.stashed)) return false;
+  if (!now.box) return false;
+  // All of it is there from a try that a restart cut off: only the Enter is missing.
+  if (holds(now.box, text)) {
+    await press('Enter', now);
+    return !!await until((box) => !holds(box, text));
+  }
+  if (now.box.text && now.box.stashed) return false;
   const aside = !!now.box.text;
   // Not sent after all: the draft comes back, unless the box is in use.
   const giveUp = async (): Promise<false> => {
@@ -556,6 +578,22 @@ function unescape(data: Buffer): Buffer {
 const size = (cols: number, rows: number): string =>
   `${Math.min(Math.max(Math.round(cols) || 80, 20), 500)}x${Math.min(Math.max(Math.round(rows) || 24, 5), 200)}`;
 
+/**
+ * Runs its arguments, a tmux client, on an ssh host, and ends it once the ssh is gone. By itself a client with output
+ * nobody took stays there for good, and while no other client reads, tmux stops drawing the machine's terminals
+ * (romex-ubuntu, 2026-12-24: answers typed to an agent were never sent). The client's own exit
+ * ends the ssh too, by a signal: `wait` on its pid would wait for `cat` as well.
+ */
+const ENDS_WITH_SSH = 'exec 3<&0; trap "exit 0" TERM; trap "exit 1" USR1; { cat <&3; sleep 2; pkill -g 0 tmux; } 2>/dev/null | { "$@" && kill $$ || kill -USR1 $$; } & wait';
+
+/** A control-mode client on terminal `id`. */
+function controlClient(host: string | null, id: string): ChildProcess {
+  const command = [...tmuxCommand(host), '-C', 'attach-session', '-t', id];
+  return host
+    ? spawnSsh(host, [], ['sh', '-c', ENDS_WITH_SSH, 'sh', ...command].map(shq).join(' '))
+    : spawn(command[0]!, command.slice(1), { stdio: 'pipe' });
+}
+
 /** One page's hold on one terminal: a control-mode client, and what it is told. */
 class Attached {
   readonly sid = randomUUID();
@@ -592,10 +630,7 @@ class Attached {
     this.onEnd = onEnd;
     this.pane = session.pane;
     this.name = session.name;
-    const command = [...tmuxCommand(host), '-C', 'attach-session', '-t', session.id];
-    this.child = host
-      ? spawnSsh(host, [], command.map(shq).join(' '))
-      : spawn(command[0]!, command.slice(1), { stdio: 'pipe' });
+    this.child = controlClient(host, session.id);
     this.child.stdout!.on('data', (chunk: Buffer) => this.read(chunk));
     this.child.stderr!.on('data', (chunk: Buffer) => { this.stderr += chunk; });
     this.child.on('error', (err) => this.end(`could not start tmux: ${err.message}`, true));

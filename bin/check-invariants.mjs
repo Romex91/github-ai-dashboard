@@ -353,7 +353,7 @@ const fixtureRow = { repo: 'me/x', number: 1, title: 't', html_url: 'https://x/1
 const rendered = buildDashboardHtml({
   model: { username: 'u', fetchedAt: 0, prs: [fixtureRow], issues: [], correspondence: [], stacks: [{ repo: 'me/x', number: 7, base: 'main', prs: ['https://x/1'], conflicts: ['stack is missing locally'] }] },
   checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-  period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: null, offer: true, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
+  period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: null, offer: true, machines: [] }, unsent: [], sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: { myPrs: { 'repo-col': 12.5 } }, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', pluginTabs: [],
 });
 
 // A plugin's tab: there only while a plugin holds one, drawn from its data, with a gear and `bad` on what an AI wrote.
@@ -367,7 +367,7 @@ const rendered = buildDashboardHtml({
   const withTab = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
+    period: '30d', updateInfo: null, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, unsent: [], sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], activity: { active: [], frozen: [] }, now: Date.now(), columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: '', live: false, build: 'b',
     pluginTabs: [{ plugin: 'some-plugin', tab: sampleTab, period: 'today' }], tab: 'plugin-someplugin',
   });
   check('no plugin, no plugin tab: the page carries no trace of one',
@@ -2085,16 +2085,28 @@ check('a reload opens on the last tab: the server reads the tab cookie, the page
       && boxed('\x1b[39m❯\u00a0my half draft', '  second line')?.text === 'my half draft\n  second line'
       && boxed('\x1b[38;5;240m❯\u00a0\x1b[39mhalf draft')?.text === 'half draft'
       && stashed?.text === '' && stashed.stashed
+      // Alone at the right edge, after the mode (2026-12-24: no answer was sent while the user had a draft).
+      && readBox([ruler, '❯\u00a0', ruler, '  ⏵⏵ auto mode on (shift+tab to cycle)          draft stashed'].join('\n'))?.stashed
       // The file VS Code has open, shown in the box: no draft (2026-12-23: it kept every answer from being typed).
       && boxed('\x1b[39m❯\u00a0\x1b[38;2;25;76;180m[⧉ In SKILL.md] \x1b[38;2;95;95;95mTry "fix typecheck errors"\x1b[39m')?.text === ''
       && boxed('\x1b[39m❯\u00a0\x1b[38;2;25;76;180m[⧉ In SKILL.md] \x1b[39mmy draft')?.text === 'my draft'
       && readBox(['  tmux focus-events off · draft stashed', ruler, '❯\u00a0', ruler].join('\n'))?.stashed && !readBox(['⏺ I saw draft stashed there', ruler, '❯\u00a0', ruler].join('\n'))?.stashed
       && readBox(` Do you want to proceed?\n ❯ 1. Yes\n   2. No`) === null && boxed(' ❯ 1. Yes') === null && readBox('bash-5.2$ ') === null
       && holds({ text: 'B:\n  Blue' }, 'B: Blue') && !holds({ text: 'ftB: Blue' }, 'B: Blue') && !holds({ text: '' }, 'B: Blue')
-      && /if \(!now\.box \|\| \(now\.box\.text && now\.box\.stashed\)\) return false;/.test(tm)
+      && /if \(!now\.box\) return false;/.test(tm) && /if \(now\.box\.text && now\.box\.stashed\) return false;/.test(tm)
       && /const typed = await until\(\(box\) => holds\(box, text\)\);\n  if \(!typed\) return giveUp\(\);\n  await press\('Enter', typed\);/.test(tm)
-      && (svc.match(/typeToAgent\(/g) ?? []).length === 1,
+      && (read('server/data/outbox.ts').match(/typeToAgent\(/g) ?? []).length === 1 && !/typeToAgent\(/.test(svc),
     'an answer goes out with the user\'s half-written draft, or says yes to a permission question');
+  const outbox = read('server/data/outbox.ts');
+  check('an answer stays in the outbox until the hooks tell it to its own agent, typed one at a time per terminal, again after a restart, and said on the pages meanwhile',
+    /this\.typing\.get\(terminal\) \?\? Promise\.resolve\(\)\)\.then\(\(\) => this\.type\(entry\)\)/.test(outbox) && /if \(!entry\.typed\) void this\.send\(entry\);/.test(outbox)
+      && /this\.outbox\.resume\(\);/.test(svc) && /writeFileSync\(join\(folder, 'answer\.told'\), ''\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
+      && /where && !input\.agent_id && takeUpdates\(where\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/notices.ts')) && (read('server/server.ts').match(/patch\.patchElements\(unsent\);/g) ?? []).length === 2,
+    'an answer lost to a subagent, to a restart or to another answer typed at once, and nobody told');
+  check('a tmux client on an ssh host ends with its ssh, and an answer is typed with a client that reads attached',
+    /\{ cat <&3; sleep 2; pkill -g 0 tmux; \} 2>\/dev\/null \| \{ "\$@" && kill \$\$ \|\| kill -USR1 \$\$; \} & wait'/.test(tm)
+      && (tm.match(/'-C', 'attach-session'/g) ?? []).length === 1 && (tm.match(/controlClient\(host, /g) ?? []).length === 2,
+    'a client left behind stops the machine\'s terminals from drawing, and answers stay in the box, unsent (2026-12-24)');
 }
 check('fresh is per terminal: the newest version of that terminal\'s latest work, measured from its newest artifact, unseen since the user typed THERE; a superseded version opens its own kept copy',
   // per terminal AND per list: answers and files each measured from their own newest, so a report never folds an answer away
@@ -2702,7 +2714,7 @@ check('a display starts no work, sends every route but its own few to the main, 
   const withUpdate = buildDashboardHtml({
     model: { username: 'u', fetchedAt: 0, prs: [], issues: [], correspondence: [], stacks: [] },
     checkouts: [], triage: { archived: {}, unimportant: {}, markedImportant: [], autoUnarchived: [] },
-    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
+    period: '30d', updateInfo: { behind: 1, local: 'a', remote: 'b', commits: ['plug: b1 later'] }, repoColors: {}, vscode: true, attention: { rows: [], idle: null, voice: false, focus: { projects: [{ repo: 'me/x', checkouts: 1, watched: true }], all: true } }, agentSetup: { on: true, offer: false, machines: [] }, unsent: [], sshHosts: [], hostLoads: [], artifacts: [], skillHosts: [], prompts: [], activity: { active: [], frozen: [] }, now: 0, columnWidths: {}, columnLayouts: DEFAULT_COLUMN_LAYOUTS, peer: { me: 'mac', version: '1', state: null, query: '' }, query: 'test_run_id=r', pluginTabs: [],
   });
   const restartSh = readFileSync(new URL('../restart.sh', import.meta.url), 'utf8');
   // npm rewrites a yarn.lock it finds, so every install had an edit of its own and `git pull` refused the next change to it.

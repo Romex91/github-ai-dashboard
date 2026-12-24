@@ -32,8 +32,8 @@ export function readBox(screen: string): Box | null {
   const hint = FAINT.test(typed);
   return {
     text: hint ? '' : [typed.replace(SGR, ''), ...lines.slice(top + 2, bottom)].join('\n').trim(),
-    // Under the box, or in the line right above it, with whatever else Claude Code says there.
-    stashed: [...lines.slice(Math.max(top - 1, 0), top), ...lines.slice(bottom + 1)].some((line) => /(?:^|· )\s*draft stashed$/.test(line)),
+    // Under the box, or in the line right above it, with whatever else Claude Code says there: after a "· ", or alone at the right edge.
+    stashed: [...lines.slice(Math.max(top - 1, 0), top), ...lines.slice(bottom + 1)].some((line) => /(?:^|· | {2})\s*draft stashed$/.test(line)),
   };
 }
 

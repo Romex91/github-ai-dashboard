@@ -11,14 +11,15 @@ import { terminalOf, waitingDecisions, type HookInput } from './context.ts';
 import { publishTranscriptAnswers, takeUpdates } from './questions.ts';
 
 if (!process.env.GHD_STOP_HOOK) {
-  const input = JSON.parse(readFileSync(0, 'utf8')) as HookInput & { hook_event_name: string };
+  const input = JSON.parse(readFileSync(0, 'utf8')) as HookInput & { hook_event_name: string; agent_id?: string };
   const scripts = join(dirname(new URL(import.meta.url).pathname), '..');
   const notice = (script: string, ...args: string[]): string => execFileSync('sh', [join(scripts, script), 'notice', ...args], { cwd: input.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const hanging = input.hook_event_name === 'UserPromptSubmit' ? waitingDecisions(input)
     .map(({ title, report }) => `User still hasn't decided on "${title}". In case it's outdated, run \`report withdraw --report ${report}\`.`) : [];
   const where = terminalOf(input);
   if (where && input.transcript_path) publishTranscriptAnswers(where, input.cwd, input.transcript_path);
-  const said = [where && takeUpdates(where), notice('coop', ...(input.hook_event_name === 'UserPromptSubmit' ? [input.session_id] : [])), ...hanging].filter(Boolean).join('\n\n');
+  // The user's answers are for the agent that asked: read to its subagent, they would count as told and never reach it.
+  const said = [where && !input.agent_id && takeUpdates(where), notice('coop', ...(input.hook_event_name === 'UserPromptSubmit' ? [input.session_id] : [])), ...hanging].filter(Boolean).join('\n\n');
   // Added to what the agent reads next, as the hook's own output (Claude Code's additionalContext).
   if (said) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: said } }));
 }

@@ -160,6 +160,13 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   assert.equal(pre('git status', { agent_id: 'sub' }), '', 'A subagent goes on');
   writeFileSync(join(decision, 'held'), 'Taking screenshots');
   assert.equal(pre('git status'), '', 'The user knows it works on it');
+  // An answer told to a subagent counted as told, and the agent that asked never got it.
+  const afterTool = (more = {}) => run(process.execPath, ['scripts/hooks/notices.ts'], JSON.stringify({ ...hook, hook_event_name: 'PostToolUse', ...more }));
+  rmSync(join(decision, 'answer.told'), { force: true });
+  afterTool({ agent_id: 'sub' });
+  assert.ok(!existsSync(join(decision, 'answer.told')), 'A subagent does not take the answer');
+  afterTool();
+  assert.ok(existsSync(join(decision, 'answer.told')), 'The agent that asked does');
   rmSync(join(decision, 'held'));
   assert.equal(pre('git status'), '', 'Nobody waits');
 

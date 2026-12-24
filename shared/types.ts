@@ -916,6 +916,9 @@ export interface TerminalList {
 }
 
 /** A tmux session that belongs to a checkout, as the terminals page lists it. */
+/** An answer of the user's that did not reach its agent (server/data/outbox.ts). */
+export interface UnsentAnswer { id: string; addr: string; terminalId: string; title: string }
+
 /** The dashboard's skills and hooks for coding agents, as the offer and the tray's Settings show them. */
 export interface AgentSetupView {
   /** Install and keep up to date (true), keep out (false), or not asked yet (null). */

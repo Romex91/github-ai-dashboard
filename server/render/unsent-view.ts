@@ -1,0 +1,25 @@
+// The answers of the user's that did not reach their agents: one red line each on top of the dashboard and the tray, there
+// until the agent has it or the user closes it. The pages' streams patch it.
+import { escapeHtml } from '../lib/helpers.ts';
+import type { UnsentAnswer } from '../../shared/types.ts';
+import { attr, href } from './row-render.ts';
+
+export function unsentAnswers(answers: UnsentAnswer[], query: string): string {
+  return (
+    `<div id="unsent-answers" data-testid="unsent-answers">`
+      + answers.map(({ id, addr, title }) => (
+        `<div class="unsent">`
+          + `<span>Your answer on <b>${escapeHtml(title)}</b> was not sent to its agent. It is saved: the agent gets it with the next message sent in its terminal. `
+          + `<a href="${attr(href('/terminals', { clonePath: addr }, query))}" target="_blank" rel="noopener">Open the terminal</a></span>`
+          + `<button class="unsent-close" title="Close: stop following this answer" data-on:click="${attr(`@post('${href('/api/unsent/close', { id }, query)}')`)}">✕</button>`
+        + `</div>`
+      )).join('')
+    + `</div>`
+  );
+}
+
+export const UNSENT_CSS = `
+.unsent { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; margin: 8px; padding: 8px 12px; border: 1px solid #f85149; border-radius: 6px; background: #2d1214; color: #ffdcd7; font-size: 13px; overflow-wrap: anywhere; }
+.unsent a { color: #ffb3ab; }
+.unsent-close { background: none; border: 0; color: inherit; cursor: pointer; font-size: 14px; }
+`;

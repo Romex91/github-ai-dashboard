@@ -38,6 +38,7 @@ import { DisplayPorts } from './data/display-ports.ts';
 import type { DisplayPort } from './data/port-forwards.ts';
 import { mainDown, mainDownPage, otherVersion, otherVersionPage, pickMainPage, type PeerView } from './render/peer-view.ts';
 import { agentSetupOffer, agentSetupSetting } from './render/agent-setup-view.ts';
+import { unsentAnswers } from './render/unsent-view.ts';
 import { reportChatPage, reportChatSent } from './render/report-chat-view.ts';
 import { cloneAddr, parseCheckoutId, type DashItem, type Todo, type RowKind, type HostSkills, type BranchLeave, type HunkPick, type LeaveWork, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
@@ -174,6 +175,7 @@ function trayView(req: http.IncomingMessage): TrayView {
     rowView: 'tray',
     peer: peerView(req),
     agentSetup: githubService.agentSetupView(),
+    unsent: githubService.outbox.unsent(),
   };
 }
 
@@ -744,6 +746,7 @@ async function renderDashboard(req: http.IncomingMessage): Promise<string> {
     checkouts: pageCheckoutsFor(req, hosts),
     attention: githubService.attention(hosts, todosOf(req)),
     agentSetup: githubService.agentSetupView(),
+    unsent: githubService.outbox.unsent(),
     sshHosts: githubService.sshHosts(hosts, configuredHosts(), viewerOf(req)),
     hostLoads: githubService.hostLoads(hosts),
     skillHosts: githubService.skillDifferences(hosts),
@@ -917,6 +920,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let sentActivity = '';
       let sentLoad = '';
       let since = Date.now();
+      let sentUnsent = '';
       while (open) {
         const view = trayView(req);
         const html = trayLive(view);
@@ -925,6 +929,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         // What failed setting up the coding agents, to the error popup, once.
         const now = Date.now();
         for (const failure of githubService.agentSetupFailedSince(since)) signals(patch, { _streamError: failure });
+        // The user's answers that reached no agent, until they do.
+        const unsent = unsentAnswers(githubService.outbox.unsent(), requestQuery(req));
+        if (unsent !== sentUnsent) patch.patchElements(unsent);
+        sentUnsent = unsent;
         since = now;
         // The icon next to each tmux button follows the terminals, between two redraws of the lists as well.
         const activity = JSON.stringify(terminalActivitySignals(view.activity));
@@ -947,6 +955,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       let open = true;
       req.on('close', () => { open = false; });
       let since = Number(param(req, 'since'));
+      let sentUnsent = '';
       let sentActivity = '';
       let sentLoad = '';
       let sentWidths = '';
@@ -982,6 +991,10 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (offer !== sentOffer) patch.patchElements(offer);
         sentOffer = offer;
         for (const failure of githubService.agentSetupFailedSince(since)) signals(patch, { _streamError: failure });
+        // The user's answers that reached no agent, until they do.
+        const unsent = unsentAnswers(githubService.outbox.unsent(), requestQuery(req));
+        if (unsent !== sentUnsent) patch.patchElements(unsent);
+        sentUnsent = unsent;
         const attended = githubService.attention(hosts, todosOf(req));
         const attention = attentionView(attended, requestQuery(req), artifactsOriginOf(req));
         // With the nav's "focus on projects", whose count follows the same checks.
@@ -1185,6 +1198,12 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     handlePost(req, res, () => {
       terminalKeysFor(req).set(param(req, 'on') === '1');
       return sendPatches(req, res);
+    });
+  } else if (pathname === '/api/unsent/close' && req.method === 'POST') {
+    // The user closed the line of an answer that was not sent.
+    handlePost(req, res, () => {
+      githubService.outbox.dismiss(param(req, 'id'));
+      return sendPatches(req, res, (patch) => { patch.patchElements(unsentAnswers(githubService.outbox.unsent(), requestQuery(req))); });
     });
   } else if (pathname === '/api/agent-setup' && req.method === 'POST') {
     // The coding agents' skills and hooks: yes or no, from the offer on the dashboard or the switch in the tray's Settings.

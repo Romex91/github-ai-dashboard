@@ -9,8 +9,9 @@
 // window's size (ab-tests/tray-window.abtest.ts). Nothing in tray/ draws.
 import { peerSetting, type PeerView } from './peer-view.ts';
 import { agentSetupSetting, AGENT_SETUP_CSS } from './agent-setup-view.ts';
+import { unsentAnswers, UNSENT_CSS } from './unsent-view.ts';
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type AgentSetupView, type ArtifactRow, type Attention, type ColumnLayouts, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare } from '../../shared/types.ts';
+import { DASH_EVENT_KINDS, TRAY_SHARE_MAX, TRAY_SHARE_MIN, type AgentSetupView, type ArtifactRow, type Attention, type ColumnLayouts, type ColumnWidthMap, type DashEvent, type DashEventKind, type DashItem, type HiddenCheckout, type Notice, type StackPlace, type TerminalActivities, type Todo, type TodoGroup, type TrayWindowShare, type UnsentAnswer } from '../../shared/types.ts';
 import { KIND_LABELS, headline } from './notification-view.ts';
 import { attr, attrs, columnWidthStyle, ctxFor, href, issueRow, itemRow, prRow, promptGear, ROW_CSS, stackLabel, terminalActivitySignals, type RowCtx, ESC_CLOSES } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
@@ -25,6 +26,7 @@ import { hostLoadValue, hostStyle, type PageHosts } from './host-view.ts';
 export interface TrayView {
   /** The coding agents' skills and hooks: the switch in Settings. */
   agentSetup: AgentSetupView;
+  unsent: UnsentAnswer[];
   /** The machines, for their colours and the load line of the checkout dialogs. */
   pageHosts: PageHosts;
   /** What waits on me, in the order to show it; null until the lists are read. Only the projects "focus on projects" keeps. */
@@ -458,7 +460,7 @@ export function buildTrayHtml(view: TrayView): string {
         + `<meta charset="UTF-8"/>`
         + `<meta name="viewport" content="width=device-width, initial-scale=1"/>`
         + `<title>GitHub AI Dashboard</title>`
-        + `<style>${TRAY_CSS}${AGENT_SETUP_CSS}</style>`
+        + `<style>${TRAY_CSS}${AGENT_SETUP_CSS}${UNSENT_CSS}</style>`
         + hostStyle(view.pageHosts)
         + columnWidthStyle(view.columnWidths)
       + `</head>`
@@ -477,6 +479,7 @@ export function buildTrayHtml(view: TrayView): string {
             being down for a while is the ordinary case (a restart). */
         + (view.live ? `<div hidden data-testid="tray-live" data-init="@get('${href('/api/tray-live', { build: view.build }, view.query)}', {retryMaxCount: Infinity})"></div>` : '')
         + `<main id="tray">`
+          + unsentAnswers(view.unsent, view.query)
           + `<header>`
             + `<h1>GitHub AI Dashboard</h1>`
             + `<a class="btn" data-testid="open-dashboard" href="/${attr(view.query ? `?${view.query}` : '')}" target="_blank" rel="noopener">Open dashboard</a>`

@@ -1,5 +1,5 @@
 import { escapeHtml, todayStr } from '../lib/helpers.ts';
-import type { AgentSetupView, Attention, ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UpdateInfo } from '../../shared/types.ts';
+import type { AgentSetupView, Attention, ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UnsentAnswer, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
@@ -8,6 +8,7 @@ import { attentionView, navFocus, terminalHost, TERMINAL_CSS } from './terminal-
 import { answerDialogHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 import { sshBar, sshDialog, sshHostList, SSH_CSS } from './ssh-view.ts';
 import { agentSetupOffer, AGENT_SETUP_CSS } from './agent-setup-view.ts';
+import { unsentAnswers, UNSENT_CSS } from './unsent-view.ts';
 import { newProjectButton, newProjectDialog, NEW_PROJECT_CSS } from './new-project-view.ts';
 import { skillBar, skillDialogHost, SKILLS_CSS } from './skills-view.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
@@ -44,6 +45,7 @@ export interface PageView {
   attention: Attention;
   /** The offer to set up the coding agents, until it is answered. */
   agentSetup: AgentSetupView;
+  unsent: UnsentAnswer[];
   /** The ssh hosts this page can connect to, and what the connected ones hold. */
   sshHosts: SshHost[];
   /** This machine's and each connected host's terminals and load: the hosts dialog and the checkout dialogs. */
@@ -161,7 +163,7 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, agentSetup, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, agentSetup, unsent, sshHosts, hostLoads, skillHosts, artifacts, artifactsOrigin, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // The machines the page names: their colours, and the load line of the hosts dialog and the checkout dialogs.
   const pageHosts = { hosts: sshHosts, loads: hostLoads };
@@ -362,6 +364,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + skillDialogHost()
         + (updateHtml || '')
         + agentSetupOffer(agentSetup, query)
+        + unsentAnswers(unsent, query)
         + `<div class="sticky-header">`
           /* Everything in the heading is inline, so every gap between two of its parts is written out. */
           + `<h1>`
@@ -518,5 +521,5 @@ ${ROW_CSS}
 ${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
 ${TERMINAL_CSS}
 ${ARTIFACT_CSS}
-${SSH_CSS}${NEW_PROJECT_CSS}${AGENT_SETUP_CSS}
+${SSH_CSS}${NEW_PROJECT_CSS}${AGENT_SETUP_CSS}${UNSENT_CSS}
     `;
