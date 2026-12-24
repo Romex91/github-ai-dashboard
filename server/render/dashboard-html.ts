@@ -506,9 +506,8 @@ const PAGE_CSS = `
         a:hover { text-decoration: underline; }
 ${ROW_CSS}
         .ci-col { font-size: 11px; vertical-align: top; }
-        /* Wide enough for a usual repo name, and broken only at its hyphens, never mid-word. */
+        /* Wide enough for a usual repo name: a longer one breaks at a hyphen, or mid-word when it has none, and never runs into the next column. */
         .repo-col { font-weight: 500; width: 10%; }
-        td.repo-col { overflow-wrap: normal; word-break: normal; }
         .title-col { width: 24%; }
         .path-col { width: 14%; font-size: 11px; color: #8b949e; overflow-wrap: anywhere; }
         .status-col { font-size: 11px; width: 37%; position: relative; }
