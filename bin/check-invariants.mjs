@@ -704,7 +704,7 @@ check('an item taken off a checklist stays off: the judge cannot add it back, an
   'a removed item the judge re-adds on its next run, or a removed list that outlives its PR');
 
 check('the dashboard heading has the same "require action" button as the terminals page, kept current by the page\'s stream',
-  /\$\{attentionView\(attention, query\)\}/.test(read('server/render/dashboard-html.ts'))
+  /\+ attentionView\(attention, query\)/.test(read('server/render/dashboard-html.ts'))
   && /attention: githubService\.attention\(hosts, todosOf\(req\)\),/.test(read('server/server.ts'))
   && /const attended = githubService\.attention\(hosts, todosOf\(req\)\);\s*const attention = attentionView\(attended, requestQuery\(req\)\);/.test(read('server/server.ts')),
   'a button only on the terminals page, or one that stays as it was drawn');
@@ -1217,7 +1217,7 @@ const text = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
 const dialogText = text(skillDialogBody(hostSkills, ''));
 check('one resolver per ssh host, and its options say in plain words what they do',
   barHtml.includes('Resolve 2 differing skills between mac and m1') && skillBar([], '') === '<span id="skill-bar"></span>'
-  && /navTab\('checkouts', `Checkouts \([^\n]*\n[\s\S]{0,800}?\n\s*\+ `<\/div>`\n\s*\+ skillBar\(skillHosts, query\)/.test(dashboard)
+  && /navTab\('checkouts', `Checkouts [^\n]*\n[\s\S]{0,2700}?\n\s*\+ `<\/header>`\n\s*\+ skillBar\(skillHosts, query\)/.test(dashboard)
   && ['copy skill from mac to m1', 'copy skill from m1 to mac', 'delete skill on mac', 'ignore the difference in this skill'].every((label) => dialogText.includes(label))
   // A skill the host does not have cannot be copied from it; a delete is offered only for a skill one side lacks.
   && dialogText.split('copy skill from m1 to mac').length === 2 && dialogText.split('delete skill on mac').length === 2
@@ -2532,9 +2532,21 @@ check('an unreachable host is walked again by itself, and an open page sees its 
   // A column sort moves the last <tbody> only; a stack is a <tbody> before it, so it keeps its own order.
   check('a stack keeps its order whatever column the table is sorted by',
     /const b = el\.tBodies\[el\.tBodies\.length - 1\];/.test(read('server/render/row-render.ts'))
-      && /<tbody class="stack" data-testid="stack-group">[\s\S]*?<td colspan="6">[\s\S]*?<\/tbody>[\s\S]*?<tbody>/.test(rendered)
+      && /<tbody class="stack" data-testid="stack-group">[\s\S]*?<td colspan="7">[\s\S]*?<\/tbody>[\s\S]*?<tbody>/.test(rendered)
       && /Stack #7/.test(rendered) && /stack is missing locally/.test(rendered),
     'stacked PRs that a column sort scatters among the others');
+}
+
+// --- a draft is judged like any other pull request ----------------------------
+{
+  const { prState, stateCell } = await import('../server/render/row-render.ts');
+  const pr = (ci, statusClass, more = {}) => ({ section: 'mine', draft: true, ai: { ci, statusClass }, ...more });
+  const drafts = [pr('failing', 'bad'), pr('none', 'bad'), pr('none', 'good'), pr('passing', 'good')];
+  check('a draft has the state of any other pull request, and says it is a draft in a chip of its own; green checks that wait for my review need me',
+    drafts.map((item) => prState(item)).join() === 'ci,needs,waiting,ready' && drafts.every((item) => prState(item) === prState({ ...item, draft: false }))
+      && drafts.every((item) => /class="chip draft-chip"/.test(stateCell(item, { i: 1 })) && !/draft-chip/.test(stateCell({ ...item, draft: false }, { i: 1 })))
+      && prState(pr('passing', 'good', { section: 'review' })) === 'needs' && /chips: \['\.draft-chip'\]/.test(dashboard),
+    'a draft that needs me hidden behind the word Draft, or a Draft filter that misses the drafts that need me');
 }
 
 // --- a checkout hidden from the list, and brought back from Settings ----------
@@ -2777,7 +2789,7 @@ let failed = 0;
       && fitCell({ layouts: DEFAULT_COLUMN_LAYOUTS }, 'Pr', 'branch-col', branchCell(3, 'b')).startsWith('<td class="branch-col'),
     'a patch that sends a <td> into a connected column, a hidden column whose cell is gone, or a row whose right-click no longer opens the browser\'s menu');
   check('a column moved out of its pair lets go of the pair; only neighbours connect; the layout is a synced setting',
-    joined.joined.some(([a, b]) => a === 'branch-col' && b === 'status-col') && split.joined.length === 0 && split.order[0] === 'status-col'
+    joined.joined.some(([a, b]) => a === 'branch-col' && b === 'status-col') && split.joined.length === 0 && split.order[1] === 'status-col' && split.order[2] === 'repo-col'
       && /'column-layout\.json'/.test(read('server/data/settings-sync.ts')),
     'two columns drawn as one that are no longer side by side, or a layout that stays on one machine');
 }

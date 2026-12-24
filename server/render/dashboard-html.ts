@@ -107,7 +107,7 @@ function stackGroups(items: DashItem[], stacks: PrStack[], row: (item: DashItem)
 /** The headings of a dashboard table; a table of issues has no CI, and its column stays for the others' sake. */
 function dashHeadings(kind: RowKind, query: string): Record<string, Heading> {
   return {
-    'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: kind === 'Checkout' ? 'PR' : 'Title', sorts: true },
+    'state-col': { label: 'State', sorts: true }, 'repo-col': { label: 'Repo', sorts: true }, 'title-col': { label: kind === 'Checkout' ? 'PR' : 'Title', sorts: true },
     'path-col': { label: 'Path', sorts: true }, 'branch-col': { label: 'Branch', sorts: true },
     'status-col': { label: 'AI-Status', sorts: true }, 'artifacts-col': { label: `Artifacts ${promptGear({ id: 'artifacts' }, query)}`, sorts: false },
     'questions-col': { label: 'Questions', sorts: false },
@@ -115,13 +115,48 @@ function dashHeadings(kind: RowKind, query: string): Record<string, Heading> {
   };
 }
 
+/** The filters over a table of pull requests: each shows the rows that hold one of its chips (stateCell). */
+const PR_FILTERS: { id: string; label: string; chips: string[] }[] = [
+  { id: 'needs', label: 'Needs you', chips: ['.state-needs', '.state-ci'] },
+  { id: 'waiting', label: 'Waiting', chips: ['.state-waiting'] },
+  { id: 'ready', label: 'Ready', chips: ['.state-ready'] },
+  { id: 'draft', label: 'Draft', chips: ['.draft-chip'] },
+];
+
+/**
+ * The filters, in the heading of a table of pull requests. The choice is
+ * `$_prFilter.<table>`, which the table carries as `data-filter`; the stylesheet
+ * hides every row without the chosen chip. Read off the chip, not the row: a chip
+ * is patched with every new verdict, so a row judged after the page was drawn
+ * moves in or out of the filter with it.
+ */
+function prFilters(key: 'myPrs' | 'reviewPrs'): string {
+  const filter = (id: string, text: string) =>
+    `<span class="filter-chip" data-testid="filter-${key}-${id || 'all'}" data-class:on="$_prFilter.${key} === '${id}'" data-on:click="$_prFilter.${key} = '${id}'; $_fold.prs.${key} = false">${text}</span>`;
+  // A filter opens a folded table, to show what it picked; only the heading around it folds.
+  return ` <span class="filter-chips" data-on:click="evt.stopPropagation()">${filter('', 'All')}${PR_FILTERS.map(({ id, label }) => filter(id, label)).join('')}</span>`;
+}
+
+/** No filter on either table: every row shown. */
+const NO_PR_FILTER = "{myPrs: '', reviewPrs: ''}";
+
+/** What hides the rows a filter leaves out. A stack's title says nothing while a filter picks rows out of it. */
+const PR_FILTER_CSS = PR_FILTERS.map(({ id, chips }) =>
+  `        table[data-filter="${id}"] tr[data-testid="pr-row"]:not(:has(${chips.join(', ')})) { display: none; }`).join('\n') + `
+        table[data-filter]:not([data-filter=""]) tr.stack-title { display: none; }
+        .filter-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 10px; vertical-align: middle; }
+        .filter-chip { font-size: 11px; font-weight: 400; padding: 2px 9px; border-radius: 999px; border: 1px solid #30363d; color: #8b949e; white-space: nowrap; }
+        .filter-chip:hover { color: #e6edf3; border-color: #58a6ff; }
+        .filter-chip.on { background: #21262d; color: #e6edf3; border-color: #58a6ff; }
+`;
+
 /** Which kind of row each dashboard table holds: whose column layout its headings follow. */
 const TABLE_KINDS: Partial<Record<SortKey, RowKind>> = { repos: 'Checkout', myPrs: 'Pr', reviewPrs: 'Pr', assignedIssues: 'Issue', createdIssues: 'Issue' };
 
-function dashTable(sort: SortKey, rows: string[], query: string, layouts: ColumnLayouts, groups: string[] = []): string {
+function dashTable(sort: SortKey, rows: string[], query: string, layouts: ColumnLayouts, groups: string[] = [], filtered = ''): string {
   const kind = TABLE_KINDS[sort]!;
   return (
-    `<table class="cw-${attr(sort)}"${sortEffect(sort)}>`
+    `<table class="cw-${attr(sort)}"${sortEffect(sort)}${filtered}>`
         + `<thead>${headingRow(sort, kind, layouts, dashHeadings(kind, query), query)}</thead>`
         + groups.join('')
         + `<tbody>${rows.join('')}</tbody>`
@@ -150,7 +185,7 @@ export function checkoutsPanel({ checkouts, artifacts, sshHosts, repoColors, vsc
 
 /** The number on the Checkouts tab, patched with checkoutsPanel(). */
 export function checkoutsCount(count: number): string {
-  return `<span id="checkouts-count">${count}</span>`;
+  return `<span id="checkouts-count" class="tab-count">${count}</span>`;
 }
 
 /** The Checkouts tab again, whole: its table, the number on its tab, and the user's column sort put back. */
@@ -279,7 +314,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   const table = (sort: SortKey, rows: string[]): string => dashTable(sort, rows, query, columnLayouts);
   const prTable = (sort: SortKey, prs: DashItem[], review: boolean): string => {
     const { groups, rest } = stackGroups(prs, model.stacks, (pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), review), columnGroups(columnLayouts.Pr).length);
-    return dashTable(sort, rest, query, columnLayouts, groups);
+    return dashTable(sort, rest, query, columnLayouts, groups, ` data-attr:data-filter="$_prFilter.${sort}"`);
   };
 
   return '<!DOCTYPE html>\n' + (
@@ -302,7 +337,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}, _theme: localStorage.getItem('theme') || 'classic'}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _prFilter: ${NO_PR_FILTER}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}, _theme: localStorage.getItem('theme') || 'classic'}"`
         + ` data-attr:data-theme="$_theme"`
         + ` data-effect="document.cookie = 'tab=' + $_tab + '; path=/; max-age=31536000; samesite=lax'; localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
@@ -364,39 +399,41 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + newProjectDialog(sshHosts, query)
         + skillDialogHost()
         + (updateHtml || '')
-        + agentSetupOffer(agentSetup, query)
         + unsentAnswers(unsent, query)
         + `<div class="sticky-header">`
-          /* Everything in the heading is inline, so every gap between two of its parts is written out. */
-          + `<h1>`
-            + `GitHub AI Dashboard - ${date} `
-            + `${behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : ''} `
-            + `${ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : ''} `
-            + `${attentionView(attention, query)} `
-            + `<span class="header-links">`
-              + ` <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
-              + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a> `
-              + `<button class="theme-switch" data-testid="theme-switch" title="Switch between the classic and the clean look" data-on:click="$_theme = $_theme == 'clean' ? 'classic' : 'clean'" data-text="'◐ theme: ' + $_theme">◐ theme: classic</button> `
-              + `<span id="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none">`
-                + `· <span class="scan-spinner"></span> <span style="color:#8b949e">scanning local repos…</span> `
+          /* One bar: the name, the tabs with their counts, and on the right what the
+              page is doing and the buttons for the whole page. Its parts are flex
+              items, so no gap between two of them is written out. */
+          + `<header class="app-bar" data-testid="app-bar">`
+            + `<h1 class="brand"><b class="brand-mark"></b>AI Dashboard</h1>`
+            + `<div class="nav-tabs" role="tablist" data-testid="nav-tabs">`
+              + navTab('prs', `Pull requests <span class="tab-count">${myPRs.length + reviewPRs.length}</span>`, openTab === 'prs')
+              + navTab('issues', 'Issues', openTab === 'issues')
+              + correspondence.tab
+              + navTab('checkouts', `Checkouts ${checkoutsCount(checkouts.length)}`, openTab === 'checkouts')
+              + pluginTabs.map((held) => pluginNavTab(held, openTab === pluginTabName(held.plugin))).join('')
+            + `</div>`
+            + `<div class="app-bar-right">`
+              + (behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : '')
+              + (ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : '')
+              + `<span id="scan-status" class="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none" title="scanning local repos…">`
+                // The spinner alone: with words the bar took a second line for as long as a scan ran, and the page jumped.
+                + `<span class="scan-spinner"></span>`
               + `</span>`
-            + `</span>`
-          + `</h1>`
-          + `<div class="nav-tabs" role="tablist" data-testid="nav-tabs">`
-            + navTab('prs', 'Pull Requests', openTab === 'prs')
-            + navTab('issues', 'Issues', openTab === 'issues')
-            + correspondence.tab
-            + navTab('checkouts', `Checkouts (${checkoutsCount(checkouts.length)})`, openTab === 'checkouts')
-            + pluginTabs.map((held) => pluginNavTab(held, openTab === pluginTabName(held.plugin))).join('')
-            + navFocus(attention.focus)
-            /* Everything from GitHub again, the newest rows first. The answers
-                come over the page's stream, row by row: nothing is redrawn whole. */
-            + `<span class="inline-action refresh-all" data-testid="refresh-all" title="Ask GitHub for everything again, newest first. Rows update as their answers arrive."`
-              + ` data-indicator="_refreshing" data-attr:disabled="$_refreshing" data-text="$_refreshing ? 'refreshing…' : 'refresh'"`
-              + ` data-on:click="$_refreshing || @post('${href('/api/refresh', {}, query)}')">refresh</span>`
-          + `</div>`
+              + `<span class="updated-at" data-testid="updated-at" title="The lists were read from GitHub on ${attr(date)}">Updated ${escapeHtml(date.slice(11) || date)}</span>`
+              + `<button class="theme-switch" data-testid="theme-switch" title="Switch between the classic and the clean look" data-on:click="$_theme = $_theme == 'clean' ? 'classic' : 'clean'" data-text="'◐ ' + $_theme">◐ classic</button>`
+              + navFocus(attention.focus)
+              + attentionView(attention, query)
+              /* Everything from GitHub again, the newest rows first. The answers
+                  come over the page's stream, row by row: nothing is redrawn whole. */
+              + `<button class="refresh-all" data-testid="refresh-all" title="Ask GitHub for everything again, newest first. Rows update as their answers arrive."`
+                + ` data-indicator="_refreshing" data-attr:disabled="$_refreshing" data-text="$_refreshing ? '↻ Refreshing…' : '↻ Refresh'"`
+                + ` data-on:click="$_refreshing || @post('${href('/api/refresh', {}, query)}')">↻ Refresh</button>`
+            + `</div>`
+          + `</header>`
           + skillBar(skillHosts, query)
         + `</div>`
+        + agentSetupOffer(agentSetup, query)
         + `<div class="fold-controls" data-testid="fold-controls">`
           /* @setAll's filter is a regex over dotted signal paths, so folding the
               sections of whichever tab is open is a filter, not a list — and it
@@ -412,9 +449,9 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + `<a data-testid="unfold-all" data-on:click="@setAll(false, {include: \`^_fold[.]\${$_tab}[.]\`})">Unfold all</a>`
         + `</div>`
         + tabPanel('prs', `<h1 class="section-heading">Pull Requests</h1>`
-          + sectionHeading('prs', 'myPrs', `My Open PRs (${myPRs.length})`)
+          + sectionHeading('prs', 'myPrs', `My Open PRs (${myPRs.length})${prFilters('myPrs')}`)
           + prTable('myPrs', myPRs, false)
-          + sectionHeading('prs', 'reviewPrs', `PRs Waiting for My Review (${reviewPRs.length})`)
+          + sectionHeading('prs', 'reviewPrs', `PRs Waiting for My Review (${reviewPRs.length})${prFilters('reviewPrs')}`)
           + prTable('reviewPrs', reviewPRs, true))
         + tabPanel('issues', `<h1 class="section-heading">Issues</h1>`
           + sectionHeading('issues', 'assignedIssues', `Issues Assigned to Me (${assignedIssues.length})`)
@@ -433,7 +470,9 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + correspondence.sections.map((section) => `${section}<hr class="subdivider"/>`).join(''))
         + tabPanel('checkouts', checkoutsPanel({ checkouts, artifacts, sshHosts, repoColors, vscode, query, columnLayouts }))
         + pluginTabs.map((held) => pluginPanel(held, now, query, openTab === pluginTabName(held.plugin))).join('')
-        + `<p class="footer">Generated ${date}</p>`
+        + `<p class="footer">Generated ${date}`
+          + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=bug_report.md" target="_blank">file an issue</a>`
+          + ` · <a href="https://github.com/Romex91/github-ai-dashboard/issues/new?template=feature_request.md" target="_blank">request a feature</a></p>`
         /* Deferred, so it runs once the document is parsed and every data-*
             attribute above is already in the DOM. Vendored rather than CDN-loaded:
             the A/B containers have no guaranteed egress, and it is the only file
@@ -474,11 +513,44 @@ const CLEAN_THEME_CSS = `
         body[data-theme="clean"] .action-btn, body[data-theme="clean"] .inline-action, body[data-theme="clean"] .action-btn-accent { border-radius: 6px; font-size: 11px; padding: 2px 9px; }
         body[data-theme="clean"] .action-btn-accent { color: #c9d1d9; border-color: #30363d; background: #161b22; }
         body[data-theme="clean"] .action-btn-accent:hover { color: #e6edf3; border-color: #8b949e; background: #1c2128; }
-        body[data-theme="clean"] .fold-controls a, body[data-theme="clean"] .header-links a { color: #6e7681; }
+        body[data-theme="clean"] .fold-controls a { color: #6e7681; }
         body[data-theme="clean"] .fold-controls a:hover { color: #58a6ff; }
         /* "focus on projects" is an action, so it reads as a button here, not as a tab or a label. */
         body[data-theme="clean"] .term-focus { color: #58a6ff; background: rgba(31,111,235,0.12); border-color: rgba(56,139,253,0.45); font-weight: 500; padding: 3px 12px; }
         body[data-theme="clean"] .term-focus:hover:not([disabled]) { background: rgba(31,111,235,0.22); border-color: #58a6ff; }
+    `;
+
+/* A narrow window: each row is a card, its cells stacked by ROW_CSS. The first line is the repo with its age, then the title,
+   the branch, the verdict and the failed jobs, each as wide as the window; the header wraps instead of running off the side. */
+const PHONE_CSS = `
+        @media (max-width: 900px) {
+            table tr { padding: 10px 0; }
+            table td, body[data-theme="clean"] td { padding: 3px 8px; border-bottom: none; }
+            td.cell-group, .ci-col { width: 100%; }
+            .days-col { order: 0; }
+            .ci-col:empty, .ci-col:has(.ci-none), .branch-col:empty { display: none; }
+            .title-col { font-size: 14px; line-height: 1.4; }
+            .status-col { font-size: 13px; line-height: 1.45; }
+            .stack-title td { width: 100%; }
+            .app-bar { padding: 0 10px; row-gap: 2px; }
+            .app-bar .brand { min-height: 40px; }
+            /* Every tab in sight, on as many lines as it takes. */
+            .nav-tabs { order: 1; flex: 1 0 100%; flex-wrap: wrap; min-height: 0; }
+            .nav-tab { padding: 8px; }
+            .app-bar-right { min-height: 40px; }
+        }
+        /* A phone: the bar stays on screen, so it is as low as it goes. The refresh time is in the page's footer. */
+        @media (max-width: 500px) {
+            .nav-tabs { justify-content: space-between; }
+            .app-bar .brand { min-height: 30px; margin-right: auto; }
+            .updated-at { display: none; }
+            /* Its buttons follow the name on the same lines. */
+            .app-bar { align-items: center; gap: 4px 6px; padding-top: 4px; }
+            .app-bar-right { display: contents; }
+            :is(.refresh-all, .theme-switch, .nav-focus > .term-focus), body[data-theme="clean"] .nav-focus > .term-focus { height: 26px; padding: 0 8px; font-size: 12px; }
+            .nav-tab, body[data-theme="clean"] .nav-tab { padding: 7px 3px; gap: 3px; font-size: 12px; }
+            .tab-count { font-size: 10.5px; padding: 1px 5px; }
+        }
     `;
 
 const PAGE_CSS = `
@@ -507,20 +579,23 @@ const PAGE_CSS = `
         a:hover { text-decoration: underline; }
 ${ROW_CSS}
         .ci-col { font-size: 11px; vertical-align: top; }
-        /* Wide enough for a usual repo name: a longer one breaks at a hyphen, or mid-word when it has none, and never runs into the next column. */
-        .repo-col { font-weight: 500; width: 10%; }
-        .title-col { width: 24%; }
-        .path-col { width: 14%; font-size: 11px; color: #8b949e; overflow-wrap: anywhere; }
-        .status-col { font-size: 11px; width: 37%; position: relative; }
-        .branch-col { font-size: 11px; width: 13%; position: relative; }
-        .ci-col { width: 8%; }
-        .days-col { text-align: right; width: 4%; }
+        .repo-col { font-weight: 500; }
+        .path-col { font-size: 11px; color: #8b949e; overflow-wrap: anywhere; }
+        .status-col { font-size: 11px; position: relative; }
+        /* The AI's words, quiet beside the chip that carries the colour. */
+        #tab-prs td.status-col, #tab-prs td.status-col.status-good, #tab-prs td.status-col.status-bad { color: #c9d1d9; }
+        #tab-prs .status-text.loading { color: #8b949e; }
+        .branch-col { font-size: 11px; position: relative; }
+        .days-col { text-align: right; }
+        /* The columns' shares of a wide window only: a narrow one stacks a row's cells (ROW_CSS), and a width here would undo that. */
+        @media (min-width: 901px) {
+            .state-col { width: 9%; }
+            /* Wide enough for a usual repo name: a longer one breaks at a hyphen, or mid-word when it has none, and never runs into the next column. */
+            .repo-col { width: 10%; }
+            .title-col { width: 24%; } .path-col { width: 14%; } .branch-col { width: 13%; }
+            .status-col { width: 37%; } .ci-col { width: 8%; } .days-col { width: 4%; }
+        }
         .footer { color: #484f58; font-size: 11px; margin-top: 20px; }
-        .header-links { font-size: 11px; font-weight: 400; color: #484f58; margin-left: 12px; }
-        .header-links a { color: #484f58; text-decoration: none; }
-        .header-links a:hover { color: #58a6ff; }
-        .theme-switch { color: #8b949e; background: #21262d; border: 1px solid #30363d; border-radius: 6px; padding: 2px 10px; margin-left: 10px; font: inherit; font-size: 11px; cursor: pointer; vertical-align: middle; }
-        .theme-switch:hover { color: #c9d1d9; border-color: #58a6ff; }
 
 
         .update-btn { background: none; border: 1px solid #d29922; color: #d29922; padding: 2px 8px; border-radius: 3px; font-family: inherit; font-size: 11px; cursor: pointer; margin-left: 12px; }
@@ -534,16 +609,29 @@ ${ROW_CSS}
         .period-select:hover { border-color: #58a6ff; }
         .scan-spinner { display: inline-block; width: 8px; height: 8px; border: 1px solid #8b949e; border-right-color: transparent; border-radius: 50%; animation: scan-spin 0.7s linear infinite; vertical-align: middle; }
         @keyframes scan-spin { to { transform: rotate(360deg); } }
-        .sticky-header { position: sticky; top: 0; z-index: 100; background: #0d1117; padding-bottom: 0; }
-        .nav-tabs { display: flex; gap: 0; margin-bottom: 16px; border-bottom: 1px solid #21262d; }
-        .refresh-all { margin-left: auto; align-self: center; }
-        /* The "require action" button: where the terminals page has it, the top right corner, at its size; the heading keeps clear of it. */
-        h1 .term-attn-wrap { position: fixed; top: 12px; right: 12px; z-index: 250; font-size: 12px; font-weight: normal; line-height: normal; }
-        h1:has(.term-attn-wrap) { padding-right: 230px; }
-        .nav-tab { color: #8b949e; text-decoration: none; padding: 8px 16px; font-size: 13px; border-bottom: 2px solid transparent; cursor: pointer; }
-        .nav-tab:hover { color: #c9d1d9; }
-        .nav-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
-        .nav-focus { align-self: center; margin-left: 8px; }
+        /* The app bar runs the page's full width, over the body's padding. */
+        .sticky-header { position: sticky; top: 0; z-index: 100; background: #0d1117; margin: -10px -10px 0; }
+        .app-bar { min-height: 52px; display: flex; flex-wrap: wrap; align-items: stretch; column-gap: 20px; padding: 0 16px; background: #151b23; border-bottom: 1px solid #262f3b; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+        .app-bar .brand { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 15px; font-weight: 600; color: #e6edf3; white-space: nowrap; }
+        .brand-mark { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #4493f8, #a371f7); }
+        .nav-tabs { display: flex; min-height: 52px; }
+        .nav-tab { display: flex; align-items: center; gap: 7px; color: #8b949e; padding: 0 12px; font-size: 13.5px; font-weight: 500; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+        .nav-tab:hover { color: #e6edf3; }
+        .nav-tab.active { color: #e6edf3; border-bottom-color: #4493f8; }
+        .tab-count { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: #1c2430; color: #8b949e; }
+        .app-bar-right { margin-left: auto; min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: #6e7681; font-size: 12.5px; white-space: nowrap; }
+        .app-bar-right .update-btn, .app-bar-right .push-btn { margin-left: 0; }
+        .scan-status { color: #8b949e; }
+        /* The dialogs the bar's buttons open are not the bar: they keep the page's own text. */
+        .app-bar :is(.focus-dialog, .term-attn-panel) { white-space: normal; color: #c9d1d9; font: 12px/1.5 'JetBrains Mono', monospace; text-align: left; }
+        :is(.refresh-all, .theme-switch, .nav-focus > .term-focus) { height: 30px; margin: 0; padding: 0 12px; border-radius: 7px; border: 1px solid #262f3b; background: #1c2430; color: #e6edf3; font: inherit; font-size: 13px; cursor: pointer; }
+        :is(.refresh-all, .theme-switch):hover { border-color: #58a6ff; }
+        .refresh-all[disabled] { color: #8b949e; cursor: default; }
+        .nav-focus { display: flex; align-items: center; }
+        /* The "require action" button sits in the bar, before Refresh. */
+        .app-bar .term-attn-wrap { position: relative; font-size: 12px; line-height: normal; }
+        .footer a { color: #484f58; }
+        .footer a:hover { color: #58a6ff; }
         .tab-panel { display: none; }
         .tab-panel.active { display: block; }${SKILLS_CSS}${PROMPT_CSS}${COLUMNS_MENU_CSS}
         .action-btn-archive { color: #f85149; border-color: #f85149; position: relative; }
@@ -560,5 +648,5 @@ ${ROW_CSS}
 ${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
 ${TERMINAL_CSS}
 ${ARTIFACT_CSS}
-${SSH_CSS}${NEW_PROJECT_CSS}${AGENT_SETUP_CSS}${UNSENT_CSS}${CLEAN_THEME_CSS}
+${SSH_CSS}${NEW_PROJECT_CSS}${AGENT_SETUP_CSS}${UNSENT_CSS}${CLEAN_THEME_CSS}${PHONE_CSS}${PR_FILTER_CSS}
     `;

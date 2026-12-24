@@ -120,6 +120,51 @@ function arrangeRow(kind: RowKind, ctx: RowCtx, cells: Record<string, string>): 
   return drawn + layout.hidden.map((column) => fitCell(ctx, kind, column, cells[column] ?? '')).join('');
 }
 
+/**
+ * Where a pull request stands, in one word, from what the row already holds:
+ * the verdict's colour, its checks and whose turn it is. A draft is judged like any
+ * other: that it is a draft is a chip of its own (stateCell). Never from the
+ * words of the status: those are the AI summary, drawn beside it.
+ */
+export type PrState = 'failed' | 'ci' | 'needs' | 'loading' | 'waiting' | 'ready';
+
+const PR_STATES: Record<PrState, { label: string; title: string }> = {
+  failed: { label: 'Failed', title: 'The AI could not judge this pull request: see the dev console' },
+  ci: { label: 'CI failing', title: 'Checks are failing' },
+  needs: { label: 'Needs you', title: 'The AI says this needs something from you' },
+  loading: { label: 'Queued', title: 'Not judged yet' },
+  waiting: { label: 'Waiting', title: 'Nothing for you now; checks are running or there are none' },
+  ready: { label: 'Ready', title: 'Nothing for you now, and the checks pass' },
+};
+
+/** The order the Status column sorts in: what needs me first. */
+const STATE_RANK: PrState[] = ['failed', 'ci', 'needs', 'waiting', 'ready', 'loading'];
+
+export function prState(pr: DashItem, failed = false): PrState {
+  if (failed || (!pr.ai && pr.aiFailed)) return 'failed';
+  if (pr.ai?.ci === 'failing') return 'ci';
+  if (pr.ai?.statusClass === 'bad') return 'needs';
+  if (!pr.ai) return 'loading';
+  if (pr.ai.ci !== 'passing') return 'waiting';
+  // Green checks on a pull request that waits for my review: my turn, not done.
+  return pr.section === 'review' ? 'needs' : 'ready';
+}
+
+/**
+ * A pull request's Status cell: its state as a coloured chip. Patched with the
+ * status cell (stream-patch.ts), so the chip follows every new verdict.
+ */
+export function stateCell(pr: DashItem, ctx: Pick<RowCtx, 'i'>, failed = false): string {
+  const state = prState(pr, failed);
+  const { label, title } = PR_STATES[state];
+  return (
+    `<td class="state-col" id="state-${ctx.i}" data-testid="state" data-sort="${STATE_RANK.indexOf(state)}">`
+      + `<span class="state-pill state-${state}" data-state="${state}" data-testid="state-pill" title="${attr(title)}">${label}</span>`
+      + (pr.draft ? ` <span data-testid="draft-chip" title="Still a draft on GitHub">${chip('draft', 'grey', 'draft-chip')}</span>` : '')
+    + `</td>`
+  );
+}
+
 /** What a column says in its heading, and whether a click on it sorts the table. */
 export type Heading = { label: string; sorts: boolean };
 
@@ -349,14 +394,15 @@ export function branchCell(index: number, inner: string, loading = false, chips 
   return `<td class="branch-col${attr(loading ? ' status-loading' : '')}" id="branch-${index}" data-testid="branch">${inner}${chips}</td>`;
 }
 
-export function ciCell(index: number, failing?: FailingCheck[] | null, loading = false): string {
+/** `none`: this pull request has no checks at all, said with a dash; a row without one has checks that do not fail. */
+export function ciCell(index: number, failing?: FailingCheck[] | null, loading = false, none = false): string {
   if (loading) return `<td class="ci-col status-loading" id="ci-${index}" data-testid="ci">queued...</td>`;
   const inner = (failing ?? []).map(check => {
     const name = escapeHtml((check.name || check.context || 'ci').replace(/^ci\/circleci:\s*/i, ''));
     const url = check.detailsUrl || check.targetUrl || '';
-    return url ? `<a class="ci-link" href="${escapeHtml(url)}">${name}</a>` : `<span class="ci-link">${name}</span>`;
-  }).join(`<br/>`);
-  return `<td class="ci-col" id="ci-${index}" data-testid="ci">${inner}</td>`;
+    return url ? `<a class="ci-link" href="${escapeHtml(url)}" title="${name}">${name}</a>` : `<span class="ci-link" title="${name}">${name}</span>`;
+  }).join('');
+  return `<td class="ci-col" id="ci-${index}" data-testid="ci">${none ? '<span class="ci-none" title="No checks">–</span>' : inner}</td>`;
 }
 
 /**
@@ -734,12 +780,22 @@ export const ROW_CSS = `
         .action-btn-archive:hover .archive-tooltip { display: block; }
         /* The machine in a checkout's path, in its own colour (host-view.ts); this one only for a machine the page has none for. */
         .path-host { color: #d2a8ff; }
+        /* A pull request's state (stateCell): a pill with a dot, in its colour. */
+        .state-pill { display: inline-flex; align-items: center; gap: 6px; font: 600 11.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; padding: 2px 9px; border-radius: 999px; white-space: nowrap; cursor: default; }
+        .state-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+        .state-needs, .state-ci, .state-failed { color: #ff7b72; background: rgba(248,81,73,.12); }
+        .state-waiting { color: #e3b341; background: rgba(210,153,34,.14); }
+        .state-ready { color: #56d364; background: rgba(46,160,67,.14); }
+        .state-loading { color: #8b949e; background: rgba(139,148,158,.12); }
+        .state-loading { animation: pulse 1.5s ease-in-out infinite; }
         .status-good { color: #3fb950; }
         .status-bad { color: #f85149; }
         .days-good { color: #3fb950; }
         .days-warning { color: #d29922; }
         .days-bad { color: #f85149; }
-        .ci-link { color: #f85149; font-size: 11px; }
+        /* One line per failed job, so their number shows at a glance: a long name is cut, and whole in its tooltip (the user, 2026-12-24). */
+        .ci-link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f85149; font-size: 11px; }
+        .ci-none { color: #6e7681; }
         .branch-name { cursor: pointer; color: #8b949e; }
         .branch-name:hover { color: #58a6ff; }
         .copy-toast { position: absolute; bottom: 100%; left: 0; background: #1a3a1a; border: 1px solid #3fb950; border-radius: 4px; padding: 2px 8px; color: #3fb950; font-size: 11px; white-space: nowrap; z-index: 10; margin-bottom: 4px; pointer-events: none; }
@@ -776,6 +832,8 @@ export const ROW_CSS = `
             table.cw-view, table.cw-view > tbody { display: block; width: 100%; }
             table.cw-view tr { display: flex; }
             table.cw-view td { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
+            /* A pull request's state chip takes its own width, never a share of the row. */
+            .cw-view .state-col { flex: 0 0 auto; width: auto; }
             .cw-view .repo-col { flex-grow: 6; } .cw-view .title-col { flex-grow: 22; } .cw-view .path-col { flex-grow: 14; } .cw-view .branch-col { flex-grow: 16; }
             .cw-view .status-col { flex-grow: 34; } .cw-view .artifacts-col { flex-grow: 16; } .cw-view .questions-col { flex-grow: 16; } .cw-view .ci-col { flex-grow: 10; } .cw-view .days-col { flex-grow: 4; }
             tr[data-cw] > td { position: relative; }
@@ -800,7 +858,7 @@ export const ROW_CSS = `
             thead { display: none; }
             tr { display: flex; flex-wrap: wrap; border-bottom: 1px solid #21262d; padding: 6px 0; }
             td { border-bottom: none; box-sizing: border-box; }
-            .repo-col { width: auto; }
+            .repo-col, .state-col { width: auto; }
             .title-col { width: 100%; order: 1; }
             .path-col { width: 100%; order: 1; }
             .branch-col { width: 100%; order: 2; }
@@ -860,7 +918,7 @@ export function tabPanel(tab: string, isDefault: boolean, content: string): stri
 
 /** The correspondence tab, with its live count. Patched when the count moves; `open` only on the page it opens. */
 export function correspondenceTab(visibleCount: number, open = false): string {
-  return navTab('correspondence', `Correspondence (${visibleCount})`, open);
+  return navTab('correspondence', `Correspondence <span class="tab-count">${visibleCount}</span>`, open);
 }
 
 /**
@@ -877,6 +935,7 @@ export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAutho
   return (
     `<tr data-testid="pr-row"${attrs(rowAttrs(ctx, 'Pr'))}>`
       + arrangeRow('Pr', ctx, {
+        'state-col': stateCell(pr, ctx),
         'repo-col': `<td class="repo-col" style="color:${attr(repoColor)}" data-testid="repo">${escapeHtml(pr.repo.split('/').pop() ?? pr.repo)}</td>`,
         'title-col': `<td class="title-col" id="title-${i}" data-testid="title">`
           + `<a href="${escapeHtml(pr.html_url)}">#${pr.number} ${escapeHtml(pr.title)}</a>${stackLabel(ctx.stack)}`
@@ -884,7 +943,7 @@ export function prRow(pr: DashItem, ctx: RowCtx, repoColor: string, includeAutho
         + `</td>`,
         'branch-col': pr.ai ? branchCell(i, branchName(i, pr.ai.branch), false, clone.chips) : branchCell(i, 'queued...', true, clone.chips),
         'status-col': statusCell(pr, ctx),
-        'ci-col': pr.ai ? ciCell(i, pr.ai.failing) : ciCell(i, null, true),
+        'ci-col': pr.ai ? ciCell(i, pr.ai.failing, false, pr.ai.ci === 'none') : ciCell(i, null, true),
         'days-col': daysCell(null, pr),
       })
     + `</tr>`

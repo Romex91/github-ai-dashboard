@@ -15,6 +15,8 @@ interface SearchRow {
   state?: string;
   user?: { login?: string } | null;
   pull_request?: { merged_at?: string | null } | null;
+  /** Pull requests only. */
+  draft?: boolean;
 }
 
 /** Extra fields a query opts into. Kept per-query: adding `state` to a list that
@@ -33,6 +35,8 @@ async function search(query: string, reason: string, extras: Extra[] = []): Prom
     repo: repoOf(row),
     number: row.number,
     updated_at: row.updated_at,
+    // Always set: a row is refreshed by Object.assign, and a PR marked ready must lose its old `true`.
+    draft: row.draft === true,
     ...(extras.includes('author') ? { author: row.user?.login || 'unknown' } : {}),
     ...(extras.includes('state') ? { state: row.pull_request?.merged_at ? 'merged' : row.state } : {}),
   }));
@@ -68,7 +72,7 @@ export const fetchReviewPRs = async (since: string): Promise<GithubItem[]> => {
  */
 async function fetchReviewedBlocked(since: string): Promise<GithubItem[]> {
   const query = 'query($q: String!) { viewer { login } search(type: ISSUE, query: $q, first: 100) { nodes { ... on PullRequest {'
-    + ' title url number updatedAt repository { nameWithOwner } author { login } reviewDecision reviews(last: 50) { nodes { author { login } state } } } } } }';
+    + ' title url number updatedAt isDraft repository { nameWithOwner } author { login } reviewDecision reviews(last: 50) { nodes { author { login } state } } } } } }';
   const raw = await gh(['api', 'graphql', '-f', `q=reviewed-by:@me -author:@me is:pr is:open updated:>${since}`, '-f', `query=${query}`],
     { reason: 'PRs I reviewed that are still blocked' });
   const data = JSON.parse(raw).data;
@@ -83,6 +87,7 @@ async function fetchReviewedBlocked(since: string): Promise<GithubItem[]> {
       repo: pr.repository.nameWithOwner,
       number: pr.number,
       updated_at: pr.updatedAt,
+      draft: pr.isDraft === true,
       author: pr.author?.login || 'unknown',
     }));
 }
