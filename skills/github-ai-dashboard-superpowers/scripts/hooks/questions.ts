@@ -11,10 +11,8 @@ import { readCheck } from './rules.ts';
 type Where = { dir: string; terminalId: string };
 type Thread = { title: string; file?: string };
 /** What the user asked to be done, and how it stands, in a few words each. `asked`: when the user asked for it, its place in the list. `at`: when its status was last written.
- * `words`: the message it was asked in, which the dashboard shows under the mouse (the user, 2026-12-25). */
+ * `words`: the whole message it was asked in, which the dashboard shows under the mouse and gives to copy (the user, 2026-12-25). */
 export type Task = { text: string; status: string; asked: number; at: number; words?: string };
-/** A longer message is cut: the list is read whole for every page, and a tooltip shows no more. */
-const WORDS_MAX = 1000;
 export type Question = { id: string; text: string; at: number; thread?: Thread; notice?: string };
 /** `reading`: the user's whole message, on the list while the hook process `pid` has a model find the questions in it. */
 type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null; reading?: true; pid?: number };
@@ -92,7 +90,7 @@ const judged = (text: string) => askJson(judgePrompt('unanswered', readCheck('un
 
 /** The list with the tasks asked for at `at`, in the message `words`. The closed ones stay (the user, 2026-12-24); asked for again, a task is a new one, unless it was closed since `at`, while the model read the message. */
 function withAsked(where: Where, asked: unknown, at: number, words: string): Task[] {
-  const said = words.trim().length > WORDS_MAX ? `${words.trim().slice(0, WORDS_MAX)}…` : words.trim();
+  const said = words.trim();
   const known = stored(where).tasks ?? [];
   const texts = Array.isArray(asked) ? asked.filter((task): task is string => typeof task === 'string' && !!task.trim()).map((task) => task.replace(/\s+/g, ' ').trim()) : [];
   return [...known, ...[...new Set(texts)].filter((text) => !known.some((one) => one.text === text && (!closed(one) || one.at > at))).map((text) => ({ text, status: NOT_STARTED, asked: at, at, words: said }))];

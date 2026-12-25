@@ -49,7 +49,7 @@ import { attentionView, navFocus, portsView, tabStatus, terminalsTabTitle, tooMa
 import * as tmux from './data/tmux.ts';
 import { HeldViews, VIEWS_PER_CHECKOUT } from './lib/held-views.ts';
 import * as artifacts from './data/artifacts.ts';
-import { answerDialog, threadPatch, artifactMime, artifactUrl, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage, TERMINALS_LINK } from './render/artifact-view.ts';
+import { answerDialog, taskDialog, threadPatch, artifactMime, artifactUrl, artifactsCell, questionsCell, terminalArtifactBlocks, terminalBar, FRAME_DIR, frameKind, framePage, TERMINALS_LINK } from './render/artifact-view.ts';
 import { ServerSentEventGenerator } from '@starfederation/datastar-sdk/node';
 import { sseOnError, patchVerdict, patchStatus, patchFailure, patchSyscall, patchError, signals, type Patcher } from './render/stream-patch.ts';
 import { patchCorrespondence, patchPopup, type CorrespondenceView } from './render/correspondence-view.ts';
@@ -736,7 +736,7 @@ function handleGet(req: http.IncomingMessage, res: http.ServerResponse, handler:
   );
 }
 
-// TWIN_SERVERS-only. `?test_update=behind|ahead` makes the version check return a
+// TWIN_SERVERS-only. `?test_update=behind|ahead|main` makes the version check return a
 // FIXED synthetic result, so a test can capture the update overlay, the update
 // popup, the UPDATE AVAILABLE button and the unpushed-commits button. None of
 // those can otherwise render in a container: its ~/app has no .git and no
@@ -756,6 +756,7 @@ const TEST_UPDATE_INFO: Record<string, UpdateInfo> = {
     ],
   },
   ahead: { ahead: 3, local: 'a1b2c3d', remote: 'e4f5a6b' },
+  main: { behind: 0, commits: [], main: { branch: 'my-colors', commits: ['e4f5a6b Speed up the Checkouts tab\nIts rows load one after another.', 'c7d8e9f Close reports with Esc'] } },
 };
 function testUpdateInfo(req: http.IncomingMessage): UpdateInfo | undefined {
   return TWIN_SERVERS ? TEST_UPDATE_INFO[param(req, 'test_update')] : undefined;
@@ -1528,6 +1529,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       githubService.noteActive(addr, 'artifact', thread.row.artifact.id);
       patch.patchElements(answerDialog(thread, requestQuery(req), !TWIN_SERVERS));
       signals(patch, { _qOpen: true, _qReply: '' });
+    });
+  } else if (pathname === '/api/task' && req.method === 'GET') {
+    // A click on a task among the questions: its status line and the user's message, in the same dialog.
+    sendPatches(req, res, async (patch) => {
+      const addr = githubService.cloneAddr(githubService.addrOf(param(req, 'checkout')));
+      patch.patchElements(taskDialog(githubService.taskOf(addr, param(req, 'terminal'), param(req, 'task'), param(req, 'asked'))));
+      signals(patch, { _qOpen: true });
     });
   } else if (pathname === '/api/question-live' && req.method === 'GET') {
     // Held open by the spinner of a thread that waits for its agent, on whichever page shows it: the thread again on connect and

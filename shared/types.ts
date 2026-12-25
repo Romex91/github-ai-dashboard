@@ -397,6 +397,8 @@ export interface UpdateInfo {
   local?: string;
   remote?: string;
   commits?: string[];
+  /** The dashboard is on `branch`, not on main: the commits main has that it lacks. */
+  main?: { branch: string; commits: string[] };
 }
 
 /**

@@ -112,12 +112,39 @@ const TIP_OPEN = "const tip = el.lastElementChild, line = el.getBoundingClientRe
 /** On the box itself, not in the page's styles: a terminals page left open across a restart gets new lines and keeps its old styles, which put the box anywhere (the user, 2026-12-25). */
 const TIP_STYLE = 'position:fixed;inset:auto;margin:0;pointer-events:none;box-sizing:border-box;width:max-content;max-width:min(560px, 90vw);max-height:100vh;overflow:hidden;padding:10px 12px;border:1px solid #58a6ff;border-radius:6px;background:#161b22;color:#c9d1d9;font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere';
 
-/** Something the user asked to be done, on one line, its state in front: a long one is cut. Under the mouse: its whole name, and the user's message it was asked in, in a box of the page's own: the browser's tooltip did not show for the user (2026-12-25). A popover: no pane cuts it off. A status of the agent's own words stands after it. */
-function taskLine({ question: text, task: status, taskState: state, taskWords: words }: Artifact): string {
-  const own = state !== 'pending' || /^not started$/i.test(status!) ? '' : `: ${status}`;
-  const mark = { pending: 'Pending:', done: 'Done:', cancelled: 'Cancelled:' }[state!];
-  return `<div class="t-row${state === 'pending' ? '' : ' t-closed'}" data-testid="task" data-on:mouseenter="${attr(TIP_OPEN)}" data-on:mouseleave="el.lastElementChild.hidePopover()"><span class="qa-mark">${mark}</span> ${escapeHtml(text)}<span class="t-status">${escapeHtml(own)}</span>`
-    + `<div data-testid="task-tip" popover="manual" style="${TIP_STYLE}"><b>${mark} ${escapeHtml(text + own)}</b>${words ? `\n\n${escapeHtml(words)}` : ''}</div></div>`;
+/** What the box under the mouse shows of the message; a click shows all of it. */
+const TIP_WORDS = 1000;
+
+/** A task as its agent writes it: `Done: Sort the imports`. */
+function taskStatus({ question: text, task: status, taskState: state }: Artifact): { mark: string; text: string; own: string } {
+  return { mark: { pending: 'Pending:', done: 'Done:', cancelled: 'Cancelled:' }[state!], text, own: state !== 'pending' || /^not started$/i.test(status!) ? '' : `: ${status}` };
+}
+
+/** Something the user asked to be done, on one line, its state in front: a long one is cut. A click opens it with the message (taskDialog). Under the mouse: its whole name, and the user's message it was asked in, in a box of the page's own: the browser's tooltip did not show for the user (2026-12-25). A popover: no pane cuts it off. A status of the agent's own words stands after it. */
+function taskLine(query: string, { checkout, artifact }: ArtifactRow): string {
+  const { mark, text, own } = taskStatus(artifact), { taskWords: words = '' } = artifact;
+  const open = href('/api/task', { checkout, terminal: artifact.terminalId, task: text, asked: artifact.created }, query);
+  return `<div class="t-row${artifact.taskState === 'pending' ? '' : ' t-closed'}" role="button" data-testid="task" data-on:click="${attr(`el.lastElementChild.hidePopover(); @get('${open}')`)}" data-on:mouseenter="${attr(TIP_OPEN)}" data-on:mouseleave="el.lastElementChild.hidePopover()"><span class="qa-mark">${mark}</span> ${escapeHtml(text)}<span class="t-status">${escapeHtml(own)}</span>`
+    + `<div data-testid="task-tip" popover="manual" style="${TIP_STYLE}"><b>${mark} ${escapeHtml(text + own)}</b>${words ? `\n\n${escapeHtml(words.length > TIP_WORDS ? `${words.slice(0, TIP_WORDS)}…` : words)}` : ''}</div></div>`;
+}
+
+/** A text of the user's or an agent's under its name, with a button that copies exactly it. */
+function copiable(name: string, testid: string, text: string): string {
+  return `<section class="t-part" data-testid="${testid}">`
+    + `<div class="t-part-head">${escapeHtml(name)}<button class="dlg-btn" data-testid="${testid}-copy"`
+      + ` data-on:click="navigator.clipboard.writeText(el.closest('.t-part').lastElementChild.textContent).then(() => { el.textContent = 'copied!'; setTimeout(() => el.textContent = 'copy', 1500) })">copy</button></div>`
+    + `<div class="t-part-text">${escapeHtml(text)}</div>`
+    + `</section>`;
+}
+
+/** A task in the page's dialog for answers: its status line as the agent wrote it, and the user's whole message it was asked in, each to copy. */
+export function taskDialog({ artifact }: ArtifactRow): string {
+  const { mark, text, own } = taskStatus(artifact);
+  return `<div id="q-modal" class="q-modal" data-testid="q-modal">`
+      + `<div class="q-modal-head">${closeCross('task-close', CLOSE_ANSWER)}</div>`
+      + copiable('Status', 'task-status', `${mark} ${text}${own}`)
+      + (artifact.taskWords ? copiable('Your message', 'task-words', artifact.taskWords) : `<p class="qa-empty" data-testid="task-no-words">No message of yours is kept for it: the agent listed it itself, or it is older than this feature.</p>`)
+    + `</div>`;
 }
 
 /**
@@ -125,9 +152,10 @@ function taskLine({ question: text, task: status, taskState: state, taskWords: w
  * Markdown, cut to a few lines. A click opens the whole answer in a dialog
  * of the page (answerDialog).
  */
-function questionLine(query: string, { checkout, artifact, terminated }: ArtifactRow): string {
+function questionLine(query: string, row: ArtifactRow): string {
+  const { checkout, artifact, terminated } = row;
   const waiting = `<span class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</span>`;
-  if (artifact.task !== undefined) return taskLine(artifact);
+  if (artifact.task !== undefined) return taskLine(query, row);
   // Just typed: there is no thread to open and nothing to hide yet.
   if (artifact.unanswered) {
     return `<div class="q-row" data-testid="question-asked"><div class="q-open q-asked">`
@@ -450,7 +478,10 @@ export const ARTIFACT_CSS = `
         .art-older:not([open]) > :not(summary) { display:none; }
         .questions-col { width:16%;font-size:11px;vertical-align:top; }
         /* Among the questions, by time: its state stands under their letters. One line, never broken (the user, 2026-12-24). */
-        .t-row { margin-bottom:6px;padding-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e3b341;font-weight:600; }
+        .t-row { margin-bottom:6px;padding-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e3b341;font-weight:600;cursor:pointer; }
+        .t-row:hover { text-decoration:underline; } .t-row > * { text-decoration:none; }
+        .t-part + .t-part { margin-top:18px; } .t-part-head { display:flex;align-items:center;gap:10px;margin-bottom:6px;color:#8b949e;font-size:12px; }
+        .t-part-text { padding:10px 12px;border:1px solid #30363d;border-radius:6px;background:#0d1117;font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere; }
         .t-closed { color:#8b949e; } .t-status { color:#8b949e;font-weight:400; }
         .a-mark + p { display:inline; }
         /* A question in bold, the start of its answer under it in grey, cut to three lines: a click opens the whole answer in a dialog. */

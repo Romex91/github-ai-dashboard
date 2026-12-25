@@ -9,7 +9,10 @@ pull() { # $1: a checkout. Fast-forward only; on no branch, or one origin lacks:
   local branch
   branch=$(git -C "$1" rev-parse --abbrev-ref HEAD)
   [ "$branch" = HEAD ] && return 0
-  [ -n "$(git -C "$1" ls-remote --heads origin "$branch")" ] || return 0
+  [ -n "$(git -C "$1" ls-remote origin "refs/heads/$branch")" ] || return 0
+  git -C "$1" fetch --quiet origin "$branch"
+  # Rebased since it was pushed: origin holds only what this checkout has under other ids.
+  [ "$(git -C "$1" rev-list --count --right-only --cherry-pick "HEAD...origin/$branch")" = 0 ] && return 0
   git -C "$1" pull --ff-only origin "$branch"
 }
 

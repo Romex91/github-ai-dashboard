@@ -2245,6 +2245,13 @@ export class GithubService {
   }
 
   /** The user's question an artifact of a checkout answers; '' for any other artifact, or one no longer listed. */
+  /** A task on the list of a checkout's terminal, by its text and when it was asked: the list has no ids of its own. */
+  taskOf(addr: string, terminal: string, task: string, asked: string): ArtifactRow {
+    const row = this.unanswered.find((each) => each.addr === addr && each.artifact.terminalId === terminal && each.artifact.task !== undefined && each.artifact.question === task && each.artifact.created === asked);
+    if (!row) throw new Error(`The task "${task}" is not on the list any more. Reload the page.`);
+    return this.grouped(row);
+  }
+
   /**
    * A question the user asked, as a thread: every answer its terminal gave it
    * (each a version, in Markdown) and the user's replies between them, oldest

@@ -1033,19 +1033,19 @@ check('a decision report takes a pick until it is picked, asked again or withdra
     // Next leads to another checkout only once this checkout's decisions are all made
     && /pendingHere: this\.askedDecisions\(addr\)\.length,/.test(read('server/data/github-service.ts'))
     && /b\.hidden = !here && pendingHere > 0;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-    // a row of screenshots or videos is resized by its handle (a decision's page together, its columns one width); a drag on it does not pick
-    && /row\.append\(sizer\(stage\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-    && /row\.append\(sizer\(null\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    // a row of screenshots or videos has one size, set by the buttons at its section's title (a decision's page together, its columns one width); no handle to drag
+    && /row\.sizing = sizing\(stage\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /row\.sizing = sizing\(null\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     // the large view (Enlarge) borrows the page's own video and player, puts them back on close, and keeps its keys from the report: Esc closes it alone
     && /dialog\.onclose = \(\) => \{ putBack\(\); if \(player\) \{ barHome\.append\(player\.bar\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /dialog\.onkeydown = \(e\) => \{\s*[^\n]*\n\s*e\.stopPropagation\(\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-    // a screencast at ×1 is never taller than 90% of the window (a phone's was 178%)
-    && /\.cast-side video \{ width: min\(100%, calc\(\(90vh - 2px\) \* var\(--zoom, 1\) \* var\(--shape, 100\)\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-    // − 100% + beside a section's title resize through that same handle: no second way to size a row
-    && /const by = \(k\) => \{ const to = grips\[0\]\.zoom\.now\(\) \* k; grips\.forEach\(\(g\) => g\.zoom\.size\(to\)\); \};/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-    && !/zoomControls|ZOOMS|zoom-in/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    // a screencast at ×1 is never taller than 70% of the window as it is at 100% browser zoom, so it shrinks with Cmd − as the columns do
+    && /\.cast-side video \{ width: min\(100%, calc\(\(70vh \* var\(--browser-zoom, 1\) - 2px\) \* var\(--zoom, 1\) \* var\(--shape, 100\)\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    // − 100% + beside a section's title are the only way to size a row
+    && /const by = \(k\) => \{ const to = rows\[0\]\.sizing\.now\(\) \* k; rows\.forEach\(\(row\) => row\.sizing\.size\(to\)\); \};/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && !/zoomControls|ZOOMS|zoom-in|sizer/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /addEventListener\('scroll', floatHeads, \{ passive: true \}\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
-    && /input, textarea, \.sizer'\)\) return;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+    && /input, textarea'\)\) return;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'an agent waits for my pick and its report sits grey under "older"; or it stopped waiting and the page still takes a pick nobody reads (2026-12-14)');
 
 // The skills dialog opened on a fresh scan of both machines, file reads and a
@@ -2089,6 +2089,12 @@ check('an open chat shows an answer line by line as its agent writes it: the mes
   && /stop = githubService\.followThread\(/.test(srv) && /open = false; stop\(\); wake\(\);/.test(srv),
   'the chat waits for the whole message again, or a closed chat leaves its tail running');
 // "To let the user know about your progress, repeat byte for byte" was repeated for untouched tasks too, 4 runs of 4 (the user's pick, 2026-12-24).
+check('a click on a task opens its status line and the user\'s whole message, each to copy, in the answer dialog',
+  /data-on:click="\$\{attr\(`el\.lastElementChild\.hidePopover\(\); @get\('\$\{open\}'\)`\)\}"/.test(read('server/render/artifact-view.ts'))
+    && /copiable\('Your message', 'task-words', artifact\.taskWords\)/.test(read('server/render/artifact-view.ts'))
+    && /const said = words\.trim\(\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts')),
+  'a task that opens nothing, or a message cut short where the user copies it (the user, 2026-12-25)');
+
 check('the open tasks go to the agent with every message of the user\'s, picks and replies too, in words that ask for the finished ones only',
   /`Finished one of these\? Let the user know, repeat its line byte for byte:/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
   && /const questions = fromDashboard \? \[\] : await registerPrompt\(where, text\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/prompt-questions.ts'))
@@ -2838,7 +2844,11 @@ check('a display starts no work, sends every route but its own few to the main, 
 {
   const selfUpdate = readFileSync(new URL('../server/data/self-update.ts', import.meta.url), 'utf8');
   const updateSh = readFileSync(new URL('../update.sh', import.meta.url), 'utf8');
-  check('updates are checked and installed from the branch each checkout is on, never a named one',
+  check('a dashboard off main is told what main has, with a rebase to run and no button that installs it',
+    /git pull --rebase origin main &amp;&amp; \.\/restart\.sh/.test(read('server/render/dashboard-html.ts')) && !/git (checkout|switch|reset)/.test(read('server/render/dashboard-html.ts'))
+      && /'--right-only', '--cherry-pick'/.test(selfUpdate) && /--right-only --cherry-pick/.test(updateSh),
+    'a user on a branch never hears of main, or loses the branch to an update, or is told of its own rebased commits forever');
+  check('updates are installed from the branch each checkout is on, never a named one',
     !/origin\/(main|master)\b/.test(selfUpdate + updateSh) && /'rev-parse', '--abbrev-ref', 'HEAD'/.test(selfUpdate)
       && /'pull', '--ff-only', '--quiet', 'origin', branch/.test(selfUpdate) && /pull --ff-only origin "\$branch"/.test(updateSh),
     'a dashboard on a feature branch offered, and installed, main');

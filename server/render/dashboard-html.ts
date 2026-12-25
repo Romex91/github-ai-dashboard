@@ -323,29 +323,43 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   // same override the old toggleUpdatePopup() wrote by hand.
   const behind = updateInfo?.behind ?? 0;
   const ahead = updateInfo?.ahead ?? 0;
-  const updateHtml = updateInfo && behind > 0 && (
+  const onMain = updateInfo?.main;
+  const commitList = (commits: string[]): string => `<p style="color:#8b949e;margin:8px 0">${commits.length} new commit${commits.length > 1 ? 's' : ''}:</p>`
+    + `<ul style="margin:4px 0 12px 20px;padding:0;color:#8b949e">`
+      + commits.map((commit) => {
+        const [title = '', ...rest] = commit.split('\n');
+        const body = rest.join('\n').trim();
+        return (
+          `<li>`
+            + `<strong>${escapeHtml(title)}</strong>`
+            + (body ? `<br/><span style="color:#484f58;white-space:pre-wrap">${escapeHtml(body)}</span>` : '')
+          + `</li>`
+        );
+      }).join('')
+    + `</ul>`;
+  const updateHtml = updateInfo && (behind > 0 || onMain) && (
     `<div class="update-overlay" id="update-overlay" data-testid="update-overlay"`
         + ` data-style:display="$_updateOpen ? 'block' : 'none'"`
         + ` data-on:click="$_updateOpen = false"></div>`
       + `<div class="update-popup" id="update-popup" data-testid="update-popup"`
         + ` data-style:display="$_updateOpen ? 'block' : 'none'">`
-        + `<span style="color:#d29922;font-size:14px;font-weight:600">Update available</span>`
-        + `<p style="color:#8b949e;margin:8px 0">${behind} new commit${behind > 1 ? 's' : ''}:</p>`
-        + `<ul style="margin:4px 0 12px 20px;padding:0;color:#8b949e">`
-          + updateInfo.commits!.map((commit: string) => {
-            const [title = '', ...rest] = commit.split('\n');
-            const body = rest.join('\n').trim();
-            return (
-              `<li>`
-                + `<strong>${escapeHtml(title)}</strong>`
-                + (body ? `<br/><span style="color:#484f58;white-space:pre-wrap">${escapeHtml(body)}</span>` : '')
-              + `</li>`
-            );
-          }).join('')
-        + `</ul>`
-        + `<button class="update-btn" data-testid="install-update" style="margin-left:0" data-on:click="@post('${href('/api/install-update', {}, query)}')">INSTALL AND RESTART</button>`
-        + `<p style="color:#484f58;margin:10px 0 0">Each one follows the branch it is on. Or run in the dashboard's folder:</p>`
-        + `<code>./update.sh</code>`
+        + (behind > 0
+          ? `<span style="color:#d29922;font-size:14px;font-weight:600">Update available</span>`
+            + commitList(updateInfo.commits!)
+            + `<button class="update-btn" data-testid="install-update" style="margin-left:0" data-on:click="@post('${href('/api/install-update', {}, query)}')">INSTALL AND RESTART</button>`
+            + `<p style="color:#484f58;margin:10px 0 0">Each one follows the branch it is on. Or run in the dashboard's folder:</p>`
+            + `<code>./update.sh</code>`
+          : '')
+        // Another branch than main: its own commits must survive, so a rebase, by hand. No button: it may stop at a conflict.
+        + (onMain
+          ? `<div data-testid="update-main"${behind > 0 ? ' style="margin-top:20px"' : ''}><span style="color:#d29922;font-size:14px;font-weight:600">New on main</span>`
+            + `<p style="color:#8b949e;margin:10px 0 0">You are on <b>${escapeHtml(onMain.branch)}</b>. To get ${onMain.commits.length > 1 ? `the ${onMain.commits.length} new commits` : 'the new commit'} of main and keep your branch and its commits, run in the dashboard's folder:</p>`
+            + `<code>git pull --rebase origin main &amp;&amp; ./restart.sh</code>`
+            + `<p style="color:#8b949e;margin:10px 0 0">With uncommitted changes git refuses and touches nothing. Stopped at a conflict, this puts everything back:</p>`
+            + `<code>git rebase --abort</code>`
+            // Under the commands: a branch far behind lists many.
+            + commitList(onMain.commits) + `</div>`
+          : '')
       + `</div>`
   );
 
@@ -445,7 +459,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
               + pluginTabs.map((held) => pluginNavTab(held, openTab === pluginTabName(held.plugin))).join('')
             + `</div>`
             + `<div class="app-bar-right">`
-              + (behind > 0 ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : '')
+              + (updateHtml ? `<button class="update-btn" data-testid="update-btn" data-on:click="$_updateOpen = true">UPDATE AVAILABLE</button>` : '')
               + (ahead > 0 ? `<button class="push-btn">${ahead} unpushed commit${ahead > 1 ? 's' : ''} — push!</button>` : '')
               + `<span id="scan-status" class="scan-status" data-testid="scan-status" data-show="$_scanning" style="display:none" title="scanning local repos…">`
                 // The spinner alone: with words the bar took a second line for as long as a scan ran, and the page jumped.
