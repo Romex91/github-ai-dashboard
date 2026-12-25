@@ -242,6 +242,9 @@ export function attrs(of: Record<string, string | number | boolean | null | unde
     .join('');
 }
 
+/** In an input's `data-effect`, once it is shown: typing goes on at the end of the path it suggests, where its folder's name is. Deferred: an element still hidden takes no focus. */
+export const CARET_AT_END = 'queueMicrotask(() => { el.focus(); el.setSelectionRange(el.value.length, el.value.length); })';
+
 /** A string as a JavaScript literal that is safe inside a `data-*="..."` attribute. */
 export function jsString(value: string): string {
   return escapeHtml(JSON.stringify(value));
@@ -784,7 +787,7 @@ export const ROW_CSS = `
         .state-pill { display: inline-flex; align-items: center; gap: 6px; font: 600 11.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; padding: 2px 9px; border-radius: 999px; white-space: nowrap; cursor: default; }
         .state-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
         .state-needs, .state-ci, .state-failed { color: #ff7b72; background: rgba(248,81,73,.12); }
-        .state-waiting { color: #e3b341; background: rgba(210,153,34,.14); }
+        .state-waiting { color: #e3b341; background: #292419; }
         .state-ready { color: #56d364; background: rgba(46,160,67,.14); }
         .state-loading { color: #8b949e; background: rgba(139,148,158,.12); }
         .state-loading { animation: pulse 1.5s ease-in-out infinite; }
@@ -1198,14 +1201,17 @@ export function infoLine(prefix: 'archive' | 'unimportant', count: number, endpo
  * slowest scans took, and every click — a terminal, a dialog — waited behind
  * them: 37 seconds to open the terminals when an ssh host was slow to answer.
  *
+ * ONCE per element (`el.ghdAsked`): a table sorted anew takes its rows out and
+ * puts them back, and Datastar runs a data-init again each time.
+ *
  * The URL stays /api/repo-scan deliberately: ab-tests/shared.ts intercepts that
  * exact path (holdRepoScanOpen) to hold the picker in its scanning state.
  */
 export function scanTrigger({ i, key, query }: RowCtx): string {
   return (
     `<div id="scan-${i}" data-testid="scan-trigger" hidden`
-      + ` data-init="$_scans = $_scans + 1; $_scanning = true; window.ghdScanQueue = (window.ghdScanQueue ?? Promise.resolve()).then(() => @post('${href('/api/repo-scan', { key }, query)}'))`
-      + `.finally(() => { $_scans = $_scans - 1; $_scanning = $_scans > 0 })"></div>`
+      + ` data-init="if (!el.ghdAsked) { el.ghdAsked = true; $_scans = $_scans + 1; $_scanning = true; window.ghdScanQueue = (window.ghdScanQueue ?? Promise.resolve()).then(() => @post('${href('/api/repo-scan', { key }, query)}'))`
+      + `.finally(() => { $_scans = $_scans - 1; $_scanning = $_scans > 0 }) }"></div>`
   );
 }
 

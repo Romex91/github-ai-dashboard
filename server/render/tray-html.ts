@@ -98,7 +98,7 @@ const TONE: Record<DashEventKind, string> = {
  */
 function threadTooltip(event: DashEvent, view: TrayView): string {
   const judged = event.judged;
-  if (judged?.prompt !== 'needsMe' || judged.failed) return '';
+  if (!judged || judged.failed) return '';
   const own = judged.thread.findLastIndex((entry) => !!entry.url && entry.url === event.url);
   const mine = own >= 0 ? own : judged.thread.length - 1;
   return (
@@ -120,7 +120,7 @@ function threadTooltip(event: DashEvent, view: TrayView): string {
  */
 function eventLine(event: DashEvent, view: TrayView, read: boolean): string {
   const judged = event.judged;
-  const tools = judged && !judged.failed ? promptGear({ id: judged.prompt, event: event.key }, view.query) : '';
+  const tools = judged && !judged.failed ? promptGear({ id: 'needsMe', event: event.key }, view.query) : '';
   return (
     `<div class="event-line" data-testid="event-line">`
       // target=_blank: the tray shell hands every new window to the real browser.
@@ -463,7 +463,7 @@ export function buildTrayHtml(view: TrayView): string {
         + columnWidthStyle(view.columnWidths)
       + `</head>`
       /* The open tab outlives a reload — a branch change from a TODO reloads the page — as the dashboard's tab does. */
-      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _hiddenOpen: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _qOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}', _hostLoad: ${hostLoadValue(view.pageHosts)}}"`
+      + `<body data-signals="{_pane: ${attr(PANE_SIGNAL)}, _old: false, _hiddenOpen: false, _unimportant: false, _todoBusy: false, _promptOpen: false, _termOpen: false, _qOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _treeFrom: '', _goTo: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', coPath: '', _coTree: '', _coTreeNew: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}', _hostLoad: ${hostLoadValue(view.pageHosts)}}"`
         + ` data-effect="localStorage.setItem('trayPane', $_pane)">`
         + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`

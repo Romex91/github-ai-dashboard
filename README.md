@@ -5,7 +5,7 @@ Just wait one week
 
 ## Features
 
-### It tracks your questions.
+### It tracks your questions and tasks.
 ![gif shows tweeter-like threads embedded in claude code](docs/questions-and-tasks.gif)
 
 ## Install

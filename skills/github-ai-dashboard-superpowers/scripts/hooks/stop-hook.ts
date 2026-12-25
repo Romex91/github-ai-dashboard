@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { askJson } from './claude.ts';
 import { lastSpoke, linkOf, loadContext, readTranscript, type HookInput, type Transcript } from './context.ts';
-import { chainOf, demand, heard, owed } from './chain.ts';
+import { chainOf, demand, heard, owed, unread } from './chain.ts';
 import { CHECKS, judgePrompt, TURN_CHECKS, TURN_SCHEMA, turnPrompt, turnText, type CheckName } from './checks.ts';
 import { publishTranscriptAnswers, responseFormat } from './questions.ts';
 import { capped, type Demand } from './repeats.ts';
@@ -24,6 +24,11 @@ let context = loadContext(input);
 if (!context) process.exit(0);
 // Before anything slow: the user answered a decision and waits for this agent to say what is next.
 const chain = chainOf(context.dir, context.terminalId);
+// Their answer comes as the agent's next message once this turn ends: nothing holds it up, and the end of that turn is judged.
+if (unread(chain, input.transcript_path)) {
+  writeTurnState(input, 'working');
+  process.exit(0);
+}
 const question = heard(chain) ? demand(chain) : '';
 // It said that it is on it: its turn may end while something it started still runs. With nothing running, it forgot the user.
 if (owed(chain) && !readTranscript(input.transcript_path, input.last_assistant_message).running.length) {

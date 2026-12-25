@@ -3,13 +3,13 @@
 // `report help` prints how; HELP below is that text.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
 import { createHash, randomBytes } from 'node:crypto';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chainOf, demand, discarded, DONE, heard, isChoice, keep, placeOf, promise, release, saysToo, show, stop, takeTimeout } from './hooks/chain.ts';
+import { askAgain, chainOf, demand, discarded, DONE, heard, isChoice, keep, placeOf, promise, release, saysToo, show, stop, takeTimeout, typed } from './hooks/chain.ts';
 import { heldId, publishAnswer } from './hooks/questions.ts';
 
 const HELP = `report — build a report for the user one call at a time, then attach it.
@@ -53,7 +53,9 @@ SCREENSHOTS — one per side, in the sides' order, for every kind of report
          --target-screenshot 1 --target-x 320 --target-y 88 --target-note "still signed in"
          --target-screenshot 2 --target-x 320 --target-y 88 --target-note "signed out"
          the four --target-… flags once per arrow; screenshots count from 1; x and y are pixels of that
-         screenshot; an arrow has its side's color; a note, two to four words, says what THAT screenshot shows.
+         screenshot; a note, two to four words, says what THAT screenshot shows.
+         [--target-color green|red|grey] once per arrow: its color; [--color …] the label's and all its arrows'.
+         With neither, an arrow has its side's color.
          [--position above|below] where the label sits, over or under the row of screenshots (default: the
          side its arrows end nearer to); at most two labels on each. The sides stand together, a pair like three or four.
          [--ring-radius 12] a ring around each arrow's end, for a large element
@@ -79,11 +81,13 @@ CODE
   report code --report scan-timeout --file server/scan.ts
          [--old-version HEAD] [--new-version worktree|index|<commit>]
          [--old-file server/old-name.ts]     the file was renamed: its path in the old version
+         a file of another repository: its full path, --file ~/other-project/src/scan.ts
          [--add-to-section s1] [--title "…"]
   report note --report scan-timeout --section s1 --file server/scan.ts --label "Timeout raised"
          --old-line-containing "timeout = 500" --old-note "too short"
          --new-line-containing "timeout = 2000" --new-note "waits 2 s"
-         each arrow has its side's color; [--color green|red|grey] gives the label and its arrows one of their own,
+         each arrow has its side's color; [--old-color green|red|grey] [--new-color …] gives one arrow its own
+         (a decision's: --target-color, once per target); [--color …] gives the label and its arrows one of their own,
          to sort the notes of one diff into kinds: say in --summary what each color means
          [--old-last-line-containing "…"] [--new-last-line-containing "…"]   a range of lines, boxed
          [--old-match 2] [--new-match 2]   the text is on several identical lines: which one, counted from 1
@@ -97,6 +101,10 @@ CODE
          a decision: the file in each option, one --option-version per option in their order (worktree,
          index, a commit, or file:<path> for an option you built and saved as a file). Pairs use the standard annotated diff
          and accept --old-version/--new-version. Three or four options use one column per option.
+  report code --report pick-x --file src/a.ts --changed-in B --changed-in C
+         a change some options carry: they show the worktree, the others HEAD
+  What the user asks to see in a decision goes into that decision, one side per option. More sides than options:
+  remake it with that many options. Attach nothing beside it.
   report note --report pick-x --section s1 --file src/a.ts --label "Who goes first"
          --target-option 1 --target-line-containing "…" --target-note "…"   (once per option it points at)
          [--target-match 2]   the same flags on a change: option 1 is the old side, 2 the new one
@@ -132,17 +140,18 @@ FINISH
   report show --report r          the outline, and every problem attach would refuse it for:
          the rules it breaks, then the red boxes and console errors of its page in headless Chrome
   report attach --report r [--artifact-title "Headline"]   defaults to the report title
-  report ask --report pick-layout [--new-decision] [--artifact-title "Headline"]
+  report ask --report pick-layout [--new-decision] [--artifact-title "Headline"] [--answer "…"]
          One AI review per report per session. Structure and rendering checked every time.
          Checks and attaches a decision, replacing its pending version. The user's answer reaches you by itself, idle or not.
          Another one pending? This one is queued behind it, and the user sees one at a time. Ask them in the order to answer.
          Continues this decision. Use --new-decision to start with an empty chat.
+         --answer: what you say to the words the user typed on the version before. Needed when they typed some.
   After every answer the user waits on that page for one of these. A pick without words waits 10 seconds, then the queue is discarded:
   report answer-question "…"      the same decision opens again with your answer
   report show-next-decision       the next queued decision opens; with none, the page closes
   After words the user typed, both take your answer to them: show-next-decision "…", discard-queue "…"
   report discard-queue            the answer makes the queued decisions outdated: rebuild them and ask them again
-  report let-user-know-it-needs-time "…"   the decision closes and its chat says "On it: …"; no other of yours opens meanwhile.
+  report let-user-know-it-needs-time "…"   the decision takes no pick and its chat says "On it: …"; no other of yours opens meanwhile.
          Then ask it again, or run answer-question "…" or show-next-decision "…": its chat says "Done: …"
   report withdraw --report pick-layout    stop accepting picks; the next queued decision is shown
   report remove --report r --part s3     a section (s3) with everything under it, a mark (s3.m1),
@@ -194,7 +203,7 @@ function postDecision(slug, out, title, ask, queued, chatSince) {
   // One queued behind the shown decision says nothing of an answer that came meanwhile: that page still waits.
   if (!queued) release(dirname(STORE), terminalId());
   // The asked version: report withdraw and the next ask find it here.
-  writeFileSync(join(dirOf(slug), 'asking'), id);
+  writeFileSync(join(dirname(out), 'asking'), id);
   return id;
 }
 
@@ -204,7 +213,18 @@ function postDecision(slug, out, title, ask, queued, chatSince) {
  */
 function refuseOver(chain, slug) {
   if (chain.held && !heard(chain) && (chain.held.report === slug || chain.queue.length)) refuse(`the user answered "${chain.held.title}", and their message is on its way to this chat. Read it first: go on with other work, or end your turn`);
-  if (chain.held && chain.held.report !== slug && chain.queue.length) refuse(`the user answered "${chain.held.title}". ${demand(chain)}`);
+  if (chain.held && chain.held.report !== slug && (chain.queue.length || unanswered(chain.held))) refuse(`the user answered "${chain.held.title}". ${demand(chain)}`);
+}
+
+/** The user typed words on this decision, and its agent said nothing to them yet, or only "On it". */
+const unanswered = (one) => typed(one) && (existsSync(join(one.folder, 'promised')) || !terminalArtifacts(terminalId()).some((row) => row.meta.question_id === heldId({ held: one })));
+
+/** The answered decision under `slug` whose typed words its new version has to answer: the same report without a reply reads as if nobody listened (the user, 2026-12-24). */
+function wordsToAnswer({ held, promised }, slug, answer) {
+  const one = [held, promised].find((each) => each?.report === slug && unanswered(each));
+  if (one && !answer) refuse(`the user wrote on "${one.title}": "${readFileSync(join(one.folder, 'chat-question'), 'utf8').trim()}". Answer that with the new version: report ${askAgain(one)}`);
+  if (!one && answer) refuse(`no words of the user wait for an answer on "${slug}": leave --answer out`);
+  return one;
 }
 
 /** What the agent does about the user's answer (CHOICES in hooks/chain.ts). */
@@ -227,14 +247,15 @@ function afterAnswer(command, rest) {
     promise(held, words);
     sayIn(held, labelled('On it:', words));
     release(where.dir, where.terminalId);
-    say(`"${held.title}" is closed, and the user reads that you are on it. Do the work, then run one of these: the user reads "Done: <what you did>" there.\n${DONE(held)}`);
+    say(`"${held.title}" ${typed(held) ? 'takes no pick now' : 'is closed'}, and the user reads that you are on it. Do the work, then run one of these: the user reads "Done: <what you did>" there.\n${DONE(held)}`);
     return;
   }
   if (promised) sayDone(promised, words);
   else if (takesWords && !answered) sayIn(held, words);
   if (stays) {
-    // The page the user answered, unchanged, in the report's folder: its key and images lie there.
-    const page = join(dirOf(held.report), 'report.html');
+    // The page the user answered, unchanged, in the folder it was asked from: its key and images lie there. The agent may stand
+    // in another checkout now, whose report of that name has another key: the page then opened read-only (the user, 2026-12-24).
+    const page = join(realpathSync(join(held.folder, 'dir')), 'report.html');
     copyFileSync(join(held.folder, 'file', meta.file), page);
     say(`asked ${postDecision(held.report, page, held.title, JSON.parse(said('ask')), '', meta.chat_since)}: ${held.title}, with your answer`);
     say(`The user reads and types there now: leave it as it is until they reply. Ask it again only if your answer there was wrong.\n${ANSWER_COMES}`);
@@ -250,11 +271,11 @@ function afterAnswer(command, rest) {
 const labelled = (label, words) => (words.toLowerCase().startsWith(label.toLowerCase()) ? words : `${label} ${words}`);
 
 /** The agent's words in the chat of the answered decision in `folder`, under what the user said there. */
-function sayIn({ folder }, words) {
+function sayIn({ folder }, reply) {
   const { meta } = terminalArtifacts(terminalId()).find((row) => row.folder === folder);
-  const typed = join(folder, 'chat-question');
-  const text = readFileSync(existsSync(typed) ? typed : join(folder, 'answer'), 'utf8');
-  publishAnswer({ dir: dirname(STORE), terminalId: terminalId(), name: meta.terminal }, process.cwd(), { id: heldId({ held: { folder } }), text, at: Date.now() }, words);
+  const words = join(folder, 'chat-question');
+  const text = readFileSync(existsSync(words) ? words : join(folder, 'answer'), 'utf8');
+  publishAnswer({ dir: dirname(STORE), terminalId: terminalId(), name: meta.terminal }, process.cwd(), { id: heldId({ held: { folder } }), text, at: Date.now() }, reply);
 }
 
 /** The work it said it was on is done: its chat says so, and its agent owes nothing there. */
@@ -327,12 +348,12 @@ const FLAGS = {
   option: { one: ['report', 'letter', 'name', 'summary', 'color'], bool: ['recommended'] },
   screenshots: { one: ['report', 'under', 'title', 'crop-top', 'crop-height'], many: ['image'] },
   console: { one: ['report', 'under', 'title', 'command'], many: ['output-file'] },
-  mark: { one: ['report', 'section', 'label', 'position', 'ring-radius'], many: ['target-screenshot', 'target-option', 'target-x', 'target-y', 'target-note', 'target-line-containing'] },
+  mark: { one: ['report', 'section', 'label', 'color', 'position', 'ring-radius'], many: ['target-screenshot', 'target-option', 'target-x', 'target-y', 'target-note', 'target-color', 'target-line-containing'] },
   steps: { one: ['report', 'under', 'title', 'outcomes'], many: ['step'] },
   'record-side': { one: ['report', 'side', 'video', 'title'] },
   step: { one: ['report', 'side', 'step'] },
-  code: { one: ['report', 'under', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'], many: ['option-version'] },
-  note: { one: ['report', 'section', 'file', 'label', 'color', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note'], many: ['target-option', 'target-line-containing', 'target-note', 'target-match'] },
+  code: { one: ['report', 'under', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'], many: ['option-version', 'changed-in'] },
+  note: { one: ['report', 'section', 'file', 'label', 'color', 'old-line-containing', 'old-last-line-containing', 'old-match', 'old-note', 'old-color', 'new-line-containing', 'new-last-line-containing', 'new-match', 'new-note', 'new-color'], many: ['target-option', 'target-line-containing', 'target-note', 'target-match', 'target-color'] },
   align: { one: ['report', 'section', 'file', 'algorithm'], many: ['keep-paired-line-containing'] },
   hide: { one: ['report', 'section', 'file', 'from-line-containing', 'to-line-containing', 'rows-around-notes'], bool: ['all-but-rows-near-notes'] },
   measure: { one: ['report', 'under', 'title', 'how', 'unit'], many: ['row-label', 'values'] },
@@ -343,7 +364,7 @@ const FLAGS = {
   show: { one: ['report'] },
   text: { one: ['report'] },
   attach: { one: ['report', 'artifact-title'] },
-  ask: { one: ['report', 'artifact-title'], bool: ['new-decision'] },
+  ask: { one: ['report', 'artifact-title', 'answer'], bool: ['new-decision'] },
   list: {},
   coverage: { one: ['old-version', 'new-version'] },
 };
@@ -416,6 +437,8 @@ const KINDS = ['change', 'decision'];
 const ALLOWED = { change: ['shots', 'code', 'measure', 'custom', 'steps', 'screencast'], decision: ['shots', 'code', 'measure', 'custom', 'steps', 'screencast'] };
 const COLORS = ['green', 'red', 'grey'];
 const color = (what, c) => (COLORS.includes(c) ? c : refuse(`${what} is green, red or grey, not "${c ?? ''}"`));
+/** A color of its own, or none: the page then takes the label's, else the side's. */
+const ownColor = (what, c) => (c === undefined ? {} : { color: color(what, c) });
 
 // ---- state
 const dirOf = (slug) => {
@@ -540,16 +563,29 @@ function side(path, where) {
   if (!file && where.startsWith('file:')) refuse(`${path}: no file ${resolve(where.slice(5))} for "${where}"`);
   return file ? file.toString('utf8') : '';
 }
+/** The checkout a file is in, and its path there: a report shows a change of another repository too, named by its full path. */
+function placeOfFile(path) {
+  const at = resolve(TOP, path);
+  if (at.startsWith(`${TOP}/`)) return { top: TOP, path: at.slice(TOP.length + 1) };
+  // Its folder may be gone with the file: the nearest one that is left is in the same checkout.
+  let dir = dirname(at);
+  while (!existsSync(dir)) dir = dirname(dir);
+  const found = spawnSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  if (found.status !== 0) refuse(`${path}: not in a git checkout. Give each version as --option-version file:<path>`);
+  const top = found.stdout.trim();
+  return { top, path: relative(top, join(realpathSync(dir), relative(dir, at))) };
+}
 /** A file's bytes in one version; null when that version has no such file. */
-function fileOf(path, where) {
+function fileOf(named, where) {
   // A version that is not in git: an option built and saved as a file of its own (a decision's --option-version file:<path>).
-  const disk = where.startsWith('file:') ? resolve(where.slice(5)) : where === 'worktree' ? join(TOP, path) : null;
+  const { top, path } = where.startsWith('file:') ? { top: TOP, path: named } : placeOfFile(named);
+  const disk = where.startsWith('file:') ? resolve(where.slice(5)) : where === 'worktree' ? join(top, path) : null;
   if (disk) return existsSync(disk) && statSync(disk).isFile() ? readFileSync(disk) : null;
-  if (where !== 'index' && spawnSync('git', ['rev-parse', '--verify', '--quiet', `${where}^{commit}`], { cwd: TOP }).status !== 0) refuse(`${path}: "${where}" is not a commit, nor "worktree" or "index"`);
+  if (where !== 'index' && spawnSync('git', ['rev-parse', '--verify', '--quiet', `${where}^{commit}`], { cwd: top }).status !== 0) refuse(`${path}: "${where}" is not a commit, nor "worktree" or "index"`);
   const ref = where === 'index' ? `:${path}` : `${where}:${path}`;
   // Only a file missing from that side is null: cat-file -e answers just that.
-  if (spawnSync('git', ['cat-file', '-e', ref], { cwd: TOP }).status !== 0) return null;
-  return execFileSync('git', ['show', ref], { cwd: TOP, maxBuffer: 1 << 28 });
+  if (spawnSync('git', ['cat-file', '-e', ref], { cwd: top }).status !== 0) return null;
+  return execFileSync('git', ['show', ref], { cwd: top, maxBuffer: 1 << 28 });
 }
 const PICTURE_MAX = 5 * 1024 * 1024;
 /**
@@ -717,7 +753,7 @@ function optionsFile(f) {
       if (!at.length) refuse(`${what}: no line holds "${t.at}"`);
       if (t.match === undefined && at.length > 1) refuse(`${what}: "${t.at}" is on ${at.length} lines (${at.join(', ')}): give a longer piece, or --target-match <n> counted from the top`);
       const line = at[(t.match ?? 1) - 1] ?? refuse(`${what}: --target-match ${t.match}, and "${t.at}" is on ${at.length} lines`);
-      return { side: t.side, line, note: t.note };
+      return { side: t.side, line, note: t.note, color: t.color };
     }),
   }));
   return { path: f.path, versions: f.versions, texts, annotations, hides: f.hides || [] };
@@ -727,6 +763,7 @@ function optionsFile(f) {
 function codeFile(f) {
   f.hides ||= [];
   const [oldText, newText] = texts(f);
+  if (!oldText && !newText) refuse(`${f.path}: no such file in ${f.from} or ${f.to}`);
   const all = hunks(diffOf(oldText, newText, f.align));
   // A moved file with the same content is shown folded; any other file with no difference is a mistake.
   if (!all.length && !f.oldPath) refuse(`${f.path}: no difference between ${f.from} and ${f.to}; remove it (report remove --part …) or pick other versions`);
@@ -742,8 +779,8 @@ function codeFile(f) {
       return end === line ? { line } : { line, to: end };
     };
     return { label: nt.label, color: nt.color,
-      left: nt.old != null ? { ...sideOf('old', nt.old, nt.oldTo, nt.oldMatch), note: nt.oldNote } : null,
-      right: nt.new != null ? { ...sideOf('new', nt.new, nt.newTo, nt.newMatch), note: nt.newNote } : null };
+      left: nt.old != null ? { ...sideOf('old', nt.old, nt.oldTo, nt.oldMatch), note: nt.oldNote, color: nt.oldColor } : null,
+      right: nt.new != null ? { ...sideOf('new', nt.new, nt.newTo, nt.newMatch), note: nt.newNote, color: nt.newColor } : null };
   };
   const annotations = f.notes.map(resolve);
   const hidden = hiddenRows(rows, f, annotations);
@@ -929,7 +966,7 @@ function rules(r) {
     }
     if (s.type === 'steps' && s.outcomes.length !== n) out.push(`${s.id} has ${s.outcomes.length} outcomes and the report ${n} sides: remove it (report remove --report ${r.slug} --part ${s.id}) and add it again with one outcome per side`);
     if (s.type === 'code') s.files.forEach((f, i) => {
-      if (r.kind === 'decision' && (f.versions?.length ?? 2) !== n) out.push(`${s.id}: rebuild code for ${n} options`);
+      if (r.kind === 'decision' && (f.versions?.length ?? 2) !== n) out.push(`${s.id}: its code has ${f.versions?.length ?? 2} sides and the report ${n} options: remove it (report remove --report ${r.slug} --part ${s.id}) and add it again: --changed-in for each option that carries the change, or one --option-version per option`);
       if (!f.versions && !f.notes.length && codeFile(f).total.hunks) out.push(`${s.id}.f${i + 1} ${f.path}: no note, so none of its lines is shown: report note --report ${r.slug} --section ${s.id} --file ${f.path} --label "…" --old-line-containing "…" --new-line-containing "…" …, or report remove --report ${r.slug} --part ${s.id}.f${i + 1}`);
     });
   }
@@ -978,14 +1015,14 @@ const COMMANDS = {
     if (at < 0 && r.sections.some((x) => x.type === 'shots')) say(`A new option is a new side: every screenshots section needs a screenshot for ${key} now (report show lists them).`);
   },
   screenshots(a, r, slug) {
-    const n = sideNames(r).length, images = a.all('image');
-    if (images.length !== n) refuse(`the report has ${n} sides (${sideNames(r).join(', ')}): give one --image per side, in that order; got ${images.length}`);
+    const images = a.all('image');
+    onePerSide(r, images.length, 'give one --image per side, in that order');
     return shotsSection(a, r, images.map((x) => ({ image: keepImage(slug, x) })), slug);
   },
   console(a, r, slug) {
     const names = sideNames(r), files = a.all('output-file');
     const command = need('--command', a.one('command'));
-    if (files.length !== names.length) refuse(`the report has ${names.length} sides (${names.join(', ')}): give one --output-file per side, in that order; got ${files.length}`);
+    onePerSide(r, files.length, 'give one --output-file per side, in that order');
     // The output itself, no picture of it: the page draws it as a terminal in text (terminal() in report.html), so its
     // words can be selected and no line is cut. A picture made in headless Chrome cut every long line (2026-12-17).
     const shots = files.map((file, i) => ({ output: readFileSync(resolve(need(`--output-file ${i + 1}`, file)), 'utf8') }));
@@ -1002,7 +1039,7 @@ const COMMANDS = {
     if (a.has('target-line-containing') || a.has('target-option')) refuse(`${s.id} is a screenshots section: --target-option and --target-line-containing are for code (report note); a screenshot takes --target-screenshot, --target-x and --target-y`);
     // A pair is a triage of two: every row of screenshots takes its labels the same way.
     const count = (where) => s.annotations.filter((x) => x.at === where).length;
-    const ends = groups(a, ['target-screenshot', 'target-x', 'target-y', 'target-note']);
+    const ends = groups(a, ['target-screenshot', 'target-x', 'target-y', 'target-note'], ['target-color']);
     // No --position: on the side its arrows are nearer to (the upper half of a screenshot: over the row), so they stay short;
     // that side full, on the other.
     const low = ends.filter((t) => { const size = s.shots[Number(t['target-screenshot']) - 1]?.image && pngSize(slug, s.shots[Number(t['target-screenshot']) - 1].image); return size && Number(t['target-y']) > size.h / 2; }).length;
@@ -1016,10 +1053,10 @@ const COMMANDS = {
       if (!Number.isInteger(shot) || shot < 0 || shot >= s.shots.length) refuse(`arrow ${i + 1}: --target-screenshot is 1 to ${s.shots.length}, not ${t['target-screenshot']}`);
       const p = point('--target', t['target-x'], t['target-y'], t['target-note']);
       inside(slug, s, shot, p, `--target ${i + 1}`);
-      return { shot, ...p, ...ring };
+      return { shot, ...p, ...ring, ...ownColor(`--target-color ${i + 1}`, t['target-color']) };
     });
     if (!targets.length) refuse('a label needs at least one arrow: --target-screenshot, --target-x, --target-y, --target-note');
-    s.annotations.push({ at, label, targets });
+    s.annotations.push({ at, label, ...ownColor('--color', a.one('color')), targets });
   },
   /** How to see it yourself, then what each side shows: a section like any other, best put --under what it leads to. */
   steps(a, r) {
@@ -1028,7 +1065,7 @@ const COMMANDS = {
     const names = sideNames(r);
     const outcomes = need(`--outcomes: what each side shows after the last step, comma-separated: "${names.map((x) => `what ${x} shows`).join(', ')}"`, a.one('outcomes'))
       .split(',').map((x) => x.trim());
-    if (outcomes.length !== names.length) refuse(`--outcomes has ${outcomes.length} and the report has ${names.length} sides (${names.join(', ')}): one outcome per side, comma-separated, in that order (an outcome holds no comma)`);
+    onePerSide(r, outcomes.length, 'one of --outcomes per side, comma-separated, in that order (an outcome holds no comma)');
     outcomes.forEach((x, i) => { if (!x) refuse(`--outcomes: the outcome for ${names[i]} is empty`); limit(`--outcomes, ${names[i]}`, x, 23); });
     return addSection(r, { type: 'steps', title: a.one('title') || 'Reproduction steps', steps, outcomes });
   },
@@ -1075,18 +1112,24 @@ const COMMANDS = {
   },
   code(a, r) {
     const path = need('--file', a.one('file')).replace(/^\.\//, '');
+    // A change some of the options carry: those show it, the others the file without it.
+    const carry = a.all('changed-in');
+    if (carry.length && r.kind !== 'decision') refuse('--changed-in names options, and a change report has none: --old-version and --new-version');
+    if (carry.length && ['option-version', 'old-version', 'new-version'].some((x) => a.has(x))) refuse('--changed-in stands for the versions: HEAD, and the worktree in the options it names. Give it alone');
+    const unknown = carry.find((key) => !r.options.some((o) => o.key === key));
+    if (unknown) refuse(`--changed-in ${unknown}: the options are ${r.options.map((o) => o.key).join(', ')}`);
+    const versions = carry.length ? r.options.map((o) => (carry.includes(o.key) ? 'worktree' : 'HEAD')) : a.all('option-version');
     if (r.kind === 'decision' && r.options.length !== 2) {
       if (r.options.length < 2) refuse('Add the options before comparing files');
       // One version of the file per option, in their order: each option's column, diffed against the first.
       if (['old-version', 'new-version', 'old-file', 'algorithm'].some((x) => a.has(x))) refuse('a decision\'s code takes one --option-version per option, not --old-…/--new-…');
-      const versions = a.all('option-version');
-      if (versions.length !== r.options.length) refuse(`give one --option-version per option, in their order (${sideNames(r).join(', ')}): worktree, index, a commit, or file:<path> for an option you saved as a file; got ${versions.length}`);
+      onePerSide(r, versions.length, 'name the options that carry the change (--changed-in B --changed-in C), or give one --option-version per option, in their order: worktree, index, a commit, or file:<path> for an option you saved as a file');
       const f = { path, versions, notes: [] };
       optionsFile(f);
       if (a.has('add-to-section')) { section(r, a.one('add-to-section'), 'code').files.push(f); return; }
       return addSection(r, { type: 'code', title: a.one('title') || 'The code', files: [f] });
     }
-    const versions = a.all('option-version');
+    if (r.kind === 'decision' && versions.length > 2) onePerSide(r, versions.length, 'one --option-version per option');
     if (versions.length && (r.kind !== 'decision' || versions.length !== 2 || a.has('old-version') || a.has('new-version'))) {
       refuse('Use --old-version and --new-version or two --option-version flags for a decision pair');
     }
@@ -1123,14 +1166,14 @@ const COMMANDS = {
 
   note(a, r) {
     const f = codeOf(a, r);
-    const own = a.has('color') ? { color: color('--color', a.one('color')) } : {};
+    const own = ownColor('--color', a.one('color'));
     if (f.versions) {
       if (['old', 'new'].some((w) => ['line-containing', 'note'].some((x) => a.has(`${w}-${x}`)))) refuse('a decision\'s code takes --target-option, --target-line-containing and --target-note, once per option the note points at');
-      const targets = groups(a, ['target-option', 'target-line-containing', 'target-note'], ['target-match']).map((t, i) => {
+      const targets = groups(a, ['target-option', 'target-line-containing', 'target-note'], ['target-match', 'target-color']).map((t, i) => {
         const side = number(`--target-option ${i + 1}`, t['target-option']) - 1;
         if (!Number.isInteger(side) || side < 0 || side >= f.versions.length) refuse(`target ${i + 1}: --target-option is 1 to ${f.versions.length}, not ${t['target-option']}`);
         const match = t['target-match'] === undefined ? undefined : number(`--target-match ${i + 1}`, t['target-match']);
-        return { side, at: t['target-line-containing'], match, note: drawn(`--target-note ${i + 1}`, t['target-note'], 6) };
+        return { side, at: t['target-line-containing'], match, note: drawn(`--target-note ${i + 1}`, t['target-note'], 6), ...ownColor(`--target-color ${i + 1}`, t['target-color']) };
       });
       if (!targets.length) refuse('a note needs at least one target: --target-option, --target-line-containing, --target-note');
       const nt = { label: drawn('--label', need('--label', a.one('label')), 23), ...own, targets };
@@ -1141,27 +1184,28 @@ const COMMANDS = {
     }
     // The same flags as a decision's: option 1 is the old side, option 2 the new one.
     if (a.has('target-option')) {
-      for (const t of groups(a, ['target-option', 'target-line-containing', 'target-note'], ['target-match'])) {
+      for (const t of groups(a, ['target-option', 'target-line-containing', 'target-note'], ['target-match', 'target-color'])) {
         const which = { 1: 'old', 2: 'new' }[t['target-option']] || refuse(`--target-option is 1 (the old side) or 2 (the new side), not ${t['target-option']}`);
         if (a.has(`${which}-line-containing`)) refuse(`the ${which} side is given twice: by --target-option ${t['target-option']} and by --${which}-line-containing`);
         a.set(`${which}-line-containing`, t['target-line-containing']); a.set(`${which}-note`, t['target-note']);
         if (t['target-match'] !== undefined) a.set(`${which}-match`, t['target-match']);
+        if (t['target-color'] !== undefined) a.set(`${which}-color`, t['target-color']);
       }
     }
     const sideOf = (which) => {
-      const flags = ['line-containing', 'last-line-containing', 'match', 'note'].map((x) => `${which}-${x}`);
+      const flags = ['line-containing', 'last-line-containing', 'match', 'note', 'color'].map((x) => `${which}-${x}`);
       if (!flags.some((x) => a.has(x))) return null;
       const match = a.has(`${which}-match`) ? number(`--${which}-match`, a.one(`${which}-match`)) : undefined;
       if (match !== undefined && !(Number.isInteger(match) && match >= 1)) refuse(`--${which}-match counts the matching lines from 1`);
       return { at: need(`--${which}-line-containing`, a.one(`${which}-line-containing`)), to: a.one(`${which}-last-line-containing`), match,
-        note: drawn(`--${which}-note`, need(`--${which}-note`, a.one(`${which}-note`)), 6) };
+        note: drawn(`--${which}-note`, need(`--${which}-note`, a.one(`${which}-note`)), 6), ...ownColor(`--${which}-color`, a.one(`${which}-color`)) };
     };
     const old = sideOf('old'), nw = sideOf('new');
     if (!old && !nw) refuse('a note points at the old side (--old-line-containing, --old-note), the new side (--new-…), or both');
     const nt = {
       label: drawn('--label', need('--label', a.one('label')), 23), ...own,
-      ...(old ? { old: old.at, oldTo: old.to, oldMatch: old.match, oldNote: old.note } : {}),
-      ...(nw ? { new: nw.at, newTo: nw.to, newMatch: nw.match, newNote: nw.note } : {}),
+      ...(old ? { old: old.at, oldTo: old.to, oldMatch: old.match, oldNote: old.note, oldColor: old.color } : {}),
+      ...(nw ? { new: nw.at, newTo: nw.to, newMatch: nw.match, newNote: nw.note, newColor: nw.color } : {}),
     };
     const resolved = codeFile({ ...f, notes: [nt] }).annotations[0];
     f.notes.push(nt);
@@ -1221,7 +1265,7 @@ const COMMANDS = {
     const names = sideNames(r);
     const rows = groups(a, ['row-label', 'values']).map((x, i) => {
       const values = x.values.split(',').map((v) => number(`--values ${i + 1}`, v.trim()));
-      if (values.length !== names.length) refuse(`--values ${i + 1} has ${values.length} numbers and the report has ${names.length} sides (${names.join(', ')}): one per side, comma-separated, in that order`);
+      onePerSide(r, values.length, `one number per side in --values ${i + 1}, comma-separated, in that order`);
       return { label: need(`--row-label ${i + 1}`, x['row-label']), values };
     });
     if (!rows.length) refuse(`give at least one row: --row-label "…" --values "${names.map((x) => `<${x}>`).join(', ')}"`);
@@ -1287,6 +1331,14 @@ function castSide(a, r, make) {
   return { cast, n, list };
 }
 
+/** `got` of something a section needs one of per side. In a decision the sides are the options: with more to show, it gets more options, and never a page beside it (the user, 2026-12-24). */
+function onePerSide(r, got, ask) {
+  const names = sideNames(r);
+  if (got === names.length) return;
+  const more = r.kind === 'decision' && got > names.length && got <= 4;
+  refuse(more ? `${got} sides, and the decision has ${names.length} options (${names.join(', ')}). Remake this decision with ${got} options, one per side, and attach nothing beside it: report option --report ${r.slug} --letter ${'ABCD'[names.length]} --name "…" --summary "…", then this command again, then what report show lists`
+    : `the report has ${names.length} sides (${names.join(', ')}): ${ask}; got ${got}`);
+}
 function sideNames(r) {
   return r.kind === 'decision' ? r.options.map((o) => `${o.key}: ${o.name}`) : r.sides.map((x) => x.name);
 }
@@ -1460,6 +1512,8 @@ async function main() {
     const rows = terminalArtifacts(terminalId());
     const chain = chainOf(dirname(STORE), terminalId());
     refuseOver(chain, slug);
+    const reply = a.one('answer')?.trim();
+    wordsToAnswer(chain, slug, reply);
     // Both would open the same page: this report's folder.
     if (a.has('new-decision') && chain.shown?.report === slug) refuse(`"${chain.shown.title}" is pending under this name. Build the new decision under another report name`);
     // One key for the report, the same for all its versions: its page sends it with the pick, and the dashboard takes no pick without it.
@@ -1488,16 +1542,18 @@ async function main() {
     // The checks take a while, and the user may have picked meanwhile.
     const now = chainOf(dirname(STORE), terminalId());
     refuseOver(now, slug);
-    const { promised, shown, queue } = now;
+    const { promised, shown, queue } = now, answers = wordsToAnswer(now, slug, reply);
     // The older version of this decision, if not answered, is replaced where it stands: only the newest takes a pick.
     const older = [shown, ...queue].find((one) => one?.report === slug);
     // While its agent is on a decision, that one's new version is the next the user sees, and every other waits behind it.
     const redone = promised?.report === slug, first = shown ?? (redone ? null : promised);
     const queued = !first || first === older ? '' : String(older ? placeOf(older) : Date.now());
     const ask = { key, thread: history ? history.thread : randomBytes(12).toString('hex'), question: r.title, options: (r.options || []).map((o) => ({ key: o.key, name: o.name })) };
+    // Said before the new version opens: it stands in its chat from the first look.
+    if (redone) sayDone(promised, answers ? reply : 'the new version is open.');
+    else if (answers) sayIn(answers, reply);
     const id = postDecision(slug, publish(slug, draft), title, ask, queued, history?.since || new Date().toISOString().replace(/\.\d+Z$/, 'Z'));
     if (older) stop(older, 'replaced');
-    if (redone) sayDone(promised, 'the new version is open.');
     say(queued ? `queued ${id}: ${title} (the user sees it after "${first.title}")` : `asked ${id}: ${title}`);
     say(ANSWER_COMES);
     return;

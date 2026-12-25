@@ -26,7 +26,7 @@ import { ColumnLayoutStore } from './data/column-layout.ts';
 import { columnsMenu } from './render/column-menu-view.ts';
 import { hookPrompts, prompts, promptId } from './data/prompts.ts';
 import { promptDoc } from './data/prompt-docs.ts';
-import { buildDashboardHtml, patchCheckouts } from './render/dashboard-html.ts';
+import { buildDashboardHtml, patchCheckouts, patchLists, updatedAt } from './render/dashboard-html.ts';
 import { pluginPanel, type PluginTabView } from './render/plugin-tab-view.ts';
 import { buildTvHtml, tvLive, type TvView } from './render/tv-html.ts';
 import { lanAddresses, lanName } from './data/lan-address.ts';
@@ -39,7 +39,7 @@ import type { DisplayPort } from './data/port-forwards.ts';
 import { mainDown, mainDownPage, otherVersion, otherVersionPage, pickMainPage, type PeerView } from './render/peer-view.ts';
 import { agentSetupOffer, agentSetupSetting } from './render/agent-setup-view.ts';
 import { unsentAnswers } from './render/unsent-view.ts';
-import { reportChatPage, reportChatSent } from './render/report-chat-view.ts';
+import { reportChatPage, reportChatSent, reportChatThread, type ReportChatPage } from './render/report-chat-view.ts';
 import { cloneAddr, parseCheckoutId, type DashItem, type QuestionThread, type Writing, type Todo, type RowKind, type HostSkills, type BranchLeave, type HunkPick, type LeaveWork, type Scan, type SkillAction, type UpdateInfo } from '../shared/types.ts';
 import { COVERAGE, instrumentJs, assertNoInlineScripts, isVendored, stripTypes } from './lib/coverage.ts';
 import { columnWidthStyle, fitCell, inlineActionsCell, cloneDecorations, hasDetailCells, pageQuery, ctxFor, terminalActivitySignals, href, type RowCtx } from './render/row-render.ts';
@@ -364,6 +364,23 @@ function requireRow(req: http.IncomingMessage): DashItem {
 
 const rowCtx = (req: http.IncomingMessage, item: DashItem): RowCtx => ctxFor(item, requestQuery(req), githubService.vscode, columnLayoutFor(req).all());
 
+/** Change the checkout of `item` to `branch`, or ask first what goes with the old one. */
+async function changeBranch(req: http.IncomingMessage, res: http.ServerResponse, item: DashItem, branch: string): Promise<void> {
+  const leave = leaveParam(req);
+  // This machine only, as every terminals route.
+  if (answersLeave(leave)) requireLocal(req);
+  const open = await githubService.checkoutBranch(item, branch, leave);
+  if (!open) return openCheckout(req, res, item._checkoutPath ?? '');
+  // A terminal is open there, the agents wrote to their log, or it holds artifacts: nothing changed yet, and the dialog asks.
+  return sendPatches(req, res, (patch) => {
+    patch.patchElements(terminalsDialog(req, {
+      addr: item._checkoutPath ?? '', list: { sessions: open.sessions, install: null },
+      confirm: { ...open, key: rowCtx(req, item).key, branch, checkoutRow: true },
+    }));
+    signals(patch, { _coOpen: false, _termOpen: true });
+  });
+}
+
 /** Everything the correspondence rows are rendered from; `state` overrides the directory's when a route knows better. */
 async function correspondenceView(req: http.IncomingMessage, triage: Triage, state = triage.state()): Promise<CorrespondenceView> {
   const { correspondence } = await githubService.model(triage.period());
@@ -457,6 +474,17 @@ function sendPatches(
 
 /** The answer to a write that changed which rows or buttons EXIST: nothing to patch, the page fetches a whole new document. */
 const reloadPage = (req: http.IncomingMessage, res: http.ServerResponse) => sendPatches(req, res, (patch) => signals(patch, { _reload: true }));
+
+/** The answer to a checkout that was made, whatever its branch: the page goes on to that checkout's terminals (the user, 2026-12-25). They answer this machine only, so another one's page draws itself anew. */
+const openCheckout = (req: http.IncomingMessage, res: http.ServerResponse, addr: string) => (fromThisMachine(req)
+  ? sendPatches(req, res, (patch) => {
+    // Cleared first: the tray stays open (its links go to the browser), and the same address twice would move nothing.
+    signals(patch, { _goTo: '' });
+    signals(patch, { _goTo: href('/terminals', { clonePath: addr }, requestQuery(req)), _dialogOpen: false, _coOpen: false });
+    // The question about the old branch's terminals was answered (changeBranch, /api/repo-sync).
+    if (answersLeave(leaveParam(req))) { patch.patchElements(terminalDialogClosed()); signals(patch, { _termOpen: false, _termBusy: false }); }
+  })
+  : reloadPage(req, res));
 
 function handlePost(req: http.IncomingMessage, res: http.ServerResponse, handler: (body: any) => unknown): void {
   const started = Date.now();
@@ -657,6 +685,12 @@ function requireThisMachine(req: http.IncomingMessage, what: string): void {
 /** A checkout as an artifact's path spells it (base64url of its id): what a report page sends. */
 const fromPath = (segment: string): string => Buffer.from(segment, 'base64url').toString();
 
+/** The chat of the decision report a request names, with its key. */
+async function reportChatOf(req: http.IncomingMessage): Promise<ReportChatPage> {
+  const [checkout, id, key] = [param(req, 'checkout'), param(req, 'id'), param(req, 'key')];
+  return { checkout, id, key, ...await githubService.reportChat(fromPath(checkout), id, key), query: requestQuery(req) };
+}
+
 /** A decision report's streams come from a host name of its own (listen in report.html), so the page may read them from another origin: the report's key is the guard. */
 const REPORT_STREAM = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' };
 
@@ -805,6 +839,8 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     res.writeHead(302, { Location: moved }).end();
   } else if (pathname === '/' && req.method === 'GET') {
     handleGet(req, res, () => renderDashboard(req));
+    // Opened or reloaded: GitHub is searched again, and what is new reaches the page over its stream. An A/B page must go quiet.
+    if (!TWIN_SERVERS) void githubService.searchAgain(triageFor(req).period());
   } else if (pathname === '/api/ai-row' && req.method === 'GET') {
     // One row's verdict, asked for by the row itself the first time it scrolls
     // into view. Answered from the service's last sweep when it has one, judged
@@ -1000,12 +1036,16 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         sentAttention = attention;
         const triage = triageFor(req);
         for (const row of githubService.restatedSince(since, triage.period(), hosts)) patchStatus(patch, row, rowCtx(req, row));
+        // GitHub was searched again: the time in the bar, and the lists whole when a row joined or left them.
+        if (githubService.fetchedAt && githubService.fetchedAt > since) patch.patchElements(updatedAt(githubService.fetchedAt));
+        const moved = githubService.listsMovedSince(since, triage.period());
+        if (moved) patchLists(patch, { model: await githubService.model(triage.period()), repoColors: githubService.repoColors, vscode: githubService.vscode, query: requestQuery(req), columnLayouts: columnLayoutFor(req).all() });
         // Verdicts that landed since — the sweep's, a refresh's — on the rows this page shows.
         const judged = githubService.judgedSince(since, triage.period(), hosts);
         const hidden = { ...triage.archived(), ...triage.unimportant() };
         for (const row of judged) if (!hidden[row.html_url]) patchVerdict(patch, row, rowCtx(req, row));
         // A row the AI just judged trivial has to disappear from this page.
-        if (triage.hideTrivial(judged)) patchCorrespondence(patch, await correspondenceView(req, triage));
+        if (triage.hideTrivial(judged) || moved) patchCorrespondence(patch, await correspondenceView(req, triage));
         const attached = githubService.artifactsChangedSince(since, hosts);
         const artifacts = attached.length ? githubService.artifactRows(hosts) : [];
         for (const addr of attached) patch.patchElements(fitCell({ layouts: columnLayoutFor(req).all() }, 'Checkout', 'artifacts-col', artifactsCell(artifacts.filter((row) => row.addr === addr), requestQuery(req), addr)));
@@ -1396,7 +1436,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // A checkout's terminals page: what a row's tmux link opens. Empty; it asks /api/terminals.
     requireLocal(req);
     handleGet(req, res, async () => buildTerminalsPageHtml({
-      clonePath: param(req, 'clonePath'), tabTitle: terminalsTabTitle(githubService.checkoutOf(githubService.cloneAddr(param(req, 'clonePath'))), githubService.cloneAddr(param(req, 'clonePath')), githubService.repoNicknames),
+      clonePath: param(req, 'clonePath'), tabTitle: terminalsTabTitle(githubService.checkoutOf(githubService.cloneAddr(param(req, 'clonePath'))), githubService.projectOf(githubService.cloneAddr(param(req, 'clonePath')))),
       tabStatus: tabStatus(githubService.checkoutOf(githubService.cloneAddr(param(req, 'clonePath')))), columnWidths: columnWidthsFor(req).all(), activity: githubService.terminalActivity(hostsOf(req)), pageHosts: pageHostsFor(req), query: requestQuery(req),
       start: param(req, 'start') !== '0', rowOnly: param(req, 'row') === '1',
     }));
@@ -1422,7 +1462,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       githubService.pickState(checkout, id, key); // throws on an unknown report or key, while an error status can still be sent
       // Headers first: a next question already waiting is sent at once.
       res.writeHead(200, REPORT_STREAM);
-      const stop = githubService.waitNextAsk(checkout, id, key, (next) => {
+      const stop = githubService.waitNextAsk(checkout, id, key, param(req, 'own') === '1', (next) => {
         res.end(`data: ${JSON.stringify({ path: artifactUrl(next.checkout, next.id, next.open) })}\n\n`);
       });
       req.on('close', stop);
@@ -1439,8 +1479,13 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     // A decision report's "Chat about it", in a frame on the report: the question view, with the report's earlier words and answers.
     handleGet(req, res, async () => {
       await githubService.artifactsReady();
-      const [checkout, id, key] = [param(req, 'checkout'), param(req, 'id'), param(req, 'key')];
-      return reportChatPage({ checkout, id, key, ...await githubService.reportChat(fromPath(checkout), id, key), query: requestQuery(req) });
+      return reportChatPage(await reportChatOf(req));
+    });
+  } else if (pathname === '/api/report-chat' && req.method === 'GET') {
+    // The same chat, open: drawn again in place once its report heard that something was said.
+    sendPatches(req, res, async (patch) => {
+      await githubService.artifactsReady();
+      patch.patchElements(reportChatThread(await reportChatOf(req)));
     });
   } else if (pathname === '/api/report-chat' && req.method === 'POST') {
     // Words typed in a report's chat: the decision answered with them, and the report around the frame told.
@@ -1449,7 +1494,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       if (!words.trim()) throw new Error('Nothing typed.');
       await githubService.artifactsReady();
       await githubService.pick(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'), '', words);
-      await sendPatches(req, res, (patch) => { patch.patchElements(reportChatSent(words)); signals(patch, { _chatWords: '' }); });
+      await sendPatches(req, res, async (patch) => { patch.patchElements(reportChatThread(await reportChatOf(req))); patch.patchElements(reportChatSent(words)); signals(patch, { _chatWords: '' }); });
     });
   } else if (pathname === '/api/pick' && req.method === 'POST') {
     // The report's key in it is what lets it in.
@@ -1560,7 +1605,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (row !== sent) patch.patchElements(row);
         sent = row;
         // The tab's title, and its icon, a dot that turns red while the checkout needs the user: seen from a tab in the background.
-        const title = JSON.stringify({ _tabTitle: terminalsTabTitle(drawn.checkout, addr, githubService.repoNicknames), _tabStatus: tabStatus(drawn.checkout) });
+        const title = JSON.stringify({ _tabTitle: terminalsTabTitle(drawn.checkout, githubService.projectOf(addr)), _tabStatus: tabStatus(drawn.checkout) });
         if (title !== sentTitle) patch.patchSignals(title);
         sentTitle = title;
         // The head's "require action" button and its list, as statuses turn red and green.
@@ -1712,34 +1757,21 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     const item = requireRow(req);
     const ctx = rowCtx(req, item);
     sendPatches(req, res, async (patch) => {
-      signals(patch, { _dialogOpen: true, _newClone: false });
+      signals(patch, { _dialogOpen: true, _newClone: false, _treeFrom: '' });
       const hosts = hostsOf(req);
       if (!TWIN_SERVERS) patchPicker(patch, item, ctx, await githubService.scan(item, hosts, true));
       patchPicker(patch, item, ctx, await githubService.picker(item, hosts), TWIN_SERVERS);
     });
   } else if (pathname === '/api/repo-clone' && req.method === 'POST') {
     handlePost(req, res, async (data) => {
-      const item = requireRow(req);
-      const ctx = rowCtx(req, item);
       const clonePath = String(data.clonePath ?? '').trim();
       if (!clonePath) throw new Error('Missing clone path');
-      await githubService.clone(item, clonePath);
-      return sendPatches(req, res, (patch) => {
-        patchClones(patch, item, ctx);
-        signals(patch, { _dialogOpen: false });
-      });
+      await githubService.clone(requireRow(req), clonePath);
+      return openCheckout(req, res, clonePath);
     });
   } else if (pathname === '/api/worktree-create' && req.method === 'POST') {
-    // The checkout dialog's "create worktree": the path is in the URL, or typed into the dialog's input.
-    handlePost(req, res, async (data) => {
-      const item = requireRow(req);
-      const ctx = rowCtx(req, item);
-      await githubService.createWorktree(item, param(req, 'from'), param(req, 'path') || String(data.clonePath ?? '').trim());
-      return sendPatches(req, res, (patch) => {
-        patchClones(patch, item, ctx);
-        signals(patch, { _dialogOpen: false });
-      });
-    });
+    // The checkout dialog's "create worktree", at the path in its input.
+    handlePost(req, res, async (data) => openCheckout(req, res, await githubService.createWorktree(requireRow(req), param(req, 'from'), String(data.clonePath ?? ''))));
   } else if (pathname === '/api/new-project' && req.method === 'POST') {
     // The Checkouts tab's "+ new project": the table gets the new checkout from the page's live stream.
     handlePost(req, res, async (data) => {
@@ -1777,19 +1809,18 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       // This machine only, as every terminals route.
       if (answersLeave(leave)) requireLocal(req);
       const result = await githubService.sync(item, param(req, 'action'), param(req, 'clone'), param(req, 'branch'), dryRun, hostsOf(req), leave);
+      if (param(req, 'action') === 'checkout' && !result.confirm && !dryRun) return openCheckout(req, res, param(req, 'clone'));
       return sendPatches(req, res, async (patch) => {
         // A terminal is open in that clone, its agents wrote to their log, or it holds artifacts:
-        // the checkout waits, and the dialog asks about one of them, showing what would be ended.
+        // the checkout waits, and the dialog asks about them, showing what would be ended.
         if (result.confirm) {
           patch.patchElements(terminalsDialog(req, {
             addr: param(req, 'clone'), list: { sessions: result.confirm.sessions, install: null },
-            confirm: { ...result.confirm, key: ctx.key, branch: param(req, 'branch'), leave },
+            confirm: { ...result.confirm, key: ctx.key, branch: param(req, 'branch') },
           }));
           signals(patch, { _dialogOpen: false, _termOpen: true });
           return;
         }
-        // The question was answered: the terminals are gone, or carried to the new branch.
-        if (answersLeave(leave)) { patch.patchElements(terminalDialogClosed()); signals(patch, { _termOpen: false, _termBusy: false }); }
         // Redraw the picker from the refreshed walk: the clone now reads
         // "diverged — resolve manually" and the dialog stays up.
         if (result.diverged) { patchPicker(patch, item, ctx, await githubService.scan(item, hostsOf(req))); signals(patch, { _dialogOpen: true }); return; }
@@ -1811,50 +1842,32 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
     const { name } = githubService.machinesOf([addr])[0]!;
     sendPatches(req, res, async (patch) => {
       if (param(req, 'kind') === 'delete') {
-        patch.patchElements(deleteDialog({ key: ctx.key, addr, name, loss: await githubService.checkoutLoss(item), query: ctx.query }));
+        patch.patchElements(deleteDialog({ key: ctx.key, addr, name, loss: await githubService.checkoutLoss(item), query: ctx.query,
+          then: param(req, 'then') ? { key: param(req, 'then'), branch: param(req, 'branch') } : undefined }));
         signals(patch, { coBranch: '', _coReady: true });
         return;
       }
-      patch.patchElements(branchDialog({ key: ctx.key, addr, name, found: await githubService.branches(item, TWIN_SERVERS), query: ctx.query, fetching: !TWIN_SERVERS }));
-      signals(patch, { coBranch: '', _coReady: true });
+      const found = await githubService.branches(item, TWIN_SERVERS);
+      patch.patchElements(branchDialog({ key: ctx.key, addr, name, found, query: ctx.query, fetching: !TWIN_SERVERS }));
+      signals(patch, { coBranch: '', _coTree: '', _coTreeNew: false, coPath: found.worktreeAt, _coReady: true });
       // The list alone: the user may have gone on to a worktree's delete question, and that must stay.
       if (!TWIN_SERVERS) patch.patchElements(branchList({ key: ctx.key, found: await githubService.branches(item, true), query: ctx.query, fetching: false }));
     });
   } else if (pathname === '/api/checkout-branch' && req.method === 'POST') {
-    handlePost(req, res, async (data) => {
-      const item = requireRow(req);
-      const ctx = rowCtx(req, item);
-      // A listed branch rides the URL; a typed one is the `coBranch` signal.
-      const branch = param(req, 'branch') || String(data.coBranch ?? '').trim();
-      const leave = leaveParam(req);
-      // This machine only, as every terminals route.
-      if (answersLeave(leave)) requireLocal(req);
-      const open = await githubService.checkoutBranch(item, branch, leave);
-      // A terminal is open there, the agents wrote to their log, or it holds artifacts: nothing changed yet, and the dialog asks.
-      if (open) {
-        return sendPatches(req, res, (patch) => {
-          patch.patchElements(terminalsDialog(req, {
-            addr: item._checkoutPath ?? '', list: { sessions: open.sessions, install: null },
-            confirm: { ...open, key: ctx.key, branch, leave, checkoutRow: true },
-          }));
-          signals(patch, { _coOpen: false, _termOpen: true });
-        });
-      }
-      // The row is another branch's now: its PR, status and buttons all start over.
-      return reloadPage(req, res);
-    });
+    // A listed branch rides the URL; a typed one is the `coBranch` signal.
+    handlePost(req, res, (data) => changeBranch(req, res, requireRow(req), param(req, 'branch') || String(data.coBranch ?? '').trim()));
   } else if (pathname === '/api/branch-worktree' && req.method === 'POST') {
     // The change-branch dialog's "create worktree": the checkout stays as it is, and the branch gets a folder of its own.
-    handlePost(req, res, async (data) => {
-      await githubService.branchWorktree(requireRow(req), param(req, 'branch') || String(data.coBranch ?? '').trim(), param(req, 'fresh') === '1');
-      return reloadPage(req, res);
-    });
+    handlePost(req, res, async (data) => openCheckout(req, res,
+      await githubService.branchWorktree(requireRow(req), param(req, 'branch'), param(req, 'fresh') === '1', String(data.coPath ?? ''))));
   } else if (pathname === '/api/checkout-delete' && req.method === 'POST') {
     handlePost(req, res, async () => {
+      // Deleted for its branch: the checkout that asked for it changes to it after.
+      const then = param(req, 'then') ? githubService.row(param(req, 'then')) : null;
       // It ends the checkout's terminals, so: this machine only.
       requireLocal(req);
       await githubService.deleteCheckout(requireRow(req));
-      return reloadPage(req, res);
+      return then ? changeBranch(req, res, then, param(req, 'branch')) : reloadPage(req, res);
     });
   } else if (pathname === '/api/open-vscode' && req.method === 'POST') {
     handlePost(req, res, async () => {

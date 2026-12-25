@@ -27,7 +27,6 @@ import {
   promptGear,
   prRow,
   ROW_CSS,
-  type RowCtx,
   SAVE_SCROLL,
   columnGroups, columnWidthStyle, headingRow, sectionHeading, sortEffect, SORT_KEYS, type Heading, type SortKey,
   terminalActivitySignals, tabPanel as sharedTabPanel, ESC_CLOSES } from './row-render.ts';
@@ -196,25 +195,72 @@ export function patchCheckouts(patch: Patcher, view: CheckoutsView): void {
   sortAgain(patch);
 }
 
+/** What the Pull requests and Issues tabs are drawn from: on the page, and again on a live page when a row joins or leaves the lists. */
+export type ListsView = Pick<PageView, 'model' | 'repoColors' | 'vscode' | 'query' | 'columnLayouts'>;
+
+const inSection = (items: DashItem[], section: Section): DashItem[] => items.filter((item) => item.section === section);
+
+/** The Pull requests tab's content, as one patchable element. */
+function prsPanel({ model, repoColors, vscode, query, columnLayouts }: ListsView): string {
+  const color = (repo: string) => repoColors[repo.split('/').pop() ?? repo] || '#8b949e';
+  const prTable = (sort: SortKey, prs: DashItem[], review: boolean): string => {
+    const { groups, rest } = stackGroups(prs, model.stacks, (pr) => prRow(pr, rowCtx(pr, query, vscode, columnLayouts), color(pr.repo), review), columnGroups(columnLayouts.Pr).length);
+    return dashTable(sort, rest, query, columnLayouts, groups, ` data-attr:data-filter="$_prFilter.${sort}"`);
+  };
+  const [mine, review] = [inSection(model.prs, 'mine'), inSection(model.prs, 'review')];
+  return (
+    `<div id="prs-panel">`
+      + `<h1 class="section-heading">Pull Requests</h1>`
+      + sectionHeading('prs', 'myPrs', `My Open PRs (${mine.length})${prFilters('myPrs')}`)
+      + prTable('myPrs', mine, false)
+      + sectionHeading('prs', 'reviewPrs', `PRs Waiting for My Review (${review.length})${prFilters('reviewPrs')}`)
+      + prTable('reviewPrs', review, true)
+    + `</div>`
+  );
+}
+
+/** The Issues tab's content, as one patchable element. */
+function issuesPanel({ model, repoColors, vscode, query, columnLayouts }: ListsView): string {
+  const table = (sort: SortKey, issues: DashItem[]): string => dashTable(sort, issues.map((issue) =>
+    issueRow(issue, rowCtx(issue, query, vscode, columnLayouts), repoColors[issue.repo.split('/').pop() ?? issue.repo] || '#8b949e')), query, columnLayouts);
+  const [assigned, created] = [inSection(model.issues, 'assigned-issue'), inSection(model.issues, 'created-issue')];
+  return (
+    `<div id="issues-panel">`
+      + `<h1 class="section-heading">Issues</h1>`
+      + sectionHeading('issues', 'assignedIssues', `Issues Assigned to Me (${assigned.length})`)
+      + table('assignedIssues', assigned)
+      + sectionHeading('issues', 'createdIssues', `Issues I Created (${created.length})`)
+      + table('createdIssues', created)
+    + `</div>`
+  );
+}
+
+/** The number on the Pull requests tab, patched with prsPanel(). */
+function prsCount({ prs }: DashboardModel): string {
+  return `<span id="prs-count" class="tab-count">${inSection(prs, 'mine').length + inSection(prs, 'review').length}</span>`;
+}
+
+/** The Pull requests and Issues tabs again, whole, with the number on the tab and the user's column sort put back. */
+export function patchLists(patch: Patcher, view: ListsView): void {
+  patch.patchElements(prsPanel(view));
+  patch.patchElements(issuesPanel(view));
+  patch.patchElements(prsCount(view.model));
+  sortAgain(patch);
+}
+
+/** When GitHub was last searched, in the page's bar. */
+export function updatedAt(fetchedAt: number): string {
+  const date = todayStr(fetchedAt);
+  return `<span id="updated-at" class="updated-at" data-testid="updated-at" title="The lists were read from GitHub on ${attr(date)}">Updated ${escapeHtml(date.slice(11) || date)}</span>`;
+}
+
 export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, agentSetup, unsent, sshHosts, hostLoads, skillHosts, artifacts, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // The machines the page names: their colours, and the load line of the hosts dialog and the checkout dialogs.
   const pageHosts = { hosts: sshHosts, loads: hostLoads };
   const date = todayStr(model.fetchedAt);
-  const inSection = (items: DashItem[], section: Section) => items.filter((item) => item.section === section);
-  const myPRs = inSection(model.prs, 'mine');
-  const reviewPRs = inSection(model.prs, 'review');
-  const assignedIssues = inSection(model.issues, 'assigned-issue');
-  const createdIssues = inSection(model.issues, 'created-issue');
+  const lists: ListsView = { model, repoColors, vscode, query, columnLayouts };
   const correspondence = correspondenceFragments({ items: model.correspondence, username: model.username ?? '', triage, repoColors, vscode, query, columnLayouts, open: tab === 'correspondence' });
-  // .split("/").pop() is `string | undefined` to the compiler, though split
-  // always yields at least one element. Naming it once beats asserting 4x.
-  const shortName = (repo: string): string => repo.split("/").pop() ?? repo;
-
-  function repoColor(repoName: string): string {
-    return repoColors[repoName] || '#8b949e';
-  }
-
   // Which foldable sections each tab owns. One list drives three things that
   // used to be able to disagree: the heading's signal path, the `$_fold` defaults
   // in data-signals, and the regex "Fold all" filters on.
@@ -272,11 +318,6 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
 
   const tabPanel = (one: string, content: string): string => sharedTabPanel(one, one === openTab, content);
 
-  // The SAME slot the routes compute for a row (a hash of its key), so a patch
-  // lands on the cell the page painted. A position here and a hash there put
-  // every patch on an id that did not exist, and nothing anywhere said so.
-  const ctxFor = (item: DashItem): RowCtx => rowCtx(item, query, vscode, columnLayouts);
-
   // `display` is set by a style rather than a class because that is what the
   // stylesheet's `.update-popup { display: none }` needs overriding — the
   // same override the old toggleUpdatePopup() wrote by hand.
@@ -310,13 +351,6 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
 
   const periodLabels: Record<string, string> = { '7d': '7 days', '30d': '30 days', '90d': '3 months', 'all': 'All time' };
 
-  /** A section's table, its headings in the layout of the kind of row it holds. */
-  const table = (sort: SortKey, rows: string[]): string => dashTable(sort, rows, query, columnLayouts);
-  const prTable = (sort: SortKey, prs: DashItem[], review: boolean): string => {
-    const { groups, rest } = stackGroups(prs, model.stacks, (pr) => prRow(pr, ctxFor(pr), repoColor(shortName(pr.repo)), review), columnGroups(columnLayouts.Pr).length);
-    return dashTable(sort, rest, query, columnLayouts, groups, ` data-attr:data-filter="$_prFilter.${sort}"`);
-  };
-
   return '<!DOCTYPE html>\n' + (
     `<html lang="en">`
       + `<head>`
@@ -337,7 +371,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _prFilter: ${NO_PR_FILTER}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}, _theme: localStorage.getItem('theme') || 'classic'}"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _prFilter: ${NO_PR_FILTER}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _treeFrom: '', _goTo: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', coPath: '', _coTree: '', _coTreeNew: false, _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}, _theme: localStorage.getItem('theme') || 'classic'}"`
         + ` data-attr:data-theme="$_theme"`
         + ` data-effect="document.cookie = 'tab=' + $_tab + '; path=/; max-age=31536000; samesite=lax'; localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
@@ -407,7 +441,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + `<header class="app-bar" data-testid="app-bar">`
             + `<h1 class="brand"><b class="brand-mark"></b>AI Dashboard</h1>`
             + `<div class="nav-tabs" role="tablist" data-testid="nav-tabs">`
-              + navTab('prs', `Pull requests <span class="tab-count">${myPRs.length + reviewPRs.length}</span>`, openTab === 'prs')
+              + navTab('prs', `Pull requests ${prsCount(model)}`, openTab === 'prs')
               + navTab('issues', 'Issues', openTab === 'issues')
               + correspondence.tab
               + navTab('checkouts', `Checkouts ${checkoutsCount(checkouts.length)}`, openTab === 'checkouts')
@@ -420,7 +454,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
                 // The spinner alone: with words the bar took a second line for as long as a scan ran, and the page jumped.
                 + `<span class="scan-spinner"></span>`
               + `</span>`
-              + `<span class="updated-at" data-testid="updated-at" title="The lists were read from GitHub on ${attr(date)}">Updated ${escapeHtml(date.slice(11) || date)}</span>`
+              + updatedAt(model.fetchedAt)
               + `<button class="theme-switch" data-testid="theme-switch" title="Switch between the classic and the clean look" data-on:click="$_theme = $_theme == 'clean' ? 'classic' : 'clean'" data-text="'◐ ' + $_theme">◐ classic</button>`
               + navFocus(attention.focus)
               + attentionView(attention, query)
@@ -448,16 +482,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + `<a data-testid="fold-all" data-on:click="@setAll(true, {include: \`^_fold[.]\${$_tab}[.]\`})">Fold all</a>`
           + `<a data-testid="unfold-all" data-on:click="@setAll(false, {include: \`^_fold[.]\${$_tab}[.]\`})">Unfold all</a>`
         + `</div>`
-        + tabPanel('prs', `<h1 class="section-heading">Pull Requests</h1>`
-          + sectionHeading('prs', 'myPrs', `My Open PRs (${myPRs.length})${prFilters('myPrs')}`)
-          + prTable('myPrs', myPRs, false)
-          + sectionHeading('prs', 'reviewPrs', `PRs Waiting for My Review (${reviewPRs.length})${prFilters('reviewPrs')}`)
-          + prTable('reviewPrs', reviewPRs, true))
-        + tabPanel('issues', `<h1 class="section-heading">Issues</h1>`
-          + sectionHeading('issues', 'assignedIssues', `Issues Assigned to Me (${assignedIssues.length})`)
-          + table('assignedIssues', assignedIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo)))))
-          + sectionHeading('issues', 'createdIssues', `Issues I Created (${createdIssues.length})`)
-          + table('createdIssues', createdIssues.map((issue) => issueRow(issue, ctxFor(issue), repoColor(shortName(issue.repo))))))
+        + tabPanel('prs', prsPanel(lists))
+        + tabPanel('issues', issuesPanel(lists))
         + tabPanel('correspondence', `<h1 class="section-heading">`
             + `Correspondence `
             + `<select class="period-select" data-testid="period-select"`

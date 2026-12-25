@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { terminalOf, type HookInput } from './context.ts';
-import { breaks, publishMessage, showWriting } from './questions.ts';
+import { breaks, LINE_START, publishMessage, showWriting } from './questions.ts';
 
 const input = JSON.parse(readFileSync(0, 'utf8')) as HookInput & { message_id: string; index: number; final: boolean; delta: string; agent_id?: string };
 if (process.env.GHD_STOP_HOOK || input.agent_id) process.exit(0);
@@ -23,7 +23,7 @@ const parts = readdirSync(folder).filter((name) => /^\d+(\.last)?$/.test(name)).
 const whole = parts.every((name, at) => parseInt(name) === at);
 const over = whole && parts.at(-1)!.endsWith('.last');
 const text = whole ? parts.map((name) => readFileSync(join(folder, name), 'utf8')).join('') : '';
-if (/^[QT]: /m.test(text)) {
+if (new RegExp(`^${LINE_START}`, 'm').test(text)) {
   // Until the message is over, its last answer may go on.
   const complete = over ? text : text.slice(0, breaks(text).at(-1) ?? 0);
   const where = terminalOf(input);

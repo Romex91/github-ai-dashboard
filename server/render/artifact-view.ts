@@ -105,11 +105,19 @@ const isQuestion = (row: ArtifactRow): boolean => !!row.artifact.question;
 /** A question's line: its newest answer only. A click opens the whole thread, every answer and reply in it, so an older answer's line would open the same thread again. */
 const isThread = (row: ArtifactRow): boolean => isQuestion(row) && row.artifact.version === row.artifact.versions;
 
-/** Something the user asked to be done, on one line, its state in front: a long one is cut, and whole under the mouse. A status of the agent's own words stands after it. */
-function taskLine({ question: text, task: status, taskState: state }: Artifact): string {
+/** A task's box opens under its line, where the mouse came in; above it at the window's foot. */
+const TIP_OPEN = "const tip = el.lastElementChild, line = el.getBoundingClientRect(); tip.showPopover(); "
+  + "tip.style.left = Math.max(8, Math.min(evt.clientX, innerWidth - tip.offsetWidth - 8)) + 'px'; "
+  + "tip.style.top = (line.bottom + tip.offsetHeight < innerHeight ? line.bottom : Math.max(0, line.top - tip.offsetHeight)) + 'px'";
+/** On the box itself, not in the page's styles: a terminals page left open across a restart gets new lines and keeps its old styles, which put the box anywhere (the user, 2026-12-25). */
+const TIP_STYLE = 'position:fixed;inset:auto;margin:0;pointer-events:none;box-sizing:border-box;width:max-content;max-width:min(560px, 90vw);max-height:100vh;overflow:hidden;padding:10px 12px;border:1px solid #58a6ff;border-radius:6px;background:#161b22;color:#c9d1d9;font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere';
+
+/** Something the user asked to be done, on one line, its state in front: a long one is cut. Under the mouse: its whole name, and the user's message it was asked in, in a box of the page's own: the browser's tooltip did not show for the user (2026-12-25). A popover: no pane cuts it off. A status of the agent's own words stands after it. */
+function taskLine({ question: text, task: status, taskState: state, taskWords: words }: Artifact): string {
   const own = state !== 'pending' || /^not started$/i.test(status!) ? '' : `: ${status}`;
   const mark = { pending: 'Pending:', done: 'Done:', cancelled: 'Cancelled:' }[state!];
-  return `<div class="t-row${state === 'pending' ? '' : ' t-closed'}" data-testid="task" title="${escapeHtml(text + own)}"><span class="qa-mark">${mark}</span> ${escapeHtml(text)}<span class="t-status">${escapeHtml(own)}</span></div>`;
+  return `<div class="t-row${state === 'pending' ? '' : ' t-closed'}" data-testid="task" data-on:mouseenter="${attr(TIP_OPEN)}" data-on:mouseleave="el.lastElementChild.hidePopover()"><span class="qa-mark">${mark}</span> ${escapeHtml(text)}<span class="t-status">${escapeHtml(own)}</span>`
+    + `<div data-testid="task-tip" popover="manual" style="${TIP_STYLE}"><b>${mark} ${escapeHtml(text + own)}</b>${words ? `\n\n${escapeHtml(words)}` : ''}</div></div>`;
 }
 
 /**
@@ -383,30 +391,33 @@ export interface ThreadReply { send: string; signal: string; hint: string }
  * "Chat about it" (reportChatPage). Keyed as Claude Code's prompt: Enter
  * sends; Shift+Enter, Alt+Enter, or Enter after a \ at the end (which it
  * replaces) is a new line. No box when nothing can be sent. `live` runs
- * for as long as the thread shows that it waits for the agent.
+ * for as long as the thread shows that it waits for the agent. `newestFirst`:
+ * the box on top, the last thing said right under it. `soon`: the agent is
+ * about to answer, a pick without words too: the thread waits, and says for how long.
  */
-export function threadView(question: string | null, posts: QuestionThread['posts'], reply: ThreadReply | null, empty = '', id = '', live = ''): string {
+export function threadView(question: string | null, posts: QuestionThread['posts'], reply: ThreadReply | null, empty = '', id = '', live = '', newestFirst = false, soon = false): string {
   const send = reply && `$${reply.signal}.trim() && ${reply.send}`;
-  return (
-    `<article class="md qa" data-testid="question-whole"${id ? ` id="${id}"` : ''}>`
-      + (question ? `<div class="qa-q"><span class="qa-tag">Q:</span>${escapeHtml(question)}</div>` : '')
-      + (posts.length ? posts.map((post) =>
-        `<div class="qa-a qa-${post.who}" data-testid="question-post">`
-          + `<span class="qa-tag" title="${attr(new Date(post.at).toLocaleString())}">${post.who === 'agent' ? 'A:' : '↳ You:'}</span>`
-          + `<div>${post.version ? `<div class="qa-version">version ${post.version}</div>` : ''}${markdown(post.text)}</div>`
-        + `</div>`).join('') : empty && `<p class="qa-empty">${escapeHtml(empty)}</p>`)
-      // The user spoke last: the agent has not answered yet, and the thread says it is waiting.
-      + (posts.some(post => post.pending === true) ? `<div class="qa-wait" data-testid="question-waiting"${live ? ` data-init="${attr(live)}"` : ''}><span class="qa-spinner"></span> waiting for the agent…</div>` : '')
-    + `</article>`
-    + (reply && send ? `<div class="qa-reply">`
-      + `<textarea data-testid="question-reply" rows="3" placeholder="${attr(reply.hint)}" data-bind:${reply.signal.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`
-        + ` data-on:keydown="${attr(`evt.key === 'Enter' && !evt.shiftKey && !evt.altKey && !evt.isComposing && (evt.preventDefault(), el.value[el.selectionStart - 1] === '\\\\'`
-          + ` ? (el.setRangeText('\\n', el.selectionStart - 1, el.selectionStart, 'end'), el.dispatchEvent(new Event('input'))) : (${send}))`)}"></textarea>`
-      + `<button data-testid="question-send" title="Enter" data-on:click="${attr(send)}">Send ⏎</button>`
+  const shown = newestFirst ? posts.toReversed() : posts;
+  const said = posts.length ? shown.map((post) =>
+      `<div class="qa-a qa-${post.who}" data-testid="question-post">`
+        + `<span class="qa-tag" title="${attr(new Date(post.at).toLocaleString())}">${post.who === 'agent' ? 'A:' : '↳ You:'}</span>`
+        + `<div>${post.version ? `<div class="qa-version">version ${post.version}</div>` : ''}${markdown(post.text)}</div>`
+      + `</div>`).join('') : empty && `<p class="qa-empty">${escapeHtml(empty)}</p>`;
+  // The user spoke last: the agent has not answered yet, and the thread says it is waiting.
+  const waiting = soon || posts.some(post => post.pending === true) ? `<div class="qa-wait" data-testid="question-waiting"${live ? ` data-init="${attr(live)}"` : ''}><span class="qa-spinner"></span> ${soon ? 'Waiting for the agent. It should take a few seconds.' : 'Waiting for the agent…'}</div>` : '';
+  const thread = `<article class="md qa" data-testid="question-whole"${id ? ` id="${id}"` : ''}>`
+    + (question ? `<div class="qa-q"><span class="qa-tag">Q:</span>${escapeHtml(question)}</div>` : '')
+    + (newestFirst ? waiting + said : said + waiting)
+    + `</article>`;
+  const box = reply && send ? `<div class="qa-reply">`
+    + `<textarea data-testid="question-reply" rows="3" placeholder="${attr(reply.hint)}" data-bind:${reply.signal.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`
+      + ` data-on:keydown="${attr(`evt.key === 'Enter' && !evt.shiftKey && !evt.altKey && !evt.isComposing && (evt.preventDefault(), el.value[el.selectionStart - 1] === '\\\\'`
+        + ` ? (el.setRangeText('\\n', el.selectionStart - 1, el.selectionStart, 'end'), el.dispatchEvent(new Event('input'))) : (${send}))`)}"></textarea>`
+    + `<button data-testid="question-send" title="Enter" data-on:click="${attr(send)}">Send ⏎</button>`
     + `</div>`
     // The keys stay in sight while something is typed: a hint inside the box would go with the first letter.
-    + `<div class="qa-keys" data-testid="question-keys">⏎ send · Shift+⏎ new line</div>` : '')
-  );
+    + `<div class="qa-keys" data-testid="question-keys">⏎ send · Shift+⏎ new line</div>` : '';
+  return newestFirst ? box + thread : thread + box;
 }
 
 export const ARTIFACT_CSS = `

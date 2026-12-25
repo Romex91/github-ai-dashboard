@@ -140,13 +140,13 @@ function unanswered(lists: string[], answered: Set<string>): Artifact[] {
   return lists.flatMap((list) => {
     const end = list.indexOf('\n');
     const [terminalId = '', name] = list.slice(0, end).split('\t');
-    const { questions, tasks = [] } = JSON.parse(list.slice(end + 1)) as { questions: { id?: string; text: string; at: number; answeredBy?: string; reading?: true }[]; tasks?: { text: string; status: string; asked: number }[] };
+    const { questions, tasks = [] } = JSON.parse(list.slice(end + 1)) as { questions: { id?: string; text: string; at: number; answeredBy?: string; reading?: true }[]; tasks?: { text: string; status: string; asked: number; words?: string }[] };
     const row = (id: string, text: string, at: number): Artifact => ({
       id, question: text, questionId: '', created: new Date(at).toISOString(), terminalId, replied: true, unanswered: true,
       title: text, file: '', kind: 'text', commit: '', branch: '', path: '', open: '', source: '', changedFiles: 0, bytes: 0, seen: '', terminal: name || terminalId, hidden: false,
       chatQuestion: false, answerHead: '', ask: null, answer: '', waiting: false, queued: 0, held: false, busy: false, chatSince: '', version: 1, versions: 1,
     });
-    return [...tasks.map(({ text, status, asked }, i) => ({ ...row(`task-${i}`, text, asked), replied: false, task: status, taskState: (/^(done|cancelled)\b/i.exec(status)?.[1]!.toLowerCase() ?? 'pending') as Artifact['taskState'] })), ...questions.filter(({ id, answeredBy, reading }) => id && isId(id) && !answeredBy && !reading && !answered.has(id)).map(({ id, text, at }) => row(id!, text, at))];
+    return [...tasks.map(({ text, status, asked, words }, i) => ({ ...row(`task-${i}`, text, asked), replied: false, task: status, taskWords: words, taskState: (/^(done|cancelled)\b/i.exec(status)?.[1]!.toLowerCase() ?? 'pending') as Artifact['taskState'] })), ...questions.filter(({ id, answeredBy, reading }) => id && isId(id) && !answeredBy && !reading && !answered.has(id)).map(({ id, text, at }) => row(id!, text, at))];
   }).sort((a, b) => (a.created < b.created ? 1 : -1));
 }
 
@@ -326,7 +326,7 @@ done`, [terminalId.replace(/[^$@\w]/g, ''), ...ids], `clear ${ids.length} artifa
  * artifact's `answer` file, which the skill's hooks read. Its `held`
  * mark keeps the page open until that agent says what is next (hooks/chain.ts).
  * Returns whether that agent was busy, in a turn of its own (hooks/turn-state.ts): `busy` then marks that no quick
- * reply is expected, so nobody waits for one and no time limit runs (the user, 2026-12-24).
+ * reply is expected: a pick without words waits for none, and no time limit runs (the user, 2026-12-24).
  */
 export async function answer(addr: string, id: string, text: string, question = ''): Promise<boolean> {
   assertId(id);

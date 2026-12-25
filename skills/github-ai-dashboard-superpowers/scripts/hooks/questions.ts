@@ -10,8 +10,11 @@ import { readCheck } from './rules.ts';
 
 type Where = { dir: string; terminalId: string };
 type Thread = { title: string; file?: string };
-/** What the user asked to be done, and how it stands, in a few words each. `asked`: when the user asked for it, its place in the list. `at`: when its status was last written. */
-export type Task = { text: string; status: string; asked: number; at: number };
+/** What the user asked to be done, and how it stands, in a few words each. `asked`: when the user asked for it, its place in the list. `at`: when its status was last written.
+ * `words`: the message it was asked in, which the dashboard shows under the mouse (the user, 2026-12-25). */
+export type Task = { text: string; status: string; asked: number; at: number; words?: string };
+/** A longer message is cut: the list is read whole for every page, and a tooltip shows no more. */
+const WORDS_MAX = 1000;
 export type Question = { id: string; text: string; at: number; thread?: Thread; notice?: string };
 /** `reading`: the user's whole message, on the list while the hook process `pid` has a model find the questions in it. */
 type Registered = { text: string; at: number; typed?: number; id?: string; answeredBy?: string | null; reading?: true; pid?: number };
@@ -42,8 +45,10 @@ function list(where: Where, questions: Registered[], tasks = stored(where).tasks
 
 /** Ends an answer (the user, 2026-12-24). An empty line stands before it: right under a text, Markdown makes that text a heading. */
 const DELIMITER = '---------------------------------------';
+/** How a question's line begins, and a task's that is over (the user, 2026-12-25). */
+export const LINE_START = '(?:Q|Done|Cancelled): ';
 /** Where a question, a task's line or a delimiter begins: the answer before it is over. */
-export const breaks = (text: string): number[] => [...text.matchAll(new RegExp(`^(?:[QT]: |${DELIMITER}[ \\t]*$)`, 'gm'))].map(({ index }) => index);
+export const breaks = (text: string): number[] => [...text.matchAll(new RegExp(`^(?:${LINE_START}|${DELIMITER}[ \\t]*$)`, 'gm'))].map(({ index }) => index);
 
 export function responseFormat(questions: Question[]): string {
   if (!questions.length) return '';
@@ -60,23 +65,22 @@ export const openTasks = (where: Where): Task[] => (stored(where).tasks ?? []).f
 /** The open tasks, each as the line that closes it. The words are the user's pick, 2026-12-24. */
 export function taskFormat(tasks: Task[]): string {
   if (!tasks.length) return '';
-  return `Finished one of these? Let the user know, repeat its line byte for byte:\n${tasks.map((task) => `T: ${task.text}: done`).join('\n')}\nThe user called one off? End its line with \`: cancelled\` instead.`;
+  return `Finished one of these? Let the user know, repeat its line byte for byte:\n${tasks.map((task) => `Done: ${task.text}`).join('\n')}\nThe user called one off? Start its line with \`Cancelled:\` instead.`;
 }
 
-/** Takes the agent's `T: <task>: <status>` lines in, a message replayed from the transcript included: an older status never replaces a newer one.
+/** Takes the agent's `Done: <task>` and `Cancelled: <task>` lines in, a message replayed from the transcript included: an older status never replaces a newer one.
  * `fresh`: the message is new, so a task nobody registered goes on the list if it is done. */
 function takeStatuses(where: Where, text: string, at: number, fresh: boolean): void {
   const { questions, tasks = [] } = stored(where);
   let changed = false;
-  for (const [, line = ''] of text.matchAll(/^T: (.+)$/gm)) {
-    const task = tasks.findLast((one) => line.startsWith(`${one.text}: `));
-    const own = fresh && !task ? /^(.+): done$/.exec(line.trim())?.[1] : undefined;
-    if (own) {
-      tasks.push({ text: own, status: 'done', asked: at, at });
+  for (const [, word = '', line = ''] of text.matchAll(/^(Done|Cancelled): (.+)$/gm)) {
+    const status = word.toLowerCase(), named = line.trim();
+    const task = tasks.findLast((one) => one.text === named);
+    if (fresh && !task && named && status === 'done') {
+      tasks.push({ text: named, status, asked: at, at });
       changed = true;
     }
-    const status = task && line.slice(task.text.length + 2).trim();
-    if (!task || !status || status === task.status || at <= task.at) continue;
+    if (!task || status === task.status || at <= task.at) continue;
     Object.assign(task, { status, at });
     changed = true;
   }
@@ -86,17 +90,18 @@ function takeStatuses(where: Where, text: string, at: number, fresh: boolean): v
 /** The questions and the tasks in the user's words. */
 const judged = (text: string) => askJson(judgePrompt('unanswered', readCheck('unanswered').says, text), 'Identify verbatim questions in the user message.', 'start questions', { retryTimeout: false });
 
-/** The list with the tasks asked for at `at`. The closed ones stay (the user, 2026-12-24); asked for again, a task is a new one, unless it was closed since `at`, while the model read the message. */
-function withAsked(where: Where, asked: unknown, at: number): Task[] {
+/** The list with the tasks asked for at `at`, in the message `words`. The closed ones stay (the user, 2026-12-24); asked for again, a task is a new one, unless it was closed since `at`, while the model read the message. */
+function withAsked(where: Where, asked: unknown, at: number, words: string): Task[] {
+  const said = words.trim().length > WORDS_MAX ? `${words.trim().slice(0, WORDS_MAX)}…` : words.trim();
   const known = stored(where).tasks ?? [];
   const texts = Array.isArray(asked) ? asked.filter((task): task is string => typeof task === 'string' && !!task.trim()).map((task) => task.replace(/\s+/g, ' ').trim()) : [];
-  return [...known, ...[...new Set(texts)].filter((text) => !known.some((one) => one.text === text && (!closed(one) || one.at > at))).map((text) => ({ text, status: NOT_STARTED, asked: at, at }))];
+  return [...known, ...[...new Set(texts)].filter((text) => !known.some((one) => one.text === text && (!closed(one) || one.at > at))).map((text) => ({ text, status: NOT_STARTED, asked: at, at, words: said }))];
 }
 
 /** The tasks in what the user wrote in a chat of the dashboard: their question there is registered with the chat itself. */
 export async function registerTasks(where: Where, text: string): Promise<void> {
   const at = Date.now(), { tasks } = await judged(text);
-  list(where, listed(where), withAsked(where, tasks, at));
+  list(where, listed(where), withAsked(where, tasks, at, text));
 }
 
 export async function registerPrompt(where: Where, text: string): Promise<Question[]> {
@@ -115,7 +120,7 @@ export async function registerPrompt(where: Where, text: string): Promise<Questi
   // A failed extraction must never substitute corrected wording for the user's bytes.
   const exact = Array.isArray(found) && found.every(q => typeof q === 'string' && q.trim() && text.includes(q));
   const questions = (exact ? found : [text]).map((text: string, index: number) => ({ text, at, id: idOf(text, index) }));
-  list(where, [...listed(where).filter(q => q.id !== reading), ...questions], withAsked(where, result?.tasks, at));
+  list(where, [...listed(where).filter(q => q.id !== reading), ...questions], withAsked(where, result?.tasks, at, text));
   return questions;
 }
 
@@ -211,7 +216,7 @@ export function publishTranscriptAnswers(where: Terminal, cwd: string, transcrip
     for (const [id, source] of publishAnswers(where, cwd, text, questions.filter(q => q.at <= at), at, published)) published.set(id, source);
   };
   for (const line of read(transcript).split('\n')) {
-    if (!line.includes('Q: ') && !line.includes('T: ')) continue;
+    if (!new RegExp(LINE_START).test(line)) continue;
     let entry;
     try { entry = JSON.parse(line); } catch { continue; } // The transcript may still be receiving this line.
     if (entry.type !== 'assistant' || !Array.isArray(entry.message?.content)) continue;

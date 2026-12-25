@@ -123,18 +123,20 @@ test('hooks and dashboard preserve exact questions and settle replies individual
   const tasks = () => JSON.parse(readFileSync(join(state, 'questions', terminalId + '.json'), 'utf8')).tasks ?? [];
   for (let i = 0; i < 100 && !tasks().length; i++) await sleep(50);
   assert.deepEqual(tasks().map(({ text, status }) => [text, status]), [['Keep the menu', 'not started']]);
-  assert.match(run(process.execPath, ['scripts/hooks/prompt-questions.ts'], typed('My answer on "Pick only": A: Tabs')), /T: Keep the menu: done/);
+  assert.match(run(process.execPath, ['scripts/hooks/prompt-questions.ts'], typed('My answer on "Pick only": A: Tabs')), /\\nDone: Keep the menu\\n/);
+  // The dashboard shows the message it was asked in under the mouse (the user, 2026-12-25).
+  assert.equal(tasks()[0].words, 'A: Tabs — Shoud we\nkeep the menu?');
   // An agent's own "done" is listed; any other status of a task nobody asked for is not.
   const shown = (id, delta) => run(process.execPath, ['scripts/hooks/message.ts'], JSON.stringify({ ...hook, message_id: id, index: 0, final: true, delta }));
-  shown('own', 'T: Sort the imports: done\nT: Sort the exports: half way\nT: Keep the menu: done\n');
+  shown('own', 'Done: Sort the imports\nHalf way: Sort the exports\nDone: Keep the menu\n');
   assert.deepEqual(tasks().map(({ text, status }) => [text, status]), [['Keep the menu', 'done'], ['Sort the imports', 'done']]);
-  shown('off', 'T: Keep the menu: cancelled\nT: Sort the exports: cancelled\n');
+  shown('off', 'Cancelled: Keep the menu\nCancelled: Sort the exports\n');
   assert.deepEqual(tasks().map(({ text, status }) => [text, status]), [['Keep the menu', 'cancelled'], ['Sort the imports', 'done']]);
   // A closed task stays on the list with the user's next message; asked for again, it is a new one.
   run(process.execPath, ['scripts/hooks/prompt-questions.ts'], typed('My answer on "Pick only": Shoud we?'));
   for (let i = 0; i < 100 && tasks().length < 3; i++) await sleep(50);
   assert.deepEqual(tasks().map(({ text, status }) => [text, status]), [['Keep the menu', 'cancelled'], ['Sort the imports', 'done'], ['Keep the menu', 'not started']]);
-  shown('again', 'T: Keep the menu: done\n');
+  shown('again', 'Done: Keep the menu\n');
   assert.deepEqual(tasks().map(({ status }) => status), ['cancelled', 'done', 'done']);
   // The line of dashes ends an answer: what comes after it is not part of it.
   const oneReply = stop('Q:  First reply  \nA: First response.\n\n---------------------------------------\nI go on with the tests.');
@@ -211,6 +213,18 @@ test('hooks and dashboard preserve exact questions and settle replies individual
     assert.match(toolEvent('notices', 'PostToolUse'), /If you don't answer immediately/);
     assert.equal(pre('git status').permissionDecision, 'deny');
   }
+  // Sent while the agent was at work: Claude Code holds it until the next step, and no hook asks for an answer to words the
+  // agent has not read (the user, 2026-12-24: "Your last reply here didn't reach me as text").
+  const queued = (operation, content) => ({ type: 'queue-operation', operation, ...(content ? { content } : {}) });
+  const ends = () => run(process.execPath, ['scripts/hooks/stop-hook.ts'], JSON.stringify({ ...hook, last_assistant_message: 'It is open.', stop_hook_active: true }));
+  writeTranscript(queued('enqueue', 'another'), queued('enqueue', menu), queued('dequeue'), assistant('It is open.'));
+  assert.equal(pre('git status'), '');
+  assert.equal(ends(), '', 'The turn ends, and the message starts the next one');
+  for (const read of [queued('remove', menu), queued('dequeue'), queued('popAll')]) {
+    writeTranscript(queued('enqueue', menu), read, assistant('It is open.'));
+    assert.equal(pre('git status').permissionDecision, 'deny', read.operation);
+    assert.match(JSON.parse(ends()).reason, /^If you don't answer immediately/, read.operation);
+  }
   rmSync(join(decision, 'held'));
   assert.equal(pre('git status'), '', 'Nobody waits');
 
@@ -229,7 +243,7 @@ test('hooks and dashboard preserve exact questions and settle replies individual
     assert.match(end(), /On it: Taking screenshots/, 'It ended');
   }
   writeTranscript(assistant('Working on it.'));
-  assert.match(JSON.parse(end()).reason, /"On it: Taking screenshots"\. Nothing of yours still runs\. Finish it, .*\n- `ask --report layout`.*\n- `show-next-decision "<what you did>"`.*\n- `answer-question "<what you did>"`/, 'Nothing runs, and the user still waits');
+  assert.match(JSON.parse(end()).reason, /"On it: Taking screenshots"\. Nothing of yours still runs\. Finish it, .*\n- `ask --report layout --answer "<your answer>"`.*\n- `show-next-decision "<what you did>"`.*\n- `answer-question "<what you did>"`/, 'Nothing runs, and the user still waits');
   writeTranscript(uses('t1', 'Bash', { command: 'shoot' }), answers('t1', 'Command running in background with ID: abc1. Output is being written to: /x'), assistant('Working on it.'));
   assert.equal(end(), '');
 });

@@ -38,7 +38,7 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   answer('fonts', 'Is it readable?', 'Is it readable?');
   assert.doesNotMatch(news(), /^Q: /m);
   report(['answer-question'], 1);
-  assert.match(report(['let-user-know-it-needs-time', 'Taking screenshots']), /^"Decide: Fonts" is closed, and the user reads that you are on it/);
+  assert.match(report(['let-user-know-it-needs-time', 'Taking screenshots']), /^"Decide: Fonts" takes no pick now, and the user reads that you are on it/);
   assert.deepEqual(shown(), [], 'It closes, and no other of this terminal opens');
   assert.match(report(['answer-question', 'It is.']), /^asked .*with your answer/, 'The answer after the work');
   assert.deepEqual(shown(), ['Fonts']);
@@ -53,7 +53,9 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   // Rebuilt and asked again: first too.
   answer('fonts', 'Show me a third option', 'Show me a third option');
   news();
-  assert.match(ask('fonts'), /^asked /);
+  assert.match(report(['ask', '--report', 'fonts'], 1), /the user wrote on "Decide: Fonts": "Show me a third option"\. Answer that with the new version: report ask --report fonts --answer/);
+  assert.match(report(['ask', '--report', 'fonts', '--answer', 'Added.']), /^asked /);
+  assert.match(report(['ask', '--report', 'fonts', '--answer', 'Again.'], 1), /no words of the user wait/);
   // A note with a pick may be a question too.
   answer('fonts', 'B: Fonts B — Slower?', 'Slower?');
   assert.match(news(), /^If you don't answer immediately/);
@@ -128,7 +130,7 @@ test('words the user typed get an answer before their decision closes, also afte
   ask('colors');
   ask('layout');
   answer('colors', 'Repeat every question', 'Repeat every question');
-  assert.match(news(), /`show-next-decision "<your answer>"`: the user reads your answer, and "Decide: Layout" opens\./);
+  assert.match(news(), /`show-next-decision "<your answer>"`: the user reads your answer there, and opens "Decide: Layout" from it\./);
   assert.match(report(['show-next-decision'], 1), /takes one text in quotes: your answer to what the user typed/);
   assert.ok(has('colors', 'held'), 'Refused: the page still waits');
   assert.match(report(['show-next-decision', 'Agreed, I do that now.']), /"Decide: Layout" is shown/);
@@ -136,6 +138,8 @@ test('words the user typed get an answer before their decision closes, also afte
 
   answer('layout', 'Is it fast?', 'Is it fast?');
   news();
+  // Nothing queued: another question does not go out over words nobody answered.
+  assert.match(report(['ask', '--report', 'fonts'], 1), /the user answered "Decide: Layout"/);
   report(['let-user-know-it-needs-time', 'Measuring']);
   assert.ok(said('On it: Measuring'));
   assert.match(report(['show-next-decision', 'Yes, 20 ms.']), /"Decide: Layout" is closed/);
@@ -162,8 +166,9 @@ test('a decision its agent redoes closes, nothing else of the terminal opens mea
   report(['new', '--report', 'colors', '--kind', 'decision', '--title', 'Colors', '--what-problem', 'Review']);
   for (const key of ['A', 'B']) report(['option', '--report', 'colors', '--letter', key, '--name', `Plain ${key}`, '--summary', key]);
   report(['steps', '--report', 'colors', '--step', 'Open', '--outcomes', 'One,Two']);
-  assert.match(ask('colors'), /^asked /);
-  assert.ok(said('Done: the new version is open.'));
+  assert.match(report(['ask', '--report', 'colors'], 1), /the user wrote on "Decide: Colors": "Redo it: no tint"/);
+  assert.match(report(['ask', '--report', 'colors', '--answer', 'The tint is gone.']), /^asked /);
+  assert.ok(said('Done: The tint is gone.'));
   for (const title of ['Colors', 'Layout', 'Fonts']) {
     assert.deepEqual(shown(), [title]);
     answer(title.toLowerCase(), 'A: it');

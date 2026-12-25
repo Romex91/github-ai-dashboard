@@ -223,10 +223,9 @@ skill and the server, so change both sides together:
   hook asks for these links at the end of a message (`stop-hook.ts`);
 - what the user picks or writes on the dashboard is typed into its agent's terminal, as their own words (`typeToAgent` in `tmux.ts`, which reads Claude Code's input box with `claude-box.ts`), after its file is written. It starts with `My answer on "` or `My reply on "`, which `prompt-questions.ts` knows; `notices.ts` adds what to do, once the message was sent. That is the ONLY way the user's words reach an agent: a hook never hands them over (the permission check takes a hook's words for nobody's, and asks the user again), so where there is no room to type, the answer waits in `outbox.ts`. Nothing the user did not say is typed;
 - a checkout to another branch ends the stretch of work (`switchBranch` in
-  `github-service.ts`), asked in two dialogs, each with a "keep" and an "end"
-  button: the terminals with the agents' log, statuses and TODO list, then the
-  artifacts with their reports (`clearWork` and `clearArtifacts` in
-  `checkout-dir.ts`).
+  `github-service.ts`), asked in one dialog with a tick per part: the terminals
+  with the agents' log, statuses and TODO list, and the artifacts with their
+  reports (`clearWork` and `clearArtifacts` in `checkout-dir.ts`).
 
 ### The server tells the page; the page never polls
 
@@ -285,7 +284,7 @@ report in `report ask` (`report-check.ts`), BEFORE the user is asked: at the
 stop it came after the question had already reached them. The first review per report per session includes any earlier versions and discussion. A pass or refusal marks the report reviewed. Later asks still check structure and rendering. Use `--new-decision` for a fresh chat. Each file is the built-in text of a prompt (`askHook`, `stopUnanswered`
 and the other `CHECK_PROMPT_IDS`), opened from the gear under a checkout's
 terminals, and the installer puts the text in use on every machine. A new stop
-check is a file, a line in `CHECKS` and its id in `CHECK_PROMPT_IDS`. The "unanswered questions" check keeps a list per terminal (`questions/<terminal id>.json` in the checkout's folder, `questions.ts`): it reads only the user's words since it last ran and puts their questions on the list, each with the answer that answers it; what is open is read in code. The same call names the TASKS in the user's words, a dashboard reply's too (in a process of its own: the agent answers at once). The open ones go to the agent with every message of the user's and to the `stalling` check; its line `T: <task>: done` (or `: cancelled`) closes one, and `done` lists one nobody registered. One stop check is code, no judge: a `report ask` the agent sent off with a bare `&` since the user last spoke (`untracked` in `context.ts`), whose pick nothing would tell it of. `context.ts` is all a hook knows: what the user
+check is a file, a line in `CHECKS` and its id in `CHECK_PROMPT_IDS`. The "unanswered questions" check keeps a list per terminal (`questions/<terminal id>.json` in the checkout's folder, `questions.ts`): it reads only the user's words since it last ran and puts their questions on the list, each with the answer that answers it; what is open is read in code. The same call names the TASKS in the user's words, a dashboard reply's too (in a process of its own: the agent answers at once). The open ones go to the agent with every message of the user's and to the `stalling` check; its line `Done: <task>` (or `Cancelled: <task>`) closes one, and `Done:` lists one nobody registered. One stop check is code, no judge: a `report ask` the agent sent off with a bare `&` since the user last spoke (`untracked` in `context.ts`), whose pick nothing would tell it of. `context.ts` is all a hook knows: what the user
 said, the terminal's artifacts (a report as its `report.md`), answers, the
 TODO list and the cooperation log.
 
@@ -351,8 +350,8 @@ everything they run, not just this dashboard. On 2026-12-03 the dashboard used
 them up in one morning. Know which `gh` calls your change makes, and how
 often. `runCmd > gh` lines in the pm2 out log show every one.
 
-1. **Never load the same data twice outside the refresh policy.** Not per page
-   load, per request or per restart. If the data is already held (a list, a
+1. **Never load the same data twice outside the refresh policy.** Not per
+   request or per restart. If the data is already held (a list, a
    verdict, the comments a verdict lists), use it. If you need something new,
    fetch it within the policy below and keep it.
 2. **Data left stale for too long is a bug in the refresh, too.** The fix is
@@ -360,7 +359,10 @@ often. `runCmd > gh` lines in the pm2 out log show every one.
 3. **A restart triggers no refresh.** The lists (`data/github-lists.json`) and
    the verdicts (`data/verdicts.json`) are saved and taken back, and the next
    pass is due when the saved one is due. The policy:
-   - the search lists: every 15 minutes (`REFRESH_MS`);
+   - the search lists: every 15 minutes (`REFRESH_MS`), and when the user opens
+     or reloads the dashboard page (the user's word, 2026-12-25), unless they
+     are under 30 seconds old (`searchAgain` in `github-service.ts`); what is
+     new reaches the open page over its stream;
    - a row whose `updated_at` moved: at the pass that sees it move;
    - a row updated in the last 3 days: re-checked every 15 minutes, even if
      unchanged; older rows: once a day (`verdictTtl` in `github-service.ts`);

@@ -47,7 +47,7 @@ function frame(id: PromptId, of: PromptData): string {
   // Sent by the stop hook on each machine, not by this server; the ask hook sends nothing: it only checks.
   if (isCheckPrompt(id)) return checkFrame(id);
   if (id === 'askHook') return SLOT;
-  if (id === 'needsMe' || id === 'reviewReason') return eventFrame(id, SLOT, of.event);
+  if (id === 'needsMe') return eventFrame(SLOT, of.event);
   return haikuFrame(id, SLOT, of.haiku);
 }
 
@@ -87,7 +87,7 @@ export function promptDoc(id: AnyPromptId, of: PromptData & { plugin?: PluginOut
   const shown = frame(id, data).replace(`${USER_PROMPT_START}\n`, '').replace(`\n${USER_PROMPT_END}`, '');
   const [before = [], after = []] = shown.replace(/‹[^›]*›/g, (line) => (line.includes(OPEN) ? line : mark(line))).split(SLOT).map(parts);
   const filled = Boolean(DEEP.includes(id) ? of.deep : id === 'terminalName' ? of.screen !== undefined
-    : id === 'needsMe' || id === 'reviewReason' ? of.event : of.haiku);
+    : id === 'needsMe' ? of.event : of.haiku);
   // The judgement runs with ONE steps text: the review one for a PR my review was asked for.
   const steps = id === 'deepJudge' ? [of.deep?.review ? 'reviewSteps' : 'nextSteps'] : ['deepJudge'];
   const sameRun = DEEP.includes(id) ? DEEP.filter((other) => steps.includes(other)) : [];

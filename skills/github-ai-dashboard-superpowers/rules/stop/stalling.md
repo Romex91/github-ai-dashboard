@@ -87,7 +87,7 @@ BAD:
 GOOD:
 {
   "stalled": [
-    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `Done: Rename the button to Save`"},
     {"words": "Run the slow tests", "fix": "do it now, before you stop."}
   ],
   "needs": [],
@@ -120,7 +120,7 @@ BAD:
 }
 GOOD:
 {
-  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `Cancelled: Run the slow tests`"}],
   "needs": [],
   "attachment-required": []
 }

@@ -29,7 +29,7 @@
         and one below are drawn per copy: a second label on a side draws the screenshots again; each
         { "at": "above"|"below", "label", "targets": [{ "shot", "x", "y", "arrow_color", "note", "ring" }] }
       Every x, y is in that screenshot's own pixels. Every note belongs to THAT shot. Every
-      "arrow_color" is filled in from its side's color, or a code annotation's own "color": the JSON need not carry one.
+      "arrow_color" is filled in: the arrow's own "color", else its label's "color", else its side's. The JSON need not carry one.
   { "type": "code", "title", "files": [{ "path", "renamedFrom", "diff", "old", "new", "annotations": [{ "label", "left": { "line", "to", "arrow_color", "note" }, "right": { ... } }] }] }
       "to" (optional): the last line of a range; the arrow points at the middle of a box around all of it.
       "left" or "right" may be null: a new file has no old line to point at, a deleted file no new one.
@@ -65,7 +65,7 @@
   /* A decision asked with report ask: a click anywhere in a column picks it; a green frame marks the column, and stops where a section has no columns. */
   body.asking [data-side] { cursor: pointer; }
   /* Room under the last section for the floating Pick bar: the page ends above it, never under it. */
-  body.asking main { padding-bottom: 96px; }
+  body.asked main { padding-bottom: 96px; }
   #colband i { position: absolute; z-index: 15; pointer-events: none; box-sizing: border-box; border: 4px solid var(--good); border-radius: 14px; }
   #pickbar { position: fixed; left: 16px; bottom: 16px; z-index: 20; display: flex; gap: 8px; align-items: flex-end; padding: 10px; background: #fff; border: 2px solid var(--good); border-radius: 12px; box-shadow: 0 6px 20px #0003; box-sizing: border-box; }
   #pickbar .notebox { width: 280px; display: flex; flex-direction: column; gap: 3px; }
@@ -89,9 +89,6 @@
   #sending .spin { width: 72px; height: 72px; margin-bottom: 18px; border: 7px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
   #sending p { margin: 4px 0; }
   #sending .retry { color: #9a6700; font-size: 16px; min-height: 1.4em; }
-  /* Picked, with more decisions queued: the agent says whether the next one stands. Over the answered report, which stays readable. */
-  #agentwait { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 24px; box-sizing: border-box; width: min(900px, calc(100vw - 32px)); padding: 28px 36px; background: #fff8c5; border: 2px solid #d4a72c; border-radius: 14px; box-shadow: 0 10px 40px #0004; font: 700 26px/1.3 system-ui; color: #24292f; }
-  #agentwait .spin { flex: none; width: 48px; height: 48px; border: 6px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
   #waitnext .spin { width: 36px; height: 36px; margin-bottom: 14px; border: 4px solid #d0d7de; border-top-color: var(--good); border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   #waitnext { min-height: 30vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: 16px system-ui; color: #24292f; }
@@ -102,13 +99,16 @@
   /* Typed in: the terminals view, the whole window. Only its size changes: moved, a frame would load again. */
   #waitnext iframe.whole { position: fixed; inset: 0; z-index: 40; width: 100vw; height: 100vh; margin: 0; border: 0; border-radius: 0; }
   /* Chat about it: the first column, left of the options', from their cards to the bottom, there from the first paint.
-     As tall as its conversation; it stays in view as the page scrolls when it fits the window (fit()). */
+     As tall as its conversation; its top, the newest words, stays in view as the page scrolls. */
+  #choice { position: relative; }
   #chat { position: absolute; z-index: 15; box-sizing: border-box; }
   #chat .inner { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 12px; }
   #chat h3 { margin: 0; padding: 12px 14px; font-size: 17px; border: 1px solid var(--line); border-radius: 10px; }
   #chat iframe.thread { display: block; width: 100%; height: 240px; border: 0; }
   /* What went wrong talking to the dashboard, one line on top of the page; gone once it answers again. */
   #trouble { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; margin: 0; box-shadow: 0 4px 14px #0002; }
+  /* What became of the decision, in the Pick bar's place: over the page, so nothing moves when it is said. */
+  .askstate.closed { position: fixed; left: 16px; bottom: 16px; z-index: 20; margin: 0; max-width: min(720px, calc(100vw - 32px)); max-height: 40vh; overflow: auto; box-sizing: border-box; box-shadow: 0 6px 20px #0003; }
   .askstate { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; background: #fff8c5; border: 1px solid #d4a72c; font-weight: 600; }
   .option b { font-size: 17px; }
   /* An option's words: its line breaks show, and {green:…}, {orange:…}, {red:…} are the words to see first. */
@@ -167,7 +167,8 @@
   table.diff.md .hr { display: block; height: 1px; margin: 6px 0; background: #afb8c1; }
   .file > .sides > span { padding: 0 8px; }
   .file > .sides em { font-weight: 400; }
-  table.diff tr.band td { height: 70px; background: #fff; }
+  /* Room for a note's label, its words and a clear arrow under it (the user, 2026-12-24). */
+  table.diff tr.band td { height: 130px; background: #fff; }
   table.diff td.ghost { text-decoration: line-through; text-decoration-color: #cf222e88; color: #57606a; }
   /* Every label can be dragged up and down; its arrows follow. */
   svg.overlay g.ann text, svg.overlay g.ann rect.box { pointer-events: all; cursor: grab; }
@@ -258,6 +259,8 @@
   .file .path .same { margin-left: 8px; padding: 0 6px; font-weight: 400; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; }
   /* the overlay: labels, arrows, notes. Kept in OVERLAY_CSS too, which a copied image carries. */
   svg.overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+  /* Over the picked column's green frame (#colband, 15): the frame cut every arrow that crossed it (the user, 2026-12-24). */
+  svg.overlay { z-index: 16; }
   /* Dark, like the dashboard. Each option is a column in its own color, from its card down through its screenshots. */
   :root { --good: #3fb950; --bad: #f85149; --ink: #e6edf3; --muted: #8b949e; --line: #30363d; --panel: #161b22; --panel-2: #21262d;
     --add: rgba(46,160,67,.15); --add-strong: rgba(46,160,67,.4); --del: rgba(248,81,73,.15); --del-strong: rgba(248,81,73,.4); }
@@ -304,10 +307,9 @@
   #pickbar { background: var(--panel); box-shadow: 0 6px 20px #0009; }
   #pickbar button:disabled { background: #484f58; }
   textarea.words { color: var(--ink); background: #0d1117; border: 1px solid var(--line); border-radius: 6px; }
-  #agentwait { color: #e3b341; background: #272115; border-color: #9e6a03; box-shadow: 0 10px 40px #000a; } #agentwait .spin { border-color: var(--line); border-top-color: var(--good); }
   #sending { background: #0d1117d9; } #sending .spin, #waitnext .spin { border-color: var(--line); border-top-color: var(--good); }
   #waitnext { color: var(--ink); } #sending .retry { color: #d29922; }
-  .askstate { color: #e3b341; background: rgba(187,128,9,.15); border-color: rgba(187,128,9,.4); }
+  .askstate { color: #e3b341; background: #272115; border-color: #9e6a03; }
   /* What went wrong (an answer not sent, no dashboard): over the page, so big and solid. */
   #trouble { box-sizing: border-box; width: max-content; max-width: calc(100vw - 32px); padding: 16px 24px; font-size: 20px; color: #ffdcd7; background: #2d1214; border: 2px solid var(--bad); box-shadow: 0 10px 40px #000a; }
   svg.overlay g.ann:hover rect.box { stroke: #58a6ff; }
@@ -318,14 +320,18 @@
   svg.overlay text.good { fill: #56d364; } svg.overlay text.bad { fill: #ff7b72; } svg.overlay text.muted { fill: #b1bac4; }
   svg.overlay text.sub { font-weight: 400; font-size: 16px; fill: #8b949e; }
   svg.overlay text.note { font-size: 16px; paint-order: stroke; stroke: #0d1117; stroke-width: 5px; stroke-linejoin: round; }
-  svg.overlay text.note.good { fill: #56d364; } svg.overlay text.note.bad { fill: #ff7b72; } svg.overlay text.note.muted { fill: #b1bac4; }
+  svg.overlay text.note.good { fill: #56d364; } svg.overlay text.note.bad { fill: #ff7b72; } svg.overlay text.note.muted { fill: #c9d1d9; }
   svg.overlay rect.box { fill: #0d1117; }
-  svg.overlay line { stroke-width: 2.5; fill: none; }
-  svg.overlay line.good { stroke: #3fb950; } svg.overlay line.bad { stroke: #f85149; } svg.overlay line.muted { stroke: #8b949e; stroke-dasharray: 6 4; }
+  svg.overlay line { stroke-width: 3; fill: none; }
+  /* A dark edge around each arrow, head and all: it stands out on a white picture, and its own bright color on a black one. */
+  svg.overlay line.edge { stroke: #0d1117; stroke-width: 7; stroke-linecap: round; }
+  svg.overlay marker path { stroke: #0d1117; stroke-width: 1.2; paint-order: stroke; }
+  svg.overlay line.good { stroke: #3fb950; } svg.overlay line.bad { stroke: #f85149; } svg.overlay line.muted { stroke: #c9d1d9; }
   svg.overlay circle.dot { fill: #e6edf3; }
   svg.overlay circle.good { fill: none; stroke: #3fb950; stroke-width: 2.5; }
   svg.overlay circle.bad { fill: none; stroke: #f85149; stroke-width: 2.5; }
-  svg.overlay circle.muted { fill: none; stroke: #8b949e; stroke-width: 2.5; }
+  svg.overlay circle.muted { fill: none; stroke: #c9d1d9; stroke-width: 2.5; }
+  svg.overlay circle.edge { fill: none; stroke: #0d1117; stroke-width: 6.5; }
   svg.overlay rect.range { fill: none; stroke-width: 2; }
   svg.overlay rect.range.good { stroke: #3fb950; } svg.overlay rect.range.bad { stroke: #f85149; } svg.overlay rect.range.muted { stroke: #8b949e; }
 </style>
@@ -572,14 +578,14 @@
   /** The sides, set once for the report: a change's two, or a decision's options. They head every screenshot and code diff. */
   const SIDES = R.kind === 'decision' ? (R.options || []).map((o) => ({ name: `${o.key}: ${o.name}`, copy: [], color: o.color })) : R.sides;
   // A side's color is the one color of everything on that side: its name, its arrows, its outcome, its bars.
-  // A note on code may have a color of its own instead: it says what kind of note it is.
+  // An arrow, or a label with its arrows, may have a color of its own instead (the user, 2026-12-24).
   for (const x of SIDES || []) if (!TONE[x.color]) throw new Error(`side "${x.name}": "color" is "green", "red" or "grey"`);
   for (const s of R.sections || []) {
     const anns = s.type === 'code' ? (s.files || []).flatMap((f) => f.annotations || []) : (s.annotations || []);
     for (const a of anns) {
-      if (a.left) a.left.arrow_color = a.color ?? SIDES[0].color;
-      if (a.right) a.right.arrow_color = a.color ?? SIDES[1].color;
-      for (const t of a.targets || []) t.arrow_color = SIDES[t.shot]?.color;
+      if (a.left) a.left.arrow_color = a.left.color ?? a.color ?? SIDES[0].color;
+      if (a.right) a.right.arrow_color = a.right.color ?? a.color ?? SIDES[1].color;
+      for (const t of a.targets || []) t.arrow_color = t.color ?? a.color ?? SIDES[t.shot]?.color;
     }
   }
   function proseLinks(text) {
@@ -619,7 +625,23 @@
       // As tall as the row it shows (its page says, row-height): no empty band under it; again when the row changes.
       // Not shown until the row's page says so: on another web server (a copy of the report) nothing answers, and neither the row nor the × appears.
       row.classList.add('unanswered');
-      addEventListener('message', (e) => { if (e.source === row.contentWindow && e.data?.ghd === 'row-height') { row.classList.remove('unanswered'); close.hidden = false; row.style.height = `${e.data.h + 2}px`; dispatchEvent(new Event('resize')); } });
+      // Its room is there from the first paint, as tall as this tab saw it last, and it only grows while the page is open: a row
+      // that came late, in three heights, pushed the whole report down at every message sent (the user, 2026-12-24).
+      const main = document.querySelector('main'), seen = `ghd-row:${checkout}:${innerWidth}`, kept = Number(sessionStorage.getItem(seen));
+      let tall = kept || (R.ask ? 72 : 0), used = kept > 0;
+      if (tall) main.style.paddingTop = `${tall + 14}px`; // with its border and the gap under it
+      // blur: the chat is a page of its own, and what is typed there is not heard here.
+      for (const what of ['pointerdown', 'keydown', 'blur']) addEventListener(what, () => { used = true; }, { capture: true });
+      addEventListener('message', (e) => {
+        if (e.source !== row.contentWindow || e.data?.ghd !== 'row-height') return;
+        const grown = Math.max(tall, e.data.h + 2) - tall;
+        tall += grown;
+        if (!e.data.loading) sessionStorage.setItem(seen, tall);
+        row.classList.remove('unanswered'); close.hidden = false; row.style.height = `${tall}px`; main.style.paddingTop = '';
+        // At the very top the browser does not hold what is read in its place as something above it grows: the page does.
+        if (grown && used && scrollY === 0) scrollBy(0, grown);
+        dispatchEvent(new Event('ghd-moved'));
+      });
       const close = el('a', 'closereport', '×');
       close.href = terminals;
       close.title = "Close the report: back to this checkout's terminals";
@@ -678,8 +700,15 @@
 
   // ---- the overlay: arrowheads, and one way to draw a label with its arrows
   const OVERLAY_DEFS = '<defs><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3fb950"/></marker>'
-    + '<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#f85149"/></marker><marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8b949e"/></marker></defs>';
+    + '<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#f85149"/></marker><marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c9d1d9"/></marker></defs>';
   const MARKER = { good: 'ag', bad: 'ab', muted: 'am' };
+  /** The arrows lie over the page: they end below what stays at the top while it scrolls, the section's title and the sides' names. */
+  function underHeads(svg) {
+    const bar = svg.closest('.section')?.querySelector(':scope > h2')?.getBoundingClientRect();
+    const heads = [...svg.parentElement.querySelectorAll('.floats.floating')].map((x) => x.getBoundingClientRect().bottom);
+    const cut = Math.max(bar && bar.top <= 0 ? bar.bottom : 0, ...heads) - svg.getBoundingClientRect().top;
+    svg.style.clipPath = cut > 0 ? `inset(${cut}px -100vw -100vw)` : '';
+  }
   function overlay(host, width, height) {
     host.querySelector(':scope > svg.overlay')?.remove();
     const svg = document.createElementNS(NS, 'svg');
@@ -688,6 +717,7 @@
     svg.setAttribute('width', width); svg.setAttribute('height', height);
     svg.innerHTML = OVERLAY_DEFS;
     host.append(svg);
+    underHeads(svg);
     return svg;
   }
   /**
@@ -731,8 +761,12 @@
     if (!t) throw new Error(`"arrow_color" is "green", "red" or "grey", not ${JSON.stringify(side.arrow_color)}`);
     const dx = to.x - from.x, dy = to.y - from.y, len = Math.hypot(dx, dy) || 1;
     const k = (len - (side.ring ? side.ring + 2 : 0)) / len;
-    add(g, 'line', { class: t, x1: from.x, y1: from.y, x2: from.x + dx * k, y2: from.y + dy * k, 'marker-end': `url(#${MARKER[t]})` });
-    if (side.ring) add(g, 'circle', { class: t, cx: to.x, cy: to.y, r: side.ring });
+    const ends = { x1: from.x, y1: from.y, x2: from.x + dx * k, y2: from.y + dy * k };
+    // Its edge ends under the head, which has one of its own.
+    const under = Math.max(0, k - 12 / len);
+    add(g, 'line', { class: 'edge', x1: from.x, y1: from.y, x2: from.x + dx * under, y2: from.y + dy * under });
+    add(g, 'line', { class: t, ...ends, 'marker-end': `url(#${MARKER[t]})` });
+    if (side.ring) for (const c of ['edge', t]) add(g, 'circle', { class: c, cx: to.x, cy: to.y, r: side.ring });
     return { t, ex: dx * k, ey: dy * k };
   }
   /**
@@ -1208,7 +1242,7 @@
           throw new Error(`${what} points at an unavailable line in option ${t.side + 1}`);
         }
         limit(`${what}'s note`, t.note, 6);
-        return { ...t, src: t, arrow_color: a.color ?? SIDES[t.side].color };
+        return { ...t, src: t, arrow_color: t.color ?? a.color ?? SIDES[t.side].color };
       });
       return { label: a.label, color: a.color, src: a, targets };
     });
@@ -1351,7 +1385,7 @@
       const ys = annotations.map((a, i) => {
         const band = table.querySelector(`tr.band[data-band="${i}"]`);
         if (!band) throw new Error(`Annotation "${a.label}" is hidden in ${f.path}`);
-        return band.getBoundingClientRect().top - bounds.top + band.offsetHeight / 2 - 6;
+        return band.getBoundingClientRect().top - bounds.top + 22;
       });
       for (const target of annotations.flatMap((a) => a.targets)) {
         const find = (line) => table.querySelector(`td[data-col="${target.side}"][data-line="${line}"]`);
@@ -1611,6 +1645,7 @@
       head.classList.toggle('floating', down > 0);
       if (down > 0) head.style.transform = `translateY(${down}px)`;
     }
+    for (const svg of document.querySelectorAll('svg.overlay')) underHeads(svg);
   }
   addEventListener('scroll', floatHeads, { passive: true });
   function copies(s) {
@@ -1888,7 +1923,9 @@
   requestAnimationFrame(drawAll);
   let lastWidth = innerWidth;
   addEventListener('resize', () => { if (innerWidth !== lastWidth) { lastWidth = innerWidth; drawAll(); } });
-  document.title = `${broken.length ? 'BROKEN — ' : ''}${KINDS[R.kind] || 'Report'}: ${R.title}`;
+  // A decision's tab is its question, led by its project's nickname once the dashboard says it, as its terminals tab (the user, 2026-12-24).
+  const tabTitle = (lead) => { document.title = `${broken.length ? 'BROKEN — ' : ''}${lead}${R.title}`; };
+  tabTitle(R.kind === 'decision' ? '' : `${KINDS[R.kind] || 'Report'}: `);
 
   // ---- a decision asked with `report ask`: pick a column, Pick, or say something in "Chat about it".
   // Only on the dashboard (/<checkout>/<artifact id>/<file>): it takes a pick only with this report's key, a file next to
@@ -1901,12 +1938,24 @@
     alone = true;
     chatColumns = 0;
     document.getElementById('sections').style.marginLeft = '';
+    document.querySelector('main').style.paddingTop = '';
+    document.body.classList.remove('asked');
     document.getElementById('chat')?.remove();
     document.getElementById('colband')?.remove();
     const cards = document.querySelector('.options.cols');
     if (cards) cards.style.marginLeft = '';
     drawAll();
   };
+  /** The option cards stand right above the sections' columns: shifted by the chat's room and what the section boxes add on their left. */
+  const alignCards = () => {
+    // No section with a column per option (a pair, a chart): above the sections' left edge, right of the chat.
+    const row = document.querySelector('.options.cols'), first = document.querySelector('#sections [data-side="0"]') || document.getElementById('sections');
+    row.style.marginLeft = `${(parseFloat(row.style.marginLeft) || 0) + first.getBoundingClientRect().left - row.firstElementChild.getBoundingClientRect().left}px`;
+  };
+  /** Where the page was scrolled to when its next version opened over it: that one opens there too. */
+  const scrolledTo = `ghd-scroll:${askCheckout}:${R.slug}`;
+  const readAt = sessionStorage.getItem(scrolledTo)?.split(',').map(Number);
+  sessionStorage.removeItem(scrolledTo);
   const ask = (askKey) => {
     const who = { checkout: askCheckout, id: askId, key: askKey };
     // Everything that goes wrong talking to the dashboard ends here: one line on top of the page, and the console. The report
@@ -1916,8 +1965,10 @@
     troubleLine.hidden = true;
     document.body.append(troubleLine);
     // Silent until the dashboard answered once, and after the page was left alone: a copy on another web server has no dashboard to miss.
-    let reached = false;
-    const trouble = (text) => { if (text && (!reached || alone)) return; if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
+    // Nor while the page is being left: the browser cuts its streams then, and that is no trouble.
+    let reached = false, leaving = false;
+    addEventListener('beforeunload', () => { leaving = true; });
+    const trouble = (text) => { if (text && (!reached || alone || leaving)) return; if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
     const answered = (res) => (res.ok ? res : res.text().then((why) => { throw new Error(why || `${res.status}`); }));
     const send = (pick, note) => fetch('/api/pick', { method: 'POST', body: JSON.stringify({ ...who, pick, note }) })
       .then(answered, () => { throw Object.assign(new Error('the dashboard is offline'), { offline: true }); }).then((res) => res.json());
@@ -1955,8 +2006,8 @@
     // From a host name of the report's own: a browser holds six connections to one host, and at the checkout's name four
     // reports open in the background left none for the keys typed in its terminals (measured, 2026-12-24).
     const streams = location.hostname.endsWith('localhost') ? `${location.protocol}//${askId.toLowerCase()}.localhost:${location.port}` : '';
-    const listen = (path, onMessage) => {
-      const stream = new EventSource(`${streams}${path}?${new URLSearchParams(who)}`);
+    const listen = (path, onMessage, more = {}) => {
+      const stream = new EventSource(`${streams}${path}?${new URLSearchParams({ ...who, ...more })}`);
       stream.onopen = () => { reached = true; trouble(''); };
       // Never reached: no dashboard is there (a copy of the report on another web server). The report alone, and no more tries.
       stream.onerror = () => !reached ? (stream.close(), leaveAlone()) : trouble(stream.readyState === EventSource.CLOSED ? 'The dashboard did not answer this page: reload it.' : 'The dashboard is offline: reconnecting…');
@@ -1973,10 +2024,11 @@
       if (!link) { link = document.createElement('link'); link.id = 'tab-icon'; link.rel = 'icon'; document.head.append(link); }
       link.href = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${color}"/></svg>`)}`;
     };
-    const nextButton = () => {
+    const nextButton = (here = false) => {
       const b = el('button', 'next', 'Next decision →');
-      b.hidden = pendingHere > 0;
-      b.onclick = () => fetch(`/api/next-decision?${new URLSearchParams(who)}`).then(answered, () => { throw new Error('the dashboard is offline'); }).then((res) => res.json()).then((next) => {
+      b.dataset.here = here ? 'yes' : '';
+      b.hidden = !here && pendingHere > 0;
+      b.onclick = () => here && pendingHere > 0 ? (nextStream?.close(), awaitNext()) : fetch(`/api/next-decision?${new URLSearchParams(who)}`).then(answered, () => { throw new Error('the dashboard is offline'); }).then((res) => res.json()).then((next) => {
         if (next) location.href = next.path; else b.textContent = 'No other decision waits';
       }, (err) => trouble(`No next decision: ${err.message}`));
       return b;
@@ -1988,10 +2040,14 @@
     let typedAt = 0;
     // Nor over a question's thread open in a frame here (the row, the terminals under the spinner): its reply would be lost. It opens once the thread is closed.
     const threadOpen = () => [...document.querySelectorAll('iframe')].some((frame) => frame.contentDocument?.querySelector('#q-modal:not(:empty)'));
-    const openNext = (path) => { const wait = threadOpen() ? 1000 : typedAt + 1000 - Date.now(); if (wait > 0) setTimeout(openNext, wait, path); else location.href = path; };
+    const openNext = (path) => { const wait = threadOpen() ? 1000 : typedAt + 1000 - Date.now(); if (wait > 0) { setTimeout(openNext, wait, path); return; } sessionStorage.setItem(scrolledTo, `${scrollX},${scrollY}`); location.href = path; };
     addEventListener('input', () => { typedAt = Date.now(); });
     addEventListener('message', (e) => { if (e.source === thread.contentWindow && e.data?.ghd === 'chat-typing') typedAt = Date.now(); });
-    const awaitNext = () => { nextStream = listen('/api/pick-next', (next, stream) => { stream.close(); openNext(next.path); }); };
+    // own: only a new version of this decision. The user wrote here, and reads the reply here: no other question takes the page
+    // away, another agent's neither (the user, 2026-12-24).
+    const awaitNext = (own = false) => { nextStream = listen('/api/pick-next', (next, stream) => { stream.close(); openNext(next.path); }, own ? { own: '1' } : {}); };
+    /** The user wrote words on this version, alone or with a pick: only then does its state speak of a reply. */
+    const talked = (st) => st.questionPending !== undefined;
     /** Everything of the page but its checkout's row and its ×: what a pick takes away (the row goes too, in done). */
     const reportParts = () => [...document.body.children, ...document.querySelector('main').children].filter((x) => x.tagName !== 'MAIN' && x.tagName !== 'SCRIPT' && x.id !== 'checkoutrow' && x.id !== 'trouble' && !x.classList.contains('closereport'));
     // The dashboard streams this decision's state: now, then every change. The page takes a pick only while an agent waits on it;
@@ -2005,34 +2061,27 @@
     chat.id = 'chat';
     const thread = chat.querySelector('iframe');
     thread.src = `/report-chat?${new URLSearchParams(who)}`;
-    document.body.append(chat);
-    // As tall as what it holds (the page in it says, chat-height), and never past the window's bottom: the box under the
-    // conversation is always in view, where the column's top is on screen and where it is scrolled past.
-    let threadHeight = 240;
-    // As tall as the conversation: the page's scroll bar moves it, it has none of its own. It stays in view while the
-    // page scrolls only when it fits the window whole; taller, it scrolls with the page, or its end could never be read.
-    const fit = () => {
-      thread.style.height = `${Math.max(160, threadHeight)}px`;
-      const inner = chat.querySelector('.inner');
-      inner.style.position = inner.offsetHeight + 16 > innerHeight ? 'static' : '';
-    };
-    addEventListener('resize', fit);
-    addEventListener('message', (e) => { if (e.source === thread.contentWindow && e.data?.ghd === 'chat-height') { threadHeight = e.data.h; fit(); } });
+    document.getElementById('choice').append(chat);
+    // As tall as the conversation (the page in it says, chat-height): the page's scroll bar moves it, it has none of its own.
+    // Loaded again, it starts as tall as this tab saw it last.
+    const threadSeen = `ghd-chat:${askCheckout}:${R.slug}`;
+    let threadHeight = Number(sessionStorage.getItem(threadSeen)) || 240;
+    // Its top stays in view while the page scrolls: the box to write in and the newest words are there. The end of one taller
+    // than the window comes with the page's.
+    const fit = () => { thread.style.height = `${Math.max(160, threadHeight)}px`; };
+    addEventListener('message', (e) => { if (e.source === thread.contentWindow && e.data?.ghd === 'chat-height') { threadHeight = e.data.h; sessionStorage.setItem(threadSeen, threadHeight); fit(); } });
     const band = el('div'); band.id = 'colband'; band.hidden = true; document.body.append(band);
     let picked = null;
     // The columns' place on the page: from the option cards to the bottom of the last section, at the x the cards are scrolled to.
     const place = () => {
       if (alone) return;
-      // The cards stand right above the sections' columns: shifted by what the section boxes add on their left.
-      // No section with a column per option (a pair, a chart): above the sections' left edge, right of the chat.
-      const row = document.querySelector('.options.cols'), first = document.querySelector('#sections [data-side="0"]') || document.getElementById('sections');
-      row.style.marginLeft = `${(parseFloat(row.style.marginLeft) || 0) + first.getBoundingClientRect().left - row.firstElementChild.getBoundingClientRect().left}px`;
+      alignCards();
       const cards = [...document.querySelectorAll('.options.cols .option')].map((x) => x.getBoundingClientRect());
       const bottom = document.getElementById('sections').getBoundingClientRect().bottom;
       const top = cards[0].top;
-      Object.assign(chat.style, { top: `${top + scrollY}px`, minHeight: `${bottom - top}px` });
-      // The first column, left of the options: in view from the start.
-      Object.assign(chat.style, { left: `${cards[0].left + scrollX - CHAT_GAP - CHAT_W}px`, width: `${CHAT_W}px` });
+      // The first column, left of the options: in view from the start. Placed inside the options' part of the page, it moves with them.
+      const from = document.getElementById('choice').getBoundingClientRect();
+      Object.assign(chat.style, { top: `${top - from.top}px`, minHeight: `${bottom - top}px`, left: `${cards[0].left - from.left - CHAT_GAP - CHAT_W}px`, width: `${CHAT_W}px` });
       fit();
       if (picked === null) return;
       const k = { left: cards[picked].left - 6 + scrollX, width: cards[picked].width + 12 };
@@ -2058,15 +2107,19 @@
     };
     addEventListener('scroll', () => requestAnimationFrame(place), true);
     addEventListener('resize', () => requestAnimationFrame(place));
+    addEventListener('ghd-moved', () => place());
     const bar = el('div', '', '<button disabled title="Enter">Pick ⏎</button>');
     bar.id = 'pickbar';
+    // It stands under the picked column. With none picked it has no place, and stood over the chat (the user, 2026-12-25).
+    bar.hidden = true;
+    place();
     requestAnimationFrame(() => requestAnimationFrame(place));
     /** What the agent said last, on the page that waits: "On it: …", then "Done: …" in its place. */
     const showReply = (wait, reply) => { const line = wait.querySelector('.reply'); line.hidden = !reply; line.lastElementChild.textContent = reply; };
     /** The report goes away: a spinner, what was sent, what the agent said to it (`reply`), and that this checkout's next question opens here by itself, over its terminals. */
     const waitNext = (what, reply) => {
       nextStream?.close();
-      document.body.classList.remove('asking');
+      document.body.classList.remove('asking', 'asked');
       // The report goes, and its checkout's row with it: the terminals page under the spinner has the row. Taken off the
       // page, not hidden: a frame left loaded would hold one of the two views of the checkout the browser keeps working.
       for (const x of reportParts()) x.hidden = true;
@@ -2089,19 +2142,18 @@
       scrollTo(0, 0);
       awaitNext();
     };
-    // The agent has not said yet whether its next decision stands: the answered report stays, under a banner. `afterHeld` runs once it said
+    // The agent has not said yet whether its next decision stands: the answered report stays, and its chat says that it waits (reportChatThread). `afterHeld` runs once it said
     // that nothing more is queued; a decision that is shown opens here by itself (awaitNext).
     let held = false, afterHeld = null;
-    const agentWait = el('div', '', '<div class="spin"></div><div>Waiting for agent response... This may take a few seconds.</div>');
-    agentWait.id = 'agentwait';
     const holdFor = (st) => {
       held = st.held;
-      if (held) document.body.append(agentWait);
-      else if (!st.pendingHere) { agentWait.remove(); afterHeld?.(st.reply); afterHeld = null; }
+      if (!held && (talked(st) || !st.pendingHere)) { afterHeld?.(st.reply); afterHeld = null; }
     };
     // The browser's Back opened it: the user reads what they left, and no other decision takes it away.
     const back = performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
-    let built = false, sending = false, previousState, questionPending, reply;
+    let built = false, sending = false, closed = false, latest, previousState, previousHeld, questionPending, reply;
+    // The decision takes no pick any more: said on the page as it stands. Loaded again for it, the whole report jumped (the user, 2026-12-24).
+    let close = () => {};
     listen('/api/pick-state', (st, stream) => {
       // Withdrawn (its agent stopped waiting): nobody asks any more. The report alone, as a copy of it is; taken back under the
       // user's eyes, the next decision opens here.
@@ -2111,16 +2163,20 @@
       }
       // Asked again under the user's eyes: its new version opens here.
       if (previousState === 'pending' && st.state === 'replaced') { stream.close(); awaitNext(); return; }
+      latest = st;
+      // This page is installed as it is saved, the server at its next restart: one that sends no project yet leaves the question alone (the tab read "undefined:", 2026-12-24).
+      if (st.project) tabTitle(`${st.project}:`);
       pendingHere = st.pendingHere;
       holdFor(st);
       tabIcon(st.status);
-      for (const b of document.querySelectorAll('button.next')) b.hidden = pendingHere > 0;
+      for (const b of document.querySelectorAll('button.next')) b.hidden = !b.dataset.here && pendingHere > 0;
       // Still asking here, and it stopped taking a pick: drawn again from the top, read-only.
       if (!built) { built = true; build(st); }
-      else if (previousState === 'pending' && st.state !== 'pending' && !sending) location.reload();
-      // Not while it sends: loaded again, the chat never says that its words were taken, and this page waits for that for ever.
-      else if (!sending && (questionPending !== st.questionPending || reply !== st.reply)) thread.src = thread.src;
+      else if (previousState === 'pending' && st.state !== 'pending' && !sending) close(st);
+      // The chat draws itself again in place. Not while it sends: its own answer brings the thread.
+      else if (!sending && (previousHeld !== st.held || questionPending !== st.questionPending || reply !== st.reply)) thread.contentWindow.postMessage({ ghd: 'chat-refresh' }, '*');
       previousState = st.state;
+      previousHeld = st.held;
       questionPending = st.questionPending;
       reply = st.reply;
       const wait = document.getElementById('waitnext');
@@ -2131,16 +2187,27 @@
       const closeUp = (now) => {
         const why = now.state === 'answered' ? `Answered: ${now.answer}` : now.state === 'replaced' ? `Replaced by version ${now.newest}: open it from the dashboard`
           : now.state === 'stopped' ? 'The agent stopped waiting: this decision is read-only' : 'Its terminal ended: nobody waits for this answer';
-        const line = el('div', 'askstate', esc(why));
-        line.append(' ', nextButton());
-        head.prepend(line);
-        // Words or a note were sent from here, and the page loaded again: once the agent answered them and has nothing more to ask, it goes as after a pick.
-        if (held) afterHeld = (reply) => waitNext(now.answer, reply);
-        if (now.state === 'answered' && !back) awaitNext();
+        const line = el('div', 'askstate closed', esc(why));
+        line.append(' ', nextButton(talked(now)));
+        document.body.append(line);
+        // A pick alone: once the agent has nothing more to ask, the report goes. Words stay with their reply until the user moves on.
+        if (held && !talked(now)) afterHeld = (reply) => waitNext(now.answer, reply);
+        if (now.state === 'answered' && !back) awaitNext(talked(now));
         requestAnimationFrame(place);
       };
       if (st.state !== 'pending') { closeUp(st); return; }
       document.body.classList.add('asking');
+      close = (now) => {
+        if (closed) return;
+        closed = true;
+        sending = false;
+        document.body.classList.remove('asking');
+        bar.remove();
+        picked = null;
+        band.hidden = true;
+        thread.contentWindow.postMessage({ ghd: 'chat-refresh' }, '*');
+        closeUp(now);
+      };
       document.body.append(bar);
       const [pickBtn] = bar.children;
       // Under the decision, not this version of it: asked again while the user types, the new version opens with the words.
@@ -2155,15 +2222,16 @@
       document.addEventListener('click', (e) => {
         const part = e.target.closest('[data-side]');
         // A click on an option's card or anywhere in its column chooses it; a link, a button or the resize handle does its own thing.
-        if (!part || e.target.closest('a, button, code[data-copy], input, textarea, .sizer')) return;
+        if (closed || !part || e.target.closest('a, button, code[data-copy], input, textarea, .sizer')) return;
         choose(Number(part.dataset.side));
       });
-      const choose = (side) => {
+      const mark = (side) => {
         picked = side;
+        bar.hidden = false;
         pickBtn.disabled = false;
         pickBtn.textContent = `Pick ${R.options[picked].key} ⏎`;
-        toPicked();
       };
+      const choose = (side) => { mark(side); toPicked(); };
       // The page scrolls to the picked column, so it reads that option top to bottom; a resize keeps it in view.
       const toPicked = () => {
         if (picked !== null) {
@@ -2175,11 +2243,13 @@
       addEventListener('ghd-zoomed', toPicked);
       // The recommended option starts chosen: its column's frame is the page's one green mark, and Pick sends it.
       const recommended = R.options.findIndex((o) => o.recommended);
-      if (recommended >= 0) choose(recommended);
-      requestAnimationFrame(place);
+      // Asked again in this tab, the page stays where it was read: going to that column at every answer took the chat out of view.
+      if (recommended >= 0) (readAt ? mark : choose)(recommended);
+      // At once: a frame later, the Pick bar was seen at the window's left edge first.
+      place();
       // Once the dashboard took the pick or the words, the report goes away: a spinner, what was sent and that this checkout's next question opens here by itself, over its terminals.
       const done = (what) => {
-        if (held) { document.body.classList.remove('asking'); bar.hidden = true; band.hidden = true; afterHeld = (reply) => waitNext(what, reply); awaitNext(); return; }
+        if (held) { document.body.classList.remove('asking'); bar.hidden = true; band.hidden = true; thread.contentWindow.postMessage({ ghd: 'chat-refresh' }, '*'); afterHeld = (reply) => waitNext(what, reply); awaitNext(); return; }
         waitNext(what, '');
       };
       /*
@@ -2195,7 +2265,7 @@
         const shade = el('div', '', `<div class="spin"></div><p>Sending <b>${esc(what)}</b>…</p><p class="retry"></p>`);
         shade.id = 'sending';
         document.body.append(shade);
-        const attempt = (retry) => send(pick, words).then((st) => { shade.remove(); after(); holdFor(st); if (words.trim()) location.reload(); else done(what); }, (err) => {
+        const attempt = (retry) => send(pick, words).then((st) => { shade.remove(); after(); holdFor(st); if (words.trim()) close(st); else done(what); }, (err) => {
           if (err.offline && retry < RETRIES) {
             shade.querySelector('.retry').textContent = `The dashboard does not answer. Retry ${retry + 1}/${RETRIES}`;
             setTimeout(() => attempt(retry + 1), RETRY_MS);
@@ -2210,18 +2280,24 @@
       };
       pickBtn.onclick = () => { const o = R.options[picked]; submit(`${o.key}: ${o.name}`, o.key, note.value, () => sessionStorage.removeItem(noteDraft)); };
       // Words sent from the chat: told before the request, so this page's own stream does not take the decision's end for
-      // one made elsewhere and reload; told again once the dashboard took them, and the page waits for what comes next.
+      // one made elsewhere; told again once the dashboard took them, and the page waits for what comes next.
       addEventListener('message', (e) => {
         if (e.source !== thread.contentWindow) return;
         if (e.data?.ghd === 'chat-sending') sending = true;
-        if (e.data?.ghd === 'chat-sent') location.reload();
+        // The state stream may say "answered" before or after this.
+        if (e.data?.ghd === 'chat-sent') { sending = false; if (latest.state !== 'pending') close(latest); }
       });
     };
   };
   if (R.ask && askCheckout && askId) {
     // The chat's room, from the first paint: on the dashboard nothing moves when its answer fills it.
     chatColumns = 1;
+    document.body.classList.add('asked');
     document.getElementById('sections').style.marginLeft = `${CHAT_W + CHAT_GAP}px`;
+    setCols();
+    alignCards();
+    // Asked again in this tab: it opens where the version before it was read, now and once its pictures are laid out.
+    if (readAt) { scrollTo(...readAt); requestAnimationFrame(() => drawAll().then(() => { if (scrollY < readAt[1]) scrollTo(...readAt); })); }
     // The key, from the file next to this page. No such file (a copy on another web server): the report alone.
     fetch('key').then((res) => (res.ok ? res.text() : ''), () => '').then((key) => (/^[0-9a-f]{48}\s*$/.test(key) ? ask(key.trim()) : leaveAlone()));
   }

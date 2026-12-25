@@ -10,7 +10,7 @@
 // not draw: `<tmux-term>` is a custom element (public/terminal.ts) that opens
 // the stream named in its attributes and hands the bytes to xterm.js.
 import { ago, escapeHtml } from '../lib/helpers.ts';
-import { parseCloneAddr, rowKey, type Attention, type PortForward, type ColumnLayouts, type Todo, type DashItem, type BranchLeave, type LeaveWork, type TerminalArtifacts, type TerminalList, type TmuxSession, type StatusClass, type DraftAside } from '../../shared/types.ts';
+import { parseCloneAddr, rowKey, type Attention, type PortForward, type ColumnLayouts, type Todo, type DashItem, type TerminalArtifacts, type TerminalList, type TmuxSession, type StatusClass, type DraftAside } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, ctxFor, href, jsString, promptGear, rowSlot } from './row-render.ts';
 import { artifactUrl, terminalArtifactBlocks, terminalBar } from './artifact-view.ts';
 import { addItem, checklistRows, checklistToggle, CHECKLIST_CSS, stepId, TERMINALS_PAGE } from './checklist-view.ts';
@@ -70,8 +70,7 @@ export interface TerminalDialog {
    * `checkoutRow`: the row is the checkout itself (its "change branch"
    * dialog), not a PR checked out in it.
    */
-  /** A branch change's question: `ask` says which; `leave` holds the answers given so far, which its buttons carry on. */
-  confirm?: { key: string; branch: string; ask: keyof BranchLeave; artifacts: number; log: boolean; leave: BranchLeave; checkoutRow?: boolean };
+  confirm?: { key: string; branch: string; artifacts: number; log: boolean; checkoutRow?: boolean };
 }
 
 /** `$3` → `3`: tmux's session id as something an element id can hold. */
@@ -203,15 +202,6 @@ function installHint(addr: string, { command, dashboard }: { command: string; da
   );
 }
 
-/** What the terminals' question says would be lost: "these 2 terminals and the agents' log". */
-function lostWork(sessions: number, log: boolean): string {
-  const parts = [
-    sessions ? `${sessions === 1 ? 'this terminal' : `these ${sessions} terminals`}` : '',
-    log ? `the agents' log` : '',
-  ].filter(Boolean);
-  return parts.join(' and ');
-}
-
 /**
  * The dialog for one checkout. Patched in by id, so a terminal that is already
  * on the page keeps its element — and its connection — when a neighbour is
@@ -225,14 +215,11 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
   const { sessions, install } = list;
   const blocks = terminalArtifactBlocks(terminalArtifacts, query);
   const blockOf = (session: TmuxSession): string => blocks[`term-arts-${domId(session)}`] ?? terminalBar(session.id, [], query);
-  const verb = confirm?.checkoutRow ? 'change branch to' : 'checkout';
-  // Both questions read the same way: what is kept or ended, and which of two it is when there are two.
-  const step = !confirm ? '' : confirm.ask === 'terminals' ? (confirm.artifacts ? ' (1 of 2)' : '') : (confirm.leave.terminals !== 'ask' ? ' (2 of 2)' : '');
-  const question = !confirm ? ''
-    : confirm.ask === 'terminals' ? `${verb[0]!.toUpperCase()}${verb.slice(1)} ${confirm.branch}${step}: keep ${lostWork(sessions.length, confirm.log)}, or end ${sessions.length + (confirm.log ? 1 : 0) === 1 ? 'it' : 'them'}?`
-      : `${verb[0]!.toUpperCase()}${verb.slice(1)} ${confirm.branch}${step}: keep ${confirm.artifacts === 1 ? 'the artifact' : `the ${confirm.artifacts} artifacts`} of this checkout, or delete ${confirm.artifacts === 1 ? 'it' : 'them'}?`;
+  const question = confirm && `Checkout ${confirm.branch}: what goes with the old branch?`;
+  // No terminal to look at: the artifacts alone, in a small box.
+  const small = !!confirm && !sessions.length;
   const head = confirm
-    ? `<span class="term-path term-question" data-testid="term-question">${escapeHtml(question)}</span>`
+    ? `<span class="term-path term-question" data-testid="term-question">${escapeHtml(question!)}</span>`
         + closeCross('term-close', CLOSE)
     : dashboardButton(query)
         + `<span class="term-path" data-testid="term-path">tmux terminals in ${escapeHtml(shown)}</span>`
@@ -240,12 +227,12 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + portsView(addr, ports, query)
         + attentionView(attention, query);
   // Bottom right, where the eye lands after the terminals: the yes to the question. The VS Code button is the row's.
-  const actions = confirm ? confirmButton(addr, confirm, query) : promptsGear(hookPrompts, query);
+  const actions = confirm ? confirmButton(addr, confirm, sessions.length, query) : promptsGear(hookPrompts, query);
   // A new terminal: a tall box right after the last one, where the next card will stand.
   const newBox = confirm || install ? ''
     : `<div class="term-new" data-testid="term-new" role="button" title="Open a new terminal in this checkout" data-on:click="@post('${href('/api/terminals/new', { clonePath: addr }, query)}')">+ new terminal</div>`;
   // The artifacts' question shows the artifacts, as the terminals' shows the terminals.
-  const body = confirm?.ask === 'artifacts' ? Object.values(blocks).join('')
+  const body = small ? Object.values(blocks).join('')
     : install ? installHint(addr, install)
     : sessions.length ? sessions.map((session) => card(addr, session, query, historyKeys, blockOf(session))).join('')
       : `<p class="term-empty" data-testid="term-empty">No terminals in this checkout.</p>`;
@@ -253,8 +240,8 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
   // answer would be the ordinary dialog, and the question would be gone.
   const again = confirm ? {} : { 'data-on:term-exit': `@get('${href('/api/terminals', { clonePath: addr }, query)}')` };
   return (
-    // The artifacts' question is a short list: a small box around it, not the terminals' whole screen.
-    `<div id="term-modal" class="term-modal${confirm?.ask === 'artifacts' ? ' term-modal-small' : ''}" data-testid="term-modal"${attrs(again)}>`
+    // The artifacts alone are a short list: a small box around them, not the terminals' whole screen.
+    `<div id="term-modal" class="term-modal${small ? ' term-modal-small' : ''}" data-testid="term-modal"${attrs(again)}>`
       + `<div class="term-head">`
         + head
       + `</div>`
@@ -264,7 +251,7 @@ export function terminalDialog({ addr, shown, list, query, vscode, tabTitle = fa
         + body
         + newBox
         // What the terminals that ended attached: a column of its own, right of the cards, there only while it holds something.
-        + (confirm?.ask === 'artifacts' ? '' : blocks['term-arts-ended'])
+        + (small ? '' : blocks['term-arts-ended'])
       + `</div>`
       + `<div class="term-foot" data-testid="term-foot">`
         // A fixed height, so a long status or a pile of artifacts never pushes the
@@ -321,27 +308,29 @@ export function terminalRowLoading(addr: string): string {
 }
 
 /**
- * The two answers to the question, at the bottom right: below what they are
- * about, where the eye lands after reading it. End that part of the stretch of
- * work with the branch, or carry it to the new one. Each carries the answers
- * given before it, so the artifacts' question follows the terminals' one.
+ * The answer to the question, at the bottom right: a tick per part of the
+ * stretch of work that would end with the branch, and one button that says in
+ * words what the ticks do. A part that holds nothing has no tick.
  */
-function confirmButton(addr: string, confirm: NonNullable<TerminalDialog['confirm']>, query: string): string {
-  const verb = confirm.checkoutRow ? 'change branch to' : 'checkout';
-  // One busy flag for both: while either runs, neither says what only the other does.
-  const button = (answer: LeaveWork, testid: string, label: string): string => {
-    const leave = { ...confirm.leave, [confirm.ask]: answer };
-    const url = confirm.checkoutRow
-      ? href('/api/checkout-branch', { key: confirm.key, branch: confirm.branch, ...leave }, query)
-      : href('/api/repo-sync', { key: confirm.key, action: 'checkout', clone: addr, branch: confirm.branch, ...leave }, query);
-    return `<button class="${testid}" data-testid="${testid}" data-indicator="_termBusy" data-attr:disabled="$_termBusy"`
-      + ` data-on:click="${attr(`$_termBusy || @post('${url}')`)}"`
-      + ` data-text="$_termBusy ? 'switching…' : ${jsString(label)}">${escapeHtml(label)}</button>`;
-  };
-  const [kept, ended] = confirm.ask === 'terminals'
-    ? [`${verb} ${confirm.branch} keeping the terminals`, `terminate and ${verb} ${confirm.branch}`]
-    : [`${verb} ${confirm.branch} keeping the artifacts`, `delete them and ${verb} ${confirm.branch}`];
-  return button('keep', 'term-keep', kept) + ' ' + button('end', 'term-confirm', ended);
+function confirmButton(addr: string, confirm: NonNullable<TerminalDialog['confirm']>, sessions: number, query: string): string {
+  const parts = [
+    { signal: '_leaveTerminals', param: 'terminals', testid: 'leave-terminals', held: sessions > 0 || confirm.log,
+      name: [sessions ? `${sessions} terminal${sessions === 1 ? '' : 's'}` : '', confirm.log ? `agents' log` : ''].filter(Boolean).join(' + ') },
+    { signal: '_leaveArtifacts', param: 'artifacts', testid: 'leave-artifacts', held: confirm.artifacts > 0,
+      name: `${confirm.artifacts} artifact${confirm.artifacts === 1 ? '' : 's'}` },
+  ];
+  const held = parts.filter((part) => part.held);
+  const url = confirm.checkoutRow
+    ? href('/api/checkout-branch', { key: confirm.key, branch: confirm.branch }, query)
+    : href('/api/repo-sync', { key: confirm.key, action: 'checkout', clone: addr, branch: confirm.branch }, query);
+  const answers = parts.map((part) => `'&${part.param}=' + ($${part.signal} ? 'end' : 'keep')`).join(' + ');
+  const ended = `[${held.map((part) => `$${part.signal} && ${jsString(part.name)}`).join(', ')}].filter(Boolean).join(' and ')`;
+  const any = held.map((part) => `$${part.signal}`).join(' || ');
+  return `<span class="term-leave" data-signals="{${parts.map((part) => `${part.signal}: ${part.held}`).join(', ')}}">`
+    + held.map((part) => `<label data-testid="${part.testid}"><input type="checkbox" data-bind="${part.signal}"/> delete ${escapeHtml(part.name)}</label>`).join('')
+    + `<button class="term-keep" data-testid="term-confirm" data-class:term-confirm="${any}" data-indicator="_termBusy" data-attr:disabled="$_termBusy"`
+      + ` data-on:click="${attr(`$_termBusy || @post('${url}' + ${answers})`)}"`
+      + ` data-text="${attr(`$_termBusy ? 'switching…' : (${any}) ? 'Delete ' + ${ended} + ', checkout branch' : 'Keep everything, checkout branch'`)}">Checkout branch</button></span>`;
 }
 
 /**
@@ -456,14 +445,11 @@ export function portsView(addr: string, ports: PortForward[], query: string): st
 }
 
 /**
- * The terminals page's tab title, `<project>:<task>`: the repo's nickname (its
- * name until it has one; the folder when the checkout is not listed yet), then
+ * The terminals page's tab title, `<project>:<task>`: `project` (projectOf in github-service.ts), then
  * its PR's title, or its branch while it has none. Led by a red dot while the
  * checkout needs the user (a red status), so a tab in the background says so.
  */
-export function terminalsTabTitle(checkout: DashItem | null, addr: string, nicknames: Record<string, string>): string {
-  const repo = checkout?.repo.split('/').pop();
-  const project = repo ? nicknames[repo.toLowerCase()] ?? repo : parseCloneAddr(addr).path.split('/').filter(Boolean).pop() ?? '';
+export function terminalsTabTitle(checkout: DashItem | null, project: string): string {
   const task = checkout?.title || checkout?._checkoutBranch || 'no branch';
   return `${project}:${task}`;
 }
@@ -571,7 +557,7 @@ function idleOffer(todo: Todo, to: NonNullable<Todo['checkoutTo']>, query: strin
 }
 
 export const TERMINAL_CSS = `
-        .term-modal { position:fixed;top:3vh;left:2vw;right:2vw;bottom:3vh;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;z-index:300;display:flex;flex-direction:column;gap:8px;font-size:12px;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
+        .term-modal { position:fixed;top:3vh;left:2vw;right:2vw;bottom:3vh;overflow-y:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;z-index:300;display:flex;flex-direction:column;gap:8px;font-size:12px;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
         .term-head { display:flex;align-items:center;gap:8px; }
         .term-attn { color:#f85149;background:#21262d;border:1px solid #f85149;border-radius:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;font:inherit; }
         .term-attn:hover { background:#2d1a1d; }
@@ -642,7 +628,8 @@ export const TERMINAL_CSS = `
         .term-foot { display:flex;align-items:flex-end;gap:12px; }
         .term-row-box { flex:1;min-width:0;height:100px;display:flex;flex-direction:column;overflow:hidden; }
         .term-modal.term-modal-small { top:20vh;bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:min(760px,92vw);max-height:60vh; }
-        .term-modal-small .term-list { flex:none;flex-direction:column;overflow-y:auto; }
+        /* Gives way when the dialog is full, and scrolls: the buttons under it stay on screen. */
+        .term-modal-small .term-list { flex:0 1 auto;flex-direction:column;overflow-y:auto; }
         .term-modal-small .term-row-box { display:none; }
         .term-modal-small .term-arts, .term-modal-small .term-arts-ended { flex:none;max-height:none; }
         .term-row-grip { flex:none;height:5px;cursor:ns-resize;border-top:2px solid #fff;touch-action:none; }
@@ -672,18 +659,23 @@ export const TERMINAL_CSS = `
         /* The row's button that opens this very dialog: only the table needs it. */
         .term-row [data-testid="tmux-action"] { display:none; }
         .term-actions { margin-left:auto;display:flex;align-items:center;gap:8px;white-space:nowrap; }
+        /* A question's answers name the branch: long ones go under each other, and break, before they leave the dialog. */
+        .term-actions:has(.term-confirm) { flex-wrap:wrap;justify-content:flex-end;white-space:normal;min-width:0; }
         .term-prompts { position:relative; }
         .term-prompts-gear { cursor:pointer;color:#8b949e;font-size:16px; }
         .term-prompts-gear:hover { color:#e6edf3; }
         .term-prompts-list { position:absolute;right:0;bottom:calc(100% + 6px);display:flex;flex-direction:column;background:#161b22;border:1px solid #30363d;border-radius:6px;padding:4px;z-index:20;min-width:240px; }
         .term-prompt { padding:5px 10px;cursor:pointer;color:#c9d1d9;border-radius:4px; }
         .term-prompt:hover { background:#21262d;color:#58a6ff; }
+        .term-leave { display:flex;align-items:center;gap:16px;font-size:13px; }
+        .term-leave label { display:flex;align-items:center;gap:6px;cursor:pointer;color:#e6edf3; }
         .term-confirm { font:inherit;font-size:13px;padding:6px 14px;border-radius:6px;border:1px solid #f85149;background:#da3633;color:#fff;cursor:pointer; }
         .term-confirm:hover { background:#f85149; }
         .term-confirm:disabled { opacity:0.6;cursor:wait; }
         .term-keep { font:inherit;font-size:13px;padding:6px 14px;border-radius:6px;border:1px solid #30363d;background:#21262d;color:#c9d1d9;cursor:pointer; }
         .term-keep:hover { border-color:#8b949e; }
         .term-keep:disabled { opacity:0.6;cursor:wait; }
+        .term-keep.term-confirm { border-color:#f85149;background:#da3633;color:#fff; }
         .term-offer { display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid #30363d;border-radius:6px;background:#0d1117; }
         .term-offer .term-path { white-space:normal; }
         .term-install-cmd { display:inline-block;margin-top:6px;padding:6px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;cursor:pointer; }

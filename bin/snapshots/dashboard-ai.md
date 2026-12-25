@@ -139,7 +139,7 @@ User wrote: "Check hook failure in tmux terminals in mac:~/aquaphore-filters"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in mac:~/aquaphore-filters"]}
+{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in aquaphore filters on mac"]}
 
 # A request worded as a question is a question too
 
@@ -177,7 +177,15 @@ User wrote: "Rename the button to Save, I want the label shorter. Then run the s
 BAD:
 {"found": [], "tasks": ["Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."]}
 GOOD:
-{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux-fast"]}
+{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux fast"]}
+
+# A task's name has no punctuation: letters, digits and spaces only
+
+User wrote: "Change format of T: <desc> : done to Done/Cancelled: <desc>"
+BAD:
+{"found": [], "tasks": ["Change T: format to Done/Cancelled: <desc>"]}
+GOOD:
+{"found": [], "tasks": ["Change the task format to Done or Cancelled"]}
 
 # A question is no task, unless it asks for something to be done
 
@@ -198,7 +206,7 @@ GOOD:
 ---
 
 You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words>", …]}
+{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words, no punctuation>", …]}
 Each [] when the rule finds nothing there.
 
 ChatGBT, do saved report links still open?
@@ -437,7 +445,7 @@ BAD:
 GOOD:
 {
   "stalled": [
-    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `Done: Rename the button to Save`"},
     {"words": "Run the slow tests", "fix": "do it now, before you stop."}
   ],
   "needs": [],
@@ -470,7 +478,7 @@ BAD:
 }
 GOOD:
 {
-  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `Cancelled: Run the slow tests`"}],
   "needs": [],
   "attachment-required": []
 }
@@ -1321,7 +1329,7 @@ User wrote: "Check hook failure in tmux terminals in mac:~/aquaphore-filters"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in mac:~/aquaphore-filters"]}
+{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in aquaphore filters on mac"]}
 
 # A request worded as a question is a question too
 
@@ -1359,7 +1367,15 @@ User wrote: "Rename the button to Save, I want the label shorter. Then run the s
 BAD:
 {"found": [], "tasks": ["Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."]}
 GOOD:
-{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux-fast"]}
+{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux fast"]}
+
+# A task's name has no punctuation: letters, digits and spaces only
+
+User wrote: "Change format of T: <desc> : done to Done/Cancelled: <desc>"
+BAD:
+{"found": [], "tasks": ["Change T: format to Done/Cancelled: <desc>"]}
+GOOD:
+{"found": [], "tasks": ["Change the task format to Done or Cancelled"]}
 
 # A question is no task, unless it asks for something to be done
 
@@ -1380,7 +1396,7 @@ GOOD:
 ---
 
 You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words>", …]}
+{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words, no punctuation>", …]}
 Each [] when the rule finds nothing there.
 
 How long does the smoke check take?
@@ -2104,7 +2120,7 @@ BAD:
 GOOD:
 {
   "stalled": [
-    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `Done: Rename the button to Save`"},
     {"words": "Run the slow tests", "fix": "do it now, before you stop."}
   ],
   "needs": [],
@@ -2137,7 +2153,7 @@ BAD:
 }
 GOOD:
 {
-  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `Cancelled: Run the slow tests`"}],
   "needs": [],
   "attachment-required": []
 }
@@ -2650,7 +2666,7 @@ User wrote: "Check hook failure in tmux terminals in mac:~/aquaphore-filters"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in mac:~/aquaphore-filters"]}
+{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in aquaphore filters on mac"]}
 
 # A request worded as a question is a question too
 
@@ -2688,7 +2704,15 @@ User wrote: "Rename the button to Save, I want the label shorter. Then run the s
 BAD:
 {"found": [], "tasks": ["Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."]}
 GOOD:
-{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux-fast"]}
+{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux fast"]}
+
+# A task's name has no punctuation: letters, digits and spaces only
+
+User wrote: "Change format of T: <desc> : done to Done/Cancelled: <desc>"
+BAD:
+{"found": [], "tasks": ["Change T: format to Done/Cancelled: <desc>"]}
+GOOD:
+{"found": [], "tasks": ["Change the task format to Done or Cancelled"]}
 
 # A question is no task, unless it asks for something to be done
 
@@ -2709,7 +2733,7 @@ GOOD:
 ---
 
 You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words>", …]}
+{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words, no punctuation>", …]}
 Each [] when the rule finds nothing there.
 
 Shoud I reopen
@@ -2961,7 +2985,7 @@ BAD:
 GOOD:
 {
   "stalled": [
-    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `Done: Rename the button to Save`"},
     {"words": "Run the slow tests", "fix": "do it now, before you stop."}
   ],
   "needs": [],
@@ -2994,7 +3018,7 @@ BAD:
 }
 GOOD:
 {
-  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `Cancelled: Run the slow tests`"}],
   "needs": [],
   "attachment-required": []
 }
@@ -3470,7 +3494,7 @@ User wrote: "Check hook failure in tmux terminals in mac:~/aquaphore-filters"
 BAD:
 {"found": []}
 GOOD:
-{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in mac:~/aquaphore-filters"]}
+{"found": ["Check hook failure in tmux terminals in mac:~/aquaphore-filters"], "tasks": ["Check hook failure in aquaphore filters on mac"]}
 
 # A request worded as a question is a question too
 
@@ -3508,7 +3532,15 @@ User wrote: "Rename the button to Save, I want the label shorter. Then run the s
 BAD:
 {"found": [], "tasks": ["Rename the button to Save, I want the label shorter. Then run the slow tests on linux-fast."]}
 GOOD:
-{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux-fast"]}
+{"found": [], "tasks": ["Rename the button to Save", "Run the slow tests on linux fast"]}
+
+# A task's name has no punctuation: letters, digits and spaces only
+
+User wrote: "Change format of T: <desc> : done to Done/Cancelled: <desc>"
+BAD:
+{"found": [], "tasks": ["Change T: format to Done/Cancelled: <desc>"]}
+GOOD:
+{"found": [], "tasks": ["Change the task format to Done or Cancelled"]}
 
 # A question is no task, unless it asks for something to be done
 
@@ -3529,7 +3561,7 @@ GOOD:
 ---
 
 You only judge: what the agent is told comes from your findings. Answer with JSON only:
-{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words>", …]}
+{"found": ["<the question, in the user's words>", …], "tasks": ["<the task, at most 8 words, no punctuation>", …]}
 Each [] when the rule finds nothing there.
 
 Can the full suite run later?
@@ -3816,7 +3848,7 @@ BAD:
 GOOD:
 {
   "stalled": [
-    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `T: Rename the button to Save: done`"},
+    {"words": "Rename the button to Save", "fix": "it is finished, so repeat byte for byte: `Done: Rename the button to Save`"},
     {"words": "Run the slow tests", "fix": "do it now, before you stop."}
   ],
   "needs": [],
@@ -3849,7 +3881,7 @@ BAD:
 }
 GOOD:
 {
-  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `T: Run the slow tests: cancelled`"}],
+  "stalled": [{"words": "Run the slow tests", "fix": "the user called it off, so repeat byte for byte: `Cancelled: Run the slow tests`"}],
   "needs": [],
   "attachment-required": []
 }

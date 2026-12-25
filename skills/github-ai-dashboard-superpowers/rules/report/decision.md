@@ -190,6 +190,20 @@ BAD:
 GOOD:
 {"found": []}
 
+## Ask to commit with Keep Current as A, Commit as B and the annotated diff inside
+
+The report: “Should I commit the menu tabs fix? A: Commit, don’t push. B: Leave uncommitted. The diff is in a separate report.”
+BAD:
+{"found": []}
+GOOD:
+{"found": ["Make A “Keep Current” and B “Commit”. Put the diff in this decision: `report code --file menus.abtest.ts --option-version HEAD --option-version worktree`, then `report note` on each change."]}
+
+The report: “Should I commit the menu tabs fix? A: Keep Current. The fix stays uncommitted. B: Commit, don’t push. menus.abtest.ts — MENU_GROUP → 'viewport'. Note: Tabs stay in the picture.”
+BAD:
+{"found": ["Make A “Keep Current” and B “Commit”. Put the diff in this decision: `report code --file menus.abtest.ts --option-version HEAD --option-version worktree`, then `report note` on each change."]}
+GOOD:
+{"found": []}
+
 ## Show generated text as a file diff or measure its effect
 
 The report: “The console screenshot shows the AI judge’s answer.”

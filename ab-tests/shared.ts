@@ -11,13 +11,21 @@
 // `?test_run_id` — see startOwnRunDirectory.
 
 import { randomBytes } from 'node:crypto';
+import { userInfo } from 'node:os';
 import type { BeforeNavigateContext, TestType } from 'shaka-shared';
 import { installRequestBlocking, waitForFontsReady, waitForStableElementSize } from 'shaka-shared';
+
+/** The checkouts report-chat.abtest.ts asks its decisions in: copies twin-servers/stage-checkouts.mjs always makes, all of one repo. */
+export const DECISION_CHECKOUTS = ['ready', 'diverged', 'checkout'].map((copy) => `/home/${userInfo().username}/checkouts/github-ai-dashboard-${copy}`);
 
 /** FREEZE_CSS without the scan-indicator rule, for the test whose subject IS it. */
 export const FREEZE_CSS_SHOWING_SCAN_INDICATOR =
   '*,*::before,*::after{animation:none!important;transition:none!important}'
   + '#_err{visibility:hidden!important}'
+  // Decisions come and go in them while report-chat.abtest.ts runs beside another test, at another moment on each side.
+  + `${DECISION_CHECKOUTS.map((path) => `tr[data-path="${path}"]`).join()}{display:none!important}`
+  // Nor the header's count of them: its button moved the whole page down in the narrower windows.
+  + '[data-testid="term-attn"]{display:none!important}'
   // A focused input's caret blinks on the browser's clock, not a CSS animation,
   // so the two sides can capture it in opposite phases.
   + '*{caret-color:transparent!important}'
@@ -161,27 +169,30 @@ async function stubMutatingEndpoints(context): Promise<void> {
 }
 
 /** The audit engine reuses chromium's user-data-dir, so a prior test's open tab (a cookie) and fold state leak in. */
-async function clearPersistedUiState(context): Promise<void> {
+async function clearPersistedUiState(context, keepTab: boolean): Promise<void> {
   // The open tab is a cookie (the server draws the page open on it).
   await context.clearCookies();
-  await context.addInitScript(() => {
+  await context.addInitScript((keepTab) => {
     // Context init scripts also run on about:blank, where any storage access
     // throws SecurityError and fails the test as an uncaught page error.
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       localStorage.clear();
-      sessionStorage.clear();
+      if (!keepTab) sessionStorage.clear();
     }
-  });
+  }, keepTab);
 }
 
 /**
  * The file-level `beforeNavigate`, as a callable function. A per-test
  * `config.shared.beforeNavigate` REPLACES this rather than running after it, so
  * any test with its own setup must call this first.
+ *
+ * `keepTab`: the test loads several pages in one tab, and what the tab keeps
+ * between them (sessionStorage, empty in a new tab) is part of its subject.
  */
-export async function applyGlobalBeforeNavigate(ctx: BeforeNavigateContext): Promise<void> {
+export async function applyGlobalBeforeNavigate(ctx: BeforeNavigateContext, { keepTab = false } = {}): Promise<void> {
   await installRequestBlocking(ctx.context, ['/recaptcha/']);
-  await clearPersistedUiState(ctx.context);
+  await clearPersistedUiState(ctx.context, keepTab);
   await stubMutatingEndpoints(ctx.context);
   if (ctx.testType === 'visreg') primeScreenshots(ctx.context);
 }

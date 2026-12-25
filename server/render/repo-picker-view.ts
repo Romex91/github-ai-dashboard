@@ -5,7 +5,7 @@
 // `[data-action="cancel"]`. They are kept byte-identical to the old markup so
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
-import { attr, chip, cloneChips, closeCross, href, inlineActions, jsString } from './row-render.ts';
+import { attr, CARET_AT_END, chip, cloneChips, closeCross, href, inlineActions, jsString } from './row-render.ts';
 import { hostClass, hostLoadLine, hostName } from './host-view.ts';
 import { parseCheckoutId, parseCloneAddr, type ScannedClone } from '../../shared/types.ts';
 
@@ -20,6 +20,7 @@ function cloneRow(clone: ScannedClone, branch: string, key: string, query: strin
   const chips = cloneChips(clone, (count) => `dirty: ${count} file${count !== 1 ? 's' : ''}`);
 
   let actions: string;
+  let worktree = '';
   if (clone.divergeStatus === 'diverged') {
     actions = `<span style="color:#f85149;font-size:10px">Local and remote branches are diverged — resolve manually</span> ${inlineActions({ query, vscode }, clone.path)}`;
   } else if (clone.dirty && (clone.divergeStatus === 'behind' || !clone.onPRBranch)) {
@@ -44,9 +45,16 @@ function cloneRow(clone: ScannedClone, branch: string, key: string, query: strin
 
   // The clone keeps its branch and its files: the PR's branch goes in a folder of its own.
   if (worktreeAt) {
-    actions += ` <button class="dlg-btn" data-testid="dlg-worktree" data-indicator="_worktree${n}" data-attr:disabled="$_worktree${n}"`
-      + ` title="${attr(`In ${parseCloneAddr(worktreeAt).path}`)}" data-text="$_worktree${n} ? 'Creating…' : 'Create worktree'"`
-      + ` data-on:click="${attr(`@post('${href('/api/worktree-create', { key, from: clone.path, path: worktreeAt }, query)}')`)}">Create worktree</button>`;
+    const asked = `$_treeFrom === ${jsString(clone.path)}`;
+    const create = `@post('${href('/api/worktree-create', { key, from: clone.path }, query)}')`;
+    actions += ` <button class="dlg-btn" data-testid="dlg-worktree" data-show="${attr(`!(${asked})`)}"`
+      + ` data-on:click="${attr(`$clonePath = ${jsString(worktreeAt)}; $_newClone = false; $_treeFrom = ${jsString(clone.path)}`)}">Create worktree…</button>`;
+    // Its folder: a free one is suggested, and the user may type another.
+    worktree = `<div class="dlg-clone-input-row" data-testid="dlg-worktree-area" style="display:none;width:100%" data-show="${attr(asked)}">`
+      + `<input class="dlg-clone-input" data-testid="dlg-worktree-path" data-bind="clonePath" data-effect="${attr(`${asked} && ${CARET_AT_END}`)}"`
+        + ` data-on:keydown="${attr(`evt.key === 'Enter' && $clonePath.trim() && !$_worktree${n} && ${create}`)}"/>`
+      + `<button class="dlg-btn dlg-btn-primary" data-testid="dlg-worktree-create" data-indicator="_worktree${n}" data-attr:disabled="!$clonePath.trim() || $_worktree${n}"`
+        + ` data-text="$_worktree${n} ? 'Creating…' : 'Create worktree'" data-on:click="${attr(create)}">Create worktree</button></div>`;
   }
 
   return (
@@ -56,6 +64,7 @@ function cloneRow(clone: ScannedClone, branch: string, key: string, query: strin
         + (clone.onPRBranch ? chip('on branch', 'blue') : '')
         + chips
         + `<div class="dlg-actions" style="width:100%;margin-top:4px">${actions}</div>`
+        + worktree
       + `</li>`
       + (clone.dirty ? `<div class="dlg-dirty-files">${escapeHtml(clone.changedFiles.join('\n'))}</div>` : '')
   );
@@ -105,7 +114,7 @@ export function repoPicker(data: PickerData): string {
     const mine = data.clones.map((clone, n) => ({ clone, n })).filter(({ clone }) => onHost(clone.path) === host);
     const target = data.cloneTargets.find((addr) => onHost(addr) === host);
     const here = branch && several && target
-      ? ` <button class="dlg-btn" data-testid="dlg-clone-here" data-on:click="${attr(`$clonePath = ${jsString(target)}; $_newClone = true`)}">New clone here…</button>`
+      ? ` <button class="dlg-btn" data-testid="dlg-clone-here" data-on:click="${attr(`$clonePath = ${jsString(target)}; $_treeFrom = ''; $_newClone = true`)}">New clone here…</button>`
       : '';
     return (
       // The box takes the machine's colour (hostClass): its border is drawn in it.
@@ -148,7 +157,7 @@ export function repoPicker(data: PickerData): string {
 
   const newCloneBtn = branch && !several && (
     `<button class="dlg-btn" id="dlg-new-clone-btn" data-testid="dlg-new-clone"`
-      + ` data-show="!$_newClone" data-on:click="$_newClone = true">New clone…</button>`
+      + ` data-show="!$_newClone" data-on:click="$_treeFrom = ''; $_newClone = true">New clone…</button>`
   );
 
   // Both states are in the dialog, and the page picks one: the result shows only

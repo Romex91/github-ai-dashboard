@@ -37,6 +37,8 @@ export interface DashItem extends GithubItem {
   isIssue?: boolean;
   /** PR state, lowercased. 'merged' is synthesised — the API reports it closed. */
   state?: string;
+  /** What happened on it, as GitHub last told: there before the AI's answer, and whether or not one comes. */
+  _happenings?: Happening[];
   /** The AI's answer. Absent until judged, and dropped when the row moves on. */
   ai?: AiVerdict;
   /**
@@ -546,18 +548,17 @@ export interface DashEvent extends Omit<Happening, 'at'> {
   review?: string;
   /** I marked it as read: it is listed under the read ones. */
   read: boolean;
-  /** What the AI made of it: whether it needs me (`needsMe`), or why my review was asked for (`reviewReason`). Absent until it answered. */
+  /** What the AI made of it: whether it needs me. Never there on a review request, which always does. */
   judged?: EventJudgement;
 }
 
-/** What `needsMe` or `reviewReason` answered about one event. */
+/** What `needsMe` answered about one event. */
 export interface EventJudgement {
-  prompt: 'needsMe' | 'reviewReason';
-  /** `needsMe`: an action is expected from me. One that expects none is listed apart, under "classified by AI as unimportant", and pops up nothing. Always true for a review request. */
+  /** An action is expected from me. One that expects none is listed apart, under "classified by AI as unimportant", and pops up nothing. */
   important: boolean;
-  /** `needsMe`: the action expected from me, or why there is none. `reviewReason`: why my review was asked for. */
+  /** The action expected from me, or why there is none. */
   text: string;
-  /** `needsMe`, on a comment or a review: the conversation it belongs to, as a correspondence row quotes it; empty otherwise. */
+  /** On a comment or a review: the conversation it belongs to, as a correspondence row quotes it; empty otherwise. */
   thread: CorrespondenceEntry[];
   /** The AI could not be asked, or failed: the event is shown, and the detail went to the dev console. */
   failed?: boolean;
@@ -661,13 +662,12 @@ export const MANUAL_REVIEW = 'Review PR manually';
  * - `terminalName`: the model that names a tmux terminal
  * - `artifacts`: what the agents working in a checkout are told to attach — the user's part of the installed skill
  * - `needsMe`: whether a notification expects an action from me
- * - `reviewReason`: why my review was asked for, in a review request's notification
  */
 /** The stop hook's checks, one prompt each: CHECKS in the skill's scripts/hooks/checks.ts names the same ids (check-invariants holds them equal). */
 export const CHECK_PROMPT_IDS = ['stopUnanswered', 'stopNeeds', 'stopStalling', 'stopAttachmentRequired', 'stopCoopWrite', 'reportDecision'] as const;
 export type CheckPromptId = typeof CHECK_PROMPT_IDS[number];
 export const isCheckPrompt = (id: string): id is CheckPromptId => (CHECK_PROMPT_IDS as readonly string[]).includes(id);
-export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'askHook', ...CHECK_PROMPT_IDS, 'needsMe', 'reviewReason'] as const;
+export const PROMPT_IDS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'nextSteps', 'reviewSteps', 'terminalName', 'artifacts', 'askHook', ...CHECK_PROMPT_IDS, 'needsMe'] as const;
 export type PromptId = typeof PROMPT_IDS[number];
 /** A prompt a plugin declared (shared/plugin.ts): `plugin_<plugin>_<its id>`, letters, digits and `_` only, so it is a signal key like the others. */
 export type PluginPromptId = `plugin_${string}`;
@@ -697,9 +697,9 @@ export type ModelName = typeof MODELS[number];
  * Every question the dashboard puts to claude, each with a model of its own:
  * the four row judges, the in-depth judge (with its next steps), the status
  * updates read from a checkout's terminals, the terminal namer, the guess
- * behind a `bad` button, and the two that read a notification.
+ * behind a `bad` button, and the one that reads a notification.
  */
-export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'stallCheck', 'terminalName', 'badRule', 'needsMe', 'reviewReason'] as const;
+export const AI_JOBS = ['prStatus', 'prCorrespondence', 'issueStatus', 'issueCorrespondence', 'deepJudge', 'stallCheck', 'terminalName', 'badRule', 'needsMe'] as const;
 export type AiJob = typeof AI_JOBS[number];
 
 /** One model picker: which question, what the dialog calls it, and the model it is sent to now. */
@@ -814,6 +814,8 @@ export interface Artifact {
   task?: string;
   /** Set with `task`. */
   taskState?: 'pending' | 'done' | 'cancelled';
+  /** The user's message a task was asked in. None for one its agent listed itself. */
+  taskWords?: string;
   /** A decision report's chat starts here (ISO time): `report ask` found its earlier lines about another decision. Empty: from its first version. */
   chatSince: string;
 }
@@ -842,10 +844,12 @@ export interface NextAsk {
 export interface PickState {
   /** The decision, the same for all its versions: what the user typed and did not send is kept under it, so a new version opens with it. */
   decision: string;
+  /** Its project's nickname: the page's tab reads `<project>:<question>`. */
+  project: string;
   /** A question entered on this report is still waiting for its response. */
   questionPending?: boolean;
   state: 'pending' | 'answered' | 'replaced' | 'ended' | 'stopped';
-  /** The user answered here, and the agent, free then, has not said yet what is next. */
+  /** The user answered here, and the agent has not said yet what is next. After a pick without words, only of an agent that was free then. */
   held: boolean;
   /** What the agent said last to the words the user typed here, its first lines: shown where the page waits for the next question. */
   reply: string;
@@ -864,6 +868,8 @@ export interface ReportChat {
   /** As PickState's. */
   decision: string;
   pending: boolean;
+  /** As PickState's: the agent's answer is a few seconds away. */
+  held: boolean;
   posts: QuestionThread['posts'];
 }
 
@@ -926,6 +932,8 @@ export interface BranchChoice {
 
 /** What a checkout row's "change branch" dialog offers: the branch it is on (null when detached), and every other it could be on. */
 export interface CheckoutBranches {
+  /** Where a new worktree would go, as a clone address: the dialog suggests it, and the user may change it. */
+  worktreeAt: string;
   current: string | null;
   branches: BranchChoice[];
 }
@@ -980,9 +988,8 @@ export interface TmuxSession {
 
 /**
  * What checking another branch out in a checkout would end: its stretch of
- * work. Asked about before anything is done, in two dialogs: the terminals
- * while one is open or the agents wrote to their log, then the artifacts while
- * there are any.
+ * work. Asked about once, before anything is done, while a terminal is open, the
+ * agents wrote to their log, or there are artifacts.
  */
 /**
  * What a branch change does with one part of the stretch of work in the
@@ -992,9 +999,8 @@ export interface TmuxSession {
 export type LeaveWork = 'ask' | 'end' | 'keep';
 
 /**
- * A branch change's two questions, each asked in a dialog of its own: the
- * terminals with the agents' log, statuses and TODO list; then the artifacts
- * with their reports.
+ * A branch change's one question, answered in two parts: the terminals with
+ * the agents' log, statuses and TODO list; the artifacts with their reports.
  */
 export interface BranchLeave {
   terminals: LeaveWork;
@@ -1002,8 +1008,6 @@ export interface BranchLeave {
 }
 
 export interface StretchOfWork {
-  /** Which of BranchLeave's questions this is. */
-  ask: keyof BranchLeave;
   /** Open tmux sessions: they are killed. */
   sessions: TmuxSession[];
   /** How many artifacts are attached: they are deleted. */

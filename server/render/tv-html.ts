@@ -64,7 +64,7 @@ export function buildTvHtml(view: TvView): string {
         + columnWidthStyle(tray.columnWidths)
       + `</head>`
       // The signals the drawings it borrows read, as on the tray page.
-      + `<body class="tv"${view.zoom ? ` style="--tv-zoom:${view.zoom}"` : ''} data-signals="{_reload: false, _promptOpen: false, _termOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}">`
+      + `<body class="tv"${view.zoom ? ` style="--tv-zoom:${view.zoom}"` : ''} data-signals="{_reload: false, _promptOpen: false, _termOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _treeFrom: '', _goTo: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', coPath: '', _coTree: '', _coTreeNew: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(activity._termActive)}', _termFrozen: '${attr(activity._termFrozen)}'}">`
         + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="$_reload && location.reload()"></div>`

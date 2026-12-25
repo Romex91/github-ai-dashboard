@@ -174,7 +174,7 @@ export const PROMPT_CSS = `
         .prompt-link { cursor:pointer;color:#58a6ff;font-size:11px;border:1px solid #30363d;border-radius:4px;padding:1px 8px;white-space:nowrap; }
         .prompt-link:hover { border-color:#58a6ff; }
         /* 90% of the screen's width, nearly all its height. */
-        .prompt-modal { position:fixed;inset:2vh 5vw;width:auto;height:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;z-index:400;display:flex;flex-direction:column;gap:8px;font-size:12px;color:#c9d1d9; }
+        .prompt-modal { position:fixed;inset:2vh 5vw;width:auto;height:auto;overflow-y:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;z-index:400;display:flex;flex-direction:column;gap:8px;font-size:12px;color:#c9d1d9; }
         .prompt-modal:empty { display:none; }
         .prompt-head { display:flex;align-items:center;gap:8px; }
         .prompt-title { flex:1;font-size:15px;font-weight:600;color:#e6edf3; }

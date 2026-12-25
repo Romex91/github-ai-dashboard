@@ -458,19 +458,6 @@ The detail of the open item:
 - reason: one short sentence: the input required from me, or why none is. Prefix usernames with @.
 - thread: for a comment or a review, the conversation it belongs to, from where it started, in order: who said what, each in short. Empty for anything else.`,
   },
-  reviewReason: {
-    title: 'Why my review was requested',
-    usedBy: 'writes the line of every "review requested" notification in the tray',
-    placeholders: ['username'],
-    onSave: 'Saving changes how the next review requests are explained. Notifications already shown keep their text.',
-    builtIn: `Say why my review, @{username}, was asked for on this pull request, so I can tell at a glance how much it needs me.
-
-- Say who asked and how: by name, through a team of mine (write the team as @org/team), or because the diff touches files I or my team own.
-- If GitHub cannot merge it until I or my team approve (review decision REVIEW_REQUIRED or merge state BLOCKED, and the pending review is mine or my team's), say that the merge is blocked on my review.
-- If they want my eyes in particular — they asked me by name, or the description or a comment names me or asks for what I know — say so, and what they want me to look at.
-- If any member of a team could give it and nothing points at me, say that.
-- The line is shown after "Review requested because ": start in lower case, one sentence.`,
-  },
   artifacts: {
     title: 'What agents attach as artifacts',
     usedBy: 'every AI agent working in a checkout — it is part of the github-ai-dashboard-superpowers skill they read, and decides what turns up in the Artifacts column',

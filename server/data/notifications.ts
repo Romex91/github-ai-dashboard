@@ -4,15 +4,15 @@
 // times GitHub gives them), so it is the same list whenever it is read: right
 // after an install, after a restart, after the server was down.
 //
-// Each is read by an AI before it is listed (event-judge.ts): is an action
-// expected from me because of it, or — for a review request — why was my
-// review asked for. The questions go one at a time, newest first.
+// A review request is listed at once: my review was asked for, so I need to
+// review. Every other one is read by an AI first (event-judge.ts): is an action
+// expected from me because of it? The questions go one at a time, newest first.
 //
 // Two things are kept that GitHub does not hold, in data/notifications.json,
 // by each notification's key: that I marked it as read, and what the AI
 // answered about it.
 import { readJson, writeJson } from '../lib/json-file.ts';
-import { judgeEvent, withoutDiff, type EventData, type EventPrompt } from './event-judge.ts';
+import { judgeEvent, withoutDiff, type EventData } from './event-judge.ts';
 import { namesMe, type Me } from './happenings.ts';
 import { KIND_OF, type DashEvent, type DashItem, type EventJudgement, type Happening, type HappeningKind, type ReadMark } from '../../shared/types.ts';
 
@@ -25,7 +25,7 @@ const WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 interface Kept { at: number; read?: true; judged?: EventJudgement }
 
 /** A question for the AI about one notification. */
-interface Question { key: string; at: number; prompt: EventPrompt; data: EventData; what: string }
+interface Question { key: string; at: number; data: EventData; what: string }
 
 export class Notifications {
   private readonly file: string;
@@ -41,33 +41,39 @@ export class Notifications {
   }
 
   /**
-   * Every notification on `rows`, newest first. One the AI has not answered
-   * about yet is not among them: it is asked now, and listed once it answered.
+   * Every notification on `rows`, newest first. A review request is always
+   * among them. Any other the AI has not answered about yet is not: it is asked
+   * now, and listed once it answered.
    */
   list(rows: Iterable<DashItem>, me: Me, now = Date.now()): DashEvent[] {
     const found: DashEvent[] = [];
     const questions: Question[] = [];
+    const requested = new Set<string>();
     const seen = new Set<string>();
     const all = [...rows];
     const myPRs = new Set(all.filter((row) => row.section === 'mine').map((row) => row.html_url));
     for (const row of all) {
       // A checkout row repeats a PR that has a row of its own; a PR in two lists is one PR.
-      if (row.section === 'checkout' || !row.ai || seen.has(row.html_url)) continue;
-      seen.add(row.html_url);
-      for (const { at: iso, ...happening } of [...commentsOn(row, me), ...othersOn(row, myPRs.has(row.html_url))]) {
+      if (row.section === 'checkout') continue;
+      const requests = requested.has(row.html_url) ? [] : requestsOn(row);
+      if (requests.length) requested.add(row.html_url);
+      const read = row.ai && !seen.has(row.html_url) ? [...commentsOn(row, me), ...othersOn(row, myPRs.has(row.html_url))] : [];
+      if (row.ai) seen.add(row.html_url);
+      for (const { at: iso, ...happening } of [...requests, ...read]) {
         const at = Date.parse(iso);
         if (now - at > WINDOW_MS) continue;
         const key = `${row.html_url} ${happening.what} ${iso} ${happening.by ?? ''}`;
         const kept = this.kept[key];
         const event: DashEvent = {
           ...happening, key, at, kind: KIND_OF[happening.what], section: row.section, repo: row.repo, number: row.number, title: row.title,
-          read: kept?.read === true, ...(kept?.judged && { judged: kept.judged }),
+          read: kept?.read === true,
         };
+        if (event.what === 'review-requested') { found.push(event); continue; }
         if (!kept?.judged) {
-          if (!this.asked.has(key)) questions.push({ key, at, prompt: questionOf(event), what: `${row.repo}#${row.number}`, data: dataOf(event, row, me) });
+          if (!this.asked.has(key)) questions.push({ key, at, what: `${row.repo}#${row.number}`, data: dataOf(event, row, me) });
           continue;
         }
-        found.push(event);
+        found.push({ ...event, judged: kept.judged });
       }
     }
     this.ask(questions);
@@ -109,9 +115,9 @@ export class Notifications {
     const question = this.waiting.shift();
     this.asking = !!question;
     if (!question) return;
-    const judged = await judgeEvent(question.key, question.prompt, question.data, question.what).catch((err: unknown): EventJudgement => {
+    const judged = await judgeEvent(question.key, question.data, question.what).catch((err: unknown): EventJudgement => {
       console.error(`Notification about ${question.what} shown without its AI reading:`, err);
-      return { prompt: question.prompt, important: true, text: '', thread: [], failed: true };
+      return { important: true, text: '', thread: [], failed: true };
     });
     this.keep(question.key, question.at, { judged });
     this.save();
@@ -133,10 +139,18 @@ function commentsOn(row: DashItem, me: Me): Dated[] {
     }));
 }
 
-/** Everything else that happened on `row`: requests, assignments, merges, CI… */
+/** The requests for my review on `row`, straight from GitHub: there whether or not the AI has read the row. */
+function requestsOn(row: DashItem): Dated[] {
+  return (row._happenings ?? row.ai?.happenings ?? [])
+    .filter((happening) => happening.what === 'review-requested')
+    .map((happening) => ({ ...happening, url: row.html_url, body: '' }));
+}
+
+/** Everything else that happened on `row`: assignments, merges, CI… */
 function othersOn(row: DashItem, mine: boolean): Dated[] {
   const happenings = row.ai!.happenings;
   return happenings
+    .filter((happening) => happening.what !== 'review-requested')
     // A merge closes the PR too: that close is the merge.
     .filter((happening) => happening.what !== 'closed' || !happenings.some((other) => other.what === 'merged'))
     // Someone pushing to my PR is news; a push to anyone else's is theirs (a stack rebased is a push to each of its PRs).
@@ -144,14 +158,8 @@ function othersOn(row: DashItem, mine: boolean): Dated[] {
     .map((happening) => ({ ...happening, url: row.html_url, body: '' }));
 }
 
-/** Which question a notification is asked before it is listed: why my review was asked for, or whether it needs me. */
-export function questionOf(event: DashEvent): EventPrompt {
-  return event.what === 'review-requested' ? 'reviewReason' : 'needsMe';
-}
-
 /** What the AI is shown about `event`: its row as the status judge read it, and what happened. */
 export function dataOf(event: DashEvent, row: DashItem, me: Me): EventData {
-  if (questionOf(event) === 'reviewReason') return { username: me.login, context: withoutDiff(row.ai!.prContext), happened: '' };
   const whose = row.section === 'mine' ? 'On my PR' : `On @${row.author}'s ${row.html_url.includes('/pull/') ? 'PR' : 'issue'}, not mine`;
   return { username: me.login, context: withoutDiff(row.ai!.prContext), happened: `${whose}:\n${happened(event)}` };
 }

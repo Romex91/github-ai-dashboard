@@ -17,12 +17,11 @@ export interface ReportChatPage extends ReportChat {
 }
 
 /** The chat page. Its reply, once the dashboard took it, tells the report (reportChatSent). */
-export function reportChatPage({ checkout, id, key, decision, posts, pending, query }: ReportChatPage): string {
+export function reportChatPage(page: ReportChatPage): string {
+  const { checkout, id, key, decision, pending, query } = page;
   // What is typed is kept in the tab until it is sent: a reload (the dashboard restarted) or a new version of the decision puts it back,
   // with the cursor after it. Sent, the box empties and so does the draft.
   const draft = chatDraftKey(decision);
-  // The report is told first, so its own stream does not take the decision's end for an answer from elsewhere.
-  const send = `window.parent.postMessage({ghd: 'chat-sending'}, '*'), @post('${href('/api/report-chat', { checkout, id, key }, query)}', {filterSignals: {include: /^_chatWords$/, exclude: /^$/}})`;
   return '<!DOCTYPE html>\n' + (
     `<html lang="en"><head>`
       + `<script src="/public/error-banner.ts"></script>`
@@ -33,16 +32,25 @@ export function reportChatPage({ checkout, id, key, decision, posts, pending, qu
     + `<body data-signals="{_chatWords: sessionStorage.getItem(${attr(JSON.stringify(draft))}) || '', _streamError: null}"`
       + ` data-effect="${attr(`$_chatWords ? sessionStorage.setItem(${JSON.stringify(draft)}, $_chatWords) : sessionStorage.removeItem(${JSON.stringify(draft)})`)}">`
       + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
-      // The report sizes its frame to what this holds: told now and whenever the box under the posts grows.
+      // The report sizes its frame to what this holds: told now and whenever the box over the posts grows.
       // And that the user is typing: it opens nothing over them then.
       + `<div class="q-modal qa-page" data-testid="report-chat" data-on:input="${attr(`window.parent.postMessage({ghd: 'chat-typing'}, '*')`)}" data-init="${attr(`new ResizeObserver(() => window.parent.postMessage({ghd: 'chat-height', h: [...el.children].reduce((sum, part) => sum + part.scrollHeight, 0) + 16}, '*')).observe(el)`)}">`
-        + threadView(null, posts, pending ? { send, signal: '_chatWords', hint: 'Ask, or ask for a change…' } : null, 'Nothing said about earlier versions.')
+        + reportChatThread(page)
       + `</div>`
+      // The report's stream says that something was said: the thread is drawn again in place. Loaded again, the page went blank and changed its height twice.
+      + `<div hidden data-on:message__window="${attr(`evt.source === window.parent && evt.data?.ghd === 'chat-refresh' && @get('${href('/api/report-chat', { checkout, id, key }, query)}', {filterSignals: {include: /^$/}})`)}"></div>`
       + `<div id="chat-sent"></div>`
       + (pending ? `<div hidden data-init="${attr(`$_chatWords && document.querySelector('textarea').focus()`)}"></div>` : '')
       + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
     + `</body></html>`
   );
+}
+
+/** The box to write in while the decision waits for a pick, then the wait for the agent, the page's only one, then what was said, the newest first (the user, 2026-12-24 and 25): drawn with the page, and again as that changes. */
+export function reportChatThread({ checkout, id, key, posts, pending, held, query }: ReportChatPage): string {
+  // The report is told first, so its own stream does not take the decision's end for an answer from elsewhere.
+  const send = `window.parent.postMessage({ghd: 'chat-sending'}, '*'), @post('${href('/api/report-chat', { checkout, id, key }, query)}', {filterSignals: {include: /^_chatWords$/, exclude: /^$/}})`;
+  return `<div id="report-chat-thread">${threadView(null, posts, pending ? { send, signal: '_chatWords', hint: 'Ask, or ask for a change…' } : null, 'Nothing said about earlier versions.', '', '', true, held)}</div>`;
 }
 
 /** The dashboard took the words: the report around this page shows them sent, and waits for the next question. */
@@ -58,7 +66,7 @@ function chatDraftKey(decision: string): string {
 // The report's look, not the dashboard's: the column stands among the report's dark columns, with no frame of its own.
 const CHAT_CSS = `
         body { margin: 0; background: #0d1117; color: #e6edf3; font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
-        /* As tall as what it holds, up to the frame: then the posts scroll, the box under them stays. */
+        /* As tall as what it holds: the report's scroll bar moves it. */
         .qa-page { position: static; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; padding: 0; background: #0d1117; color: #e6edf3; display: flex; flex-direction: column; }
         .qa-page .qa { flex: none; overflow: visible; max-width: none; margin: 0; font-size: 14px; }
         .qa-page .qa-a + .qa-a { border-top-color: #30363d; }
@@ -67,7 +75,9 @@ const CHAT_CSS = `
         .qa-page .md code, .qa-page .md pre { background: #161b22; }
         .qa-page .qa-empty, .qa-page .qa-version, .qa-page .qa-keys { color: #8b949e; }
         .qa-page .qa-empty { margin: 0 0 8px; }
-        .qa-page .qa-reply { flex: none; margin-top: 8px; }
+        .qa-page .qa-reply { flex: none; margin-top: 0; }
+        .qa-page .qa-keys { margin-bottom: 14px; }
+        .qa-page .qa-wait { gap: 12px; margin: 0 0 14px; padding: 12px 14px; color: #e3b341; background: #272115; border: 2px solid #9e6a03; border-radius: 10px; font-size: 15px; font-weight: 600; }
         .qa-page .qa-reply textarea { background: #0d1117; color: #e6edf3; border-color: #30363d; font-size: 14px; }
         .qa-page .qa-keys { flex: none; }
 `;

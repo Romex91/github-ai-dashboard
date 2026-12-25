@@ -155,5 +155,5 @@ const HOST_CSS = `
         .hl-of { color: #6e7681; }
         .hl-bar { position: relative; display: inline-block; width: 200px; height: 18px; border-radius: 4px; background: #21262d; overflow: hidden; }
         .hl-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; opacity: .45; background: #3fb950; transition: width .6s ease; }
-        .hl-fill[data-tone=warn] { background: #d29922; } .hl-fill[data-tone=bad] { background: #f85149; } .hl-fill[data-tone=none] { background: transparent; }
+        .hl-fill[data-tone=warn] { background: #715a28; opacity: 1; } .hl-fill[data-tone=bad] { background: #f85149; } .hl-fill[data-tone=none] { background: transparent; }
         .hl-in { position: relative; display: block; line-height: 18px; padding: 0 7px; white-space: nowrap; color: #c9d1d9; }`;

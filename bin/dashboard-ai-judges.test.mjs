@@ -213,15 +213,14 @@ async function session({ smoke, root, home, server, query, bashPane, begin, note
   await helper('stall-check', input => input.includes('Decide whether the work here has stalled'), verdict);
   note('The checkout’s row shows', verdict().stalled ? `Stalled... ${verdict().nextStep || verdict().status}` : verdict().status);
 
-  begin('Notifications are judged before they pop up');
+  begin('A review request pops up at once, the other notifications once they are judged');
   const popups = async () => JSON.parse(await request('GET', query('/api/notifications', { since: '0' }))).notifications;
   await popups();
   const kept = () => (existsSync(join(root, 'dashboard/data/notifications.json')) ? Object.values(JSON.parse(readFileSync(join(root, 'dashboard/data/notifications.json'), 'utf8'))) : []);
-  const judged = () => kept().filter(each => each.judged).length === 4;
+  const judged = () => kept().filter(each => each.judged).length === 3;
   const needsMe = (item, happened) => input => input.startsWith('You read one thing that happened on GitHub') && input.includes(`Title: ${item.title}\n`) && input.split('# What happened')[1].includes(happened);
   await helper('comment-on-my-pull-request', needsMe(mine, '@sam'), judged);
   await helper('failed-checks-on-my-pull-request', needsMe(mine, 'checks of my PR'), judged);
-  await helper('review-request', input => input.startsWith('You explain a GitHub review request'), judged);
   await helper('comment-between-others', needsMe(mentioned, '@kim'), judged);
   assert.ok(kept().every(each => !each.judged.failed), 'A notification was not judged');
   note('The desktop pops up', (await popups()).map(({ title, body }) => `${title}\n${body}`).join('\n\n') || 'Nothing.');

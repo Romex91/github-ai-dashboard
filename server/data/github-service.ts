@@ -16,6 +16,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
+import { normalize } from 'node:path/posix';
 import { coalesce, gh, daysSince, retryUnreachable, runCmd, runIn, shOn } from '../lib/helpers.ts';
 import { forgetReach, onReach, reachOf } from '../lib/ssh-reach.ts';
 import { machineName, setMachineName, thisMachineName } from './machine-name.ts';
@@ -68,6 +69,8 @@ import {
 } from './github-api.ts';
 
 const REFRESH_MS = 15 * 60 * 1000;
+/** Lists younger than this are not searched again when a page is opened: a pass is 8 of the 30 searches GitHub gives a minute. */
+const RELOAD_SEARCH_MS = 30 * 1000;
 /** How long a host whose walk failed waits before it is walked again (walkAgainLater). */
 const UNREACHABLE_WALK_MS = 30 * 1000;
 /**
@@ -80,7 +83,8 @@ const SAVED_LISTS = new URL('../../data/github-lists.json', import.meta.url).pat
 const SAVED_TURN_STALLS = new URL('../../data/turn-stalls.json', import.meta.url).pathname;
 /** A kept stall verdict older than this is of a turn long gone. */
 const TURN_STALL_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-type SavedLists = Partial<Record<PeriodValue, { at: number; lists: Lists }>>;
+interface FoundLists { at: number; lists: Lists }
+type SavedLists = Partial<Record<PeriodValue, FoundLists>>;
 /**
  * Every row's verdict, by rowKey. A verdict is three to five GitHub calls (the
  * PR, its diff, its review threads; for a checkout also the PR on its branch
@@ -337,12 +341,20 @@ const HOLD_MS = 10_000;
 /** One terminal's decisions in one checkout: a chain. */
 const chainKey = (addr: string, { terminalId }: Artifact): string => `${addr}\n${terminalId}`;
 
+/** A fetch from origin that fails is run this many times in all, this long apart. */
+const FETCH_TRIES = 3;
+const FETCH_RETRY_MS = 1000;
+
 export class GithubService {
   /** One search pass per period. The selector changes it, and a test run can sit on a period of its own. */
   lists = new Map<PeriodValue, Lists>();
   /** When a page last asked for each period — see refreshAll. */
   asked = new Map<PeriodValue, number>();
   loading = new Map<string, Promise<void>>();
+  /** The searches under way, by period: a refresh and an opened page share one. */
+  private searching = new Map<string, Promise<FoundLists>>();
+  /** When a row last joined or left each period's lists: an open page draws them again. */
+  private listsMoved = new Map<PeriodValue, number>();
   clones: CloneIndex = new Map();
   /**
    * Every ssh host any data directory is connected to, by name, as its last
@@ -409,7 +421,7 @@ export class GithubService {
   /** Decision pages that answered and wait for their checkout's next question (waitNextAsk). */
   /** How many answers `pick` took: a read of the artifacts that one overtook is thrown away. */
   private answersGiven = 0;
-  private askWaiters = new Set<{ addr: string; after: string; send: (next: NextAsk) => void }>();
+  private askWaiters = new Set<{ addr: string; fits: (each: Artifact) => boolean; send: (next: NextAsk) => void }>();
   private heldSids = new Map<string, string>();
   private shownSids = new Set<string>();
   private readonly startedAt = Date.now();
@@ -562,8 +574,8 @@ export class GithubService {
     return coalesce(this.loading, period, async () => {
       const saved = reuseSaved ? readJson<SavedLists>(SAVED_LISTS, {})[period] : undefined;
       const restored = saved ?? null;
-      const [lists, clones, , , updateInfo] = await Promise.all([
-        restored ? restored.lists : fetchLists(sinceFor(period)),
+      const [found, clones, , , updateInfo] = await Promise.all([
+        restored ?? this.search(period),
         buildCloneIndex(),
         this.walkRemotes(),
         // A machine that is watched has its skills scanned as they change; the others here.
@@ -580,19 +592,52 @@ export class GithubService {
       // of this wait found lists with no fetchedAt and answered 500.
       await this.scanArtifacts();
       await this.scanTerminals();
-      this.lists.set(period, lists);
       this.updateInfo = updateInfo;
-      this.username = lists.username;
-      this.teams = lists.teams;
-      this.fetchedAt = restored ? restored.at : Date.now();
-      if (!restored) writeJson(SAVED_LISTS, { ...readJson<SavedLists>(SAVED_LISTS, {}), [period]: { at: this.fetchedAt, lists } });
-      this.prune();
-      this.fillClones();
+      this.takeLists(period, found);
       const repos = [...new Set([...this.rows.values()].map((row) => row.repo.split('/').pop()!))];
       this.repoColors = updateRepoColors(repos);
       // Not awaited: the lists are published without waiting for an AI. A tab shows the repo's name until it answers.
       this.nicknaming = this.nicknaming.then(() => updateRepoNicknames(repos)).then((nicknames) => { this.repoNicknames = nicknames; }, reportFailure);
     });
+  }
+
+  /** One search pass, its answer with the time it came. */
+  private search(period: PeriodValue): Promise<FoundLists> {
+    return coalesce(this.searching, period, async () => {
+      const found = { lists: await fetchLists(sinceFor(period)), at: Date.now() };
+      writeJson(SAVED_LISTS, { ...readJson<SavedLists>(SAVED_LISTS, {}), [period]: found });
+      return found;
+    });
+  }
+
+  /** `found` are `period`'s lists from here on, unless a later search is already in. */
+  private takeLists(period: PeriodValue, { at, lists }: FoundLists): void {
+    const listed = (): string => (this.lists.has(period) ? this.listedRows([period]).map(rowKey).sort().join('\n') : '');
+    if (this.lists.has(period) && at < (this.fetchedAt ?? 0)) return;
+    const before = listed();
+    this.lists.set(period, lists);
+    this.username = lists.username;
+    this.teams = lists.teams;
+    this.fetchedAt = at;
+    if (listed() !== before) this.listsMoved.set(period, Date.now());
+    this.prune();
+    this.fillClones();
+  }
+
+  /**
+   * The user opened or reloaded the dashboard: GitHub is searched now, and the
+   * rows that are due are judged. The page does not wait for it: what joined or
+   * left the lists reaches it over its stream (listsMovedSince). The machines
+   * and their checkouts are not walked: they are watched.
+   */
+  async searchAgain(period: PeriodValue): Promise<void> {
+    if (Date.now() - (this.fetchedAt ?? 0) < RELOAD_SEARCH_MS || this.searching.has(period)) return;
+    await this.search(period).then((found) => { this.takeLists(period, found); return this.sweep(); }).catch(reportFailure);
+  }
+
+  /** Whether a row joined or left `period`'s lists after `since`. */
+  listsMovedSince(since: number, period: PeriodValue): boolean {
+    return (this.listsMoved.get(period) ?? 0) > since;
   }
 
   /**
@@ -1832,16 +1877,23 @@ export class GithubService {
     return { addr, artifact: row.artifact, terminated: row.terminated };
   }
 
+  /** The project of the checkout at `addr` as a tab's title names it: its repo's nickname, its name until it has one, its folder while the checkout is not listed. */
+  projectOf(addr: string): string {
+    const repo = this.checkoutOf(addr)?.repo.split('/').pop();
+    return repo ? this.repoNicknames[repo.toLowerCase()] ?? repo : folderOf(addr);
+  }
+
   /** What a decision report's page shows: whether it takes a pick. */
   pickState(checkout: string, id: string, key: string): PickState {
     const { addr, artifact, terminated } = this.askedReport(checkout, id, key);
     const state = this.askState(artifact, terminated);
     return {
       decision: decisionOf(artifact),
+      project: this.projectOf(addr),
       state,
       questionPending: artifact.chatQuestion ? !terminated && !this.artifacts.some(row =>
         row.addr === addr && row.artifact.terminalId === artifact.terminalId && row.artifact.questionId === `chat-${id}`) : undefined,
-      held: !artifact.busy && this.isHeld({ addr, artifact }),
+      held: this.answersSoon(addr, artifact),
       reply: this.lastReply(addr, artifact),
       pendingHere: this.askedDecisions(addr).length,
       // The page's tab icon. A decision waiting for its pick is red, blocked by the user, whatever the checkout's
@@ -1850,6 +1902,11 @@ export class GithubService {
       answer: artifact.answer,
       newest: artifact.versions,
     };
+  }
+
+  /** Words sent wait for their reply, a busy agent's too; a pick without words waits only for an agent that was free. */
+  private answersSoon(addr: string, artifact: Artifact): boolean {
+    return (artifact.chatQuestion || !artifact.busy) && this.isHeld({ addr, artifact });
   }
 
   /** What the agent said last to the words the user typed on this decision. */
@@ -1909,13 +1966,14 @@ export class GithubService {
         { who: 'agent' as const, version, text: (await artifactFile(addr, each.id, each.open)).toString('utf8'), at },
       ];
     }))).flat();
-    return { decision: decisionOf(artifact), pending: this.askState(artifact, terminated) === 'pending', posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
+    return { decision: decisionOf(artifact), pending: this.askState(artifact, terminated) === 'pending', held: this.answersSoon(addr, artifact), posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
   }
 
   /**
    * A decision page that was answered waits for its checkout's next question:
-   * `send` gets it once one is asked (at once, when one waits already). The
-   * returned function stops the wait (the page went away).
+   * `send` gets it once one is asked (at once, when one waits already). `own`:
+   * only a new version of its own decision. The returned function stops the
+   * wait (the page went away).
    */
   /**
    * A decision page's state, now and after every read of the artifacts that
@@ -1944,10 +2002,10 @@ export class GithubService {
     }
   }
 
-  waitNextAsk(checkout: string, id: string, key: string, send: (next: NextAsk) => void): () => void {
-    const { addr } = this.askedReport(checkout, id, key);
-    const waiter = { addr, after: id, send };
-    const now = this.askedDecisions(addr).find((each) => each.id !== id);
+  waitNextAsk(checkout: string, id: string, key: string, own: boolean, send: (next: NextAsk) => void): () => void {
+    const { addr, artifact } = this.askedReport(checkout, id, key);
+    const waiter = { addr, fits: (each: Artifact) => each.id !== id && (!own || decisionOf(each) === decisionOf(artifact)), send };
+    const now = this.askedDecisions(addr).find(waiter.fits);
     if (now) { send(this.nextAsk(addr, now)); return () => {}; }
     this.askWaiters.add(waiter);
     return () => this.askWaiters.delete(waiter);
@@ -1956,7 +2014,7 @@ export class GithubService {
   /** After a read of the artifacts: each waiting page whose checkout was asked something new gets it. */
   private tellAskWaiters(): void {
     for (const waiter of this.askWaiters) {
-      const next = this.askedDecisions(waiter.addr).find((each) => each.id !== waiter.after);
+      const next = this.askedDecisions(waiter.addr).find(waiter.fits);
       if (!next) continue;
       this.askWaiters.delete(waiter);
       waiter.send(this.nextAsk(waiter.addr, next));
@@ -2945,7 +3003,7 @@ export class GithubService {
     if (id && isPluginPrompt(id)) return promptDoc(id);
     const wanted = id ?? this.promptOf(item!);
     // A notification's question, around that notification: its row as the AI reads it, and the comment.
-    if (wanted === 'needsMe' || wanted === 'reviewReason') {
+    if (wanted === 'needsMe') {
       const row = event && this.rowOfEvent(event);
       if (!event || !row?.ai) return promptDoc(wanted);
       return promptDoc(wanted, { event: dataOf(event, row, { login: this.username, teams: this.teams }) });
@@ -3024,7 +3082,7 @@ export class GithubService {
   modelChanged(job: AiJob, model: string): void {
     models.set(job, model);
     // A stall check is asked again at the next ended turn: nothing to redo for it either.
-    if (job === 'terminalName' || job === 'badRule' || job === 'needsMe' || job === 'reviewReason' || job === 'stallCheck') return;
+    if (job === 'terminalName' || job === 'badRule' || job === 'needsMe' || job === 'stallCheck') return;
     this.promptChanged(job);
   }
 
@@ -3033,8 +3091,8 @@ export class GithubService {
     if (isPluginPrompt(id)) return;
     // The naming prompt is read when a terminal is named; no verdict was computed from it.
     if (id === 'terminalName') return;
-    // Nor from the notifications' two: the next notification is read with the new text, and one already shown keeps its answer.
-    if (id === 'needsMe' || id === 'reviewReason') return;
+    // Nor from the notifications' one: the next notification is read with the new text, and one already shown keeps its answer.
+    if (id === 'needsMe') return;
     // No verdict was computed from these either: they are part of the skill the agents and the hooks read, so that is installed again.
     if (id === 'artifacts' || id === 'askHook' || isCheckPrompt(id)) {
       this.skillsEdited();
@@ -3069,10 +3127,13 @@ export class GithubService {
       .filter((row) => all || !row.ai || Date.now() - row.ai.at > verdictTtl(row) || (row.section === 'mine' && row.ai.ci === 'pending') || this.pushDue(row))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     const total = due.length;
+    const started = Date.now();
     const worker = async (): Promise<void> => {
       for (let row = due.shift(); row; row = due.shift()) {
         // Stand down while a page is waiting on rows someone is looking at.
         while (this.live > 0) await idle(500);
+        // Another sweep, one an opened page started, got to it first.
+        if (!all && row.ai && row.ai.at > started) continue;
         await this.judge(row).catch((err: Error) => {
           console.error(`AI sweep failed for ${row!.repo}#${row!.number}:`, err.message);
         });
@@ -3179,31 +3240,49 @@ export class GithubService {
     this.setClones(item, [...(item.clones ?? []).filter((c) => c.path !== clonePath), { path: clonePath, shown: this.shownOf(clonePath), dirty: false, changedFiles: [], divergeStatus: null }]);
   }
 
-  /** The PR's branch in a new linked worktree at `path`, made from the clone at `from`: the same machine, sharing its commits. */
-  async createWorktree(item: DashItem, from: string, path: string): Promise<void> {
+  /** The PR's branch in a new linked worktree at `path`, made from the clone at `from`: the same machine, sharing its commits. Its address comes back. */
+  async createWorktree(item: DashItem, from: string, path: string): Promise<string> {
     this.requireConnected(from);
     const branch = item.ai?.branch;
     if (!branch) throw new Error('No branch to check out — cannot create a worktree.');
-    if (parseCloneAddr(from).host !== parseCloneAddr(path).host) throw new Error('A worktree is made on the machine of its clone.');
+    const at = this.worktreeAt(from, path);
     if (await hasOrigin(from)) await this.fetchOrigin(from);
-    await runIn(from, 'git', ['worktree', 'add', parseCloneAddr(path).path, branch], { timeout: WORKTREE_MS });
-    await this.rereadCheckout(path);
-    this.setClones(item, [...(item.clones ?? []).filter((c) => c.path !== path), { path, shown: this.shownOf(path), dirty: false, changedFiles: [], divergeStatus: null }]);
+    await runIn(from, 'git', ['worktree', 'add', parseCloneAddr(at).path, branch], { timeout: WORKTREE_MS });
+    await this.rereadCheckout(at);
+    this.setClones(item, [...(item.clones ?? []).filter((c) => c.path !== at), { path: at, shown: this.shownOf(at), dirty: false, changedFiles: [], divergeStatus: null }]);
+    return at;
   }
 
-  /** `branch` in a new linked worktree next to a checkout: the first free of `<its folder>_2`, `_3`, … `fresh`: a new branch, from origin's newest main or master; with no origin, from the checkout's commit. */
-  async branchWorktree(item: DashItem, branch: string, fresh: boolean): Promise<void> {
-    const addr = this.cloneAddr(item._checkoutPath ?? '');
-    if (!branch) throw new Error('No branch to create a worktree for.');
-    if (await hasOrigin(addr)) await this.fetchOrigin(addr);
+  /** The address the user typed for a new worktree of the checkout at `from`, as the walks would spell it. */
+  private worktreeAt(from: string, typed: string): string {
+    const { host, path } = parseCloneAddr(typed.trim());
+    if (host !== parseCloneAddr(from).host) throw new Error('A worktree is made on the machine of its clone.');
+    if (!path.startsWith('/')) throw new Error(`"${typed}" is not a full path: a worktree's folder starts with "/".`);
+    const folder = normalize(path).replace(/(?<=.)\/$/, '');
+    return host ? cloneAddr(host, folder) : folder;
+  }
+
+  /** Where a new worktree next to a checkout would go: the first free of `<its folder>_2`, `_3`, … */
+  private async freeWorktree(addr: string): Promise<string> {
     const { host, path } = parseCloneAddr(addr);
     const free = await runIn(addr, 'sh', ['-c', 'n=2; while [ -e "$1_$n" ]; do n=$((n+1)); done; printf %s "$1_$n"', 'sh', path.replace(/_\d+$/, '')], { reason: `a free folder next to ${addr}` });
+    return host ? cloneAddr(host, free) : free;
+  }
+
+  /** `branch` in a new linked worktree of a checkout, at `path`; its address comes back. `fresh`: a new branch, from origin's newest main or master; with no origin, from the checkout's commit. */
+  async branchWorktree(item: DashItem, branch: string, fresh: boolean, path: string): Promise<string> {
+    const addr = this.cloneAddr(item._checkoutPath ?? '');
+    if (!branch) throw new Error('No branch to create a worktree for.');
+    const at = this.worktreeAt(addr, path);
+    if (await hasOrigin(addr)) await this.fetchOrigin(addr);
+    const folder = parseCloneAddr(at).path;
     // Asked again after the fetch: the page may not have known yet of a branch on origin, and that one is opened, not started anew.
     const refs = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
     const exists = (await runIn(addr, 'git', ['for-each-ref', '--format=%(refname)', ...refs])).split('\n').some((ref) => refs.includes(ref.trim()));
     const start = fresh && !exists ? (await runIn(addr, 'git', ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/main', 'refs/remotes/origin/master'])).split('\n')[0]!.trim() || 'HEAD' : '';
-    await runIn(addr, 'git', start ? ['worktree', 'add', '--no-track', '-b', branch, free, start] : ['worktree', 'add', free, branch], { timeout: WORKTREE_MS });
-    await this.rereadCheckout(host ? cloneAddr(host, free) : free);
+    await runIn(addr, 'git', start ? ['worktree', 'add', '--no-track', '-b', branch, folder, start] : ['worktree', 'add', folder, branch], { timeout: WORKTREE_MS });
+    await this.rereadCheckout(at);
+    return at;
   }
 
   /**
@@ -3274,11 +3353,18 @@ export class GithubService {
    * branch clicked before it ended started a second one, which failed on the
    * first one's ref locks ("cannot lock ref") and took the checkout down with
    * it — most times, in a repository whose fetch takes ten seconds (2026-12-18).
+   *
+   * One that fails is tried again (the user, 2026-12-24): most failures were a ref lock of another fetch on
+   * the machine, or a connection that came back. The last try's error is the one the user reads.
    */
   private fetchOrigin(addr: string): Promise<void> {
     const running = this.fetching.get(addr);
     if (running) return running;
-    const fetch = runIn(addr, 'git', ['fetch', 'origin', '--prune', '--quiet']).then(() => undefined).finally(() => this.fetching.delete(addr));
+    const attempt = (left: number): Promise<void> => runIn(addr, 'git', ['fetch', 'origin', '--prune', '--quiet']).then(() => undefined, (err: unknown) => {
+      if (left === 1) throw err;
+      return new Promise<void>((resolve) => { setTimeout(resolve, FETCH_RETRY_MS); }).then(() => attempt(left - 1));
+    });
+    const fetch = attempt(FETCH_TRIES).finally(() => this.fetching.delete(addr));
     this.fetching.set(addr, fetch);
     return fetch;
   }
@@ -3310,24 +3396,20 @@ export class GithubService {
 
   /**
    * Check `branch` out in a clone. Another branch is another stretch of work,
-   * and what belongs to this one is asked about in two parts, each in a dialog
-   * of its own: the terminals with the agents' log, statuses and TODO list,
-   * then the artifacts. A part on `ask` that holds something comes back as the
-   * question, and nothing is done; `end` deletes it, `keep` carries it over.
+   * and what belongs to this one is asked about once, in two parts: the
+   * terminals with the agents' log, statuses and TODO list, and the artifacts.
+   * Parts on `ask` that hold something come back as the question, and nothing
+   * is done; `end` deletes a part, `keep` carries it over.
    */
   private async switchBranch(addr: string, branch: string, leave: BranchLeave): Promise<StretchOfWork | null> {
     const leaving = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() !== branch;
     // Before any question: git refuses a branch another worktree is on, whatever the answers.
     const holder = leaving ? (await this.worktrees(addr)).find((tree) => tree.branch === branch) : undefined;
     if (holder && !holder.gone) throw new Error(`${branch} is checked out in ${this.shownWorktree(holder.addr)}, and git lets only one worktree have a branch. Delete that worktree or change its branch first.`);
-    if (leaving && leave.terminals === 'ask') {
-      // The artifacts are counted too: their question comes next, and this one says so.
+    // Half an answer is none: nothing is deleted that the user was not asked about.
+    if (leaving && (leave.terminals === 'ask' || leave.artifacts === 'ask')) {
       const [sessions, log, artifacts] = await Promise.all([terminalsOf(addr), heldCooperation(addr), countArtifacts(addr)]);
-      if (sessions.length || log) return { ask: 'terminals', sessions, artifacts, log };
-    }
-    if (leaving && leave.artifacts === 'ask') {
-      const artifacts = await countArtifacts(addr);
-      if (artifacts) return { ask: 'artifacts', sessions: [], artifacts, log: false };
+      if (sessions.length || log || artifacts) return { sessions, artifacts, log };
     }
     if (await hasOrigin(addr)) await this.fetchOrigin(addr);
     // A worktree whose folder was deleted by hand keeps its branch taken until git is told.
@@ -3367,7 +3449,7 @@ export class GithubService {
     const names = [...new Set(refs.split('\n').filter(Boolean).map((ref) => ref.replace(/^refs\/(heads|remotes\/origin)\//, '')))].filter((name) => name !== 'HEAD');
     const head = (await runIn(addr, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
     const first = ['main', 'master'].filter((name) => names.includes(name));
-    return { current: head === 'HEAD' ? null : head, branches: [...first, ...names.filter((name) => !first.includes(name))].map(choice) };
+    return { worktreeAt: await this.freeWorktree(addr), current: head === 'HEAD' ? null : head, branches: [...first, ...names.filter((name) => !first.includes(name))].map(choice) };
   }
 
   /** A checkout row's "checkout" dialog picked a branch. What it would end comes back unchanged, for the user to agree to. */
@@ -3490,7 +3572,7 @@ export const githubService = new GithubService();
 const BAD_LABELS: Record<PromptId, string> = {
   prStatus: 'status', prCorrespondence: 'status', issueStatus: 'status', issueCorrespondence: 'status', deepJudge: 'status',
   nextSteps: 'TODO item', reviewSteps: 'TODO item', terminalName: 'terminal name', artifacts: 'artifact', askHook: 'refusal', stopUnanswered: 'refusal', stopNeeds: 'refusal', stopStalling: 'refusal', stopAttachmentRequired: 'refusal', stopCoopWrite: 'refusal', reportDecision: 'refusal',
-  needsMe: 'notification triage', reviewReason: 'review request reason',
+  needsMe: 'notification triage',
 };
 
 /** What names a decision through all its versions (PickState's `decision`). */

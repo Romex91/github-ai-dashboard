@@ -475,7 +475,7 @@ check('warm-cache lifts BOTH visreg gates, not just the ratio',
 // bundle's default `exclude: /(^|\.)_/` is the ONLY thing that keeps a signal in
 // the browser. A bare name is a checked exception: bare ONLY if the server
 // reads it back, and both directions are asserted.
-const BARE_OK = ['clonePath', 'sshHost', 'coBranch', 'projectName', 'projectHost'];
+const BARE_OK = ['clonePath', 'sshHost', 'coBranch', 'coPath', 'projectName', 'projectHost'];
 const sigDecl = (dashboard.match(/<body data-signals="\{([\s\S]*?)\}"`/) || [])[1] || '';
 const rootKeys = [...sigDecl.matchAll(/(?:^|,)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map((m) => m[1]);
 const leaked = rootKeys.filter((k) => !k.startsWith('_') && !BARE_OK.includes(k));
@@ -961,16 +961,18 @@ check('the installer appends one line to each present agent\'s global instructio
     // The sides are named once per report, with report option for every kind (a change's A and B too): no --left-/--right- flag
     // anywhere, no per-pair heading flag, and the page heads pairs and diffs with them.
     && /function changeSide\(a, r, key\)/.test(cli) && !/'(left|right)-(side|image|x|output-file)'/.test(cli) && !/\bpair\(a, r, slug\)/.test(cli) && !/'left-heading'/.test(cli) && /el\('div', 'sides', SIDES\.map\(\(side, i\) =>/.test(page)
-    // One screenshot per side, and one outcome per side: the CLI refuses another count, the page draws a red box for one.
-    && /if \(images\.length !== n\) refuse/.test(cli) && /if \(outcomes\.length !== names\.length\) refuse/.test(cli)
+    // One screenshot per side, and one outcome per side: the CLI refuses another count (onePerSide, which has a decision with
+    // more to show remade with more options), the page draws a red box for one.
+    && /onePerSide\(r, images\.length,/.test(cli) && /onePerSide\(r, outcomes\.length,/.test(cli)
     && /if \(n !== SIDES\.length\) throw/.test(page) && /\(st\.outcomes \|\| \[\]\)\.length !== SIDES\.length/.test(page) && !/'expect'|'outcome-option'|'left-option'/.test(cli)
     // A move is declared, never faked: each moved file is a code file diffed against its old path, one with the
     // same content folded; no section of its own. Every outcome has its color.
     && /move\(a, r\) \{/.test(cli) && /if \(!all\.length && !f\.oldPath\) refuse/.test(cli) && !/'moves'/.test(cli) && !/function moves\(/.test(page)
-    // One color per side: no mark, outcome or bar has its own; the page fills arrows from the sides. A note on code may
-    // have its own (the user, 2026-12-23: annotation colors that sort a diff's deletions into fine and lost).
- && /color: a\.has\('color'\) \? color\('--color', a\.one\('color'\)\) : was\.color/.test(cli) && !/'outcome-colors'|'left-color'|'target-color'|'old-color'|'higher-is-better'/.test(cli)
-    && /if \(a\.left\) a\.left\.arrow_color = a\.color \?\? SIDES\[0\]\.color;/.test(page) && /t\.arrow_color = SIDES\[t\.shot\]\?\.color;/.test(page) && /class="\$\{TONE\[SIDES\[i\]\.color\]\}"/.test(page)
+    // One color per side, for its name, outcome and bars. An arrow may have its own, or its label's (the user, 2026-12-24:
+    // "Restore the coloring API"), and has a dark edge, so it stands out on white and on black.
+ && /color: a\.has\('color'\) \? color\('--color', a\.one\('color'\)\) : was\.color/.test(cli) && !/'outcome-colors'|'left-color'|'higher-is-better'/.test(cli) && /const ownColor = /.test(cli) && /'new-color'\], many: \[[^\]]*'target-color'\]/.test(cli)
+    && /class: 'edge'/.test(page)
+    && /if \(a\.left\) a\.left\.arrow_color = a\.left\.color \?\? a\.color \?\? SIDES\[0\]\.color;/.test(page) && /t\.arrow_color = t\.color \?\? a\.color \?\? SIDES\[t\.shot\]\?\.color;/.test(page) && /class="\$\{TONE\[SIDES\[i\]\.color\]\}"/.test(page)
     // A hunk no note points into is left out, and coverage counts it as explained nowhere.
     && /const unrelated = all\.filter\(\(h\) => !annotations\.some/.test(cli) && !/'Not this decision'/.test(cli)
     // Identical lines can be told apart: --old-match/--new-match, and a range's end is looked for from its start.
@@ -1007,11 +1009,15 @@ check('the user\'s answer takes the chip away at once, only a decision asked aga
   'the chip says the agent is blocked by the user while the user waits for the agent');
 // The user, 2026-12-23: "I responded but it kept hanging on the screen with the spinner in Agent chat. Agent should respond, report should
 // auto-navigate to the waiting for next decision screen".
-check('words typed on a decision are answered before it closes, and its page, loaded again since, then waits for the next question with that answer on it',
+// The user, 2026-12-24: "When I ask something in the decision's chat, I expect a reply, I don't want to see another report immediately,
+// I don't want to see same report without the answer to my response".
+check('words typed on a decision are answered, its page stays with the reply until the user moves on, and only its own new version opens over it',
   /const takesWords = later \|\| stays \|\| !!promised \|\| saysToo\(command, held\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
-    && /if \(held\) afterHeld = \(reply\) => waitNext\(now\.answer, reply\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /if \(held && !talked\(now\)\) afterHeld = \(reply\) => waitNext\(now\.answer, reply\);\s*if \(now\.state === 'answered' && !back\) awaitNext\(talked\(now\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /\(!own \|\| decisionOf\(each\) === decisionOf\(artifact\)\)/.test(read('server/data/github-service.ts'))
+    && /const reply = a\.one\('answer'\)\?\.trim\(\);\s*wordsToAnswer\(chain, slug, reply\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
     && /reply: this\.lastReply\(addr, artifact\),/.test(read('server/data/github-service.ts')),
-  'the chat spins for an answer that never comes, on a page that leads nowhere');
+  'the reply is gone before it is read, or the chat spins for one that never comes');
 check('a decision report takes a pick until it is picked, asked again or withdrawn: then it carries a red "pending decision" chip among the fresh artifacts; otherwise it is read-only, under "older", and its open page is told at once',
   /const pending = !!row\.artifact\.ask && this\.askState\(row\.artifact, terminated\) === 'pending';\s*[^\n]*\n\s*return \{ \.\.\.row, fresh: pending \|\| \(!row\.artifact\.ask && row\.fresh\),/.test(read('server/data/github-service.ts'))
     && /pending \? ` <span class="art-pending" data-testid="art-pending" title="This agent is blocked by your decision">/.test(read('server/render/artifact-view.ts'))
@@ -1026,7 +1032,7 @@ check('a decision report takes a pick until it is picked, asked again or withdra
     && !/typePick/.test(read('server/data/tmux.ts') + read('server/data/github-service.ts'))
     // Next leads to another checkout only once this checkout's decisions are all made
     && /pendingHere: this\.askedDecisions\(addr\)\.length,/.test(read('server/data/github-service.ts'))
-    && /b\.hidden = pendingHere > 0;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /b\.hidden = !here && pendingHere > 0;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     // a row of screenshots or videos is resized by its handle (a decision's page together, its columns one width); a drag on it does not pick
     && /row\.append\(sizer\(stage\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /row\.append\(sizer\(null\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
@@ -1141,7 +1147,7 @@ check('an ssh host is watched by a read-only script that ends with its connectio
 // checkout again, never every checkout on every machine.
 check('the checkout dialogs draw from memory first, and an action re-reads only its own checkout',
   /if \(!TWIN_SERVERS\) patchPicker\(patch, item, ctx, await githubService\.scan\(item, hosts, true\)\);/.test(srv)
-  && /branchDialog\(\{[^\n]*githubService\.branches\(item, TWIN_SERVERS\)[\s\S]{0,300}?if \(!TWIN_SERVERS\) patch\.patchElements\(branchList\(\{[^\n]*githubService\.branches\(item, true\)/.test(srv)
+  && /const found = await githubService\.branches\(item, TWIN_SERVERS\);\s*patch\.patchElements\(branchDialog\([\s\S]{0,500}?if \(!TWIN_SERVERS\) patch\.patchElements\(branchList\(\{[^\n]*githubService\.branches\(item, true\)/.test(srv)
   && /quick \? \(onPRBranch \? \{ localHead: clone\.localHead, trackingHead: clone\.trackingHead \} : none\)/.test(read('server/data/repo-scan.ts'))
   // The one walk of everything left on a click is the picker's, where the home directory cannot be watched.
   && (svc.match(/this\.rescanClones\(\)/g) || []).length === 1 && /else await this\.rescanClones\(\);/.test(svc)
@@ -1253,15 +1259,18 @@ check('a notification marked as read moves to the read ones, one line at a time,
   && /<div data-show="\$_old" style="display:none">/.test(read('server/render/tray-html.ts')),
   'a line that cannot be marked as read on its own, or a "mark all" that swallows a notification nobody saw');
 
-// A comment, a mention and a review request are read by an AI before they are
-// listed; a failed question still lists them.
-check('every notification is read by an AI before it is listed, and listed even when the AI fails',
+// A review request is listed by code, whatever an AI says or does (the user,
+// 2026-12-25: "That shouldn't be AI deciding, it should be code. Review
+// requested, I need to review!"). Everything else is read by an AI before it
+// is listed; a failed question still lists it.
+check('a review request is listed at once, by code; every other notification is read by an AI first, and listed even when the AI fails',
   (() => {
     const notes = read('server/data/notifications.ts');
-    return /if \(!kept\?\.judged\) \{/.test(notes)
-      && /console\.error\([^)]*err\);\s*return \{ prompt: question\.prompt, important: true, text: '', thread: \[\], failed: true \};/.test(notes);
+    return /if \(event\.what === 'review-requested'\) \{ found\.push\(event\); continue; \}\s*if \(!kept\?\.judged\) \{/.test(notes)
+      && /row\._happenings \?\? row\.ai\?\.happenings/.test(notes) && /item\._happenings = happenings;[\s\S]*await coalesce\(asking, cacheKey, ask\)/.test(read('server/data/ai-status.ts'))
+      && /console\.error\([^)]*err\);\s*return \{ important: true, text: '', thread: \[\], failed: true \};/.test(notes);
   })(),
-  'a notification shown before its AI read it pops up though nothing is expected of me, or one lost when its AI fails');
+  'a review request held back or set aside by an AI, a notification shown before its AI read it pops up though nothing is expected of me, or one lost when its AI fails');
 // What the AI judged unimportant pops up nothing and is listed apart; nothing else filters.
 check('a notification the AI judged unimportant pops up nothing and is folded apart; CI is only about my PRs',
   /event\.at > since && !event\.read && event\.judged\?\.important !== false/.test(svc)
@@ -1269,6 +1278,17 @@ check('a notification the AI judged unimportant pops up nothing and is folded ap
   && /classified by AI as unimportant/.test(read('server/render/tray-html.ts'))
   && /if \(mine && checks\.length\)/.test(read('server/data/happenings.ts')),
   'a comment between two other people pops up on the desktop, or CI of somebody else\'s PR does');
+check('the Pick bar of a decision is hidden until a column is picked',
+  /bar\.id = 'pickbar';[^;]*?bar\.hidden = true;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+  && /picked = side;\s*bar\.hidden = false;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+  'a decision without a recommended option opens with a dead Pick button over its chat');
+// The user, 2026-12-25: "When user opens the dashboard and reloads the page, it should re-scan".
+check('opening or reloading the dashboard searches GitHub again, at most every 30 seconds, and a row that joins or leaves the lists reaches the open page',
+  /handleGet\(req, res, \(\) => renderDashboard\(req\)\);[^;]*?if \(!TWIN_SERVERS\) void githubService\.searchAgain\(/.test(srv)
+  && /const RELOAD_SEARCH_MS = 30 \* 1000;/.test(svc) && /Date\.now\(\) - \(this\.fetchedAt \?\? 0\) < RELOAD_SEARCH_MS \|\| this\.searching\.has\(period\)/.test(svc)
+  && /listsMovedSince\(since, triage\.period\(\)\);\s*if \(moved\) patchLists\(patch, /.test(srv)
+  && /if \(!el\.ghdAsked\) \{ el\.ghdAsked = true;/.test(read('server/render/row-render.ts')),
+  'a review asked for a minute ago is missing until the next pass, a reload held down spends the 30 searches GitHub gives a minute, or every list change scans the checkouts of every row again');
 // The notification prompts are editable like every other, and the dialog shows the frame that is sent.
 // Development only: a saved prompt rewrites its built-in text in the source.
 // The switch is a file in this checkout's data/ (not in git, not synced), and
@@ -1283,8 +1303,8 @@ check('saving a prompt rewrites the built-in text only when this checkout\'s dat
   })(),
   'an A/B run or a synced machine rewrites prompts.ts behind the user\'s back');
 check('the notification prompts are built by one frame for the dialog and for the question',
-  /eventFrame\(id, prompts\.fill\(id, \{ username: of\.username \}\), of\)/.test(read('server/data/event-judge.ts'))
-  && /return eventFrame\(id, SLOT, of\.event\)/.test(read('server/data/prompt-docs.ts'))
+  /eventFrame\(prompts\.fill\('needsMe', \{ username: of\.username \}\), of\)/.test(read('server/data/event-judge.ts'))
+  && /return eventFrame\(SLOT, of\.event\)/.test(read('server/data/prompt-docs.ts'))
   && /\$\{guarded\(rules\)\}/.test(read('server/data/event-judge.ts')),
   'the prompt dialog of a notification shows a frame that is not what the AI is sent');
 
@@ -1801,6 +1821,11 @@ check('every terminal route answers this machine only',
   && /req\.socket\.remoteAddress/.test(srv) && /req\.headers\.origin/.test(srv),
   termRoutes.length !== 8 ? `expected 8 terminal routes, found ${termRoutes.length}, so this proved nothing`
     : 'a terminal route without requireLocal() serves a shell to the network');
+// The user, 2026-12-25: the page went on only from some of them, by the branch.
+check('a checkout that was made opens its terminals page, whichever way it was made',
+  (srv.match(/return openCheckout\(req, res|=> openCheckout\(req, res/g) || []).length === 5
+  && /data-effect="\$_goTo && open\(\$_goTo, '_top'\)"/.test(read('server/render/checkout-actions-view.ts')),
+  'one way of checking a branch out leaves the user on the page they came from');
 // The tray never scans, so a PR row drew a checkout's buttons but not its path.
 // And a checkout made from one row of a PR left its other rows (a notification's,
 // a stack's) saying it was checked out nowhere.
@@ -2022,6 +2047,8 @@ check('artifacts are a column of links in the Checkouts table, read with one com
 // the same clone: git refused it ("cannot lock ref") and the checkout failed, most times in a big repository (2026-12-18).
 check('one `git fetch origin` per clone at a time: the checkout waits for the one its dialog started',
   /private fetchOrigin\(addr: string\): Promise<void> \{\s+const running = this\.fetching\.get\(addr\);\s+if \(running\) return running;/.test(svc)
+    // The user, 2026-12-24: a failed fetch "should be retrying"; the last failure still reaches them.
+    && /if \(left === 1\) throw err;/.test(svc) && /const fetch = attempt\(FETCH_TRIES\)/.test(svc)
     && (svc.match(/await this\.fetchOrigin\(addr\)/g) || []).length === 3
     && !/runIn\(addr, 'git', \['fetch', 'origin'\]\)/.test(svc) && (svc.match(/'fetch', 'origin', '--prune', '--quiet'/g) || []).length === 1,
   'a checkout that fails with "cannot lock ref" whenever a branch is clicked while the dialog still fetches');
@@ -2246,18 +2273,18 @@ check('a tagged terminal belongs to the checkout it is tagged with and to no oth
   /pane\.checkout \? pane\.checkout === path : pane\.cwd === path \|\| pane\.cwd\.startsWith\(`\$\{path\}\/`\)/.test(flowTmux)
   && /'@ghs_checkout', path/.test(flowTmux),
   'a terminal that cd-ed into another checkout shows up in that one\'s dialog');
-check('a checkout to another branch asks about the terminals with their log, then about the artifacts, each in its own dialog, and ends only what was answered end',
-  /if \(leaving && leave\.terminals === 'ask'\) \{[^}]*?const \[sessions, log, artifacts\] = await Promise\.all\(\[terminalsOf\(addr\), heldCooperation\(addr\), countArtifacts\(addr\)\]\);\s*if \(sessions\.length \|\| log\) return \{ ask: 'terminals'/.test(flowSvc)
-  && /if \(leaving && leave\.artifacts === 'ask'\) \{\s*const artifacts = await countArtifacts\(addr\);\s*if \(artifacts\) return \{ ask: 'artifacts'/.test(flowSvc)
+// The user, 2026-12-24: one question with a tick per part, instead of two dialogs in a row.
+check('a checkout to another branch asks once about the terminals with their log and the artifacts, and ends only what was ticked',
+  /if \(leaving && \(leave\.terminals === 'ask' \|\| leave\.artifacts === 'ask'\)\) \{\s*const \[sessions, log, artifacts\] = await Promise\.all\(\[terminalsOf\(addr\), heldCooperation\(addr\), countArtifacts\(addr\)\]\);\s*if \(sessions\.length \|\| log \|\| artifacts\) return \{ sessions, artifacts, log \};/.test(flowSvc)
   // Both ways in go through that one switch: a PR's checkout dialog, and a checkout row's "change branch".
   && /const open = await this\.switchBranch\(clonePath, branch, leave\);\s*if \(open\) return \{ diverged: false, confirm: open \};/.test(flowSvc)
   && /const open = await this\.switchBranch\(addr, branch, leave\);/.test(flowSvc)
   // Nothing is ended before git has actually switched: a failed fetch must leave the clone with everything it had.
   && /await runIn\(addr, 'git', \['checkout', branch\]\);[^;]*?if \(leaving && leave\.terminals !== 'keep'\) await this\.endWork\(addr\);\s*if \(leaving && leave\.artifacts !== 'keep'\) await clearArtifacts\(addr\);/.test(flowSvc)
   && (flowSrv.match(/if \(answersLeave\(leave\)\) requireLocal\(req\);/g) || []).length === 2
-  && /: keep \$\{lostWork\(sessions\.length, confirm\.log\)\}, or end /.test(flowView)
-  && /const leave = \{ \.\.\.confirm\.leave, \[confirm\.ask\]: answer \};/.test(flowView),
-  'terminals, artifacts or the log ended without a yes, or with "keep" pressed, a yes accepted from another machine, or one dialog\'s answer lost by the next');
+  && /\(\$\$\{part\.signal\} \? 'end' : 'keep'\)/.test(flowView)
+  && /'Delete ' \+ \$\{ended\} \+ ', checkout branch'/.test(flowView),
+  'terminals, artifacts or the log ended without a yes, or with their tick off, or a yes accepted from another machine');
 check('deleting a checkout is asked for, this machine only, and rm -rf only ever gets the top of a working tree the walks found',
   /if \(item\.section !== 'checkout'\) throw/.test(flowSvc)
   && /if \(top !== here\) throw/.test(flowSvc) && /await runIn\(addr, 'rm', \['-rf', here\]\);/.test(flowSvc)
@@ -2341,7 +2368,7 @@ check('the settings gist is secret, and an A/B container never syncs',
   // The hooks' rules are prompts like the others: edited from a gear, their built-in text the readable rules files, a save installs again.
   check('the hooks\' rules are prompts, edited from the gear under the terminals; the stop judge\'s frame is written once',
     /if \(id === 'artifacts' \|\| id === 'askHook' \|\| isCheckPrompt\(id\)\) \{\s*this\.skillsEdited\(\);/.test(read('server/data/github-service.ts'))
-      && /const actions = confirm \? confirmButton\(addr, confirm, query\) : promptsGear\(hookPrompts, query\);/.test(read('server/render/terminal-view.ts'))
+      && /const actions = confirm \? confirmButton\(addr, confirm, sessions\.length, query\) : promptsGear\(hookPrompts, query\);/.test(read('server/render/terminal-view.ts'))
       && /return \(\['askHook', \.\.\.CHECK_PROMPT_IDS\] as PromptId\[\]\)/.test(read('server/data/prompts.ts'))
       && /return judgePrompt\(check, SLOT, NO_TURN\);\n  return turnPrompt\(/.test(read('server/data/prompt-docs.ts'))
       && /askJson\(turnPrompt\(\(name\) => readCheck\(name\)\.says, turnText\(turn, reads\)\)/.test(stop)
@@ -2403,7 +2430,7 @@ check('a queued decision reaches no page, and one left unanswered for 10 seconds
     && /printf 'no answer in 10 seconds' > "\$s\/\$id\/stopped"/.test(read('server/data/artifacts.ts'))
     && /const HOLD_MS = 10_000;/.test(read('server/data/github-service.ts'))
     && /const read = found\.flat\(\)\.filter\(\(row\) => !row\.artifact\.queued\)/.test(read('server/data/github-service.ts'))
-    && /Waiting for agent response\.\.\. This may take a few seconds\./.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
+    && /Waiting for the agent\. It should take a few seconds\./.test(read('server/render/artifact-view.ts')),
   'the user sees a decision whose turn has not come, or waits forever for a busy agent');
 // The user, 2026-12-23: "no 10-sec timeout, we should be waiting on the answer": with no other decision queued too, and for a note with a pick.
 // The dashboard draws the list the start hook writes; an ended terminal answers nothing more. The user, 2026-12-24, of the message itself: "It shouldn't show until AI registers it as a question".
@@ -2416,9 +2443,25 @@ check('a question typed in a terminal shows in the Questions column once the mod
   'an instruction shows as a question while the model reads it, a question shows only with its answer, or an answered one waits again once its answer is deleted');
 // The user, 2026-12-23: "I got your response. And yet I see this": the banner stayed, with no box to write in.
 check('a decision page moves on to what its agent does: words sent are heard as taken, and a new version or the next decision opens there',
-  /else if \(!sending && \(questionPending !== st\.questionPending \|\| reply !== st\.reply\)\) thread\.src = thread\.src;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+  /else if \(!sending && \(previousHeld !== st\.held \|\| questionPending !== st\.questionPending \|\| reply !== st\.reply\)\) thread\.contentWindow\.postMessage\(\{ ghd: 'chat-refresh' \}, '\*'\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /if \(previousState === 'pending' && st\.state === 'replaced'\) \{ stream\.close\(\); awaitNext\(\); return; \}/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'the page says "Waiting for agent response" for ever, over an answer that is there');
+// The user, 2026-12-24: "the decision report is jumping repeatedly": each message loaded the report twice, and its parts came in one by one.
+{
+  const page = read('skills/github-ai-dashboard-superpowers/assets/report.html');
+  check('a decision report stands still while its chat goes on: no reload of the page or the chat, and room for the checkout\'s row from the first paint',
+    !/location\.reload\(|thread\.src = thread\.src/.test(page) && /sessionStorage\.getItem\(seen\)/.test(page) && /'askstate closed'/.test(page)
+      && /ghd === 'chat-refresh' && @get\(/.test(read('server/render/report-chat-view.ts')),
+    'every message sent in "Chat about it" makes the report jump ten times');
+  // The user, 2026-12-24: "newest messages on top". And 2026-12-25: the wait for the agent "should be one message that should show above the last sent message".
+  check('a decision report\'s chat shows the newest words on top, and above them the page\'s one wait for the agent',
+    /'Nothing said about earlier versions\.', '', '', true, held\)/.test(read('server/render/report-chat-view.ts')) && /newestFirst \? posts\.toReversed\(\) : posts/.test(read('server/render/artifact-view.ts'))
+      && /newestFirst \? waiting \+ said/.test(read('server/render/artifact-view.ts')) && !/agentwait|Waiting for agent/i.test(page) && /previousHeld !== st\.held \|\| questionPending/.test(page),
+    'the last answer is at the far end of a long chat, or two messages say in two places that the agent is awaited');
+  check('a decision report\'s tab reads <nickname>:<question>, never "Decision"',
+    /tabTitle\(R\.kind === 'decision' \? '' : /.test(page) && /tabTitle\(`\$\{st\.project\}:`\);/.test(page) && /project: this\.projectOf\(addr\),/.test(read('server/data/github-service.ts')),
+    'a tab bar full of "Decision: …", with no project on any of them');
+}
 // The user, 2026-12-23: "I was typing in the report and then it got reloadid and I lost what I typed there".
 check('what the user types on a decision outlives its version: kept under the decision, and no page opens while they type',
   /const draft = chatDraftKey\(decision\);/.test(read('server/render/report-chat-view.ts'))
@@ -2430,7 +2473,7 @@ check('what the user types on a decision outlives its version: kept under the de
   'a decision asked again while the user types opens with an empty box');
 check('an answered decision stays open until its agent says what is next; only a pick without words, given to a free agent, has a time limit',
   /\.filter\(\(\{ artifact \}\) => !artifact\.chatQuestion && !artifact\.busy\)/.test(read('server/data/github-service.ts'))
-    && /held: !artifact\.busy && this\.isHeld\(\{ addr, artifact \}\)/.test(read('server/data/github-service.ts'))
+    && /return \(artifact\.chatQuestion \|\| !artifact\.busy\) && this\.isHeld\(\{ addr, artifact \}\)/.test(read('server/data/github-service.ts'))
     && /: > "\$d\/held"/.test(read('server/data/artifacts.ts'))
     && /existsSync\(join\(folder, 'held'\)\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/chain.ts'))
     && /if \(promised\) sayDone\(promised, words\);/.test(read('skills/github-ai-dashboard-superpowers/scripts/report')),

@@ -75,7 +75,7 @@ export function columnsMenu(kind: RowKind, layout: ColumnLayout, query: string):
 }
 
 export const COLUMNS_MENU_CSS = `
-        .colm { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:300;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px 16px;min-width:280px;color:#e6edf3; }
+        .colm { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:300;max-height:88vh;overflow-y:auto;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px 16px;min-width:280px;color:#e6edf3; }
         .colm-head { display:flex;justify-content:space-between;align-items:center;gap:16px;font-weight:600;margin-bottom:4px; }
         .colm-hint { color:#8b949e;font-size:11px;margin:0 0 8px;max-width:300px; }
         .colm-list { list-style:none;margin:0;padding:0; }

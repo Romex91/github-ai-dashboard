@@ -34,7 +34,7 @@ export const CHECKS = {
   // list (questions.ts). Which are answered is code, at the stop (open()); the refusal is code too (stop-hook.ts).
   // Its prompt id keeps its old name: a rule the user saved under it stays theirs.
   unanswered: { id: 'stopUnanswered', title: 'New questions', reads: [], finds: '<the question, in the user\'s words>', level: 'start',
-    answers: '{"found": ["<the question, in the user\'s words>", …], "tasks": ["<the task, at most 8 words>", …]}\nEach [] when the rule finds nothing there.' },
+    answers: '{"found": ["<the question, in the user\'s words>", …], "tasks": ["<the task, at most 8 words, no punctuation>", …]}\nEach [] when the rule finds nothing there.' },
   // The last message only (the user's pick, 2026-12-15): it never runs while a report waits for their pick, so the
   // ~100 artifact titles told it nothing; they were 11,700 of its 13,000 characters.
   needs: { id: 'stopNeeds', title: 'Needs the user', reads: ['asking', 'last-message'], finds: 'what it needs', key: 'needs', level: 'stop' },

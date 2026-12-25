@@ -32,7 +32,7 @@ export function saysWho(event: DashEvent): boolean {
 
 /**
  * One notification in a line: a comment is who said it and what, word for
- * word; a review request is why my review was asked for, as its AI read it;
+ * word; a review request is who asked, and of which team of mine;
  * anything else is what happened, and who did it.
  */
 export function headline(event: DashEvent): string {
@@ -44,7 +44,7 @@ export function headline(event: DashEvent): string {
     case 'comment': // said above
     case 'mentioned': return `You were mentioned in the description${by(event)}`;
     case 'review-requested':
-      return event.judged?.text ? `Review requested because ${event.judged.text}` : `Review requested${event.detail ? ` of @${event.detail}` : ''}${by(event)}`;
+      return `Review requested${event.detail ? ` of @${event.detail}` : ''}${by(event)}`;
     case 'assigned': return `Assigned to you${by(event)}`;
     case 'ci-failed': return `CI failed${event.detail ? `: ${event.detail}` : ''}`;
     case 'ci-passed': return 'CI passed';

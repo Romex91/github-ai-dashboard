@@ -60,18 +60,18 @@ export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnW
       // The signals the checkout row's buttons and dialogs use, as on the dashboard. `_termOpen` stays true while
       // the page shows terminals; the branch-change question sets it false when it is answered or dismissed, and
       // the page then draws itself again.
-      + `<body data-signals="{_termOpen: true, _qOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}, _tabTitle: ${jsString(tabTitle)}, _tabStatus: ${jsString(tabStatus)}}">`
+      + `<body data-signals="{_termOpen: true, _qOpen: false, _promptOpen: false, _dialogOpen: false, _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _treeFrom: '', _goTo: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', coPath: '', _coTree: '', _coTreeNew: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _reload: false, _toastAt: '', _toastText: '', _toastN: 0, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _hostLoad: ${hostLoadValue(pageHosts)}, _tabTitle: ${jsString(tabTitle)}, _tabStatus: ${jsString(tabStatus)}}">`
         + `<div hidden data-effect="document.title = $_tabTitle"></div>`
         + `<div hidden data-effect="${attr(`document.getElementById('tab-icon').href = ${JSON.stringify(STATUS_ICONS)}[$_tabStatus]`)}"></div>`
         + ESC_CLOSES
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
-        + `<div hidden data-effect="($_reload || !$_termOpen) && location.reload()"></div>`
+        + `<div hidden data-effect="($_reload || (!$_termOpen && !$_goTo)) && location.reload()"></div>`
         + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
         + (rowOnly
           // A report's top: the row, handed whole by its stream from the first frame on.
           // Under the id the "too many views" note replaces, so a row let go of stops asking.
           // Its height told to the report around it, which sizes its frame to the row: no empty band under it.
-          ? `<div id="term-modal" class="term-row-only" data-testid="term-row-only" data-init="${attr(`new ResizeObserver(() => window.parent.postMessage({ghd: 'row-height', h: Math.ceil(el.getBoundingClientRect().height)}, '*')).observe(el)`)}">${terminalRowLoading(clonePath)}`
+          ? `<div id="term-modal" class="term-row-only" data-testid="term-row-only" data-init="${attr(`new ResizeObserver(() => window.parent.postMessage({ghd: 'row-height', h: Math.ceil(el.getBoundingClientRect().height), loading: !!el.querySelector('.term-row-loading')}, '*')).observe(el)`)}">${terminalRowLoading(clonePath)}`
             + `<div hidden data-init="@get('${href('/api/terminals/row', { clonePath }, query)}', {requestCancellation: 'cleanup', retryMaxCount: Infinity})"></div></div>`
           : `<div class="term-page" data-testid="term-page">`
             // Until the terminals are listed — over ssh, which a poor connection makes slow — the page says so, instead of an empty box.

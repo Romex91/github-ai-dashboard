@@ -412,6 +412,8 @@ export async function judgeItem(item: DashItem, me: Me, listed: (url: string) =>
   ].filter((stamp) => stamp.at).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const lastCommentAt = commentStamps.at(-1)?.at ?? null;
   const happenings = happeningsOf(details as DatedDetails, me, (details.author?.login || item.author) === me.login);
+  // Before the AI is asked: a review request is listed without waiting for it (notifications.ts).
+  item._happenings = happenings;
 
   const asked = (item.section === 'checkout' && listed(item.html_url)) || item;
   const prompt = buildPrompt(asked, details, me);
