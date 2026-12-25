@@ -678,6 +678,9 @@ export function vscodeAction(vscode: boolean, clonePath: string, query: string):
  */
 export const ESC_CLOSES = `<div hidden data-testid="esc-closes" data-on:keydown__window="${attr(`evt.key === 'Escape' && !evt.target.closest('tmux-term, input, textarea, [contenteditable]') && [...document.querySelectorAll('.dlg-x')].filter((x) => x.getClientRects().length).pop()?.click()`)}"></div>`;
 
+/** Esc in a frame of a report closes the report around it, unless a dialog of the frame is open: Esc closes that one. Heard before ESC_CLOSES, which would have closed it by then. */
+export const ESC_LEAVES_REPORT = `<div hidden data-testid="esc-leaves-report" data-on:keydown__window__capture="${attr(`evt.key === 'Escape' && !evt.isComposing && ![...document.querySelectorAll('.dlg-x')].some((x) => x.getClientRects().length) && window.parent.postMessage({ghd: 'esc'}, '*')`)}"></div>`;
+
 export function closeCross(testid: string, onClick: string, { corner = false, extra = {} }: { corner?: boolean; extra?: Record<string, string> } = {}): string {
   return `<span class="${attr(corner ? 'dlg-x dlg-x-corner' : 'dlg-x')}" data-testid="${attr(testid)}" title="Close" data-on:click="${attr(onClick)}"${attrs(extra)}>×</span>`;
 }
@@ -793,7 +796,7 @@ export const ROW_CSS = `
         .state-loading { animation: pulse 1.5s ease-in-out infinite; }
         .status-good { color: #3fb950; }
         .status-bad { color: #f85149; }
-        .days-good { color: #3fb950; }
+        .days-good { color: #6e7681; }
         .days-warning { color: #d29922; }
         .days-bad { color: #f85149; }
         /* One line per failed job, so their number shows at a glance: a long name is cut, and whole in its tooltip (the user, 2026-12-24). */
@@ -805,21 +808,21 @@ export const ROW_CSS = `
         /* A chip says something and does nothing: a pill with no border and no pointer, so it never reads as one of the square, bordered buttons. */
         .chip { font-size: 10px; font-weight: 600; border: 0 !important; border-radius: 999px; padding: 1px 8px; margin-left: 6px; display: inline-block; cursor: default; }
         tbody.stack { border-left: 2px solid #8957e5; }
-        tr.stack-title td { padding: 6px 8px 2px; background: #161b22; border-top: 1px solid #30363d; }
+        tr.stack-title td { background: #161b22; border-top: 1px solid #30363d; }
         .stack-name { color: #d2a8ff; font-weight: 600; }
         .stack-base { color: #8b949e; }
         .stack-conflict { color: #f0883e; border-color: #9e6a03; background: #2d2005; }
         .status-text { white-space: pre-wrap; }
         .status-text.loading { color: #d29922; }
-        .action-btn { cursor: pointer; color: #8b949e; font-size: 10px; margin-right: 6px; background: #21262d; border: 1px solid #30363d; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
+        .action-btn { cursor: pointer; color: #8b949e; font-size: 11px; margin-right: 6px; background: #21262d; border: 1px solid #30363d; border-radius: 6px; padding: 2px 9px; font-family: inherit; display: inline-block; }
         .action-btn:hover { color: #c9d1d9; border-color: #8b949e; }
-        .action-btn-accent { color: #58a6ff; border-color: #58a6ff; }
-        .action-btn-accent:hover { color: #79c0ff; border-color: #79c0ff; background: #1a2233; }
+        .action-btn-accent { color: #c9d1d9; border-color: #30363d; background: #161b22; }
+        .action-btn-accent:hover { color: #e6edf3; border-color: #8b949e; background: #1c2128; }
         /* Sticky: a dialog that scrolls keeps its × in sight. */
         .dlg-x { cursor:pointer;color:#8b949e;font-size:18px;line-height:1;padding:0 2px;user-select:none;position:sticky;top:0;z-index:2; }
         .dlg-x:hover { color:#e6edf3; }
         .dlg-x-corner { float:right;margin:0 0 4px 8px; }
-        .inline-action { cursor: pointer; text-decoration: none; color: #3fb950; font-size: 10px; margin-right: 6px; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 3px; padding: 2px 8px; font-family: inherit; display: inline-block; }
+        .inline-action { cursor: pointer; text-decoration: none; color: #3fb950; font-size: 11px; margin-right: 6px; background: #1a2b1a; border: 1px solid #3fb950; border-radius: 6px; padding: 2px 9px; font-family: inherit; display: inline-block; }
         th.sortable { cursor: pointer; user-select: none; }
         th { position: relative; }
         .col-grip { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }

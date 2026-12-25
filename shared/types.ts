@@ -853,6 +853,8 @@ export interface PickState {
   held: boolean;
   /** What the agent said last to the words the user typed here, its first lines: shown where the page waits for the next question. */
   reply: string;
+  /** How many messages of the agent's stand in the decision's chat, every version's: an open chat draws itself again when one is added. */
+  agentMessages: number;
   /** Decisions of this report's checkout still waiting for a pick, this one included: Next shows only at 0. */
   pendingHere: number;
   /** This checkout's status: the page's tab icon, a red or green dot ('' before it has one). */
@@ -868,6 +870,8 @@ export interface ReportChat {
   /** As PickState's. */
   decision: string;
   pending: boolean;
+  /** Words can be sent: it waits for a pick, or its agent has not answered the last ones yet. */
+  open: boolean;
   /** As PickState's: the agent's answer is a few seconds away. */
   held: boolean;
   posts: QuestionThread['posts'];

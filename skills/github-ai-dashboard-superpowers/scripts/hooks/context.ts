@@ -340,8 +340,9 @@ export function readTranscript(transcript: string, last?: string): Transcript {
         // Any call: Claude Code moves a slow command to the background by itself.
         if (part.type === 'tool_use') {
           described.set(part.id, String(part.input?.description ?? part.input?.command ?? ''));
-          const ask = /report ask\b[^\n]*?--report[ =]['"]?([\w.-]+)(?:[^\n]*?--artifact-title[ =](?:"([^"]+)"|'([^']+)'))?/.exec(String(part.input?.command ?? ''));
-          if (ask) askTitles.set(part.id, ask[2] ?? ask[3] ?? ask[1]!);
+          const ask = /report ask\b[^\n]*?--report[ =]['"]?[\w.-]+['"]?(?:\s+--report[ =]['"]?[\w.-]+['"]?)*(?:[^\n]*?--artifact-title[ =](?:"([^"]+)"|'([^']+)'))?/.exec(String(part.input?.command ?? ''));
+          // Several asked together are named in the one call.
+          if (ask) askTitles.set(part.id, ask[1] ?? ask[2] ?? [...ask[0].matchAll(/--report[ =]['"]?([\w.-]+)/g)].map(([, name]) => name).join(', '));
         }
         // What a heredoc writes is text, not a call: a script about `report ask` does not run one.
         // Read-only tools affect no one; a shell command, the check judges.

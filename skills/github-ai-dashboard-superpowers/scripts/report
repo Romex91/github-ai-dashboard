@@ -2,7 +2,7 @@
 // report — build a report for the user one call at a time, then attach it.
 // `report help` prints how; HELP below is that text.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
@@ -140,10 +140,11 @@ FINISH
   report show --report r          the outline, and every problem attach would refuse it for:
          the rules it breaks, then the red boxes and console errors of its page in headless Chrome
   report attach --report r [--artifact-title "Headline"]   defaults to the report title
-  report ask --report pick-layout [--new-decision] [--artifact-title "Headline"] [--answer "…"]
+  report ask --report pick-layout [--report pick-colors …] [--new-decision] [--artifact-title "Headline"] [--answer "…"]
          One AI review per report per session. Structure and rendering checked every time.
          Checks and attaches a decision, replacing its pending version. The user's answer reaches you by itself, idle or not.
-         Another one pending? This one is queued behind it, and the user sees one at a time. Ask them in the order to answer.
+         Another one pending? This one is queued behind it, and the user sees one at a time.
+         Several to ask? Build them all, then name them all in one ask, in the order to answer: they are checked side by side and stacked at once.
          Continues this decision. Use --new-decision to start with an empty chat.
          --answer: what you say to the words the user typed on the version before. Needed when they typed some.
   After every answer the user waits on that page for one of these. A pick without words waits 10 seconds, then the queue is discarded:
@@ -223,9 +224,13 @@ const unanswered = (one) => typed(one) && (existsSync(join(one.folder, 'promised
 function wordsToAnswer({ held, promised }, slug, answer) {
   const one = [held, promised].find((each) => each?.report === slug && unanswered(each));
   if (one && !answer) refuse(`the user wrote on "${one.title}": "${readFileSync(join(one.folder, 'chat-question'), 'utf8').trim()}". Answer that with the new version: report ${askAgain(one)}`);
-  if (!one && answer) refuse(`no words of the user wait for an answer on "${slug}": leave --answer out`);
+  if (!one && answer) refuse(`no words of the user wait for an answer on "${slug}": leave --answer out. To add a message to its chat, run report answer-question "<message>"`);
   return one;
 }
+
+/** The decision the user answered last: what its agent finds out later is one more message in its chat (the user, 2026-12-25). */
+const answeredLast = () => terminalArtifacts(terminalId()).filter(({ folder }) => existsSync(join(folder, 'ask')) && existsSync(join(folder, 'answer')))
+  .map((row) => ({ ...row, at: statSync(join(row.folder, 'answer')).mtimeMs })).sort((a, b) => a.at - b.at).at(-1);
 
 /** What the agent does about the user's answer (CHOICES in hooks/chain.ts). */
 function afterAnswer(command, rest) {
@@ -234,7 +239,14 @@ function afterAnswer(command, rest) {
   const chain = chainOf(where.dir, where.terminalId), { queue } = chain;
   // Said "On it" before: this says "Done", under the same words of the user.
   const { promised } = chain, held = chain.held ?? promised;
-  if (!held) { say(takeTimeout(where.dir, where.terminalId) || 'No answered decision waits for you.'); return; }
+  if (!held) {
+    const last = command === 'answer-question' && answeredLast();
+    if (!last) { say(takeTimeout(where.dir, where.terminalId) || 'No answered decision waits for you.'); return; }
+    if (rest.length !== 1 || !words) refuse('report answer-question takes one text in quotes');
+    sayIn(last, words);
+    say(`Added to the chat of "${last.meta.title}", under what you said there before.`);
+    return;
+  }
   const later = command === 'let-user-know-it-needs-time', stays = command === 'answer-question';
   const takesWords = later || stays || !!promised || saysToo(command, held);
   if (rest.length !== Number(takesWords) || (takesWords && !words)) refuse(`report ${command} takes ${takesWords ? `one text in quotes${later || stays ? '' : promised ? ': what you did' : ': your answer to what the user typed'}` : 'nothing more'}`);
@@ -242,7 +254,6 @@ function afterAnswer(command, rest) {
   const said = (name) => (existsSync(join(held.folder, name)) ? readFileSync(join(held.folder, name), 'utf8') : '');
   const id = heldId({ held });
   const answered = !promised && rows.some((row) => row.meta.question_id === id);
-  if (stays && answered) refuse(`"${held.title}" has your answer already: run report ask --report ${held.report}`);
   if (later) {
     promise(held, words);
     sayIn(held, labelled('On it:', words));
@@ -251,14 +262,14 @@ function afterAnswer(command, rest) {
     return;
   }
   if (promised) sayDone(promised, words);
-  else if (takesWords && !answered) sayIn(held, words);
+  else if (takesWords && (stays || !answered)) sayIn(held, words);
   if (stays) {
     // The page the user answered, unchanged, in the folder it was asked from: its key and images lie there. The agent may stand
     // in another checkout now, whose report of that name has another key: the page then opened read-only (the user, 2026-12-24).
     const page = join(realpathSync(join(held.folder, 'dir')), 'report.html');
     copyFileSync(join(held.folder, 'file', meta.file), page);
     say(`asked ${postDecision(held.report, page, held.title, JSON.parse(said('ask')), '', meta.chat_since)}: ${held.title}, with your answer`);
-    say(`The user reads and types there now: leave it as it is until they reply. Ask it again only if your answer there was wrong.\n${ANSWER_COMES}`);
+    say(`The user reads and types there now: do not ask it again. More to say, or your answer was wrong? Run answer-question again: each text is one more message in its chat.\n${ANSWER_COMES}`);
   } else {
     release(where.dir, where.terminalId);
     if (command === 'discard-queue') for (const one of queue) stop(one, 'outdated');
@@ -275,6 +286,8 @@ function sayIn({ folder }, reply) {
   const { meta } = terminalArtifacts(terminalId()).find((row) => row.folder === folder);
   const words = join(folder, 'chat-question');
   const text = readFileSync(existsSync(words) ? words : join(folder, 'answer'), 'utf8');
+  const more = join(folder, 'followups');
+  if (!reply.startsWith('On it:')) for (const name of existsSync(more) ? readdirSync(more) : []) if (name.endsWith('.told')) writeFileSync(join(more, name.replace(/\.told$/, '.covered')), '');
   publishAnswer({ dir: dirname(STORE), terminalId: terminalId(), name: meta.terminal }, process.cwd(), { id: heldId({ held: { folder } }), text, at: Date.now() }, reply);
 }
 
@@ -364,7 +377,7 @@ const FLAGS = {
   show: { one: ['report'] },
   text: { one: ['report'] },
   attach: { one: ['report', 'artifact-title'] },
-  ask: { one: ['report', 'artifact-title', 'answer'], bool: ['new-decision'] },
+  ask: { one: ['artifact-title', 'answer'], many: ['report'], bool: ['new-decision'] },
   list: {},
   coverage: { one: ['old-version', 'new-version'] },
 };
@@ -1474,6 +1487,86 @@ function printCoverage(from, to, short) {
   return lines;
 }
 
+/** The checks of one ask, and its page built: `post` attaches it. A report that fails one ends the command, asked nothing. */
+async function checkedAsk(slug, a) {
+  const r = load(slug);
+  if (r.kind !== 'decision') refuse(`report ask asks a decision: "${slug}" is a change (attach it instead)`);
+  const rows = terminalArtifacts(terminalId());
+  const chain = chainOf(dirname(STORE), terminalId());
+  refuseOver(chain, slug);
+  const reply = a.one('answer')?.trim();
+  wordsToAnswer(chain, slug, reply);
+  // Both would open the same page: this report's folder.
+  if (a.has('new-decision') && chain.shown?.report === slug) refuse(`"${chain.shown.title}" is pending under this name. Build the new decision under another report name`);
+  // One key for the report, the same for all its versions: its page sends it with the pick, and the dashboard takes no pick without it.
+  // It stays in this file, next to the page: the dashboard hands it to the page there, and a copy of report.html holds none.
+  const keyFile = join(dirOf(slug), 'key');
+  if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(24).toString('hex'));
+  const key = readFileSync(keyFile, 'utf8').trim();
+  r.ask = { asked: true };
+  const title = a.one('artifact-title') || `Decide: ${r.title}`;
+  const { draft } = build(slug, r);
+  const found = rules(r);
+  if (!found.length) found.push(...redBoxes(draft));
+  if (found.length) return { failed: `${slug}: NOT asked. Fix each, then run report ask again:\n${found.map((p) => `  - ${p}`).join('\n')}` };
+  const history = a.has('new-decision') ? null : decisionThread(slug, rows);
+  const judged = await review(slug, title, history?.posts ?? []);
+  if (judged.status !== 0) {
+    process.stderr.write(judged.stderr);
+    const why = judged.stdout.trim();
+    return { failed: `${slug}: NOT asked: ${why || 'the report checks failed (above)'}${why ? `\nRetry: report ask ${a.all('report').map((name) => `--report ${name}`).join(' ')}${a.has('new-decision') ? ' --new-decision' : ''}` : ''}` };
+  }
+  return { post: () => {
+    // The checks take a while, and the user may have picked meanwhile.
+    const now = chainOf(dirname(STORE), terminalId());
+    refuseOver(now, slug);
+    const { promised, shown, queue } = now, answers = wordsToAnswer(now, slug, reply);
+    // The older version of this decision, if not answered, is replaced where it stands: only the newest takes a pick.
+    const older = [shown, ...queue].find((one) => one?.report === slug);
+    // While its agent is on a decision, that one's new version is the next the user sees, and every other waits behind it.
+    const redone = promised?.report === slug, first = shown ?? (redone ? null : promised);
+    const queued = !first || first === older ? '' : String(older ? placeOf(older) : Date.now());
+    const ask = { key, thread: history ? history.thread : randomBytes(12).toString('hex'), question: r.title, options: (r.options || []).map((o) => ({ key: o.key, name: o.name })) };
+    // Said before the new version opens: it stands in its chat from the first look.
+    if (redone) sayDone(promised, answers ? reply : 'the new version is open.');
+    else if (answers) sayIn(answers, reply);
+    const id = postDecision(slug, publish(slug, draft), title, ask, queued, history?.since || new Date().toISOString().replace(/\.\d+Z$/, 'Z'));
+    if (older) stop(older, 'replaced');
+    say(queued ? `queued ${id}: ${title} (the user sees it after "${first.title}")` : `asked ${id}: ${title}`);
+  } };
+}
+
+/** The AI review of one decision (hooks/report-check.ts), beside those of the others asked with it. */
+function review(slug, title, posts) {
+  return new Promise((done, fail) => {
+    const judge = spawn(process.execPath, [join(HERE, 'hooks', 'report-check.ts'), dirOf(slug), title, 'stdin']);
+    let stdout = '', stderr = '';
+    judge.stdout.setEncoding('utf8').on('data', (text) => { stdout += text; });
+    judge.stderr.setEncoding('utf8').on('data', (text) => { stderr += text; });
+    judge.on('error', fail).on('close', (status) => done({ status, stdout, stderr }));
+    judge.stdin.end(JSON.stringify(posts));
+  });
+}
+
+/**
+ * Asks the decisions `slugs`, in the order the user answers them: all are checked first, side by side, then the first opens and
+ * the others stand queued behind it at once. Asked one by one, the first was open and answered for the 20 seconds the check of
+ * the second took: nothing was stacked behind it (the user, 2026-12-25). One that fails its check: none is asked.
+ */
+async function askAll(slugs, a) {
+  if (new Set(slugs).size < slugs.length) refuse('--report names the same report twice');
+  if (slugs.length > 1) for (const flag of ['artifact-title', 'answer']) if (a.has(flag)) refuse(`--${flag} is for one report: ask that one alone`);
+  const checked = await Promise.all(slugs.map((slug) => checkedAsk(slug, a)));
+  const failed = checked.filter((one) => one.failed);
+  if (failed.length) {
+    for (const one of failed) say(one.failed);
+    if (slugs.length > 1) say('None of them was asked: they are asked together.');
+    process.exit(1);
+  }
+  for (const one of checked) one.post();
+  say(ANSWER_COMES);
+}
+
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
   if (!command || command === 'help' || command === '--help') {
@@ -1497,6 +1590,7 @@ async function main() {
   if (command === 'new') { const r = COMMANDS.new(a); save(slug, r); say(`created ${slug}`); return; }
   // Before load: a report too old to load is still removed whole.
   if (command === 'remove' && a.has('whole-report')) { COMMANDS.remove(a, null, slug); return; }
+  if (command === 'ask') { await askAll(a.all('report'), a); return; }
   const r = load(slug);
   if (command === 'text') { process.stdout.write(markdownOf(built(slug, r))); return; }
   if (command === 'show') {
@@ -1505,57 +1599,6 @@ async function main() {
     const found = rules(r);
     if (!found.length) found.push(...redBoxes(build(slug, r).draft));
     say(found.length ? `\nstill to do:\n${found.map((p) => `  - ${p}`).join('\n')}` : '\nready: report attach will take it as it is');
-    return;
-  }
-  if (command === 'ask') {
-    if (r.kind !== 'decision') refuse('report ask asks a decision: this report is a change (attach it instead)');
-    const rows = terminalArtifacts(terminalId());
-    const chain = chainOf(dirname(STORE), terminalId());
-    refuseOver(chain, slug);
-    const reply = a.one('answer')?.trim();
-    wordsToAnswer(chain, slug, reply);
-    // Both would open the same page: this report's folder.
-    if (a.has('new-decision') && chain.shown?.report === slug) refuse(`"${chain.shown.title}" is pending under this name. Build the new decision under another report name`);
-    // One key for the report, the same for all its versions: its page sends it with the pick, and the dashboard takes no pick without it.
-    // It stays in this file, next to the page: the dashboard hands it to the page there, and a copy of report.html holds none.
-    const keyFile = join(dirOf(slug), 'key');
-    if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(24).toString('hex'));
-    const key = readFileSync(keyFile, 'utf8').trim();
-    r.ask = { asked: true };
-    const title = a.one('artifact-title') || `Decide: ${r.title}`;
-    const { draft } = build(slug, r);
-    const found = rules(r);
-    if (!found.length) found.push(...redBoxes(draft));
-    if (found.length) {
-      say(`${slug}: NOT asked. Fix each, then run report ask again:`);
-      for (const p of found) say(`  - ${p}`);
-      process.exit(1);
-    }
-    const history = a.has('new-decision') ? null : decisionThread(slug, rows);
-    const judged = spawnSync(process.execPath, [join(HERE, 'hooks', 'report-check.ts'), dirOf(slug), title, 'stdin'], { input: JSON.stringify(history?.posts ?? []), encoding: 'utf8' });
-    if (judged.status !== 0) {
-      process.stderr.write(judged.stderr || '');
-      say(`${slug}: NOT asked: ${judged.stdout.trim() || 'the report checks failed (above)'}`);
-      if (judged.stdout.trim()) say(`Retry: report ask --report ${slug}${a.has('new-decision') ? ' --new-decision' : ''}`);
-      process.exit(1);
-    }
-    // The checks take a while, and the user may have picked meanwhile.
-    const now = chainOf(dirname(STORE), terminalId());
-    refuseOver(now, slug);
-    const { promised, shown, queue } = now, answers = wordsToAnswer(now, slug, reply);
-    // The older version of this decision, if not answered, is replaced where it stands: only the newest takes a pick.
-    const older = [shown, ...queue].find((one) => one?.report === slug);
-    // While its agent is on a decision, that one's new version is the next the user sees, and every other waits behind it.
-    const redone = promised?.report === slug, first = shown ?? (redone ? null : promised);
-    const queued = !first || first === older ? '' : String(older ? placeOf(older) : Date.now());
-    const ask = { key, thread: history ? history.thread : randomBytes(12).toString('hex'), question: r.title, options: (r.options || []).map((o) => ({ key: o.key, name: o.name })) };
-    // Said before the new version opens: it stands in its chat from the first look.
-    if (redone) sayDone(promised, answers ? reply : 'the new version is open.');
-    else if (answers) sayIn(answers, reply);
-    const id = postDecision(slug, publish(slug, draft), title, ask, queued, history?.since || new Date().toISOString().replace(/\.\d+Z$/, 'Z'));
-    if (older) stop(older, 'replaced');
-    say(queued ? `queued ${id}: ${title} (the user sees it after "${first.title}")` : `asked ${id}: ${title}`);
-    say(ANSWER_COMES);
     return;
   }
   if (command === 'withdraw') {

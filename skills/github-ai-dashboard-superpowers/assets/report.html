@@ -67,13 +67,14 @@
   /* Room under the last section for the floating Pick bar: the page ends above it, never under it. */
   body.asked main { padding-bottom: 96px; }
   #colband i { position: absolute; z-index: 15; pointer-events: none; box-sizing: border-box; border: 4px solid var(--good); border-radius: 14px; }
-  #pickbar { position: fixed; left: 16px; bottom: 16px; z-index: 20; display: flex; gap: 8px; align-items: flex-end; padding: 10px; background: #fff; border: 2px solid var(--good); border-radius: 12px; box-shadow: 0 6px 20px #0003; box-sizing: border-box; }
-  #pickbar .notebox { width: 280px; display: flex; flex-direction: column; gap: 3px; }
+  #pickbar { position: fixed; left: 16px; bottom: 16px; z-index: 20; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: flex-end; padding: 10px; background: #fff; border: 2px solid var(--good); border-radius: 12px; box-shadow: 0 6px 20px #0003; box-sizing: border-box; }
+  /* A narrow column's bar: the note keeps a readable width, and the buttons that do not fit beside it go under it. */
+  #pickbar .notebox { flex: 1 1 170px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   #pickbar .notebox textarea.words { flex: none; }
   .keys { color: var(--muted); font-size: 12px; }
   /* The words typed with a pick or in the chat: one line, growing with what is typed to hold all of it; it never scrolls inside. */
   textarea.words { flex: 1; min-width: 0; padding: 8px; font: inherit; line-height: 1.4; resize: none; overflow: hidden; box-sizing: border-box; }
-  #pickbar button { padding: 8px 20px; border: 0; border-radius: 8px; background: var(--good); color: #fff; font: 700 16px system-ui; cursor: pointer; }
+  #pickbar button { white-space: nowrap; padding: 8px 20px; border: 0; border-radius: 8px; background: var(--good); color: #fff; font: 700 16px system-ui; cursor: pointer; }
   #pickbar button:disabled { background: #8c959f; cursor: default; }
   #pickbar .next, .askstate .next { color: #24292f; padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font: 600 14px system-ui; cursor: pointer; }
   /* Hidden means gone, whatever display a part's own rule gives it (the Pick bar's flex kept it on screen after a pick). */
@@ -180,7 +181,7 @@
   /* screenshots */
   /* What is wider than the window widens the sections, all of them alike, and the window scrolls; the words beside it keep the window's width. */
   #sections { width: max-content; min-width: 100%; }
-  .section > :not(.hscroll):not(h2) { max-width: calc(100vw - 60px); }
+  .section > :not(.hscroll):not(.cast):not(h2) { max-width: calc(100vw - 60px); }
   /* A diff keeps room for its two sides: below that it scrolls. */
   .hscroll > .file { min-width: 1100px; }
   .hscroll > .file.decision-code { min-width: 0; width: max-content; }
@@ -193,6 +194,13 @@
   .sizer i { width: 6px; height: 64px; border-radius: 3px; background: #c3ccd5; }
   .sizer:hover i, .sizer.dragging i { background: #57606a; }
   .sizer span { font: 600 11px/1 system-ui, sans-serif; color: var(--muted); white-space: nowrap; }
+  .zoomer { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel-2); }
+  /* Scrolled sideways, the buttons stay at the window's left edge. */
+  .zoomer { position: sticky; left: 16px; }
+  .zoomer button { min-width: 32px; height: 28px; padding: 0 9px; border: 0; background: none; color: var(--ink); font: 600 13px/1 system-ui, sans-serif; cursor: pointer; }
+  .zoomer button + button { border-left: 1px solid var(--line); }
+  .zoomer button:hover { background: #30363d; }
+  .section.folded > h2 .zoomer { display: none; }
   /* While a row is resized, the pointer selects no text on its way. */
   body.sizing { user-select: none; cursor: ew-resize; }
   /* A side's name over its column rides along while the column is scrolled past the top of the window (floatHeads()). */
@@ -205,6 +213,37 @@
   code[data-copy] { display: inline-block; margin: 2px 2px 0; padding: 0 6px; font-size: 12px; border: 1px solid var(--line); border-radius: 4px; background: #f6f8fa; cursor: copy; }
   code[data-copy]:hover { background: #eaeef2; } code[data-copy].copied { background: #dafbe1; }
   .shotstage .frame { position: relative; margin: 8px 0; overflow: hidden; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.14), 0 0 0 1px rgba(0,0,0,.08); background: #fff; }
+  /* Enlarge, on every picture and video: blue, in the row of the side's name, right above the picture's corner. It covers nothing. */
+  .shotbox { position: relative; }
+  .enlarge { position: absolute; right: 0; top: -32px; z-index: 2; display: inline-flex; align-items: center; gap: 7px; height: 27px; padding: 0 11px; border: 0; border-radius: 6px; background: #1f6feb; color: #fff; font: 700 13px/1 system-ui, sans-serif; cursor: pointer; }
+  .shotbox > .enlarge { top: -2px; }
+  /* The name starts at the left and ends before the button; in a narrow column the button is its icon alone. */
+  .shotbox, .cast-side { container-type: inline-size; }
+  .shotstage .shotbox > .cap { text-align: left; }
+  .cast-name, .shotbox > .cap { padding-right: 100px; }
+  @container (max-width: 320px) { .enlarge { gap: 0; padding: 0 8px; font-size: 0; } .cast-name, .shotbox > .cap { padding-right: 38px; } }
+  .enlarge:hover { background: #388bfd; }
+  .vidbox { position: relative; }
+  /* The viewer: one option large over the page. Its video brings the player and the steps along. */
+  dialog.viewer { box-sizing: border-box; width: 96vw; height: 95vh; max-width: none; max-height: none; padding: 14px; border: 1px solid #58a6ff; border-radius: 14px; background: var(--panel); color: var(--ink); gap: 12px; }
+  dialog.viewer[open] { display: grid; grid-template: "head" auto "stage" minmax(0, 1fr) / minmax(0, 1fr); }
+  dialog.viewer::backdrop { background: #000b; }
+  .viewhead { grid-area: head; display: flex; align-items: center; gap: 10px; }
+  .viewhead b { font-size: 17px; } .viewhead .zoomer { margin-left: auto; }
+  .viewhead > button { height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--ink); font: 600 14px/1 system-ui, sans-serif; cursor: pointer; }
+  .viewstage { grid-area: stage; min-width: 0; min-height: 0; display: grid; place-content: safe center; overflow: auto; border-radius: 8px; background: #0d1117; }
+  .viewstage > * { display: block; border: 0; border-radius: 0; } .viewstage .term { width: 390px; }
+  .viewsteps { grid-area: steps; margin: 0; padding: 0; list-style: none; counter-reset: step; display: flex; gap: 8px; }
+  .viewsteps li { counter-increment: step; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); cursor: pointer; }
+  .viewsteps li::before { content: counter(step) ". "; font-weight: 700; } .viewsteps li.on { background: #1f6feb; border-color: #58a6ff; color: #fff; font-weight: 600; }
+  dialog.viewer .cast-bar { grid-area: bar; margin: 0; }
+  /* The steps stand in a row under the video. */
+  dialog.viewer.plays[open] { grid-template: "head" auto "stage" minmax(0, 1fr) "steps" auto "bar" auto / minmax(0, 1fr); }
+  .viewsteps li { flex: 1; }
+  @media (max-width: 700px) {
+    dialog.viewer.plays[open] { grid-template: "head" auto "stage" minmax(0, 1fr) "steps" auto "bar" auto / minmax(0, 1fr); }
+    .viewhead, dialog.viewer .cast-bar { flex-wrap: wrap; } .viewsteps { grid-area: steps; place-self: auto; flex-direction: column; margin: 0; padding: 0; }
+  }
   .shotstage .frame img { display: block; position: absolute; left: 0; }
   /* A command's output, drawn as a terminal in text: 390px wide as a phone screenshot, scaled with its row; its words can be selected and copied. */
   .shotstage .frame .term { position: absolute; left: 0; width: 390px; transform-origin: 0 0; background: #0d1117; }
@@ -219,9 +258,12 @@
   .repro { padding: 0 14px; }
   /* A screencast: one video per side in the sides' columns, one clock under them. */
   .cast { padding: 0 14px; }
+  /* As wide as its videos, so the section is too, and its zoom buttons stay in view over all of them; the player's bar is as wide as the window. */
+  .cast-bar { max-width: calc(100vw - 88px); }
   .cast-row { display: flex; gap: var(--gap); width: max-content; margin-left: -14px; }
   .cast-side { width: var(--col); }
-  .cast-side video { width: 100%; display: block; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; }
+  /* At ×1 a video is never taller than 90% of the window, so a whole step is in view; the resize handle still draws it bigger. */
+  .cast-side video { width: min(100%, calc((90vh - 2px) * var(--zoom, 1) * var(--shape, 100))); margin: 0 auto; display: block; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; }
   .cast-name { font-weight: 600; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cast-cap { margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #f6f8fa; font-weight: 600; overflow-wrap: anywhere; }
   .cast-cap code { white-space: normal; word-break: break-all; }
@@ -647,6 +689,10 @@
       close.title = "Close the report: back to this checkout's terminals";
       close.hidden = true;
       document.body.append(close);
+      // Esc closes it too (the user, 2026-12-25), from a text box as well: what was typed is kept. The row and the chat are pages of their own, and say so.
+      const leave = () => { if (!close.hidden) close.click(); };
+      addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && !document.querySelector('dialog[open]')) leave(); });
+      addEventListener('message', (e) => { if (e.data?.ghd === 'esc' && [row, document.querySelector('#chat iframe')].some((frame) => frame && e.source === frame.contentWindow)) leave(); });
     }
   }
 
@@ -1468,7 +1514,9 @@
   /** Between the chat and the first option: its own, as a pair's wide gap (for its labels) would push the chat off the page. */
   const CHAT_GAP = 28;
   /** A decision is sized as a whole: its columns are one width on the whole page, so every section grows together (sizer). */
-  let pageScale = 1;
+  // It opens at the size you last set in a decision with as many options.
+  const LAST_SIZE = `ghd-zoom:${SIDES.length}`;
+  let pageScale = R.kind === 'decision' ? Number(localStorage.getItem(LAST_SIZE)) || 1 : 1;
   const scaleShown = [];
   /** The gap between a decision's columns: the sides stand together, their labels over or under them. */
   function colGap() { return 28; }
@@ -1505,7 +1553,7 @@
       // A command's output is drawn as text (terminal); anything else is its picture.
       const img = shot.output === undefined ? el('img') : null, term = img ? null : terminal(SIDES[i].name, s.command, shot.output);
       if (img) { img.src = shot.src; img.alt = SIDES[i].name; }
-      frame.append(img || term); box.append(frame);
+      frame.append(img || term); box.append(frame, enlarge(() => frames.map((f) => ({ node: f.img || f.term, wide: f.wide, tall: f.tall, scaled: !f.img })), i));
       row.append(box);
       // Its own size, before any scaling: a picture's pixels, a terminal's 390px and the height its lines take.
       return { shot, box, frame, img, term, i, wide: () => (img ? img.naturalWidth : 390), tall: () => (img ? img.naturalHeight : term.offsetHeight) };
@@ -1513,6 +1561,67 @@
     const loaded = Promise.all(frames.filter((f) => f.img).map((f) => f.img.decode().catch(() => { throw new Error(`screenshot ${f.i + 1} did not load`); })));
     stage.draw = () => loaded.then(() => layShots(stage, frames, anns, n)).catch((err) => fail(stage, err));
     return stage;
+  }
+  const ENLARGE = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8.5 1H13v4.5M13 1 8 6M5.5 13H1V8.5M1 13l5-5"/></svg>Enlarge';
+  /** The button that opens side `i` of `parts` in the viewer. */
+  function enlarge(parts, i, player) {
+    const button = el('button', 'enlarge', ENLARGE);
+    Object.assign(button, { type: 'button', title: 'Show it large', onclick: () => viewer(parts(), i, player?.()) });
+    return button;
+  }
+  /**
+   * One side large, over the page, at a size of its own. A picture is shown as a copy; a video is the page's own, taken
+   * here with the player's bar and put back on close, so there is one clock. Esc closes it, and only it.
+   */
+  function viewer(parts, i, player) {
+    const dialog = el('dialog', player ? 'viewer plays' : 'viewer'), head = el('div', 'viewhead'), stage = el('div', 'viewstage'), sizes = el('span', 'zoomer');
+    const [before, name, after, less, now, more, shut] = ['←', '', '→', '−', '', '+', 'Close (Esc)'].map((text, k) => { const b = el(k === 1 ? 'b' : 'button', '', text); if (k !== 1) b.type = 'button'; return b; });
+    sizes.append(less, now, more); head.append(before, name, after, sizes, shut); dialog.append(head, stage);
+    let zoom = 1, shown = null;
+    const putBack = () => { if (parts[i].home) { shown.style.width = ''; parts[i].home.prepend(shown); } };
+    const size = (to = zoom) => {
+      zoom = Math.max(0.25, Math.min(8, to));
+      const { wide, tall, scaled } = parts[i], k = Math.min(stage.clientWidth / wide(), stage.clientHeight / tall()) * zoom;
+      // What was in the middle stays there.
+      const x = (stage.scrollLeft + stage.clientWidth / 2) / stage.scrollWidth, y = (stage.scrollTop + stage.clientHeight / 2) / stage.scrollHeight;
+      if (scaled) shown.style.zoom = k; else shown.style.width = `${Math.floor(wide() * k)}px`;
+      stage.scrollTo(x * stage.scrollWidth - stage.clientWidth / 2, y * stage.scrollHeight - stage.clientHeight / 2);
+      now.textContent = `${Math.round(100 * zoom)}%`;
+    };
+    const show = (to) => {
+      if (shown) putBack();
+      i = (to + parts.length) % parts.length;
+      shown = parts[i].home ? parts[i].node : parts[i].node.cloneNode(true);
+      if (!parts[i].home) shown.removeAttribute('style');
+      stage.replaceChildren(shown);
+      name.innerHTML = `${sideName(SIDES[i])} · ${i + 1} of ${parts.length}`;
+      size();
+    };
+    less.title = 'Smaller'; more.title = 'Bigger'; now.title = 'Back to the fitted size';
+    before.onclick = () => show(i - 1); after.onclick = () => show(i + 1); shut.onclick = () => dialog.close();
+    less.onclick = () => size(zoom / 1.25); more.onclick = () => size(zoom * 1.25); now.onclick = () => size(1);
+    const steps = el('ol', 'viewsteps', (player?.steps ?? []).map((step) => `<li title="Play from this step">${rich(step)}</li>`).join(''));
+    const light = (k) => [...steps.children].forEach((li, n) => li.classList.toggle('on', n === k));
+    const barHome = player?.bar.parentElement;
+    if (player) {
+      [...steps.children].forEach((li, k) => { li.onclick = () => player.jump(k); });
+      dialog.append(steps, player.bar);
+      player.lit.push(light); light(player.step());
+    }
+    dialog.onkeydown = (e) => {
+      // The report's own keys wait: Esc there closes the report.
+      e.stopPropagation();
+      if (e.target.matches('input')) return;
+      const act = { ArrowLeft: before, ArrowRight: after, '+': more, '=': more, '-': less }[e.key] ?? (e.key === ' ' ? player?.bar.querySelector('button') : null);
+      if (act) { e.preventDefault(); act.click(); }
+    };
+    const fit = () => size();
+    addEventListener('resize', fit);
+    dialog.onclose = () => { putBack(); if (player) { barHome.append(player.bar); player.lit.splice(player.lit.indexOf(light), 1); } removeEventListener('resize', fit); dialog.remove(); };
+    dialog.tabIndex = -1; dialog.autofocus = true;
+    document.body.append(dialog);
+    dialog.showModal();
+    show(i);
   }
   // Standard xterm colors 0-15, then the 6x6x6 cube and the gray ramp for 16-255.
   const TERM_BASE = ['#484f58', '#ff7b72', '#3fb950', '#d29922', '#58a6ff', '#bc8cff', '#39c5cf', '#b1bac4',
@@ -1611,6 +1720,7 @@
     const size = (to) => {
       to = Math.max(0.25, Math.min(4, to));
       if (page) pageScale = to; else stage.zoom = to;
+      if (R.kind === 'decision') localStorage.setItem(LAST_SIZE, to);
       for (const each of scaleShown) each();
       if (queued) return;
       queued = true;
@@ -1632,7 +1742,19 @@
     grip.addEventListener('dblclick', () => size(1));
     scaleShown.push(show);
     show();
+    grip.zoom = { now, size };
     return grip;
+  }
+  /** − and + around the size the rows of `grips` are drawn at now; a click on the size takes them back to the fitted one. */
+  function zoomer(grips) {
+    const box = el('span', 'zoomer'), [less, now, more] = ['−', '', '+'].map((text) => { const b = el('button', '', text); b.type = 'button'; box.append(b); return b; });
+    // Read once: a decision's rows share one size, and a section may hold several of them.
+    const by = (k) => { const to = grips[0].zoom.now() * k; grips.forEach((g) => g.zoom.size(to)); };
+    less.title = 'Smaller'; more.title = 'Bigger'; now.title = 'Back to the fitted size';
+    less.onclick = () => by(1 / 1.25); more.onclick = () => by(1.25); now.onclick = () => grips.forEach((g) => g.zoom.size(1));
+    const show = () => { now.textContent = `${Math.round(100 * grips[0].zoom.now())}%`; };
+    scaleShown.push(show); show();
+    return box;
   }
   /** Every side's name over its column stays in view: scrolled past the top of the window, it rides at the top (under a stuck section title) until its column ends. */
   function floatHeads() {
@@ -1731,12 +1853,13 @@
       const src = inlined ? URL.createObjectURL(new Blob([Uint8Array.from(atob(inlined[2]), (c) => c.charCodeAt(0))], { type: inlined[1] })) : x.video;
       Object.assign(video, { muted: true, preload: 'auto', playsInline: true, src });
       video.onerror = () => fail(col, new Error(`${SIDES[i].name}'s video does not load`));
-      const cap = el('div', 'cast-cap');
-      col.append(el('div', `cast-name floats ${TONE[SIDES[i].color]}`, sideName(SIDES[i])), video, cap);
+      const cap = el('div', 'cast-cap'), vidbox = el('div', 'vidbox');
+      vidbox.append(video, enlarge(() => sides.map((p) => ({ node: p.video, home: p.vidbox, wide: () => p.video.videoWidth, tall: () => p.video.videoHeight })), i, () => player));
+      col.append(el('div', `cast-name floats ${TONE[SIDES[i].color]}`, sideName(SIDES[i])), vidbox, cap);
       row.append(col);
       // How long each step really took: from its mark to the next one, the last to the video's end.
       const real = x.marks.map((m, k) => ((k + 1 < n ? x.marks[k + 1].at : x.ended) - m.at) / 1000);
-      return { x, video, cap, real };
+      return { x, video, vidbox, cap, real };
     });
     const len = steps.map((_, k) => Math.max(0.1, ...sides.map((p) => p.real[k])));
     const starts = len.reduce((acc, l) => [...acc, acc.at(-1) + l], [0]);
@@ -1763,7 +1886,7 @@
     row.append(sizer(null));
     box.append(row, bar);
     let T = 0, playing = false, rate = 1, last = 0, litStep = -1;
-    const player = { lit: [], step: () => stepAt(T), jump: (k) => { T = starts[Math.max(0, Math.min(n - 1, k))]; draw(); } };
+    const player = { bar, steps, lit: [], step: () => stepAt(T), jump: (k) => { T = starts[Math.max(0, Math.min(n - 1, k))]; draw(); } };
     PLAYERS[s.follows] = player;
     function draw() {
       slider.value = T;
@@ -1798,7 +1921,7 @@
     back.onclick = () => { const k = stepAt(T); player.jump(T - starts[k] > 0.5 ? k : k - 1); };
     on.onclick = () => player.jump(stepAt(T) + 1);
     speeds.forEach((b, i) => { b.onclick = () => { rate = [0.5, 1, 2][i]; speeds.forEach((x) => x.classList.toggle('on', x === b)); }; });
-    for (const p of sides) p.video.addEventListener('loadedmetadata', draw);
+    for (const p of sides) p.video.addEventListener('loadedmetadata', () => { p.video.style.setProperty('--shape', p.video.videoWidth / p.video.videoHeight); draw(); });
     // The page's own data for a test or a look: where the clock is.
     box.state = () => ({ T, step: stepAt(T) + 1, rate, times: sides.map((p) => p.video.currentTime) });
     draw();
@@ -1899,6 +2022,8 @@
       else if (s.type === 'custom') card.append(custom(s));
       else throw new Error(`unknown section type "${s.type}"`);
     } catch (err) { fail(card, err); }
+    const grips = [...card.querySelectorAll('.sizer')];
+    if (grips.length) head.append(zoomer(grips));
     under(s.id).forEach((child, k) => card.append(draw(child, k, s)));
     if (parent) return card;
     holder.append(card);
@@ -1907,7 +2032,7 @@
   for (const s of SECTIONS) if (s.parent && !SECTIONS.some((x) => x.id === s.parent)) fail(holder, new Error(`${s.id} is under ${s.parent}, and there is no ${s.parent}`));
   SECTIONS.filter((s) => !s.parent).forEach((s, i) => draw(s, i, null));
   // A folded section is drawn when it opens: hidden, its boxes measure nothing.
-  const setCols = () => { document.documentElement.style.setProperty('--col', `${colWidth()}px`); document.documentElement.style.setProperty('--gap', `${colGap()}px`); };
+  const setCols = () => { document.documentElement.style.setProperty('--col', `${colWidth()}px`); document.documentElement.style.setProperty('--gap', `${colGap()}px`); document.documentElement.style.setProperty('--zoom', pageScale); };
   /** Draws every open section again; resolves once the screenshots are laid out. */
   const drawAll = () => { setCols(); const done = []; for (const box of drawn) { if (box.closest('.section.folded')) continue; try { done.push(box.draw()); } catch (err) { fail(box, err); } } return Promise.all(done).then((all) => { floatHeads(); return all; }); };
   /** Fold or open a section. Folded while its title bar was stuck, the page goes back to that bar, so the next section follows it. */
@@ -2096,9 +2221,13 @@
         if (last && !shared.some((y) => y >= last.bottom - 1 && y < top)) last.bottom = Math.max(last.bottom, bottom);
         else parts.push({ top, bottom });
       }
+      // The frame leaves the zoom buttons out: its line went right through them.
+      const holes = [...document.querySelectorAll('.zoomer')].map(box).filter((r) => r.width);
       band.replaceChildren(...parts.map(({ top, bottom }) => {
         const part = el('i');
         Object.assign(part.style, { top: `${top - 6 + scrollY}px`, height: `${bottom - top + 12}px`, left: `${k.left}px`, width: `${k.width}px` });
+        const hole = (r) => `M${r.left - k.left + scrollX} ${r.top - top + 6}h${r.width}v${r.height}h${-r.width}Z`;
+        part.style.clipPath = `path(evenodd, "M0 0H${k.width}V${bottom - top + 12}H0Z${holes.map(hole).join('')}")`;
         return part;
       }));
       band.hidden = false;
@@ -2146,12 +2275,16 @@
     // that nothing more is queued; a decision that is shown opens here by itself (awaitNext).
     let held = false, afterHeld = null;
     const holdFor = (st) => {
+      // The waiting message stands in the chat: a page slid sideways to an option comes back to it.
+      if (st.held && !held && chat.getBoundingClientRect().left < 0) scrollTo({ left: 0, behavior: 'smooth' });
       held = st.held;
+      // The chat's spinner says that the page waits: "Answered: …" and its button come once the agent spoke (the user, 2026-12-25).
+      for (const line of document.querySelectorAll('.askstate.closed')) line.hidden = held;
       if (!held && (talked(st) || !st.pendingHere)) { afterHeld?.(st.reply); afterHeld = null; }
     };
     // The browser's Back opened it: the user reads what they left, and no other decision takes it away.
     const back = performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
-    let built = false, sending = false, closed = false, latest, previousState, previousHeld, questionPending, reply;
+    let built = false, sending = false, closed = false, latest, previousState, previousHeld, questionPending, reply, agentMessages;
     // The decision takes no pick any more: said on the page as it stands. Loaded again for it, the whole report jumped (the user, 2026-12-24).
     let close = () => {};
     listen('/api/pick-state', (st, stream) => {
@@ -2159,6 +2292,8 @@
       // user's eyes, the next decision opens here.
       if (st.state === 'stopped') {
         stream.close();
+        // Nobody takes a pick now: the Pick bar goes with the chat, and a click on an option brings none back.
+        closed = true; picked = null; bar.remove(); document.body.classList.remove('asking');
         leaveAlone(); if (previousState === 'pending') awaitNext(); return;
       }
       // Asked again under the user's eyes: its new version opens here.
@@ -2174,11 +2309,12 @@
       if (!built) { built = true; build(st); }
       else if (previousState === 'pending' && st.state !== 'pending' && !sending) close(st);
       // The chat draws itself again in place. Not while it sends: its own answer brings the thread.
-      else if (!sending && (previousHeld !== st.held || questionPending !== st.questionPending || reply !== st.reply)) thread.contentWindow.postMessage({ ghd: 'chat-refresh' }, '*');
+      else if (!sending && (previousHeld !== st.held || questionPending !== st.questionPending || agentMessages !== st.agentMessages)) thread.contentWindow.postMessage({ ghd: 'chat-refresh' }, '*');
       previousState = st.state;
       previousHeld = st.held;
       questionPending = st.questionPending;
       reply = st.reply;
+      agentMessages = st.agentMessages;
       const wait = document.getElementById('waitnext');
       if (wait) showReply(wait, reply);
     });
@@ -2189,6 +2325,7 @@
           : now.state === 'stopped' ? 'The agent stopped waiting: this decision is read-only' : 'Its terminal ended: nobody waits for this answer';
         const line = el('div', 'askstate closed', esc(why));
         line.append(' ', nextButton(talked(now)));
+        line.hidden = held;
         document.body.append(line);
         // A pick alone: once the agent has nothing more to ask, the report goes. Words stay with their reply until the user moves on.
         if (held && !talked(now)) afterHeld = (reply) => waitNext(now.answer, reply);

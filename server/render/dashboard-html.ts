@@ -371,8 +371,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<style>${PAGE_CSS}</style>`
         + hostStyle(pageHosts)
       + `</head>`
-      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _prFilter: ${NO_PR_FILTER}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _treeFrom: '', _goTo: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', coPath: '', _coTree: '', _coTreeNew: false, _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}, _theme: localStorage.getItem('theme') || 'classic'}"`
-        + ` data-attr:data-theme="$_theme"`
+      + `<body data-signals="{_tab: ${attr(tabSignal)}, _sort: ${attr(sortSignal)}, _sortAt: 0, _prFilter: ${NO_PR_FILTER}, _fold: {${attr(foldSignals)}}, _toastAt: '', _toastText: '', _toastN: 0, _hideAsk: '', _leaving: false, _reload: false, _refreshing: false, _lost: false, _updateOpen: false, _popupOpen: false, _dialogOpen: false, _termOpen: false, _qOpen: false, _promptOpen: false, _promptFixed: localStorage.getItem('promptFixed') === 'true', _dialogFor: '', _dialogReady: false, _newClone: false, clonePath: '', _treeFrom: '', _goTo: '', _coOpen: false, _coFor: '', _coReady: false, _coBusy: false, coBranch: '', coPath: '', _coTree: '', _coTreeNew: false, _sshOpen: false, _skillOpen: false, _skillBusy: false, _sshBusy: false, sshHost: '', _projectOpen: false, _projectBusy: false, projectName: '', projectHost: '', _scans: 0, _scanning: false, _syscall: null, _streamError: null, _termActive: '${attr(_termActive)}', _termFrozen: '${attr(_termFrozen)}', _statusAt: ${now}, _hostLoad: ${hostLoadValue(pageHosts)}}"`
         + ` data-effect="document.cookie = 'tab=' + $_tab + '; path=/; max-age=31536000; samesite=lax'; localStorage.setItem('sort', JSON.stringify($_sort)); ${attr(foldPersist)}">`
         /* Every server request the page makes on its own, and the one-line
             reactions to the things a response says that are NOT an element patch.
@@ -386,8 +385,6 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + liveStream(query, live, build)
         + columnWidthStyle(columnWidths)
         + `<div hidden data-effect="$_syscall && console.log($_syscall)"></div>`
-        /* The theme is the page's own: kept in this browser, not on the server. */
-        + `<div hidden data-effect="localStorage.setItem('theme', $_theme)"></div>`
         /* console.error is what error-banner.ts patches to raise the sticky
             banner, and a patch can change the DOM but cannot write to the console.
             So the row cell says "failed — see dev console" and this signal is what
@@ -455,7 +452,6 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
                 + `<span class="scan-spinner"></span>`
               + `</span>`
               + updatedAt(model.fetchedAt)
-              + `<button class="theme-switch" data-testid="theme-switch" title="Switch between the classic and the clean look" data-on:click="$_theme = $_theme == 'clean' ? 'classic' : 'clean'" data-text="'◐ ' + $_theme">◐ classic</button>`
               + navFocus(attention.focus)
               + attentionView(attention, query)
               /* Everything from GitHub again, the newest rows first. The answers
@@ -512,46 +508,12 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
   );
 }
 
-/* The "clean" theme: the same page, laid over the classic one only when the body
-   carries data-theme="clean". Prose goes to the system sans-serif, code-like
-   values (branches, paths, CI) stay monospace, and a row's AI verdict shows as a
-   coloured bar beside neutral text instead of colouring the whole sentence. */
-const CLEAN_THEME_CSS = `
-        body[data-theme="clean"] { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, system-ui, sans-serif; font-size: 13px; color: #c9d1d9; -webkit-font-smoothing: antialiased; }
-        body[data-theme="clean"] .branch-name, body[data-theme="clean"] .path-col, body[data-theme="clean"] .ci-col, body[data-theme="clean"] code { font-family: 'JetBrains Mono', ui-monospace, monospace; }
-        body[data-theme="clean"] h1 { font-size: 17px; font-weight: 600; color: #e6edf3; }
-        body[data-theme="clean"] h1.section-heading { font-size: 12px; color: #8b949e; border-bottom-color: #21262d; }
-        body[data-theme="clean"] h2 { font-size: 15px; font-weight: 600; color: #e6edf3; }
-        body[data-theme="clean"] h2::before, body[data-theme="clean"] h2.folded::before { color: #6e7681; }
-        body[data-theme="clean"] th { text-transform: none; font-size: 12px; font-weight: 500; color: #6e7681; }
-        body[data-theme="clean"] th, body[data-theme="clean"] td { padding: 9px 10px; border-bottom-color: #1c222b; }
-        body[data-theme="clean"] tr:hover { background-color: #12171e; }
-        body[data-theme="clean"] .title-col a { color: #e6edf3; font-weight: 500; }
-        body[data-theme="clean"] .title-col a:hover { color: #58a6ff; text-decoration: none; }
-        body[data-theme="clean"] td.status-col.status-good, body[data-theme="clean"] td.status-col.status-bad { color: #c9d1d9; }
-        body[data-theme="clean"] td.status-col.status-good::before, body[data-theme="clean"] td.status-col.status-bad::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; }
-        body[data-theme="clean"] td.status-col.status-good::before { background: #2ea043; }
-        body[data-theme="clean"] td.status-col.status-bad::before { background: #f85149; }
-        body[data-theme="clean"] td.status-col { padding-left: 14px; }
-        body[data-theme="clean"] .days-good { color: #6e7681; }
-        body[data-theme="clean"] .nav-tab { font-size: 13px; font-weight: 500; }
-        body[data-theme="clean"] .nav-tab.active { color: #e6edf3; }
-        body[data-theme="clean"] .action-btn, body[data-theme="clean"] .inline-action, body[data-theme="clean"] .action-btn-accent { border-radius: 6px; font-size: 11px; padding: 2px 9px; }
-        body[data-theme="clean"] .action-btn-accent { color: #c9d1d9; border-color: #30363d; background: #161b22; }
-        body[data-theme="clean"] .action-btn-accent:hover { color: #e6edf3; border-color: #8b949e; background: #1c2128; }
-        body[data-theme="clean"] .fold-controls a { color: #6e7681; }
-        body[data-theme="clean"] .fold-controls a:hover { color: #58a6ff; }
-        /* "focus on projects" is an action, so it reads as a button here, not as a tab or a label. */
-        body[data-theme="clean"] .term-focus { color: #58a6ff; background: rgba(31,111,235,0.12); border-color: rgba(56,139,253,0.45); font-weight: 500; padding: 3px 12px; }
-        body[data-theme="clean"] .term-focus:hover:not([disabled]) { background: rgba(31,111,235,0.22); border-color: #58a6ff; }
-    `;
-
 /* A narrow window: each row is a card, its cells stacked by ROW_CSS. The first line is the repo with its age, then the title,
    the branch, the verdict and the failed jobs, each as wide as the window; the header wraps instead of running off the side. */
 const PHONE_CSS = `
         @media (max-width: 900px) {
             table tr { padding: 10px 0; }
-            table td, body[data-theme="clean"] td { padding: 3px 8px; border-bottom: none; }
+            table td { padding: 3px 8px; border-bottom: none; }
             td.cell-group, .ci-col { width: 100%; }
             .days-col { order: 0; }
             .ci-col:empty, .ci-col:has(.ci-none), .branch-col:empty { display: none; }
@@ -573,43 +535,52 @@ const PHONE_CSS = `
             /* Its buttons follow the name on the same lines. */
             .app-bar { align-items: center; gap: 4px 6px; padding-top: 4px; }
             .app-bar-right { display: contents; }
-            :is(.refresh-all, .theme-switch, .nav-focus > .term-focus), body[data-theme="clean"] .nav-focus > .term-focus { height: 26px; padding: 0 8px; font-size: 12px; }
-            .nav-tab, body[data-theme="clean"] .nav-tab { padding: 7px 3px; gap: 3px; font-size: 12px; }
+            :is(.refresh-all, .nav-focus > .term-focus) { height: 26px; padding: 0 8px; font-size: 12px; }
+            .nav-tab { padding: 7px 3px; gap: 3px; font-size: 12px; }
             .tab-count { font-size: 10.5px; padding: 1px 5px; }
         }
     `;
 
 const PAGE_CSS = `
         body {
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 12px;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, system-ui, sans-serif;
+            font-size: 13px;
+            -webkit-font-smoothing: antialiased;
             margin: 0;
             padding: 10px;
             background-color: #0d1117;
             color: #c9d1d9;
         }
+        .branch-name, .path-col, .ci-col, code { font-family: 'JetBrains Mono', ui-monospace, monospace; }
         h1 { font-size: 22px; margin: 0 0 16px 0; color: #58a6ff; }
-        h1.section-heading { font-size: 15px; margin: 28px 0 8px 0; color: #58a6ff; border-bottom: 1px solid #30363d; padding-bottom: 8px; text-transform: uppercase; letter-spacing: 0.08em; }
-        h2 { font-size: 18px; margin: 24px 0 8px 0; color: #58a6ff; cursor: pointer; user-select: none; }
+        h1.section-heading { font-size: 12px; font-weight: 600; margin: 28px 0 8px 0; color: #8b949e; border-bottom: 1px solid #21262d; padding-bottom: 8px; text-transform: uppercase; letter-spacing: 0.08em; }
+        h2 { font-size: 15px; font-weight: 600; margin: 24px 0 8px 0; color: #e6edf3; cursor: pointer; user-select: none; }
         table { width: 100%; border-collapse: collapse; margin-bottom: 0; table-layout: fixed; }
         hr.subdivider { border: none; border-top: 1px solid #58a6ff; margin: 4px 0 20px 0; }
-        h2::before { content: '▼ '; font-size: 11px; }
+        h2::before { content: '▼ '; font-size: 11px; color: #6e7681; }
         h2.folded::before { content: '▶ '; font-size: 11px; }
         h2.folded + table { display: none; }
         .fold-controls { margin: 8px 0; font-size: 11px; }
-        .fold-controls a { color: #58a6ff; cursor: pointer; margin-right: 12px; }
-        th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #21262d; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }
-        th { font-weight: 600; color: #8b949e; font-size: 11px; text-transform: uppercase; }
-        tr:hover { background-color: #161b22; }
+        .fold-controls a { color: #6e7681; cursor: pointer; margin-right: 12px; }
+        .fold-controls a:hover { color: #58a6ff; }
+        th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #1c222b; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }
+        th, th[class] { font-weight: 500; color: #6e7681; font-size: 12px; }
+        tr:hover { background-color: #12171e; }
         a { color: #58a6ff; text-decoration: none; }
         a:hover { text-decoration: underline; }
+        .title-col a { color: #e6edf3; font-weight: 500; }
+        .title-col a:hover { color: #58a6ff; text-decoration: none; }
 ${ROW_CSS}
         .ci-col { font-size: 11px; vertical-align: top; }
         .repo-col { font-weight: 500; }
         .path-col { font-size: 11px; color: #8b949e; overflow-wrap: anywhere; }
         .status-col { font-size: 11px; position: relative; }
-        /* The AI's words, quiet beside the chip that carries the colour. */
-        #tab-prs td.status-col, #tab-prs td.status-col.status-good, #tab-prs td.status-col.status-bad { color: #c9d1d9; }
+        /* The AI's words are neutral: the bar beside them carries the colour. */
+        td.status-col { padding-left: 14px; }
+        td.status-col.status-good, td.status-col.status-bad { color: #c9d1d9; }
+        td.status-col.status-good::before, td.status-col.status-bad::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; }
+        td.status-col.status-good::before { background: #2ea043; }
+        td.status-col.status-bad::before { background: #f85149; }
         #tab-prs .status-text.loading { color: #8b949e; }
         .branch-col { font-size: 11px; position: relative; }
         .days-col { text-align: right; }
@@ -641,7 +612,7 @@ ${ROW_CSS}
         .app-bar .brand { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 15px; font-weight: 600; color: #e6edf3; white-space: nowrap; }
         .brand-mark { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #4493f8, #a371f7); }
         .nav-tabs { display: flex; min-height: 52px; }
-        .nav-tab { display: flex; align-items: center; gap: 7px; color: #8b949e; padding: 0 12px; font-size: 13.5px; font-weight: 500; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+        .nav-tab { display: flex; align-items: center; gap: 7px; color: #8b949e; padding: 0 12px; font-size: 13px; font-weight: 500; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
         .nav-tab:hover { color: #e6edf3; }
         .nav-tab.active { color: #e6edf3; border-bottom-color: #4493f8; }
         .tab-count { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: #1c2430; color: #8b949e; }
@@ -650,8 +621,9 @@ ${ROW_CSS}
         .scan-status { color: #8b949e; }
         /* The dialogs the bar's buttons open are not the bar: they keep the page's own text. */
         .app-bar :is(.focus-dialog, .term-attn-panel) { white-space: normal; color: #c9d1d9; font: 12px/1.5 'JetBrains Mono', monospace; text-align: left; }
-        :is(.refresh-all, .theme-switch, .nav-focus > .term-focus) { height: 30px; margin: 0; padding: 0 12px; border-radius: 7px; border: 1px solid #262f3b; background: #1c2430; color: #e6edf3; font: inherit; font-size: 13px; cursor: pointer; }
-        :is(.refresh-all, .theme-switch):hover { border-color: #58a6ff; }
+        .refresh-all { height: 30px; margin: 0; padding: 0 12px; border-radius: 7px; border: 1px solid #262f3b; background: #1c2430; color: #e6edf3; font: inherit; font-size: 13px; cursor: pointer; }
+        .nav-focus > .term-focus { height: 30px; margin: 0; padding: 0 12px; border-radius: 7px; font-size: 13px; }
+        .refresh-all:hover { border-color: #58a6ff; }
         .refresh-all[disabled] { color: #8b949e; cursor: default; }
         .nav-focus { display: flex; align-items: center; }
         /* The "require action" button sits in the bar, before Refresh. */
@@ -674,5 +646,5 @@ ${ROW_CSS}
 ${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
 ${TERMINAL_CSS}
 ${ARTIFACT_CSS}
-${SSH_CSS}${NEW_PROJECT_CSS}${AGENT_SETUP_CSS}${UNSENT_CSS}${CLEAN_THEME_CSS}${PHONE_CSS}${PR_FILTER_CSS}
+${SSH_CSS}${NEW_PROJECT_CSS}${AGENT_SETUP_CSS}${UNSENT_CSS}${PHONE_CSS}${PR_FILTER_CSS}
     `;

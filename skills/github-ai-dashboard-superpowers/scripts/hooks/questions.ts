@@ -148,13 +148,15 @@ function registeredQuestions(where: Where, artifacts: ReturnType<typeof terminal
   });
   const dashboard = artifacts.flatMap(({ id, folder, meta }): Question[] => {
     const replies: Question[] = folders(join(folder, 'followups')).flatMap(name => {
-      if (!/^\d+(?:-\d+)?\.md$/.test(name) || !meta.question) return [];
+      if (!/^\d+(?:-\d+)?\.md$/.test(name) || !(meta.question || existsSync(join(folder, 'ask')))) return [];
       const path = join(folder, 'followups', name);
       const at = Number(name.split(/[.-]/)[0]);
       const legacy = /^\d+\.md$/.test(name);
-      if (legacy && legacyAnswer(meta.question, at + 1000)) return [];
+      if (legacy && legacyAnswer(meta.question!, at + 1000)) return [];
+      // One answer covers all that was said on a decision: a command of `report` gives it, and marks what it covered.
+      if (!meta.question && existsSync(path + '.told') && (existsSync(path + '.covered') || existsSync(join(folder, 'held')) || existsSync(join(folder, 'promised')))) return [];
       const text = legacy ? read(path).replace(/\n$/, '') : read(path);
-      return [{ id: `reply-${id}-${name.slice(0, -3)}`, text, at, thread: { title: meta.question, file: meta.file }, notice: path + '.told' }];
+      return [{ id: `reply-${id}-${name.slice(0, -3)}`, text, at, thread: meta.question ? { title: meta.question, file: meta.file } : { title: meta.title! }, notice: path + '.told' }];
     });
     const questionFile = join(folder, 'chat-question');
     const answerFile = join(folder, 'answer');
@@ -325,7 +327,11 @@ export function takeUpdates(where: Where, prompt = '', transcript = ''): string 
   const asked = pendingQuestions(where).filter(q => picks.some(({ folder }) => q.id === `chat-${basename(folder)}`)
     || (q.thread && !existsSync(q.notice!) && sent(`My reply on "${q.thread.title}": ${q.text}`)));
   for (const q of asked) writeFileSync(q.notice!, '');
+  // Words added to a decision its agent has not answered yet: part of the one answer it owes there.
+  const open = chain.held ?? chain.promised;
+  const added = asked.filter((q) => open && q.id.startsWith(`reply-${basename(open.folder)}-`));
+  const adds = added.length ? `The user added this to "${open!.title}". Answer it together with what they wrote before, in the one answer your command carries.` : '';
   // Words on the held decision are answered with a command: it opens the decision again.
-  const elsewhere = asked.filter(q => !wanted || q.id !== heldId(chain));
-  return [...closed, picks.length ? wanted : '', takeTimeout(where.dir, where.terminalId), responseFormat(elsewhere)].filter(Boolean).join('\n\n');
+  const elsewhere = asked.filter(q => !added.includes(q) && (!wanted || q.id !== heldId(chain)));
+  return [...closed, adds, picks.length || adds ? wanted : '', takeTimeout(where.dir, where.terminalId), responseFormat(elsewhere)].filter(Boolean).join('\n\n');
 }

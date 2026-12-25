@@ -1895,6 +1895,7 @@ export class GithubService {
         row.addr === addr && row.artifact.terminalId === artifact.terminalId && row.artifact.questionId === `chat-${id}`) : undefined,
       held: this.answersSoon(addr, artifact),
       reply: this.lastReply(addr, artifact),
+      agentMessages: this.agentMessages(addr, artifact),
       pendingHere: this.askedDecisions(addr).length,
       // The page's tab icon. A decision waiting for its pick is red, blocked by the user, whatever the checkout's
       // row says (it reads Working... while another agent works); once read-only, the checkout's own colour.
@@ -1907,6 +1908,13 @@ export class GithubService {
   /** Words sent wait for their reply, a busy agent's too; a pick without words waits only for an agent that was free. */
   private answersSoon(addr: string, artifact: Artifact): boolean {
     return (artifact.chatQuestion || !artifact.busy) && this.isHeld({ addr, artifact });
+  }
+
+  /** The agent's messages in this decision's chat, whichever version the user's words before them were typed on. */
+  private agentMessages(addr: string, artifact: Artifact): number {
+    const here = this.artifacts.filter((row) => row.addr === addr && row.artifact.terminalId === artifact.terminalId).map((row) => row.artifact);
+    const versions = here.filter((each) => each.file === artifact.file && each.ask).map((each) => each.id);
+    return here.filter((each) => each.question && versions.some((id) => each.questionId === `chat-${id}` || each.questionId.startsWith(`reply-${id}-`))).length;
   }
 
   /** What the agent said last to the words the user typed on this decision. */
@@ -1943,6 +1951,11 @@ export class GithubService {
         // A new version of the decision answers them too.
         pending: !terminated && each.version === artifact.versions && each.chatQuestion && !here.some(answer => answer.terminalId === artifact.terminalId && answer.questionId === `chat-${each.id}`),
       }));
+    // What the user added while the agent had not answered yet.
+    const more = (await artifactReplies(addr, answers.map((each) => each.id))).map((post) => {
+      const version = versions.find((each) => post.id.startsWith(`reply-${each.id}-`))!;
+      return { who: 'user' as const, version: version.version, text: post.text, at: post.at, id: post.id, pending: this.awaitsReply(addr, artifact, terminated) && post.id.startsWith(`reply-${artifact.id}-`) };
+    });
     // Only the answers to words typed on THIS report: the terminal's answers to anything else since its first version
     // bled into its chat (2026-12-16: a note on one report showed on the next). The question is those words, or a part
     // of them (the stop hook lists each question in them, in the user's words).
@@ -1950,13 +1963,16 @@ export class GithubService {
     const typedHere = answers.map((said) => ({ text: flat(said.text), at: said.at }));
     const asked = here
       .filter((each) => each.question && each.terminalId === artifact.terminalId && Date.parse(each.created) >= first
-        && (each.questionId ? answers.some(post => each.questionId === `chat-${post.id}`)
+        && (each.questionId ? (answers.some(post => each.questionId === `chat-${post.id}`) || more.some((post) => each.questionId === post.id))
           : typedHere.some((typed) => typed.text.includes(flat(each.question!)) && Date.parse(each.created) >= typed.at)))
       .sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
     const replies = (await Promise.all(asked.map(async (each, n) => {
       // An answer stands right after its question: the decision asked again with it can be of the same second.
       const said = answers.find((post) => each.questionId === `chat-${post.id}`);
-      const { at, version } = said ?? { at: Date.parse(each.created), version: standing(each.created) };
+      const added = more.find((post) => each.questionId === post.id);
+      // One answer to all that was said until then stands after the last of it.
+      const last = said && more.findLast((post) => post.version === said.version && post.at <= Date.parse(each.created));
+      const { at, version } = added ?? (said && { ...said, at: last?.at ?? said.at }) ?? { at: Date.parse(each.created), version: standing(each.created) };
       return [
         // Words typed on the page since the reply before are already there as that version's answer: the reply's
         // question repeats them, often in the agent's own spelling, so it is never compared word for word.
@@ -1966,7 +1982,7 @@ export class GithubService {
         { who: 'agent' as const, version, text: (await artifactFile(addr, each.id, each.open)).toString('utf8'), at },
       ];
     }))).flat();
-    return { decision: decisionOf(artifact), pending: this.askState(artifact, terminated) === 'pending', held: this.answersSoon(addr, artifact), posts: [...answers, ...replies].sort((a, b) => a.at - b.at) };
+    return { decision: decisionOf(artifact), pending: this.askState(artifact, terminated) === 'pending', open: this.askState(artifact, terminated) === 'pending' || this.awaitsReply(addr, artifact, terminated), held: this.answersSoon(addr, artifact), posts: [...answers, ...more, ...replies].sort((a, b) => a.at - b.at) };
   }
 
   /**
@@ -2043,6 +2059,23 @@ export class GithubService {
     return null;
   }
 
+  /** Whether the agent of an answered decision still owes its user an answer to their words, or said only that it is on it. */
+  private awaitsReply(addr: string, artifact: Artifact, terminated: boolean): boolean {
+    return !!artifact.answer && artifact.chatQuestion && !terminated && artifact.version === artifact.versions
+      && (this.lastReply(addr, artifact).startsWith('On it:') || !this.artifacts.some((row) => row.addr === addr && row.artifact.terminalId === artifact.terminalId && row.artifact.questionId === `chat-${artifact.id}`));
+  }
+
+  /** Words typed in a decision's chat: its answer while it waits for one, more words to its agent while that one has not answered. */
+  async say(checkout: string, id: string, key: string, words: string): Promise<void> {
+    const { addr, artifact, terminated } = this.askedReport(checkout, id, key);
+    if (!this.awaitsReply(addr, artifact, terminated)) { await this.pick(checkout, id, key, '', words); return; }
+    const at = Date.now();
+    await replyArtifact(addr, id, words, at);
+    this.tellAgent(addr, artifact, `My reply on "${artifact.title}": ${words}`, `${id}/followups/${at}-*.told`);
+    this.noteAnswer(addr, Date.now());
+    this.noteActive(addr, 'artifact', id);
+  }
+
   /**
    * The user picked on a decision report's page: `pick` is an option's letter
    * (with an optional note), or '' for words instead of a pick. The answer goes
@@ -2064,7 +2097,8 @@ export class GithubService {
     this.noteActive(addr, 'artifact', id);
     // Said on every page now, not after a read of every machine: the decision waits on its agent, no more on the user.
     this.answersGiven++;
-    Object.assign(artifact, { answer: text, held: true, busy, waiting: false, chatQuestion: !!words });
+    // On the row listed now: a read of the artifacts may have replaced it while the answer was saved, and the page got stuck on "Its terminal ended" (2026-12-25).
+    Object.assign(this.askedReport(checkout, id, key).artifact, { answer: text, held: true, busy, waiting: false, chatQuestion: !!words });
     this.artifactsAt.set(addr, Date.now());
     this.holdChains();
     this.restateAt(addr);

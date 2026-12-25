@@ -178,11 +178,14 @@ case "$cmd" in
       :
     } > "$dir/meta.part"
     mv "$dir/meta.part" "$dir/meta"
-    # Versions are counted within this terminal's artifacts.
-    version=$(for m in "$store"/*/meta; do
-      t=$(sed -n 's/^terminal_id=//p' "$m"); f=$(sed -n 's/^file=//p' "$m")
-      [ "$t" = "$terminal_id" ] && [ "$f" = "$name" ] && echo x
-    done | wc -l | tr -d ' ')
+    # Versions are counted within this terminal's artifacts. One awk reads them all: two processes for each of 2154
+    # took 10 seconds, and decisions asked together came one by one (the user, 2026-12-25).
+    version=$(cd "$store" && T="$terminal_id" F="$name" awk '
+      function done() { if (t == ENVIRON["T"] && f == ENVIRON["F"]) n++; t = f = "" }
+      FNR == 1 { done() }
+      /^terminal_id=/ { t = substr($0, 13) }
+      /^file=/ { f = substr($0, 6) }
+      END { done(); print n + 0 }' ./*/meta)
     if [ "$version" -gt 1 ]; then echo "attached $id: $title (version $version of $name)"; else echo "attached $id: $title"; fi
     echo "  link: $(url_of "$id")"
     ;;

@@ -9,7 +9,7 @@ import { decisions } from './fixtures/decisions.mjs';
 const snapshot = new URL('./snapshots/decision-answers.md', import.meta.url);
 
 test('an agent is told what the user answered and what it can do', (t) => {
-  const { dir, message, report, news, folder, ask, answer } = decisions(t);
+  const { dir, message, report, news, folder, ask, answer, add } = decisions(t);
   const parts = ['# What an agent gets when the user answers its decision\n\nWritten by `bin/decision-answers.test.mjs` from the real commands. No model is asked. Paths and ids are shortened.'];
   const plain = (text) => text.replaceAll(join(dir, 'scripts'), '<skill>/scripts').replaceAll(dir, '<checkout>').replace(/\b\d{8}-\d{6}-\d+\b/g, '<id>').trim();
   const block = (label, text) => parts.push(`**${label}**\n\n\`\`\`text\n${plain(text) || '(nothing)'}\n\`\`\``);
@@ -39,6 +39,14 @@ test('an agent is told what the user answered and what it can do', (t) => {
   run(['ask', '--report', 'colors'], 1);
   run(['ask', '--report', 'colors', '--answer', 'Option C is the third one.']);
   clear('colors', 'layout', 'fonts');
+
+  answered('The user adds a message before the agent answered the first', 'Show me a third option', 'Show me a third option', []);
+  told();
+  const more = add('colors', 'And make it green');
+  block('Typed into the agent\'s terminal', more);
+  block('Its hook adds', news(more));
+  run(['answer-question', 'Option C is green. Want me to add it?']);
+  clear('colors');
 
   answered('The user types what to do, and there is nothing more to decide', 'Repeat every question', 'Repeat every question', []);
   told();

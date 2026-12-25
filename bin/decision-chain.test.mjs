@@ -86,6 +86,68 @@ test('decisions queue behind the one the user sees, and each answer waits for th
   assert.match(ask('layout'), /^asked /);
 });
 
+test('decisions asked in one command are stacked at once, and one that fails its check holds back all of them', (t) => {
+  const { report, news, shown, has, answer } = decisions(t);
+  assert.match(report(['ask', '--report', 'colors', '--report', 'layout', '--report', 'fonts', '--new-decision']), /^asked .*Decide: Colors\nqueued .*Decide: Layout \(.*\nqueued .*Decide: Fonts \(/);
+  assert.deepEqual(shown(), ['Colors']);
+  assert.ok(has('layout', 'queued') && has('fonts', 'queued'));
+  answer('colors', 'A: Colors A');
+  news();
+  report(['show-next-decision']);
+  assert.deepEqual(shown(), ['Layout']);
+  assert.match(report(['ask', '--report', 'fonts', '--report', 'fonts'], 1), /the same report twice/);
+  assert.match(report(['ask', '--report', 'layout', '--report', 'fonts', '--answer', 'Yes'], 1), /--answer is for one report/);
+});
+
+test('one answer covers every message sent before it, and one that comes after it is asked for on its own', (t) => {
+  const { dir, report, news, ask, answer, add } = decisions(t);
+  const pending = () => news('nothing typed') + spawnSync(process.execPath, ['--input-type=module', '-e', `import { pendingQuestions } from './scripts/hooks/questions.ts';
+    process.stdout.write(pendingQuestions({ dir: process.env.REPORT_TEST_STATE, terminalId: '' }).map(({ text }) => text).join('|'));`], { cwd: dir, encoding: 'utf8', env: { ...process.env, REPORT_TEST_STATE: join(dir, 'state') } }).stdout;
+  ask('colors');
+  answer('colors', 'Is it readable?', 'Is it readable?');
+  news();
+  const added = news(add('colors', 'In the dark too?'));
+  assert.match(added, /^The user added this to "Decide: Colors"\. Answer it together with what they wrote before/);
+  assert.match(added, /answer-question "<your answer>"/);
+  assert.doesNotMatch(added, /^Q: /m);
+  // While the agent is on it, too.
+  report(['let-user-know-it-needs-time', 'Taking screenshots']);
+  const working = news(add('colors', 'And on a phone?'));
+  assert.match(working, /^The user added this to "Decide: Colors"/);
+  // This one is on its way when the answer goes out.
+  const late = add('colors', 'And in print?');
+  assert.match(report(['answer-question', 'Yes, all of it.']), /^asked /);
+  assert.equal(pending(), 'And in print?');
+  assert.match(news(late), /^Q: And in print\?\nA: <your answer>/m);
+});
+
+test('an agent adds another message to a chat it answered already, also once the next decision is shown', (t) => {
+  const { dir, report, news, ask, answer } = decisions(t);
+  const said = () => readdirSync(join(dir, 'state', 'artifacts')).map((id) => join(dir, 'state', 'artifacts', id))
+    .filter((folder) => /^question_id=chat-/m.test(readFileSync(join(folder, 'meta'), 'utf8')))
+    .map((folder) => readFileSync(join(folder, 'file', readdirSync(join(folder, 'file'))[0]), 'utf8').trim()).sort();
+  ask('colors');
+  ask('layout');
+  answer('colors', 'Is it readable?', 'Is it readable?');
+  news();
+  report(['answer-question', 'Probably yes.']);
+  assert.match(report(['answer-question', 'I checked: no.']), /^Added to the chat of "Decide: Colors"/);
+  assert.deepEqual(said(), ['I checked: no.', 'Probably yes.'], 'The first one stays as it was');
+  report(['answer-question'], 1);
+  answer('colors', 'A: Colors A');
+  news();
+  report(['show-next-decision']);
+  assert.match(report(['answer-question', 'One thing more.']), /^Added to the chat of "Decide: Colors"/);
+  assert.equal(said().length, 3);
+});
+
+test('a stack with a report that breaks a rule asks nothing', (t) => {
+  const { report, store } = decisions(t);
+  report(['option', '--report', 'layout', '--letter', 'C', '--name', 'Layout C', '--summary', 'C']);
+  assert.match(report(['ask', '--report', 'colors', '--report', 'layout'], 1), /layout: NOT asked[\s\S]*None of them was asked/);
+  assert.ok(!existsSync(store), 'Nothing was attached');
+});
+
 test('checking or changing a report leaves the page the user has open as it was asked', (t) => {
   const { store, report, folder, ask } = decisions(t);
   ask('colors');

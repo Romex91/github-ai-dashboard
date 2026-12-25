@@ -176,6 +176,26 @@ BAD:
 GOOD:
 {"found": []}
 
+## Name each side after the code it shows
+
+The report: “A: Keep Current. A refused section stays blank. B: Retry after 1, 4, 12 s. Step: open port 7110 on master, or port 7112 on this PR.”
+BAD:
+{"found": []}
+GOOD:
+{"found": ["“Keep Current” could be more specific, e.g. master or the PR before this fix. Name the code: report option --letter A --name \"master, no retry\" and --letter B --name \"PR, retries after 1, 4, 12 s\"."]}
+
+The report: “A: Keep Current. Late answers land in the new menu. B: Drop late answers. The diff is the PR’s last commit.”
+BAD:
+{"found": ["“Keep Current” could be more specific, e.g. master or the PR before this fix. Name the code: report option --letter A --name \"master, keeps late answers\"."]}
+GOOD:
+{"found": ["“Keep Current” could be more specific, e.g. master or the PR before this fix. Name the code: report option --letter A --name \"PR before the late-answer fix\" and --letter B --name \"PR, drops late answers\"."]}
+
+The report: “A: master, no retry. B: PR, retries after 1, 4, 12 s. Step: open port 7110 on master, or port 7112 on this PR.”
+BAD:
+{"found": ["“Keep Current” could be more specific, e.g. master or the PR before this fix. Name the code: report option --letter A --name \"master, no retry\" and --letter B --name \"PR, retries after 1, 4, 12 s\"."]}
+GOOD:
+{"found": []}
+
 ## Give today's code option A and the change option B
 
 The report: “A: Ship as PR 1. B: Fold into the QA PR. The diff adds the task, and its marks say A: no task, B: new task.”
@@ -190,17 +210,17 @@ BAD:
 GOOD:
 {"found": []}
 
-## Ask to commit with Keep Current as A, Commit as B and the annotated diff inside
+## Ask to commit with Leave uncommitted as A, Commit as B and the annotated diff inside
 
 The report: “Should I commit the menu tabs fix? A: Commit, don’t push. B: Leave uncommitted. The diff is in a separate report.”
 BAD:
 {"found": []}
 GOOD:
-{"found": ["Make A “Keep Current” and B “Commit”. Put the diff in this decision: `report code --file menus.abtest.ts --option-version HEAD --option-version worktree`, then `report note` on each change."]}
+{"found": ["Make A “Leave uncommitted” and B “Commit”. Put the diff in this decision: `report code --file menus.abtest.ts --option-version HEAD --option-version worktree`, then `report note` on each change."]}
 
-The report: “Should I commit the menu tabs fix? A: Keep Current. The fix stays uncommitted. B: Commit, don’t push. menus.abtest.ts — MENU_GROUP → 'viewport'. Note: Tabs stay in the picture.”
+The report: “Should I commit the menu tabs fix? A: Leave uncommitted. B: Commit, don’t push. menus.abtest.ts — MENU_GROUP → 'viewport'. Note: Tabs stay in the picture.”
 BAD:
-{"found": ["Make A “Keep Current” and B “Commit”. Put the diff in this decision: `report code --file menus.abtest.ts --option-version HEAD --option-version worktree`, then `report note` on each change."]}
+{"found": ["Make A “Leave uncommitted” and B “Commit”. Put the diff in this decision: `report code --file menus.abtest.ts --option-version HEAD --option-version worktree`, then `report note` on each change."]}
 GOOD:
 {"found": []}
 

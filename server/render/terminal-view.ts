@@ -564,8 +564,8 @@ export const TERMINAL_CSS = `
         .term-voice { background:none;border:none;cursor:pointer;font-size:14px;padding:0 6px;vertical-align:middle; }
         .term-idle { color:#3fb950;background:#21262d;border:1px solid #3fb950;border-radius:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;font:inherit; }
         .term-attn-table { border-collapse:collapse;width:100%;table-layout:fixed; }
-        .term-focus { color:#c9d1d9;background:#21262d;border:1px solid #30363d;border-radius:6px;padding:2px 10px;cursor:pointer;white-space:nowrap;font:inherit;font-size:12px;margin-right:8px; }
-        .term-focus:hover:not([disabled]) { border-color:#58a6ff; }
+        .term-focus { color:#58a6ff;background:rgba(31,111,235,0.12);border:1px solid rgba(56,139,253,0.45);border-radius:6px;padding:3px 12px;cursor:pointer;white-space:nowrap;font:inherit;font-size:12px;font-weight:500;margin-right:8px; }
+        .term-focus:hover:not([disabled]) { background:rgba(31,111,235,0.22);border-color:#58a6ff; }
         .term-focus[disabled] { opacity:.5;cursor:default; }
         .focus-panel { position:fixed;top:12vh;left:max(10vw, calc(50vw - 300px));right:max(10vw, calc(50vw - 300px));max-height:70vh;overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;z-index:410;padding:12px;font-size:13px;font-weight:normal;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
         .focus-dialog .dlg-overlay { position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:405; }

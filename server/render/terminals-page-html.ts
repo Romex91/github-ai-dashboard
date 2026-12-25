@@ -11,7 +11,7 @@
 // rename, one that ended), lands in the same `#term-modal`.
 import { type ColumnWidthMap, type StatusClass, type TerminalActivities } from '../../shared/types.ts';
 import { escapeHtml } from '../lib/helpers.ts';
-import { attr, jsString, columnWidthStyle, href, ROW_CSS, terminalActivitySignals, ESC_CLOSES } from './row-render.ts';
+import { attr, jsString, columnWidthStyle, href, ROW_CSS, terminalActivitySignals, ESC_CLOSES, ESC_LEAVES_REPORT } from './row-render.ts';
 import { promptHost, PROMPT_CSS } from './prompt-view.ts';
 import { STATUS_ICONS, TERMINAL_CSS, terminalRowLoading } from './terminal-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
@@ -67,11 +67,15 @@ export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnW
         + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
         + `<div hidden data-effect="($_reload || (!$_termOpen && !$_goTo)) && location.reload()"></div>`
         + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
+        + (rowOnly ? ESC_LEAVES_REPORT : '')
         + (rowOnly
           // A report's top: the row, handed whole by its stream from the first frame on.
           // Under the id the "too many views" note replaces, so a row let go of stops asking.
           // Its height told to the report around it, which sizes its frame to the row: no empty band under it.
           ? `<div id="term-modal" class="term-row-only" data-testid="term-row-only" data-init="${attr(`new ResizeObserver(() => window.parent.postMessage({ghd: 'row-height', h: Math.ceil(el.getBoundingClientRect().height), loading: !!el.querySelector('.term-row-loading')}, '*')).observe(el)`)}">${terminalRowLoading(clonePath)}`
+            // A dialog of the row needs the window, not the row's strip: the row's frame takes it until the dialog is closed.
+            // Done from here, so reports saved before this get it too. Not by its height: the report sets that one.
+            + `<div hidden data-effect="${attr(`((open) => window.frameElement && Object.entries(${JSON.stringify(WHOLE_WINDOW)}).forEach(([name, value]) => { window.frameElement.style[name] = open ? value : ''; }))($_coOpen || $_dialogOpen || $_promptOpen || $_qOpen)`)}"></div>`
             + `<div hidden data-init="@get('${href('/api/terminals/row', { clonePath }, query)}', {requestCancellation: 'cleanup', retryMaxCount: Infinity})"></div></div>`
           : `<div class="term-page" data-testid="term-page">`
             // Until the terminals are listed — over ssh, which a poor connection makes slow — the page says so, instead of an empty box.
@@ -90,6 +94,9 @@ export function buildTerminalsPageHtml({ clonePath, tabTitle, tabStatus, columnW
     + `</html>`
   );
 }
+
+/** The row's frame over the whole report. */
+const WHOLE_WINDOW = { position: 'fixed', inset: '0', zIndex: '40', width: '100vw', minHeight: '100vh', maxWidth: 'none', margin: '0', border: '0', borderRadius: '0' };
 
 const PAGE_CSS = `
         .term-row-only { padding: 4px 6px; }

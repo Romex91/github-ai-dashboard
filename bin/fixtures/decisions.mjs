@@ -32,6 +32,8 @@ export function decisions(t) {
   const ask = (name) => report(['ask', '--report', name]);
   // As the dashboard writes an answer: words are kept apart, and `held` keeps the page open (answer in server/data/artifacts.ts).
   const answer = (name, text, words = '') => { for (const [mark, said] of [...(words ? [['chat-question', words]] : []), ['held', ''], ['answer', text]]) writeFileSync(join(folder(name), mark), said); typed = `My answer on "${/^title=(.*)$/m.exec(readFileSync(join(folder(name), 'meta'), 'utf8'))[1]}": ${text}`; };
+  // More words while the agent has not answered: as `say` in github-service.ts leaves them. Returns what the dashboard types.
+  const add = (name, words) => { const more = join(folder(name), 'followups'); mkdirSync(more, { recursive: true }); writeFileSync(join(more, `${Date.now()}-${readdirSync(more).length + 1}.md`), words); return `My reply on "${/^title=(.*)$/m.exec(readFileSync(join(folder(name), 'meta'), 'utf8'))[1]}": ${words}`; };
   mkdirSync(join(dir, 'state'));
   writeFileSync(join(dir, 'state/dashboard.json'), JSON.stringify({ machine: 'example', port: 7777 }));
   run('git', ['init', '-q']);
@@ -42,5 +44,5 @@ export function decisions(t) {
     for (const key of ['A', 'B']) report(['option', '--report', name, '--letter', key, '--name', `${title} ${key}`, '--summary', key]);
     report(['steps', '--report', name, '--step', 'Open', '--outcomes', 'One,Two']);
   }
-  return { dir, store, message: () => typed, report, news, folder, has, shown, ask, answer };
+  return { dir, store, message: () => typed, report, news, folder, has, shown, ask, answer, add };
 }

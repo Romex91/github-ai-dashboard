@@ -1004,7 +1004,7 @@ check('the installer appends one line to each present agent\'s global instructio
 // The user, 2026-12-23: "I don't want to see pending decision chip while you are working on it", and "AI has to respond immediately with
 // either the answer or letting you know that it is working on it".
 check('the user\'s answer takes the chip away at once, only a decision asked again brings it back, and the agent answers before it runs anything else',
-  /Object\.assign\(artifact, \{ answer: text, held: true, busy, waiting: false/.test(read('server/data/github-service.ts'))
+  /Object\.assign\(this\.askedReport\(checkout, id, key\)\.artifact, \{ answer: text, held: true, busy, waiting: false/.test(read('server/data/github-service.ts'))
     && /register\('PreToolUse', 'answer-first'/.test(read('server/data/skill-install.ts')),
   'the chip says the agent is blocked by the user while the user waits for the agent');
 // The user, 2026-12-23: "I responded but it kept hanging on the screen with the spinner in Agent chat. Agent should respond, report should
@@ -1036,6 +1036,13 @@ check('a decision report takes a pick until it is picked, asked again or withdra
     // a row of screenshots or videos is resized by its handle (a decision's page together, its columns one width); a drag on it does not pick
     && /row\.append\(sizer\(stage\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /row\.append\(sizer\(null\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    // the large view (Enlarge) borrows the page's own video and player, puts them back on close, and keeps its keys from the report: Esc closes it alone
+    && /dialog\.onclose = \(\) => \{ putBack\(\); if \(player\) \{ barHome\.append\(player\.bar\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /dialog\.onkeydown = \(e\) => \{\s*[^\n]*\n\s*e\.stopPropagation\(\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    // a screencast at ×1 is never taller than 90% of the window (a phone's was 178%)
+    && /\.cast-side video \{ width: min\(100%, calc\(\(90vh - 2px\) \* var\(--zoom, 1\) \* var\(--shape, 100\)\)\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    // − 100% + beside a section's title resize through that same handle: no second way to size a row
+    && /const by = \(k\) => \{ const to = grips\[0\]\.zoom\.now\(\) \* k; grips\.forEach\(\(g\) => g\.zoom\.size\(to\)\); \};/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && !/zoomControls|ZOOMS|zoom-in/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /addEventListener\('scroll', floatHeads, \{ passive: true \}\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /input, textarea, \.sizer'\)\) return;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
@@ -1626,12 +1633,12 @@ check('the A/B containers can only "ssh" to the fake host',
       JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: call, content: `Command running in background with ID: ${id}. Output` }] } }),
     ];
     writeFileSync(file, [...start('k1', 't1', 'node scripts/report ask --report a --artifact-title "Decide: one"'), ...start('k2', 't2', 'node scripts/report ask --report b'),
-      ...start('k3', 't3', 'bash build.sh'), JSON.stringify({ type: 'queue-operation', content: '<task-id>k2</task-id>' })].join('\n') + '\n');
+      ...start('k3', 't3', 'bash build.sh'), ...start('k4', 't4', 'node scripts/report ask --report c --report d --new-decision'), JSON.stringify({ type: 'queue-operation', content: '<task-id>k2</task-id>' })].join('\n') + '\n');
     const asking = readTranscript(file).asking;
     rmSync(file, { force: true });
     const checks = read('skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts');
     check('the needs and attachment-required checks are told what a running report ask is asking the user',
-      asking.join('|') === 'Decide: one' && /needs: \{ id: 'stopNeeds', title: 'Needs the user', reads: \['asking', 'last-message'\]/.test(checks)
+      asking.join('|') === 'Decide: one|c, d' && /needs: \{ id: 'stopNeeds', title: 'Needs the user', reads: \['asking', 'last-message'\]/.test(checks)
         && /reads: \['artifacts', 'asking', 'last-message'\]/.test(checks),
       'both checks took a report still being checked for unasked and unattached: 37 of 80 refusals in one day');
   }
@@ -1657,7 +1664,7 @@ check('the A/B containers can only "ssh" to the fake host',
   check('report ask returns once asked; the dashboard types the answer into the agent\'s terminal',
     !/setTimeout\(done, 1000\)/.test(read('skills/github-ai-dashboard-superpowers/scripts/report'))
       && !/The user \$\{pick/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts'))
-      && (svc.match(/^    this\.tellAgent\(addr, /gm) ?? []).length === 2
+      && (svc.match(/^    this\.tellAgent\(addr, /gm) ?? []).length === 3
       && !/untracked/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/stop-hook.ts')),
     'an answer on the dashboard reaches nobody until the user types in the terminal');
   // An agent's turn is told by its hooks, not by what its terminal prints (2026-12-15: two agents had ended, the
@@ -2198,10 +2205,30 @@ check('the artifacts skill is installed by the skills CLI, with telemetry off, a
 check('a question\'s dialog and a report\'s "Chat about it" draw the same conversation view',
   (read('server/render/artifact-view.ts').match(/export function threadView\(/g) || []).length === 1
   && /\+ threadView\(artifact\.question, posts, thread\.row\.terminated \? null : \{/.test(read('server/render/artifact-view.ts'))
-  && /threadView\(null, posts, pending \?/.test(read('server/render/report-chat-view.ts'))
+  && /threadView\(null, posts, open \?/.test(read('server/render/report-chat-view.ts'))
   && /thread\.src = `\/report-chat\?\$\{new URLSearchParams\(who\)\}`;/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
   && !/const say = /.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'two conversation views that drift apart: other keys, other hints, other Markdown');
+// "change branch" on a report opened in the row's strip, 73 pixels high (the user picked the whole window, 2026-12-25).
+check('a dialog of a report\'s top row gets the whole window',
+  /window\.frameElement\.style\[name\] = open \? value : ''; \}\)\)\(\$_coOpen \|\| \$_dialogOpen \|\| \$_promptOpen \|\| \$_qOpen\)/.test(read('server/render/terminals-page-html.ts')),
+  'a dialog cut to the height of the row, its buttons out of reach');
+// A read of the artifacts that landed while a pick was saved left the answer on a row nobody lists: 6 of 8 pages got stuck with slow saves (2026-12-25).
+check('a pick is marked on the row listed once it is saved',
+  /const busy = await answerArtifact\([\s\S]{0,900}Object\.assign\(this\.askedReport\(checkout, id, key\)\.artifact, \{ answer: text,/.test(read('server/data/github-service.ts')),
+  'a page that says "Its terminal ended" after a pick, while its agent works on it');
+// The user, 2026-12-25: "Make esc close the decision report back to terminals". A key pressed in a frame is not heard by the page around it.
+check('Esc closes a report to its terminals, from its row and its chat too',
+  /if \(e\.key === 'Escape' && !e\.isComposing && !document\.querySelector\('dialog\[open\]'\)\) leave\(\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /e\.data\?\.ghd === 'esc' &&/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+    && /ESC_LEAVES_REPORT\n/.test(read('server/render/report-chat-view.ts')) && /rowOnly \? ESC_LEAVES_REPORT : ''/.test(read('server/render/terminals-page-html.ts')),
+  'Esc does nothing after a click in the chat or the row');
+// The user, 2026-12-25: "allow sending multiple messages while waiting for agent response"; each goes to the agent at once, and one answer covers them all.
+check('a decision\'s chat takes more messages until its agent answered, and one answer covers them',
+  /await githubService\.say\(fromPath\(param\(req, 'checkout'\)\), param\(req, 'id'\), param\(req, 'key'\), words\);/.test(read('server/server.ts'))
+    && /open: this\.askState\(artifact, terminated\) === 'pending' \|\| this\.awaitsReply\(addr, artifact, terminated\)/.test(read('server/data/github-service.ts'))
+    && /\.covered/.test(read('skills/github-ai-dashboard-superpowers/scripts/report')) && /\.covered/.test(read('skills/github-ai-dashboard-superpowers/scripts/hooks/questions.ts')),
+  'the box goes away after one message, or the agent is asked again for words its answer covered');
 // A console section is the output's text, drawn by the report page: a picture of it made in headless Chrome (which opens no window
 // narrower than 500px) lost the end of every long line, and none of its words could be selected (2026-12-17).
 {
@@ -2212,7 +2239,7 @@ check('a question\'s dialog and a report\'s "Chat about it" draw the same conver
     /if \(s\.type === 'screencast'\) return \{ \.\.\.s, sides: s\.sides\.map\(\(x\) => \(x\?\.video \? \{ \.\.\.x, video: inline\(slug, x\.video\) \} : x\)\) \};/.test(tool)
       && /r\.ask = \{ asked: true \};/.test(tool) && !/r\.ask = \{ key/.test(tool) && !/R\.ask\??\.key/.test(page)
       && /fetch\('key'\)\.then\(/.test(page) && /const ask = \(askKey\) => \{/.test(page)
-      && /if \(st\.state === 'stopped'\) \{\s*stream\.close\(\);\s*leaveAlone\(\); if \(previousState === 'pending'\) awaitNext\(\); return;/.test(page)
+      && /if \(st\.state === 'stopped'\) \{\s*stream\.close\(\);\s*\/\/[^\n]*\n\s*closed = true; picked = null; bar\.remove\(\); document\.body\.classList\.remove\('asking'\);\s*leaveAlone\(\); if \(previousState === 'pending'\) awaitNext\(\); return;/.test(page)
       && /stream\.onerror = \(\) => !reached \? \(stream\.close\(\), leaveAlone\(\)\) : trouble\(/.test(page)
       && /row\.classList\.add\('unanswered'\);/.test(page) && /close\.hidden = true;/.test(page)
       // Saved from the browser: Ctrl+S downloads the built file, and a copy of the drawn page ("Save page as") starts from the empty page.
@@ -2443,7 +2470,7 @@ check('a question typed in a terminal shows in the Questions column once the mod
   'an instruction shows as a question while the model reads it, a question shows only with its answer, or an answered one waits again once its answer is deleted');
 // The user, 2026-12-23: "I got your response. And yet I see this": the banner stayed, with no box to write in.
 check('a decision page moves on to what its agent does: words sent are heard as taken, and a new version or the next decision opens there',
-  /else if \(!sending && \(previousHeld !== st\.held \|\| questionPending !== st\.questionPending \|\| reply !== st\.reply\)\) thread\.contentWindow\.postMessage\(\{ ghd: 'chat-refresh' \}, '\*'\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
+  /else if \(!sending && \(previousHeld !== st\.held \|\| questionPending !== st\.questionPending \|\| agentMessages !== st\.agentMessages\)\) thread\.contentWindow\.postMessage\(\{ ghd: 'chat-refresh' \}, '\*'\);/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html'))
     && /if \(previousState === 'pending' && st\.state === 'replaced'\) \{ stream\.close\(\); awaitNext\(\); return; \}/.test(read('skills/github-ai-dashboard-superpowers/assets/report.html')),
   'the page says "Waiting for agent response" for ever, over an answer that is there');
 // The user, 2026-12-24: "the decision report is jumping repeatedly": each message loaded the report twice, and its parts came in one by one.
@@ -2453,6 +2480,10 @@ check('a decision page moves on to what its agent does: words sent are heard as 
     !/location\.reload\(|thread\.src = thread\.src/.test(page) && /sessionStorage\.getItem\(seen\)/.test(page) && /'askstate closed'/.test(page)
       && /ghd === 'chat-refresh' && @get\(/.test(read('server/render/report-chat-view.ts')),
     'every message sent in "Chat about it" makes the report jump ten times');
+  // The user, 2026-12-25: "Remove this popup when the report is waiting, we already show the spinner."
+  check('a decision report hides its "Answered: …" line and the Next decision button while it waits for the agent',
+    /for \(const line of document\.querySelectorAll\('\.askstate\.closed'\)\) line\.hidden = held;/.test(page) && /line\.hidden = held;\n\s*document\.body\.append\(line\);/.test(page),
+    'a second box offers to move on while the chat says to wait');
   // The user, 2026-12-24: "newest messages on top". And 2026-12-25: the wait for the agent "should be one message that should show above the last sent message".
   check('a decision report\'s chat shows the newest words on top, and above them the page\'s one wait for the agent',
     /'Nothing said about earlier versions\.', '', '', true, held\)/.test(read('server/render/report-chat-view.ts')) && /newestFirst \? posts\.toReversed\(\) : posts/.test(read('server/render/artifact-view.ts'))

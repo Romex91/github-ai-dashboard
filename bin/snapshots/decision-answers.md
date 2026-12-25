@@ -48,7 +48,7 @@ If you don't answer immediately without thinking, the user will have to wait! To
 
 ```text
 asked <id>: Decide: Colors, with your answer
-The user reads and types there now: leave it as it is until they reply. Ask it again only if your answer there was wrong.
+The user reads and types there now: do not ask it again. More to say, or your answer was wrong? Run answer-question again: each text is one more message in its chat.
 The answer reaches you by itself: go on with other work, or end your turn.
 ```
 
@@ -89,6 +89,48 @@ report: refused, nothing changed: the user wrote on "Decide: Colors": "Show me a
 
 ```text
 asked <id>: Decide: Colors
+The answer reaches you by itself: go on with other work, or end your turn.
+```
+
+## The user adds a message before the agent answered the first
+
+**Typed into the agent's terminal**
+
+```text
+My answer on "Decide: Colors": Show me a third option
+```
+
+**Its hook adds**
+
+```text
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision "<your answer>"`: the user reads your answer there: you have nothing more to ask.
+- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" takes no pick, and its chat says "On it: <what you do>". Do the work, then run `ask --report colors --answer "<your answer>"` for a new version, `show-next-decision "<what you did>"` or `answer-question "<what you did>"`: its chat says "Done: <what you did>".
+```
+
+**Typed into the agent's terminal**
+
+```text
+My reply on "Decide: Colors": And make it green
+```
+
+**Its hook adds**
+
+```text
+The user added this to "Decide: Colors". Answer it together with what they wrote before, in the one answer your command carries.
+
+If you don't answer immediately without thinking, the user will have to wait! To think, read or work first, release them with `let-user-know-it-needs-time`. Run one of these with `node <skill>/scripts/report`:
+- `answer-question "<your answer>"`: "Decide: Colors" opens again, with your answer in its chat. Preferred: `from my current understanding <immediate answer>, want me to double-check?`
+- `show-next-decision "<your answer>"`: the user reads your answer there: you have nothing more to ask.
+- `let-user-know-it-needs-time "<what you do>"`: "Decide: Colors" takes no pick, and its chat says "On it: <what you do>". Do the work, then run `ask --report colors --answer "<your answer>"` for a new version, `show-next-decision "<what you did>"` or `answer-question "<what you did>"`: its chat says "Done: <what you did>".
+```
+
+**The agent runs `report answer-question "Option C is green. Want me to add it?"`**
+
+```text
+asked <id>: Decide: Colors, with your answer
+The user reads and types there now: do not ask it again. More to say, or your answer was wrong? Run answer-question again: each text is one more message in its chat.
 The answer reaches you by itself: go on with other work, or end your turn.
 ```
 

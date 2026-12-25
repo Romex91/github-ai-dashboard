@@ -1493,7 +1493,7 @@ function route(req: http.IncomingMessage, res: http.ServerResponse): void {
       const words = String(body._chatWords ?? '');
       if (!words.trim()) throw new Error('Nothing typed.');
       await githubService.artifactsReady();
-      await githubService.pick(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'), '', words);
+      await githubService.say(fromPath(param(req, 'checkout')), param(req, 'id'), param(req, 'key'), words);
       await sendPatches(req, res, async (patch) => { patch.patchElements(reportChatThread(await reportChatOf(req))); patch.patchElements(reportChatSent(words)); signals(patch, { _chatWords: '' }); });
     });
   } else if (pathname === '/api/pick' && req.method === 'POST') {

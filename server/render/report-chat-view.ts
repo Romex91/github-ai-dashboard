@@ -6,7 +6,7 @@
 
 import type { ReportChat } from '../../shared/types.ts';
 import { ARTIFACT_CSS, threadView } from './artifact-view.ts';
-import { attr, href } from './row-render.ts';
+import { attr, ESC_LEAVES_REPORT, href } from './row-render.ts';
 
 /** The chat (ReportChat) and the report it is about, as its page names it: the checkout, its id and its key. */
 export interface ReportChatPage extends ReportChat {
@@ -39,6 +39,7 @@ export function reportChatPage(page: ReportChatPage): string {
       + `</div>`
       // The report's stream says that something was said: the thread is drawn again in place. Loaded again, the page went blank and changed its height twice.
       + `<div hidden data-on:message__window="${attr(`evt.source === window.parent && evt.data?.ghd === 'chat-refresh' && @get('${href('/api/report-chat', { checkout, id, key }, query)}', {filterSignals: {include: /^$/}})`)}"></div>`
+      + ESC_LEAVES_REPORT
       + `<div id="chat-sent"></div>`
       + (pending ? `<div hidden data-init="${attr(`$_chatWords && document.querySelector('textarea').focus()`)}"></div>` : '')
       + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
@@ -47,15 +48,15 @@ export function reportChatPage(page: ReportChatPage): string {
 }
 
 /** The box to write in while the decision waits for a pick, then the wait for the agent, the page's only one, then what was said, the newest first (the user, 2026-12-24 and 25): drawn with the page, and again as that changes. */
-export function reportChatThread({ checkout, id, key, posts, pending, held, query }: ReportChatPage): string {
+export function reportChatThread({ checkout, id, key, posts, pending, open, held, query }: ReportChatPage): string {
   // The report is told first, so its own stream does not take the decision's end for an answer from elsewhere.
   const send = `window.parent.postMessage({ghd: 'chat-sending'}, '*'), @post('${href('/api/report-chat', { checkout, id, key }, query)}', {filterSignals: {include: /^_chatWords$/, exclude: /^$/}})`;
-  return `<div id="report-chat-thread">${threadView(null, posts, pending ? { send, signal: '_chatWords', hint: 'Ask, or ask for a change…' } : null, 'Nothing said about earlier versions.', '', '', true, held)}</div>`;
+  return `<div id="report-chat-thread">${threadView(null, posts, open ? { send, signal: '_chatWords', hint: pending ? 'Ask, or ask for a change…' : 'Add another message…' } : null, 'Nothing said about earlier versions.', '', '', true, held)}</div>`;
 }
 
 /** The dashboard took the words: the report around this page shows them sent, and waits for the next question. */
 export function reportChatSent(words: string): string {
-  return `<div id="chat-sent" data-init="${attr(`window.parent.postMessage({ghd: 'chat-sent', words: ${JSON.stringify(words)}}, '*')`)}"></div>`;
+  return `<div id="chat-sent" data-init="${attr(`window.parent.postMessage({ghd: 'chat-sent', words: ${JSON.stringify(words)}, at: ${Date.now()}}, '*')`)}"></div>`;
 }
 
 /** Where the tab keeps a report chat's unsent words. */

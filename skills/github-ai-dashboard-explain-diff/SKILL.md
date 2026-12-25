@@ -5,7 +5,7 @@ description: Use whenever the user wants to review something — a diff, a branc
 
 # Explain diff
 
-The user reviews a change chunk by chunk, as a chain of decisions: ask every chunk's decision, each with its annotated diff, in the order to review them. The user sees one at a time, and the next opens after each pick. Label A **Keep Current** and describe the behavior B changes in a few words. Explain what the user will see in each summary. Keep branch names and Git operations in the review notes and commands.
+The user reviews a change chunk by chunk, as a chain of decisions: ask every chunk's decision, each with its annotated diff, in the order to review them. The user sees one at a time, and the next opens after each pick. Name each side after the code it shows, then its behavior in a few words: A is `master, no retry` or `PR before the retry fix`, B is `PR, retries once`. Never a bare “Keep Current”: the user cannot tell master from the PR before its last fix. Explain what the user will see in each summary. Keep Git operations in the review notes and commands.
 
 This skill builds on **github-ai-dashboard-superpowers**: its cooperation log, `status` and `artifact` scripts are used here. Read that skill first if you have not this session.
 
@@ -72,8 +72,8 @@ Set `SKILL` to the superpowers directory, `BASE_REF` to the confirmed base, and 
 report() { node "$SKILL/scripts/report" "$@"; }
 base=$(git rev-parse --verify "${BASE_REF:?Set the confirmed base ref}^{commit}")
 report new --report scan-timeout --kind decision --title "Raise the host scan timeout to two seconds?" --what-problem "Slow hosts can be marked unreachable."
-report option --report scan-timeout --letter A --name "Keep Current" --summary "Hosts have 500 ms to answer."
-report option --report scan-timeout --letter B --name "Wait two seconds" --summary "Hosts that answer within two seconds stay reachable."
+report option --report scan-timeout --letter A --name "master, 500 ms timeout" --summary "Hosts have 500 ms to answer."
+report option --report scan-timeout --letter B --name "PR, two-second timeout" --summary "Hosts that answer within two seconds stay reachable."
 report code --report scan-timeout --file server/scan.ts --old-version "$base" --new-version "file:$CANDIDATE"
 report note --report scan-timeout --section s1 --file server/scan.ts --label "Timeout raised" \
   --old-line-containing "timeout = 500" --old-note "Slow hosts can time out" \
@@ -128,8 +128,8 @@ cp "$REVIEW_TREE/$file" "$SNAPSHOTS/drop.ts"
 git -C "$REVIEW_TREE" apply "$PATCH"
 
 report new --report checkout-retry --kind decision --title "Keep the retry after a timeout?" --what-problem "This checkout adds a retry that can repeat a slow request."
-report option --report checkout-retry --letter A --name "Keep Current" --summary "The request ends after the first timeout."
-report option --report checkout-retry --letter B --name "Retry once after timeout" --summary "The dashboard tries the request once more."
+report option --report checkout-retry --letter A --name "Checkout without the retry" --summary "The request ends after the first timeout."
+report option --report checkout-retry --letter B --name "Checkout, retries once" --summary "The dashboard tries the request once more."
 report code --report checkout-retry --file "$file" --old-version "file:$SNAPSHOTS/drop.ts" --new-version "file:$SNAPSHOTS/keep.ts"
 report note --report checkout-retry --section s1 --file "$file" --label "One retry after timeout" --new-line-containing "retryOnce()" --new-note "Can repeat a slow request"
 report show --report checkout-retry
@@ -144,7 +144,7 @@ Run `report ask` for every chunk, in order, before the first pick. After each an
 
 For each chunk:
 
-1. **Publish its decision** with `report ask --report scan-timeout`. Keep A and B in base/candidate order. Use **Keep Current** for A and a short description of the proposed behavior for B.
+1. **Publish its decision** with `report ask --report scan-timeout`. Keep A and B in base/candidate order. Name both after the code they show and its behavior. Screenshots, screencasts and numbers of a side come from that same code.
 2. **A drops the hunk.** In a PR review, discard the isolated candidate. In a checkout review, reverse the verified patch in the review worktree and keep the result for the next hunk.
 3. **B keeps the hunk.** In a checkout review, leave the hunk in the review worktree for subsequent decisions. In a PR review, verify the isolated worktree contains exactly the candidate. Run `git stash push -u -m "$review_label"` there, record the stash object ID, verify the stash patch and advance. Accumulate the accepted changes and record their stash IDs. Keep the source branch and existing stashes as they are during the walkthrough. For a checkout review, hold the rolling candidate in the review worktree and stash its final patch for the delivery decision.
 4. **An alternative or a typed answer:** a question gets `report answer-question`. For a change, run `report let-user-know-it-needs-time`, revise the same decision and diff, and ask again under the same report name: it opens before the decisions still waiting. If the revision affects another queued chunk, regenerate that chunk and ask it again too.
