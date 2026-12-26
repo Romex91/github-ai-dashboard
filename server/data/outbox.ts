@@ -2,13 +2,14 @@
 // has it. It is typed into its terminal (typeToAgent) and reaches the agent in no other way, so it waits here for room in the
 // input box. The skill's hook sees the message sent and leaves a `.told` file next to the answer (takeUpdates in
 // hooks/questions.ts), and that alone takes it out of here. Change the two together.
+import { join } from 'node:path';
 import { runIn } from '../lib/helpers.ts';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { DIR } from './checkout-dir.ts';
 import { typeToAgent } from './tmux.ts';
 import { parseCloneAddr, type UnsentAnswer } from '../../shared/types.ts';
 
-const SAVED = new URL('../../data/outbox.json', import.meta.url).pathname;
+const SAVED = join(import.meta.dirname, '../../data/outbox.json');
 /** How long an agent has to say it got what was typed, at work or not: its hooks start node, and ask tmux and git where they run. */
 const CONFIRM_MS = 10_000;
 

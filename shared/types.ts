@@ -20,6 +20,8 @@ export interface GithubItem {
   author?: string;
   /** A pull request still marked draft on GitHub, from the list that found it. Absent on issues and on lists saved before it was read. */
   draft?: boolean;
+  /** Mine: a person other than me wrote there. */
+  answered?: boolean;
 }
 
 /**
@@ -830,6 +832,8 @@ export interface ReportAsk {
   key: string;
   /** The report's title: the question. */
   question: string;
+  /** What the report says the question is about. None in one asked before 2026-12-26. */
+  problem?: string;
   options: { key: string; name: string }[];
   /** The waiting `report ask` process on the checkout's machine. Gone: the decision takes no pick (read-only). */
   pid: number;
@@ -842,6 +846,16 @@ export interface NextAsk {
   where: string;
 }
 
+/** A decision that waits for a pick, as "Other decisions" on another decision's page lists it. */
+export interface OtherAsk extends NextAsk {
+  /** The terminal of the agent that asks. */
+  terminal: string;
+  /** What it is about, shown as its tab is pointed at. */
+  problem: string;
+  /** It is of that page's own checkout. */
+  here: boolean;
+}
+
 /** A decision report's page, as the dashboard sees it: whether a pick is taken for it. */
 export interface PickState {
   /** The decision, the same for all its versions: what the user typed and did not send is kept under it, so a new version opens with it. */
@@ -850,15 +864,23 @@ export interface PickState {
   project: string;
   /** A question entered on this report is still waiting for its response. */
   questionPending?: boolean;
+  /** The agent still owes an answer to the user's words: it said nothing, or only "On it: …". */
+  awaitsReply: boolean;
   state: 'pending' | 'answered' | 'replaced' | 'ended' | 'stopped';
   /** The user answered here, and the agent has not said yet what is next. After a pick without words, only of an agent that was free then. */
   held: boolean;
   /** What the agent said last to the words the user typed here, its first lines: shown where the page waits for the next question. */
   reply: string;
+  /** How many messages of the user's here wait for this decision's machine, which cannot be reached. */
+  late: number;
+  /** How often that machine was tried for the oldest of them, and not reached. */
+  lateTries: number;
   /** How many messages of the agent's stand in the decision's chat, every version's: an open chat draws itself again when one is added. */
   agentMessages: number;
   /** Decisions of this report's checkout still waiting for a pick, this one included: Next shows only at 0. */
   pendingHere: number;
+  /** Every other decision that waits for a pick: this checkout's first, then the oldest first, so a new one moves none above it. */
+  others: OtherAsk[];
   /** This checkout's status: the page's tab icon, a red or green dot ('' before it has one). */
   status: StatusClass | '';
   /** This version's answer, when answered. */
@@ -892,7 +914,7 @@ export interface Writing { question: string; text: string }
 export interface QuestionThread {
   /** The newest answer: the one a reply goes into. */
   row: ArtifactRow;
-  posts: { who: 'agent' | 'user'; at: number; version?: number; text: string; pending?: boolean; /** A reply's, as its answer names it. */ id?: string }[];
+  posts: { who: 'agent' | 'user'; at: number; /** When it was written, where `at` is only its place in the order: an answer stands right after its question. */ written?: number; text: string; pending?: boolean; /** A reply's, as its answer names it. */ id?: string }[];
 }
 
 export interface ArtifactRow {
@@ -951,6 +973,8 @@ export interface CheckoutLoss {
   linked: { branch: string | null; mainAt: string } | null;
   /** The linked worktrees of a main one, which stop working without it. */
   dependents: string[];
+  /** Those inside its own folder, which are deleted with it, and how many uncommitted files each has. */
+  inside: { shown: string; changedFiles: number }[];
 }
 
 /** What the terminals page of a checkout shows. */
@@ -966,16 +990,27 @@ export interface TerminalList {
 export interface DraftAside { text: string; room: boolean }
 
 /** An answer of the user's that did not reach its agent (server/data/outbox.ts). */
-export interface UnsentAnswer { id: string; addr: string; terminalId: string; title: string; /** Enter was pressed, and its agent did not say it has it. */ typed: boolean }
+export interface UnsentAnswer { id: string; addr: string; terminalId: string; title: string; /** Enter was pressed, and its agent did not say it has it. */ typed: boolean; /** The machine it waits for, which cannot be reached. */ away?: string; /** That machine is back and did not take it: why. */ refused?: string }
 
-/** The dashboard's skills and hooks for coding agents, as the offer and the tray's Settings show them. */
+/** Words typed in a decision's chat that wait for its machine, which cannot be reached. */
+export interface LateChat { machine: string; tries: number; words: { text: string; files: number }[] }
+
+/** A file attached, pasted or dropped into a chat, as the page sends it with the words: when it was put in (their order), its name on the user's computer and its bytes, a `data:` address. */
+export interface ChatFile { at: number; name: string; url: string }
+
+/** What a chat shows as a picture, by its name. Any other file of a chat is a link that saves it. */
+export const CHAT_PICTURE = /\.(png|jpe?g|gif|webp)$/i;
+
+/** What the user may leave out of what the dashboard installs: the skills and hooks, its terminals in VS Code, and both on the ssh hosts. */
+export interface SetupChoice { skills: boolean; vscode: boolean; hosts: boolean }
+export type SetupPart = keyof SetupChoice;
+
+/** What the dashboard installs, as the tray's Settings show it. */
 export interface AgentSetupView {
-  /** Install and keep up to date (true), keep out (false), or not asked yet (null). */
-  on: boolean | null;
-  /** Ask: not asked yet, on a dashboard that may install (never on the twin servers). */
-  offer: boolean;
-  /** This machine first, then each connected ssh host: what was last done to its agent files in this run, or is being done. */
-  machines: { machine: string; state: 'working' | 'installed' | 'removed' | 'failed' | null; error: string | null }[];
+  /** The user's three ticks; null on a dashboard that asks nobody (the twin servers). */
+  choice: SetupChoice | null;
+  /** This machine first, then each connected ssh host: what belongs there, and what is being done to it (null: nothing now). */
+  machines: { machine: string; state: 'working' | 'failed' | null; has: { skills: boolean; vscode: boolean }; error: string | null }[];
 }
 
 export interface TmuxSession {
@@ -1005,12 +1040,14 @@ export interface TmuxSession {
 export type LeaveWork = 'ask' | 'end' | 'keep';
 
 /**
- * A branch change's one question, answered in two parts: the terminals with
- * the agents' log, statuses and TODO list; the artifacts with their reports.
+ * A branch change's one question, answered in three parts: the terminals with
+ * the agents' log and TODO list; the artifacts with their reports;
+ * the changed files, which `end` resets.
  */
 export interface BranchLeave {
   terminals: LeaveWork;
   artifacts: LeaveWork;
+  changes: LeaveWork;
 }
 
 export interface StretchOfWork {
@@ -1018,6 +1055,8 @@ export interface StretchOfWork {
   sessions: TmuxSession[];
   /** How many artifacts are attached: they are deleted. */
   artifacts: number;
+  /** How many files git tracks are changed: they come along to the new branch, unless the user asks for a reset. */
+  changes: number;
   /** Whether the agents' cooperation log has anything in it: deleted too, with the status line. */
   log: boolean;
 }

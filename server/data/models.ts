@@ -1,6 +1,7 @@
 // Which model each question the dashboard puts to claude is sent to. One file
 // for the whole machine, like the prompts: it is how the dashboard thinks, not
 // a view of one data directory. Synced with the other settings (settings-sync.ts).
+import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { AI_JOBS, MODELS, type AiJob, type ModelName, type ModelPick, type AnyPromptId } from '../../shared/types.ts';
 
@@ -54,4 +55,4 @@ class ModelStore {
   }
 }
 
-export const models = new ModelStore(new URL('../../data/models.json', import.meta.url).pathname);
+export const models = new ModelStore(join(import.meta.dirname, '../../data/models.json'));

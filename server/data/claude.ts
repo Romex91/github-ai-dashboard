@@ -67,6 +67,12 @@ const PLAIN = ['--safe-mode', '--effort', 'low'];
  */
 const ANSWER_ONLY = ['--system-prompt', 'You answer one question the GitHub AI Dashboard asks, from what the prompt gives you.'];
 
+/** A failed run in claude's own words: they stand near the end of the JSON it prints, and the page showed 500 characters of counters around them. */
+function inItsWords(err: Error): never {
+  const words = /"result":("(?:[^"\\]|\\.)+")/.exec(err.message)?.[1];
+  throw words ? Object.assign(new Error(`claude: ${JSON.parse(words) as string}`, { cause: err }), { said: JSON.parse(words) as string }) : err;
+}
+
 /**
  * Ask claude one question and hand back its reply. Every call asks for JSON,
  * which carries the call's cost, and logs one `claude $` line: the date, the
@@ -82,7 +88,7 @@ export async function askClaude({ model, prompt, reason = '', timeout = CLAUDE_T
     if (!host) return runIn(checkout, 'claude', args, { ...options, env: claudeEnv() });
     // A login shell: the remote user's PATH is where their claude is, and a bare ssh command line does not load it.
     return ssh(host, `exec "$SHELL" -lc ${shq(`cd ${shq(path)} && DISABLE_AUTOUPDATER=1 ${['claude', ...args].map(shq).join(' ')}`)}`, options);
-  })();
+  })().catch(inItsWords);
   const reply = JSON.parse(raw) as Reply & { is_error?: boolean };
   const used = reply.usage ?? {};
   const total = reply.total_cost_usd ?? 0;

@@ -8,7 +8,7 @@
 // The dialog ships WITH the page, complete: the host list is known when the page
 // is rendered, so opening it is `$_sshOpen = true` and no request. Connecting or
 // disconnecting changes which rows exist, so the answer to either is a whole
-// new document — the same `$_reload` the period selector uses. A host's state
+// new document — with `$_reload`. A host's state
 // changing by itself (it went away, came back) reaches an open page with the
 // Checkouts tab (patchCheckouts): the button and the dialog's list again.
 import { escapeHtml } from '../lib/helpers.ts';

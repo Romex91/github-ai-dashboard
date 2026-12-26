@@ -76,11 +76,11 @@ interface Member {
  * again attaches every terminal anew; each starts from a clean screen.
  */
 
-/** In a frame, says once to the page around it that the user types here: it then gives the frame the whole window. */
-let toldTyping = false;
-function typingInFrame(): void {
-  if (toldTyping || window.parent === window) return;
-  toldTyping = true;
+/** In a frame, says once to the page around it that a terminal here has the keyboard: it then gives the frame the whole window. */
+let toldFocus = false;
+function focusInFrame(): void {
+  if (toldFocus || window.parent === window) return;
+  toldFocus = true;
   window.parent.postMessage({ ghd: 'typing' }, '*');
 }
 class Hub {
@@ -267,7 +267,8 @@ class TmuxTerm extends HTMLElement {
         } else if (event === 'note') {
           note.innerHTML = data;
           note.hidden = false;
-        } else if (event === 'exit') {
+        } else {
+          // `exit`: it ended. `fail`: it had ended before this page took it up, as one does while the page is hidden.
           sid = '';
           // Out of the shared stream at once. Once its last terminal ends, the
           // server ends the stream, and the browser opens it again by itself,
@@ -278,14 +279,6 @@ class TmuxTerm extends HTMLElement {
           say('This terminal has ended.');
           hub.leave(session);
           this.dispatchEvent(new CustomEvent('term-exit', { bubbles: true }));
-        } else {
-          sid = '';
-          // Why it failed, as an error: a click copies it (error-banner.ts).
-          const error = Object.assign(document.createElement('div'), { className: 'term-note-error', title: 'Click to copy', textContent: data });
-          error.dataset.ghdError = '';
-          note.replaceChildren(error);
-          note.hidden = false;
-          console.error(`terminal failed: ${data}`);
         }
       },
       lost: () => say('Lost the connection to the dashboard. Reconnecting...'),
@@ -294,8 +287,6 @@ class TmuxTerm extends HTMLElement {
     });
 
     term.onData((data: string) => post('input', {}, data));
-    // A key pressed, not bytes the terminal answers by itself (onData carries those too): the user types.
-    term.onKey(typingInFrame);
 
     // A file pasted or dropped here — a screenshot above all — goes to the
     // terminal's machine, and its path is pasted: Claude Code there attaches an
@@ -343,9 +334,15 @@ class TmuxTerm extends HTMLElement {
       void busy('Uploading…', (shown) => send(files, shown));
     }, { signal: listening.signal });
 
+    // A click focuses as the button goes down: told once it is up, or the terminal grows under the pointer and the click selects text.
+    this.addEventListener('focusin', () => {
+      if (this.matches(':active')) addEventListener('mouseup', focusInFrame, { once: true, capture: true });
+      else focusInFrame();
+    }, { signal: listening.signal });
+
+    // It never takes the keyboard by itself: Esc, meant for the page, interrupted the agent (the user, 2026-12-25).
     const observer = new ResizeObserver(layout);
     observer.observe(this);
-    term.focus();
 
     this.stop = () => {
       stopped = true;

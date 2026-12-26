@@ -366,8 +366,8 @@ export function skillDecisions({ skills }: HostSkills): Record<string, string> {
 }
 
 export const SKILLS_CSS = `
-        .skill-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 12px; }
-        .skill-btn { background: none; border: 1px solid #d29922; color: #d29922; padding: 2px 8px; border-radius: 3px; font-family: inherit; font-size: 11px; cursor: pointer; }
+        .skill-bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px; }
+        .skill-btn { background: #2d2005; border: 1px solid #d29922; color: #d29922; padding: 2px 8px; border-radius: 3px; font-family: inherit; font-size: 11px; cursor: pointer; }
         .skill-btn:hover { background: #d29922; color: #0d1117; }
         .skill-modal { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;z-index:300;max-width:1800px;width:96%;max-height:88vh;overflow-y:auto;font-size:12px;color:#c9d1d9;font-family:"JetBrains Mono",monospace; }
         .skill-modal code { color:#e6edf3;background:#21262d;border-radius:3px;padding:0 4px; }

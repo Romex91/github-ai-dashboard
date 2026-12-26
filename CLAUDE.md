@@ -60,6 +60,15 @@ finished fix, once.
   `public/terminal.ts`, behind a fake server you can kill and start. Never
   restart the live dashboard to measure.
 
+## Side effects: only what the user agreed to
+
+A fresh dashboard does nothing before the user says so: `enable.sh` asks before it
+changes the computer, and the server shows only the setup page (`setupPage`)
+until Start is pressed: no `gh`, no Claude, no gist, nothing installed. A new side
+effect of installing or running is named there, or is a tick of its own
+(`SetupChoice`), on the page and in the tray's Settings. Turned off, or on a host
+that is disconnected, it is taken out again (`setupScript` in `skill-install.ts`).
+
 ## Error Handling
 
 **Principle: KISS.** Handlers only contain happy-path code. Every error ends at
@@ -195,26 +204,27 @@ hash of the skill's files.
 
 That skill, `github-ai-dashboard-superpowers`, is the ONE place for everything an
 agent in a checkout needs: artifacts, the cooperation log (`scripts/coop`, into
-`cooperation.md` of the checkout's folder), the checkout's status line (`scripts/status`) and the VS Code terminal picker
-(`scripts/tmux-picker.sh`, sourced from the rc line the installer adds). Do not
+`cooperation.md` of the checkout's folder) and the VS Code terminal picker
+(`scripts/tmux-picker.sh`, which the installer puts in a folder of its own,
+`~/.local/state/github-ai-dashboard/vscode`: the user may take it without the skills). Do not
 add a skill for a new need; add a section. The two exceptions, each asked
 for by the user as a skill of its own: `github-ai-dashboard-explain-diff`, the
 user's way of reviewing code with an agent (superpowers' "Code review" section
 sends agents to it), and `github-ai-dashboard-suggest-improvements`, the way an
 agent puts its own ideas to the user (superpowers' "Ideas" section). The
-installer puts all three on every machine under one version. Seven things share a contract across the
+installer puts all three on every machine under one version. These things share a contract across the
 skill and the server, so change both sides together:
 
 - the checkout's folder: everything the skill and the dashboard write about a
   checkout lives in `~/.local/state/github-ai-dashboard/checkouts/<its top
   folder, every / as %>/` on its machine, never in the project
   (`scripts/checkout-dir` prints it, `server/data/checkout-dir.ts` builds it);
-- a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it);
+- a session's checkout is its `@ghs_checkout` tag (`tmux.ts` and the picker both set it). A session without it is not the dashboard's: not listed, its hooks print nothing (`terminalOf`), and every script of the skill starts with `dashboard-only`, which refuses there. SKILL.md reaches an agent from the hook `instructions.ts`, in a tagged session only, with the other two skills' paths and descriptions: Claude Code lists none of the three (`disable-model-invocation`);
 - the cooperation log's path (`scripts/coop` writes it, `server/data/cooperation.ts` deletes it
   and writes `[agent-name] left the room.` when a terminal of the checkout ends);
-- an agent IS its terminal and has its name: its log lines and statuses hold `{agent:<session id>@<created>}`, and `agents.tsv` of the checkout's folder maps that id to the terminal's name now (`scripts/agents/`: `who.sh` writes it from `coop` and `status`, `name.sh` keeps the map and logs a rename, `names.awk` shows the names; `cooperation.ts` names them on every rename the dashboard sees, and reads the log through `names.awk`, as `checkout-status.ts` and the hooks' `context.ts` do). No agent is told: SKILL.md says nothing of it;
+- an agent IS its terminal and has its name: its log lines hold `{agent:<session id>@<created>}`, and `agents.tsv` of the checkout's folder maps that id to the terminal's name now (`scripts/agents/`: `who.sh` writes it from `coop`, `name.sh` keeps the map and logs a rename, `names.awk` shows the names; `cooperation.ts` names them on every rename the dashboard sees, and reads the log through `names.awk`, as `checkout-status.ts` and the hooks' `context.ts` do). No agent is told: SKILL.md says nothing of it;
 - what an agent writes right now (`writing/<terminal id>.jsonl` of the checkout's folder: the `MessageDisplay` hook `message.ts` appends the text so far of the answer it is at, `followWriting` in `server/data/artifacts.ts` follows it for an open chat; the answer itself is stored once, whole);
-- the status file (`status.md` of the checkout's folder: `scripts/status` writes its lines, `server/data/checkout-status.ts` reads them, `cooperation.ts` deletes it);
+- which Claude Code session a terminal runs (`claude/<terminal id>` of the checkout's folder: the hook `turn-state.ts` writes it, never guessed; an ended terminal's "resume" reads it, `resumeTerminal` in `github-service.ts`, and hands everything keyed by the old terminal's id to the new one, `moveTerminal` in `artifacts.ts`: a new file named by that id is added there);
 - the TODO files (`todo-changes.md` of the checkout's folder: `scripts/todo` appends the changes an agent asks for, `checkout-status.ts` takes them in; `todo.md`: `checkout-status.ts` writes the list, `scripts/todo show` prints it). The four verbs are `TODO_VERBS` in `shared/types.ts`, and the judge answers in the same ones (`deep-judge.ts`);
 - an artifact's link (`scripts/artifact url`, printed on every attach) is the
   dashboard's own (`artifactUrl` and `viewPath` in `artifact-view.ts`), built
@@ -224,7 +234,7 @@ skill and the server, so change both sides together:
 - what the user picks or writes on the dashboard is typed into its agent's terminal, as their own words (`typeToAgent` in `tmux.ts`, which reads Claude Code's input box with `claude-box.ts`), after its file is written. It starts with `My answer on "` or `My reply on "`, which `prompt-questions.ts` knows; `notices.ts` adds what to do, once the message was sent. That is the ONLY way the user's words reach an agent: a hook never hands them over (the permission check takes a hook's words for nobody's, and asks the user again), so where there is no room to type, the answer waits in `outbox.ts`. Nothing the user did not say is typed;
 - a checkout to another branch ends the stretch of work (`switchBranch` in
   `github-service.ts`), asked in one dialog with a tick per part: the terminals
-  with the agents' log, statuses and TODO list, and the artifacts with their
+  with the agents' log and TODO list, and the artifacts with their
   reports (`clearWork` and `clearArtifacts` in `checkout-dir.ts`).
 
 ### The server tells the page; the page never polls
@@ -331,8 +341,8 @@ Code that is not this project's lives outside it, as a plugin: a folder in
 - A plugin gets plain data: an `active` event (the user typed in a checkout's
   terminal — with that terminal's screen —, opened its terminals dialog, or
   opened one of its artifacts — the opening only), a `happened` event for
-  what changed without the user (an artifact attached, a status written, a
-  terminal ended), a checkout's context (statuses, cooperation log),
+  what changed without the user (an artifact attached, a
+  terminal ended), a checkout's context (its cooperation log),
   `askJson`, `run`. It gives plain data back: `setChip` for a checkout's row.
   It never sees a page, a signal or a patch, and none of its code runs while a
   page is drawn.
@@ -359,7 +369,12 @@ often. `runCmd > gh` lines in the pm2 out log show every one.
 3. **A restart triggers no refresh.** The lists (`data/github-lists.json`) and
    the verdicts (`data/verdicts.json`) are saved and taken back, and the next
    pass is due when the saved one is due. The policy:
-   - the search lists: every 15 minutes (`REFRESH_MS`), and when the user opens
+   - the search lists: one set for every period; the period picked only filters
+     it (`inPeriod`), in place, and asks GitHub nothing. What I commented on or
+     was mentioned in is a history: a pass reads its newest page, keeps the
+     older rows it has, and reads at most 6 older pages until it has them all
+     (`fetchHistory`);
+   - they are read every 15 minutes (`REFRESH_MS`), and when the user opens
      or reloads the dashboard page (the user's word, 2026-12-25), unless they
      are under 30 seconds old (`searchAgain` in `github-service.ts`); what is
      new reaches the open page over its stream;

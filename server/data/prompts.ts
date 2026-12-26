@@ -608,4 +608,4 @@ export function promptId(name: string): AnyPromptId {
   return name as AnyPromptId;
 }
 
-export const prompts = new PromptStore(new URL('../../data/prompts/', import.meta.url).pathname);
+export const prompts = new PromptStore(join(import.meta.dirname, '../../data/prompts/'));

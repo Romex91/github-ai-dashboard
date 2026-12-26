@@ -1,5 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")"
+PORT="${PORT:-7777}"
+
+# Nothing runs and nothing changes before the answer: the checks below already ask Claude something.
+echo "This will change on this computer:"
+command -v pm2 &>/dev/null || echo "  - install pm2, a tool that keeps the dashboard running (npm install -g)"
+echo "  - start the dashboard at login (may ask for your password)"
+echo "  - listen on port $PORT, also for other devices in your network"
+answer=""
+read -r -p "Continue? [y/N] " answer || echo
+case "$answer" in
+  [yY]|[yY][eE][sS]) ;;
+  *) echo "Nothing was changed."; exit 1 ;;
+esac
 
 # Preflight: verify gh CLI version >= 2.83
 echo "Checking gh CLI..."
@@ -40,7 +54,6 @@ pm2 stop github-ai-dashboard 2>/dev/null || true
 pm2 delete github-ai-dashboard 2>/dev/null || true
 
 # Start the service
-PORT="${PORT:-7777}"
 pm2 start server.js --name github-ai-dashboard --env PORT="$PORT"
 
 # Setup pm2 to survive reboots
@@ -53,4 +66,4 @@ fi
 pm2 save
 
 echo ""
-echo "github-ai-dashboard is running at http://localhost:$PORT and will survive reboots"
+echo "github-ai-dashboard is running at http://localhost:$PORT and will survive reboots. The first time, finish the setup there."

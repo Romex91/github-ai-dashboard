@@ -181,6 +181,8 @@ async function conversation(root, smoke, { setup, session }) {
   }
   mkdirSync(work, { recursive: true });
   cpSync(skillSource, skill, { recursive: true });
+  // The start hook names the other two skills and reads what they are for.
+  for (const other of ['explain-diff', 'suggest-improvements']) cpSync(join(skillSource, `../github-ai-dashboard-${other}`), join(home, `.claude/skills/github-ai-dashboard-${other}`), { recursive: true });
   const { hooksScript } = await import('../../server/data/skill-install.ts');
   run('sh', ['-c', hooksScript()]);
   const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));

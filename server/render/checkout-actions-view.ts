@@ -39,7 +39,7 @@ function host(key: string, body: string): string {
     `<div id="co-host" data-testid="co-host" style="display:none" data-show="$_coOpen">`
       + `<div class="dlg-overlay" data-on:click="$_coOpen = false"></div>`
       + `<div class="dlg-modal" data-testid="co-modal">`
-        + `<div data-show="!(${attr(mine)})">${LOADING}</div>`
+        + `<div data-show="!(${attr(mine)})">${closeCross('co-cancel-loading', '$_coOpen = false', { corner: true })}${LOADING}</div>`
         + (body && `<div style="display:none" data-show="${attr(mine)}">${closeCross('co-cancel', '$_coOpen = false', { corner: true })}${body}</div>`)
       + `</div>`
     + `</div>`
@@ -130,7 +130,7 @@ export function branchDialog({ key, addr, name, found, query, fetching }: { key:
 }
 
 /** "Are you sure?" before a checkout is deleted from disk, saying what goes with it. */
-export function deleteDialog({ key, addr, name, loss: { changedFiles, linked, dependents }, query, then }: { key: string; addr: string; name: string; loss: CheckoutLoss; query: string; then?: ThenChange }): string {
+export function deleteDialog({ key, addr, name, loss: { changedFiles, linked, dependents, inside }, query, then }: { key: string; addr: string; name: string; loss: CheckoutLoss; query: string; then?: ThenChange }): string {
   const label = then ? `Delete it, checkout ${then.branch}` : 'Delete permanently';
   const commits = !linked ? 'Unpushed commits and stashes go too.'
     : linked.branch ? `The branch ${escapeHtml(linked.branch)}, its commits and the stashes stay in ${escapeHtml(linked.mainAt)}.`
@@ -140,8 +140,12 @@ export function deleteDialog({ key, addr, name, loss: { changedFiles, linked, de
       + machineLoad(addr)
       + `<div class="dlg-subtitle">`
         + (changedFiles ? `<span style="color:#f85149">${changedFiles} uncommitted file${changedFiles !== 1 ? 's' : ''} will be lost.</span> ` : '')
-        + `${commits} Its terminals are ended.`
+        + `${commits} Its terminals are ended and its artifacts, reports, agent log and TODO list are deleted.`
       + `</div>`
+      + (inside.length ? `<div class="dlg-subtitle" data-testid="co-delete-inside">`
+        + `<span style="color:#f85149">${inside.length === 1 ? 'This worktree is in its folder and is' : `These ${inside.length} worktrees are in its folder and are`} deleted too:</span>`
+        + `<ul>${inside.map((tree) => `<li>${escapeHtml(tree.shown)}${tree.changedFiles ? ` <span style="color:#f85149">${tree.changedFiles} uncommitted file${tree.changedFiles !== 1 ? 's' : ''} will be lost.</span>` : ''}</li>`).join('')}</ul>`
+        + `${inside.length === 1 ? 'Its' : 'Their'} terminals are ended and ${inside.length === 1 ? 'its' : 'their'} artifacts, reports, agent log and TODO list are deleted.</div>` : '')
       + (dependents.length ? `<div class="dlg-subtitle" data-testid="co-delete-dependents">`
         + `<span style="color:#f85149">${dependents.length === 1 ? 'This worktree keeps its commits here and stops' : `These ${dependents.length} worktrees keep their commits here and stop`} working:</span>`
         + `<ul>${dependents.map((shown) => `<li>${escapeHtml(shown)}</li>`).join('')}</ul>`

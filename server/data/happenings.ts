@@ -27,6 +27,7 @@ export interface DatedDetails {
 interface Check {
   __typename?: string;
   name?: string;
+  workflowName?: string;
   context?: string;
   conclusion?: string;
   state?: string;
@@ -35,7 +36,11 @@ interface Check {
   completedAt?: string;
 }
 
-const FAILED = ['FAILURE', 'ERROR', 'TIMED_OUT'];
+/** Every end of a check that is not a pass; neutral and skipped ones pass. */
+export const FAILED = ['FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED', 'CANCELLED', 'STALE'];
+/** `checks` without the runs cancelled for a later run of the same check (cancel-in-progress): the later one says how it stands. */
+export const standing = (checks: Check[]): Check[] => checks.filter((check) => check.conclusion?.toUpperCase() !== 'CANCELLED'
+  || !checks.some((later) => later.name === check.name && later.workflowName === check.workflowName && (later.startedAt ?? '') > (check.startedAt ?? '')));
 const OF_TYPE: Record<string, HappeningKind> = {
   MergedEvent: 'merged', ClosedEvent: 'closed', ReopenedEvent: 'reopened',
   ReadyForReviewEvent: 'ready', ConvertToDraftEvent: 'draft', HeadRefForcePushedEvent: 'force-pushed',
@@ -87,7 +92,7 @@ export function happeningsOf(d: DatedDetails, me: Me, mine: boolean): Happening[
   }
 
   // The checks of my PR's head commit, as they finished: failed when the first failed, passed when the last of all-green did.
-  const checks = d.statusCheckRollup ?? [];
+  const checks = standing(d.statusCheckRollup ?? []);
   if (mine && checks.length) {
     const done = (check: Check): string | undefined => check.completedAt || check.startedAt;
     const failing = checks.filter((check) => FAILED.includes((check.conclusion || check.state || check.status || '').toUpperCase()));

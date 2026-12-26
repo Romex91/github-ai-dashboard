@@ -11,10 +11,22 @@
 # hooks in claude's daemon, outside tmux, with no TMUX_PANE (romex-ubuntu,
 # 2026-12-10: the stop-hook let every turn through). Given the session's id,
 # its pane is the one whose shell runs `claude attach` on it.
+#
+# Also fails there for an agent that is not the dashboard's (the user, 2026-12-25). The agent of a terminal is the claude
+# its shell started. One that a script or another claude started has the same TMUX_PANE, and is refused; so is anything
+# with GITHUB_AI_DASHBOARD_OUTSIDE=1, which a script may set for agents of its own.
 set -eu
+[ -z "${GITHUB_AI_DASHBOARD_OUTSIDE:-}" ] || exit 1
 here=$(dirname "$0")
 pane=
 [ -n "${TMUX:-}" ] && pane=${TMUX_PANE:-}
+if [ -n "$pane" ]; then
+  # The claudes from here up to the terminal: none (the user's own commands), or one, right under a shell with no script to run.
+  ps -axo pid=,ppid=,args= | awk -v at=$$ '
+    { above[$1] = $2; claude[$1] = $3 ~ /^(.*\/)?claude$/
+      starts[$1] = $3 ~ /^(.*\/)?tmux:?$/ || ($3 ~ /^-?(.*\/)?(ba|z|da|k|fi)?sh$/ && ($4 == "" || ($4 ~ /^(-[il]+|--login)$/ && $5 == ""))) }
+    END { while (at > 1 && at in above) { if (claude[at] && (n++ || !starts[above[at]])) exit 1; at = above[at] } }' || exit 1
+fi
 if [ -z "$pane" ] && [ -n "${1:-}" ]; then
   # `claude attach` takes the id's first part (2ac036ec) or the whole of it.
   id=${1%%-*}

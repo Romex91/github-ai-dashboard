@@ -28,7 +28,7 @@ export interface EventData {
 
 /** The row's context without its diff: everything up to the `Diff:` heading the status judge's layout ends with. */
 export function withoutDiff(context: string): string {
-  const at = context.indexOf('\nDiff:\n');
+  const at = context.lastIndexOf('\nDiff:\n');
   return at < 0 ? context : context.slice(0, at);
 }
 

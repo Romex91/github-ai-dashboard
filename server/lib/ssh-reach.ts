@@ -30,7 +30,7 @@ export function heard(host: string, error: string | null): void {
   const was = reach.get(host);
   const now: Reach = { ok: error === null, error, at: Date.now() };
   reach.set(host, now);
-  if (!was || was.ok !== now.ok || was.error !== now.error) for (const listener of listeners) listener(host, now);
+  if (!was || !now.ok || !was.ok) for (const listener of listeners) listener(host, now);
 }
 
 /** The last word on `host`, or undefined before any ssh to it ended or answered. */
@@ -38,7 +38,7 @@ export function reachOf(host: string): Reach | undefined {
   return reach.get(host);
 }
 
-/** Run `listener` when a host's reach changes: it came back, went away, or fails for another reason. */
+/** Run `listener` when a host comes back, and at every try that did not reach it. */
 export function onReach(listener: (host: string, now: Reach) => void): void {
   listeners.add(listener);
 }

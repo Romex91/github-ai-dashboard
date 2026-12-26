@@ -4,6 +4,7 @@
 //
 // One file per subject — a row's status, a checkout's in-depth judgement, a
 // terminal's name, a notification — the latest answer only, under data/sent-prompts/.
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readJson, writeJson } from '../lib/json-file.ts';
 
@@ -17,7 +18,7 @@ export interface SentPrompt {
 }
 
 // Two levels up from server/data/ back to the repo root's data/ directory.
-const DIR = new URL('../../data/sent-prompts/', import.meta.url).pathname;
+const DIR = join(import.meta.dirname, '../../data/sent-prompts/');
 
 const fileOf = (subject: string): string => `${DIR}${createHash('md5').update(subject).digest('hex')}.json`;
 

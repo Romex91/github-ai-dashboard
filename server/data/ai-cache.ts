@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, utimesSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { readJson, writeJson } from '../lib/json-file.ts';
@@ -18,7 +19,7 @@ export interface CacheEntry {
 }
 
 // Two levels up from server/data/ back to the repo root's data/ directory.
-const AI_CACHE_DIR = new URL('../../data/ai-cache/', import.meta.url).pathname;
+const AI_CACHE_DIR = join(import.meta.dirname, '../../data/ai-cache/');
 mkdirSync(AI_CACHE_DIR, { recursive: true });
 
 /**
@@ -45,7 +46,7 @@ export function writeCacheEntry(key: string, entry: CacheEntry): void {
 }
 
 // Keep one successful deep verdict per subject and checkout across restarts.
-const DEEP_VERDICTS_DIR = new URL('../../data/deep-verdicts/', import.meta.url).pathname;
+const DEEP_VERDICTS_DIR = join(import.meta.dirname, '../../data/deep-verdicts/');
 
 export function readDeepVerdict(subject: string, checkout: string, key: string): CacheEntry | null {
   const path = DEEP_VERDICTS_DIR + hashPrompt(JSON.stringify([subject, checkout])) + '.json';

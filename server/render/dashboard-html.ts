@@ -1,5 +1,5 @@
 import { escapeHtml, todayStr } from '../lib/helpers.ts';
-import type { AgentSetupView, Attention, ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UnsentAnswer, UpdateInfo } from '../../shared/types.ts';
+import type { Attention, ArtifactRow, ColumnLayouts, ColumnWidthMap, RowKind, DashItem, DashboardModel, HostLoad, HostSkills, PrStack, Section, SshHost, TerminalActivities, TriageState, UnsentAnswer, UpdateInfo } from '../../shared/types.ts';
 import type { RepoColorMap } from '../lib/repo-colors.ts';
 import { popupHost, correspondenceFragments, CORRESPONDENCE_FOLD_KEYS } from './correspondence-view.ts';
 import { dialogHost, DIALOG_CSS } from './repo-picker-view.ts';
@@ -7,7 +7,6 @@ import { checkoutDialogHost, CHECKOUT_ACTIONS_CSS } from './checkout-actions-vie
 import { attentionView, navFocus, terminalHost, TERMINAL_CSS } from './terminal-view.ts';
 import { answerDialogHost, checkoutWithArtifacts, ARTIFACT_CSS } from './artifact-view.ts';
 import { sshBar, sshDialog, sshHostList, SSH_CSS } from './ssh-view.ts';
-import { agentSetupOffer, AGENT_SETUP_CSS } from './agent-setup-view.ts';
 import { unsentAnswers, UNSENT_CSS } from './unsent-view.ts';
 import { newProjectButton, newProjectDialog, NEW_PROJECT_CSS } from './new-project-view.ts';
 import { skillBar, skillDialogHost, SKILLS_CSS } from './skills-view.ts';
@@ -43,7 +42,6 @@ export interface PageView {
   /** The checkouts whose status is red, the latest first: the "require action" button in the heading, as on the terminals page. */
   attention: Attention;
   /** The offer to set up the coding agents, until it is answered. */
-  agentSetup: AgentSetupView;
   unsent: UnsentAnswer[];
   /** The ssh hosts this page can connect to, and what the connected ones hold. */
   sshHosts: SshHost[];
@@ -248,13 +246,27 @@ export function patchLists(patch: Patcher, view: ListsView): void {
   sortAgain(patch);
 }
 
+const PERIOD_LABELS: Record<string, string> = { '7d': '7 days', '30d': '30 days', '90d': '3 months', all: 'All time' };
+
+/** How far back Correspondence goes. The select has the period in its id: patched, it is a new one, for a select the user changed ignores which option is marked. */
+export function periodPicker(period: string, query: string): string {
+  return (
+    `<span id="period-picker">`
+      + `<select id="period-${attr(period)}" class="period-select" data-testid="period-select"`
+        + ` data-on:change="@post(\`${href('/api/period', {}, query)}&period=\${evt.target.value}\`)">`
+        + Object.entries(PERIOD_LABELS).map(([value, label]) => `<option value="${attr(value)}"${attrs({ selected: value === period })}>${label}</option>`).join('')
+      + `</select>`
+    + `</span>`
+  );
+}
+
 /** When GitHub was last searched, in the page's bar. */
 export function updatedAt(fetchedAt: number): string {
   const date = todayStr(fetchedAt);
   return `<span id="updated-at" class="updated-at" data-testid="updated-at" title="The lists were read from GitHub on ${attr(date)}">Updated ${escapeHtml(date.slice(11) || date)}</span>`;
 }
 
-export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, agentSetup, unsent, sshHosts, hostLoads, skillHosts, artifacts, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
+export function buildDashboardHtml({ model, checkouts, triage, period, updateInfo, repoColors, vscode, attention, unsent, sshHosts, hostLoads, skillHosts, artifacts, activity, now, columnWidths, columnLayouts, live, build, query, pluginTabs, tab}: PageView): string {
   const { _termActive, _termFrozen } = terminalActivitySignals(activity);
   // The machines the page names: their colours, and the load line of the hosts dialog and the checkout dialogs.
   const pageHosts = { hosts: sshHosts, loads: hostLoads };
@@ -363,7 +375,6 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
       + `</div>`
   );
 
-  const periodLabels: Record<string, string> = { '7d': '7 days', '30d': '30 days', '90d': '3 months', 'all': 'All time' };
 
   return '<!DOCTYPE html>\n' + (
     `<html lang="en">`
@@ -425,8 +436,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + `<div hidden data-on:datastar-fetch="evt.detail.type === 'retrying' && !$_lost && !$_leaving && ($_lost = true, console.error('connection to the server lost - retrying'))"></div>`
         + `<div hidden data-on:datastar-fetch="(evt.detail.type === 'retries-failed' || evt.detail.type === 'error') && !$_leaving && console.error('request failed (' + (evt.detail.argsRaw?.status ?? 'connection lost') + ') - reload the page')"></div>`
         /* The server's two "it worked" answers that are not an element patch: a
-            toast clears itself 1.5s after it is shown, and a saved period reloads
-            the page. Both are driven by the RESPONSE, never chained on the request:
+            toast clears itself 1.5s after it is shown, and a saved setting that
+            changes the whole page reloads it. Both are driven by the RESPONSE, never chained on the request:
             an @post resolves after a failure too. */
         + `<div hidden data-effect="$_toastN && (clearTimeout(el.toastTimer), el.toastTimer = setTimeout(() => $_toastAt = '', 1500))"></div>`
         + `<div hidden data-effect="$_reload && location.reload()"></div>`
@@ -477,7 +488,6 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
           + `</header>`
           + skillBar(skillHosts, query)
         + `</div>`
-        + agentSetupOffer(agentSetup, query)
         + `<div class="fold-controls" data-testid="fold-controls">`
           /* @setAll's filter is a regex over dotted signal paths, so folding the
               sections of whichever tab is open is a filter, not a list — and it
@@ -496,10 +506,7 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
         + tabPanel('issues', issuesPanel(lists))
         + tabPanel('correspondence', `<h1 class="section-heading">`
             + `Correspondence `
-            + `<select class="period-select" data-testid="period-select"`
-              + ` data-on:change="@post(\`${href('/api/period', {}, query)}&period=\${evt.target.value}\`)">`
-              + ['7d', '30d', '90d', 'all'].map((value) => `<option value="${attr(value)}"${attrs({ selected: value === period })}>${periodLabels[value] || ''}</option>`).join('')
-            + `</select>`
+            + periodPicker(period, query)
           + `</h1>`
           + correspondence.archiveInfo
           + correspondence.unimportantInfo
@@ -527,7 +534,8 @@ export function buildDashboardHtml({ model, checkouts, triage, period, updateInf
 const PHONE_CSS = `
         @media (max-width: 900px) {
             table tr { padding: 10px 0; }
-            table td { padding: 3px 8px; border-bottom: none; }
+            /* One long word may not make the page wider than the phone. */
+            table td { padding: 3px 8px; border-bottom: none; overflow-wrap: anywhere; }
             td.cell-group, .ci-col { width: 100%; }
             .days-col { order: 0; }
             .ci-col:empty, .ci-col:has(.ci-none), .branch-col:empty { display: none; }
@@ -660,5 +668,5 @@ ${ROW_CSS}
 ${DIALOG_CSS}${CHECKOUT_ACTIONS_CSS}
 ${TERMINAL_CSS}
 ${ARTIFACT_CSS}
-${SSH_CSS}${NEW_PROJECT_CSS}${AGENT_SETUP_CSS}${UNSENT_CSS}${PHONE_CSS}${PR_FILTER_CSS}
+${SSH_CSS}${NEW_PROJECT_CSS}${UNSENT_CSS}${PHONE_CSS}${PR_FILTER_CSS}
     `;

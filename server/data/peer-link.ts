@@ -93,7 +93,8 @@ export class MainLink {
 
   /** The main's `/api/peer`, or nothing: its version is what a display checks against its own, its main whom it follows. */
   private said(json: string): void {
-    if (!json) return;
+    // Something else may answer on that port, or the answer was cut.
+    if (!json.startsWith('{') || !json.endsWith('}')) return;
     const info = JSON.parse(json) as PeerInfo;
     this.state.version = info.version;
     if (info.main !== this.link.main) this.onMoved(info.main);

@@ -70,7 +70,7 @@ async function session({ smoke, work, server, query, terminalId, checkoutId, che
   }
 
   begin('A question in the terminal');
-  assert.deepEqual(event('SessionStart'), []);
+  assert.match(event('SessionStart').map(result => result.hookSpecificOutput.additionalContext).join(''), /# GitHub AI Dashboard superpowers/);
   const firstQuestion = 'ChatGBT, do saved report links still open?';
   const start = await prompt(firstQuestion, !smoke);
   if (smoke) {

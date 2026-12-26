@@ -10,12 +10,9 @@
 // keeps that name current here (`named`). And it ends it: the log
 // describes one stretch of work, and that is over when the checkout's last
 // terminal closes or another branch is checked out there.
-//
-// Next to it are the statuses of that stretch (`status set`, checkout-status.ts);
-// they go with it, for the same reason.
 import { runIn, shq } from '../lib/helpers.ts';
 import { DIR } from './checkout-dir.ts';
-const SCRIPT = `${DIR} && rm -f "$d/cooperation.md" "$d/status.md" "$d/agents.tsv"`;
+const SCRIPT = `${DIR} && rm -f "$d/cooperation.md" "$d/agents.tsv"`;
 /** The skill's agent names (scripts/agents), as installed on every machine. */
 const AGENTS = '"$HOME/.claude/skills/github-ai-dashboard-superpowers/scripts/agents"';
 /** A terminal, as its agent's lines name it: its id (`<tmux session id>@<created>`) and the name it has now. */
@@ -56,6 +53,10 @@ async function append(addr: string, terminals: Agent[], lines: [name: string, te
 /** Say in the log of the checkout at `addr` that these terminals, and the agents in them, ended. */
 export const leftTheRoom = (addr: string, gone: Agent[]): Promise<void> =>
   append(addr, gone, gone.map(({ key }) => [token(key), 'left the room.']), false, `note in the cooperation log of ${addr} that ${gone.map(({ name }) => name).join(', ')} left`);
+
+/** Say in the log of the checkout at `addr` that an ended terminal was resumed, with its agent. */
+export const cameBack = (addr: string, terminal: Agent): Promise<void> =>
+  append(addr, [], [[token(terminal.key), 'is back: its terminal was resumed.']], false, `note in the cooperation log of ${addr} that ${terminal.name} is back`);
 
 /** Say in the log of the checkout at `addr` what the user sent with Enter in its terminal `terminal`: the agents read what the user does. */
 export const userEntered = (addr: string, terminal: Agent, line: string): Promise<void> =>

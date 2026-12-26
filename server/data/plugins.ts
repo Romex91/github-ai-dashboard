@@ -62,7 +62,7 @@ export class Plugins {
         (module: { default?: Plugin }) => module.default,
         (err: unknown) => { console.error(`plugin ${folder}: could not be loaded —`, err); return undefined; },
       );
-      if (!loaded?.name) { if (loaded) console.error(`plugin ${folder}: its index.ts exports no plugin with a name`); continue; }
+      if (!loaded?.name) { console.error(`plugin ${folder}: its index.ts exports no plugin with a name`); continue; }
       const dataDir = join(HOME, 'plugin-data', loaded.name);
       mkdirSync(dataDir, { recursive: true });
       this.loaded.push(loaded);

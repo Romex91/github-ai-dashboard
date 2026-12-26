@@ -43,37 +43,28 @@ async function search(query: string, reason: string, extras: Extra[] = []): Prom
 }
 
 const OPEN = 'state:open&per_page=100';
-const WINDOW = (since: string) => `updated:>${since}&per_page=100&sort=updated&order=desc`;
+/** Rows on a page of a search: the most GitHub gives. */
+export const PAGE = 100;
+const NEWEST = `&per_page=${PAGE}&sort=updated&order=desc`;
 
 export const fetchMyPRs = () =>
   search(`author:@me+type:pr+${OPEN}`, 'my open PRs');
 
-/**
- * The PRs waiting for my review: the ones that ask for it, and the ones I
- * already reviewed that are still blocked. Submitting a review takes me off
- * the requested reviewers, but a PR that still needs an approval, or has
- * changes requested, waits on its reviewers all the same — unless my own
- * review there is an approval: then it waits on someone else.
- */
-export const fetchReviewPRs = async (since: string): Promise<GithubItem[]> => {
-  const [requested, reviewed] = await Promise.all([
-    search(`review-requested:@me+type:pr+${OPEN}`, 'PRs awaiting my review', ['author']),
-    fetchReviewedBlocked(since),
-  ]);
-  return [...new Map([...requested, ...reviewed].map((pr) => [pr.html_url, pr])).values()];
-};
+/** The PRs that ask for my review. */
+export const fetchReviewPRs = () =>
+  search(`review-requested:@me+type:pr+${OPEN}`, 'PRs awaiting my review', ['author']);
 
 /**
- * Open PRs by others that I reviewed, updated since `since` (as the
- * correspondence queries are: a review left months ago on a PR nobody touched
- * is not waiting on anyone), still needing an approval or with changes
- * requested, and where my review that stands is not an approval. One GraphQL
+ * Open PRs by others that I already reviewed and that are still blocked:
+ * needing an approval or with changes requested, and where my review that
+ * stands is not an approval. Submitting a review takes me off the requested
+ * reviewers, but such a PR waits on its reviewers all the same. One GraphQL
  * search: the REST search cannot see whose review it was.
  */
-async function fetchReviewedBlocked(since: string): Promise<GithubItem[]> {
+export async function fetchReviewedPRs(): Promise<GithubItem[]> {
   const query = 'query($q: String!) { viewer { login } search(type: ISSUE, query: $q, first: 100) { nodes { ... on PullRequest {'
     + ' title url number updatedAt isDraft repository { nameWithOwner } author { login } reviewDecision reviews(last: 50) { nodes { author { login } state } } } } } }';
-  const raw = await gh(['api', 'graphql', '-f', `q=reviewed-by:@me -author:@me is:pr is:open updated:>${since}`, '-f', `query=${query}`],
+  const raw = await gh(['api', 'graphql', '-f', 'q=reviewed-by:@me -author:@me is:pr is:open sort:updated-desc', '-f', `query=${query}`],
     { reason: 'PRs I reviewed that are still blocked' });
   const data = JSON.parse(raw).data;
   const me: string = data.viewer.login;
@@ -92,23 +83,47 @@ async function fetchReviewedBlocked(since: string): Promise<GithubItem[]> {
     }));
 }
 
-export const fetchMentionedPRs = (since: string) =>
-  search(`mentions:@me+type:pr+${WINDOW(since)}`, 'mentioned PRs', ['author', 'state']);
-
 export const fetchAssignedIssues = () =>
   search(`assignee:@me+type:issue+${OPEN}`, 'assigned issues');
 
-export const fetchMentionedIssues = (since: string) =>
-  search(`mentions:@me+type:issue+state:open+${WINDOW(since)}`, 'mentioned issues');
+export const fetchMentionedIssues = () =>
+  search(`mentions:@me+type:issue+state:open${NEWEST}`, 'mentioned issues');
 
 export const fetchCreatedIssues = () =>
   search(`author:@me+type:issue+${OPEN}`, 'created issues');
 
-export const fetchCommentedPRs = (since: string) =>
-  search(`commenter:@me+type:pr+${WINDOW(since)}`, 'commented PRs', ['author', 'state']);
+/**
+ * What I was in, open or closed: a history that only grows. One page, newest first; with `before`, the page that ends at that
+ * moment. fetchHistory (github-service.ts) reads it to its end once and keeps it.
+ */
+const historyOf = (query: string, reason: string, extras: Extra[] = []) => (before?: string): Promise<GithubItem[]> =>
+  search(`${query}${before ? `+updated:<=${before}` : ''}${NEWEST}`, reason, extras);
+/** GitHub's own bots, and the accounts of people named as bots (popmenu-bot). */
+const isPerson = (who: any): boolean => who?.__typename === 'User' && !/bot$/i.test(who.login);
+/**
+ * Everything I opened, a page at a time, each saying whether a person other than me wrote there. The REST search tells neither who
+ * wrote nor a bot from a person, and in some repositories a bot writes under every pull request.
+ */
+const answered = (is: string, type: string, extra: string, reviews: string) => async (before?: string): Promise<GithubItem[]> => {
+  const query = `query($q: String!) { viewer { login } search(type: ISSUE, query: $q, first: ${PAGE}) { nodes { ... on ${type} {`
+    + ` title url number updatedAt state ${extra} repository { nameWithOwner } comments(last: 30) { nodes { author { __typename login } } } ${reviews} } } } }`;
+  const raw = await gh(['api', 'graphql', '-f', `q=author:@me is:${is} sort:updated-desc${before ? ` updated:<=${before}` : ''}`, '-f', `query=${query}`],
+    { reason: `my ${is}s and who wrote there` });
+  const { viewer, search: found } = JSON.parse(raw).data;
+  return (found.nodes as any[]).map((row) => ({
+    title: row.title, html_url: row.url, repo: row.repository.nameWithOwner, number: row.number, updated_at: row.updatedAt,
+    draft: row.isDraft === true, author: viewer.login, state: row.state.toLowerCase(),
+    answered: [...row.comments.nodes, ...(row.reviews?.nodes ?? [])].some((said: any) => isPerson(said.author) && said.author.login !== viewer.login),
+  }));
+};
+export const HISTORY = {
+  mentionedPRs: historyOf('mentions:@me+type:pr', 'mentioned PRs', ['author', 'state']),
+  commentedPRs: historyOf('commenter:@me+type:pr', 'commented PRs', ['author', 'state']),
+  commentedIssues: historyOf('commenter:@me+type:issue', 'commented issues', ['author']),
+  myAnsweredPRs: answered('pr', 'PullRequest', 'isDraft', 'reviews(last: 30) { nodes { author { __typename login } } }'),
+  myAnsweredIssues: answered('issue', 'Issue', '', ''),
+};
 
-export const fetchCommentedIssues = (since: string) =>
-  search(`commenter:@me+type:issue+${WINDOW(since)}`, 'commented issues');
 
 // The detail fetchers below read deep GraphQL/REST payloads. Their node shapes
 // are external, deeply nested and only partly consumed, so the nodes are
@@ -163,7 +178,7 @@ const timeline = (types: string[]): string =>
 
 export async function fetchIssueDetails(repo: string, number: number) {
   const [owner, name] = repo.split('/');
-  const query = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){issue(number:${number}){body,createdAt,author{login},labels(first:20){nodes{name}},assignees(first:20){nodes{login}},comments(first:100){nodes{databaseId,body,createdAt,url,author{login},reactions(first:20){nodes{content,user{login}}}}},${timeline(ISSUE_EVENTS)}}}}`;
+  const query = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){issue(number:${number}){body,createdAt,author{login},labels(first:20){nodes{name}},assignees(first:20){nodes{login}},comments(last:100){nodes{databaseId,body,createdAt,url,author{login},reactions(first:20){nodes{content,user{login}}}}},${timeline(ISSUE_EVENTS)}}}}`;
   const raw = await gh(['api', 'graphql', '-f', `query=${query}`], { reason: `issue details for ${repo}#${number}` });
   const issue = JSON.parse(raw).data.repository.issue;
   const comments: any[] = issue.comments?.nodes || [];
@@ -198,7 +213,7 @@ const tooLarge = (err: Error): string => {
 
 export async function fetchPRPromptData(repo: string, number: number) {
   const [owner, name] = repo.split('/');
-  const threadsQuery = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){pullRequest(number:${number}){url,createdAt,${timeline(PR_EVENTS)},comments(first:100){nodes{databaseId,reactions(first:20){nodes{content,user{login}}}}},commits(first:100){nodes{commit{oid,message,committedDate,author{user{login}}}}},reviewThreads(first:100){nodes{isOutdated,comments(first:100){nodes{databaseId,path,createdAt,body,author{login},replyTo{databaseId},line,originalLine,diffHunk}}}}}}}`;
+  const threadsQuery = `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){pullRequest(number:${number}){url,createdAt,${timeline(PR_EVENTS)},comments(last:100){nodes{databaseId,reactions(first:20){nodes{content,user{login}}}}},commits(last:100){nodes{commit{oid,message,committedDate,author{user{login}}}}},reviewThreads(last:100){nodes{isOutdated,comments(first:100){nodes{databaseId,path,createdAt,body,author{login},replyTo{databaseId},line,originalLine,diffHunk}}}}}}}`;
   const [diffRaw, threadsRaw] = await Promise.all([
     gh(['pr', 'diff', String(number), '--repo', repo], { reason: `PR diff for ${repo}#${number}` }).catch(tooLarge),
     gh(['api', 'graphql', '-f', `query=${threadsQuery}`], { reason: `PR threads for ${repo}#${number}` }),

@@ -9,6 +9,7 @@
 //
 // The change lands in the working tree like any other edit. Built-in prompt
 // text needs the user's review before it is committed (CLAUDE.md).
+import { join } from 'node:path';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
@@ -16,8 +17,8 @@ import { readJson } from '../lib/json-file.ts';
 import type { PromptId } from '../../shared/types.ts';
 import { CHECKS, checkFile, type CheckName } from '../../skills/github-ai-dashboard-superpowers/scripts/hooks/checks.ts';
 
-const FLAG = new URL('../../data/dev.json', import.meta.url).pathname;
-const SOURCE = new URL('./prompts.ts', import.meta.url).pathname;
+const FLAG = join(import.meta.dirname, '../../data/dev.json');
+const SOURCE = join(import.meta.dirname, './prompts.ts');
 
 /**
  * The prompts whose built-in text is a file of its own, not a literal in
@@ -28,7 +29,7 @@ export const RULES_FILES: Partial<Record<PromptId, string>> = {
   askHook: 'rules/ask.md',
   ...Object.fromEntries(Object.entries(CHECKS).map(([name, check]) => [check.id, checkFile(name as CheckName)])),
 };
-const BUILT_IN_FILES = Object.fromEntries(Object.entries(RULES_FILES).map(([id, file]) => [id, new URL(`../../skills/github-ai-dashboard-superpowers/${file}`, import.meta.url).pathname])) as Partial<Record<PromptId, string>>;
+const BUILT_IN_FILES = Object.fromEntries(Object.entries(RULES_FILES).map(([id, file]) => [id, join(import.meta.dirname, `../../skills/github-ai-dashboard-superpowers/${file}`)])) as Partial<Record<PromptId, string>>;
 
 /** The built-in text a file holds. */
 export const builtInFile = (id: PromptId): string => readFileSync(BUILT_IN_FILES[id]!, 'utf8').trimEnd();

@@ -87,7 +87,7 @@ export interface HookContext {
   cooperation: string[];
 }
 
-const SCRIPTS = join(dirname(new URL(import.meta.url).pathname), '..');
+const SCRIPTS = join(import.meta.dirname, '..');
 const sh = (script: string, args: string[], cwd: string): string =>
   execFileSync('sh', [join(SCRIPTS, script), ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 /** An artifact's link on the dashboard, as `scripts/artifact url` builds it; why it could not, said in the throw. */
@@ -135,9 +135,9 @@ export function loadContext(input: HookInput): HookContext | null {
 /**
  * The dashboard terminal a hook runs in: the checkout's folder, the terminal's
  * id (`<tmux session id>@<created>`, as artifacts and sessions/ name it) and its
- * name. Null outside a terminal the dashboard opened in a git checkout.
+ * name, with who gave it that name (`@ghs_autoname`, `@ghs_said`). Null outside a terminal the dashboard opened in a git checkout.
  */
-export function terminalOf(input: Pick<HookInput, 'session_id' | 'cwd'>): { dir: string; terminalId: string; name: string } | null {
+export function terminalOf(input: Pick<HookInput, 'session_id' | 'cwd'>): { dir: string; terminalId: string; name: string; auto: string; said: string } | null {
   let pane: string, dir: string;
   try {
     pane = sh('dashboard-terminal', [input.session_id], input.cwd);
@@ -145,8 +145,8 @@ export function terminalOf(input: Pick<HookInput, 'session_id' | 'cwd'>): { dir:
   } catch {
     return null;
   }
-  const [id = '', created = '', name = ''] = sh('tmux', ['display-message', '-p', '-t', pane, '#{session_id}\t#{session_created}\t#S'], input.cwd).split('\t');
-  return { dir, terminalId: `${id}@${created}`, name };
+  const [id = '', created = '', name = '', auto = '', said = ''] = sh('tmux', ['display-message', '-p', '-t', pane, '#{session_id}\t#{session_created}\t#S\t#{@ghs_autoname}\t#{@ghs_said}'], input.cwd).split('\t');
+  return { dir, terminalId: `${id}@${created}`, name, auto, said };
 }
 
 const lines = (path: string): string[] => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : []);
@@ -162,8 +162,8 @@ function artifacts(store: string, terminalId: string): Pick<HookContext, 'artifa
   for (const id of existsSync(store) ? readdirSync(store).sort() : []) {
     const m = meta(join(store, id, 'meta'));
     if (m.terminal_id !== terminalId || !m.file || !m.title || !m.created || !m.source) continue;
-    // A report opens through `dir/` (its folder); everything else is the copy in `file/`.
-    const report = m.open?.startsWith('dir/');
+    // A report has its text in the report.md next to it; everything else, attached by its path or piped, is the copy in `file/`.
+    const report = m.open === 'dir/report.html';
     const body = report ? join(dirname(m.source), 'report.md') : join(store, id, 'file', m.file);
     const answered = join(store, id, 'answer');
     const answer = existsSync(answered) ? readFileSync(answered, 'utf8').trim() : undefined;
@@ -267,6 +267,9 @@ function startedBySession(): Map<string, number[]> {
 
 const pick = ({ said, goal, lastMessage, running, unlogged, asking }: Transcript): Pick<HookContext, 'said' | 'goal' | 'lastMessage' | 'running' | 'unlogged' | 'asking'> => ({ said, goal, lastMessage, running, unlogged, asking });
 
+/** What Claude Code itself writes as the user: `<task-notification>`, `<local-command-stdout>`. A `<Button>` or a `<div>` is the user's word. */
+const HARNESS = /^<[a-z]+(?:-[a-z]+)+[\s>]/;
+
 /** `last`: the newest message of this terminal's agent, which tells its part of a session two terminals have open. */
 export function readTranscript(transcript: string, last?: string): Transcript {
   const said: Said[] = [];
@@ -296,7 +299,9 @@ export function readTranscript(transcript: string, last?: string): Transcript {
   const spoke = (one: Omit<Said, 'at'>, at: string): void => {
     said.push({ ...one, at: Date.parse(at) }); lastMessage = ''; heard = true;
   };
-  const entries = lines(transcript).map((line) => JSON.parse(line));
+  const written = lines(transcript);
+  // Its last line may still be on its way to the file.
+  const entries = written.flatMap((line, n) => { try { return [JSON.parse(line)]; } catch (err) { if (n < written.length - 1) throw err; return []; } });
   for (const entry of ownBranch(entries, last)) {
     const content = entry.message?.content;
     if (entry.type === 'user' && !entry.isMeta && !entry.isCompactSummary) {
@@ -304,7 +309,7 @@ export function readTranscript(transcript: string, last?: string): Transcript {
       const typed = (typeof content === 'string' ? content : (content ?? []).filter((part: { type: string }) => part.type === 'text').map((part: { text: string }) => part.text).join('\n'))
         .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
       // A command's output, a task's notice, an interruption: the harness wrote those, not the user.
-      if (typed && !typed.startsWith('<') && !typed.startsWith('[Request interrupted')) spoke({ how: 'typed', text: typed }, entry.timestamp);
+      if (typed && !HARNESS.test(typed) && !typed.startsWith('[Request interrupted')) spoke({ how: 'typed', text: typed }, entry.timestamp);
       for (const [asked, text] of Object.entries(entry.toolUseResult?.answers ?? {})) spoke({ how: 'prompt-tool', text: String(text), asked }, entry.timestamp);
       for (const part of Array.isArray(content) ? content : []) {
         if (part.type !== 'tool_result') continue;

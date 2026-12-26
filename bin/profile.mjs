@@ -104,7 +104,8 @@ const navigated = new Promise((resolve) => on('Page.loadEventFired', resolve));
 await send('Page.enable');
 const started = Date.now();
 on('Network.requestWillBeSent', ({ timestamp }) => { if (!t0) t0 = timestamp; });
-await send('Page.navigate', { url });
+const { errorText } = await send('Page.navigate', { url });
+if (errorText) { chrome.kill(); throw new Error(`${url} did not open: ${errorText}`); }
 await navigated;
 const loadMs = Date.now() - started;
 

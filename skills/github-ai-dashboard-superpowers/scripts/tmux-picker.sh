@@ -24,7 +24,8 @@
 # why in one grey line: a terminal that silently stays a plain shell looks
 # exactly like a picker that was never installed.
 #
-# `code` works inside the sessions too. A shell in tmux was not started by VS
+# `code` works inside the sessions too, and only there: in any other tmux session it
+# stays the ordinary command. A shell in tmux was not started by VS
 # Code, so it lacks the window's socket (VSCODE_IPC_HOOK_CLI) and the `code`
 # that talks to it — over ssh, the bare `code` refuses: "only available inside
 # a Visual Studio Code terminal". Each VS Code terminal that attaches leaves
@@ -41,10 +42,10 @@ _ghd_picker_in_agent() {
   return 1
 }
 
-# Every tmux call goes through the skill's resolver (scripts/tmux, next to this
-# file where the dashboard installs it): the tmux that can talk to the user's
+# Every tmux call goes through the dashboard's resolver (scripts/tmux, installed next to
+# this file, in a folder of its own: it works without the skill): the tmux that can talk to the user's
 # running server, whichever the PATH finds first.
-_ghd_tmux() { sh "$HOME/.claude/skills/github-ai-dashboard-superpowers/scripts/tmux" "$@"; }
+_ghd_tmux() { sh "$HOME/.local/state/github-ai-dashboard/vscode/tmux" "$@"; }
 
 _ghd_picker_says() {
   printf '\033[2mgithub-ai-dashboard: this terminal is not a tmux session: %s\033[0m\n' "$1"
@@ -60,7 +61,7 @@ _ghd_picker() {
     _ghd_picker_says "no tmux on the PATH when the first line of the rc file runs ($PATH), nor in Homebrew's folders"
     return 0
   fi
-  _ghd_dir="$(sh "$HOME/.claude/skills/github-ai-dashboard-superpowers/scripts/checkout-dir")/vscode-terminals"
+  _ghd_dir="$(sh "$HOME/.local/state/github-ai-dashboard/vscode/checkout-dir")/vscode-terminals"
   if ! mkdir -p "$_ghd_dir"; then
     _ghd_picker_says "cannot create $_ghd_dir"
     return 0
@@ -108,9 +109,10 @@ _ghd_picker() {
   # the wheel and, on a Mac, putting a drag on the clipboard (pbcopy) when the
   # user set no copy-command.
   if [ -z "$_ghd_session" ]; then
+    # The tag in the same command: the session's shell reads it as it starts.
     # -e: Claude Code keeps to the main screen, so tmux keeps its scrollback (CLASSIC_SCREEN in server/data/tmux.ts).
-    _ghd_session=$(_ghd_tmux new-session -d -P -F '#{session_id}' -s "new-terminal-$$" -c "$_ghd_top" -e CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 2>/dev/null) &&
-      _ghd_tmux set-option -t "$_ghd_session" @ghs_checkout "$_ghd_top" \; set-option -t "$_ghd_session" @ghs_autoname 1 \
+    _ghd_session=$(_ghd_tmux new-session -d -P -F '#{session_id}' -s "new-terminal-$$" -c "$_ghd_top" -e CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 \; set-option -t "=new-terminal-$$:" @ghs_checkout "$_ghd_top" 2>/dev/null) &&
+      _ghd_tmux set-option -t "$_ghd_session" @ghs_autoname 1 \
         \; set-option -t "$_ghd_session" set-titles on \; set-option -t "$_ghd_session" set-titles-string '#{?#{==:#{pane_title},#{host}},#S,#T}' \; set-option -t "$_ghd_session" mouse on
     [ -n "$_ghd_session" ] && [ "$(uname)" = Darwin ] && _ghd_tmux if-shell -F '#{==:#{copy-command},}' 'set-option -s copy-command pbcopy'
   fi
@@ -164,7 +166,8 @@ case $- in
       [ -z "${VSCODE_RESOLVING_ENVIRONMENT:-}" ] && [ -z "${GHD_TMUX_PICKER_DISABLE:-}" ]; then
       _ghd_picker
     fi
-    if [ -n "${TMUX:-}" ] && [ -z "${GHD_TMUX_PICKER_DISABLE:-}" ]; then
+    if [ -n "${TMUX:-}" ] && [ -z "${GHD_TMUX_PICKER_DISABLE:-}" ] &&
+      [ -n "$(_ghd_tmux display-message -p -t "${TMUX_PANE:-}" '#{@ghs_checkout}' 2>/dev/null)" ]; then
       code() { _ghd_code "$@"; }
     fi
     ;;

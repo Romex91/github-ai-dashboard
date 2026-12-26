@@ -1,6 +1,7 @@
 ---
 name: github-ai-dashboard-superpowers
 description: Use in dashboard checkouts for agent coordination, artifacts, and decisions.
+disable-model-invocation: true
 ---
 
 # GitHub AI Dashboard superpowers
@@ -46,8 +47,8 @@ report() { node "$SKILL/scripts/report" "$@"; }
 report new --report logout --kind change --title "Logout cancels refresh" --what-problem "A pending refresh signs users back in after logout."
 report screenshots --report logout --title "After logout" --image before.png --image after.png
 report mark --report logout --section s1 --label "Session after logout" \
-  --target-screenshot 1 --target-x 320 --target-y 88 --target-note "Still signed in" \
-  --target-screenshot 2 --target-x 320 --target-y 88 --target-note "Signed out"
+  --target-screenshot 1 --target-x 320 --target-y 88 --target-note "Still signed in" --target-color red \
+  --target-screenshot 2 --target-x 320 --target-y 88 --target-note "Signed out" --target-color green
 report steps --report logout --under s1 --step "Sign in" --step "Click Log out during refresh" --outcomes "Account visible,Sign-in page"
 report code --report logout --file auth.js
 report note --report logout --section s3 --file auth.js --label "Cancel pending refresh" --new-line-containing "refresh.abort()" --new-note "Prevents session restore"
@@ -55,6 +56,9 @@ report attach --report logout
 ```
 
 - Capture the base and running change with matching data, scroll and viewport (full width, 390 px when applicable, ≥700 px tall). Mark differences at measured element edges and check the rendered arrows.
+- A bug you found on a branch is a decision that compares the code, not your fix. Start each summary with these words, A's as a question: `--letter A --name "master, <what it does>" --summary "Should a fix be applied to <branch> to restore master's behavior?"` and `--letter B --name "<branch>, <what it does>" --summary "Keep the PR as-is with no fix."` Costs and risks go after them.
+- Color what your arrows say (`--target-color`, and `--color` on `report option`): red where the problem shows, green where it is right, grey where neither side is wrong. A decision's arrows are grey until you color them.
+- A report of a bug that can be screencasted (it shows in a browser or an app) has a screencast section: the same steps on both sides, filmed with `report film`: you write the steps once, it does the rest. Screenshots do not replace it. A bug that shows only in a command's output takes `report console`.
 - Use `console` for saved command output, `code` for files and prose, `measure` for observed numbers including AI success rates. Give the method in `--how` (shaka-perf compare for page speed). For CI, pair the annotated diff with failing and passing job names.
 - Note each changed hunk and check `report coverage`. Use single quotes around copyable text like ``--step 'Run `npm test`'`` in shell commands.
 - New sections print IDs. `report show --report logout` checks the outline and rendering (exit 2 means unverified). `report help` covers options and synchronized screencasts.

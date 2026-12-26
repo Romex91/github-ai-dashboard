@@ -30,9 +30,9 @@ export const ALL_DIRS = '.local/state/github-ai-dashboard/checkouts';
 /** The artifacts, the reports they show and the questions some of them answer (kept without its answer, a question would wait for one again): the part of a checkout's folder a branch change asks about on its own. */
 const ARTIFACT_PARTS = ['artifacts', 'reports', 'questions'];
 
-/** Delete what the terminals' agents kept about the checkout at `addr` — the log, statuses, TODO list — and leave its artifacts. */
+/** Delete what the terminals' agents kept about the checkout at `addr` — the log, the TODO list — and leave its artifacts. */
 export async function clearWork(addr: string): Promise<void> {
-  const reason = `clear the agents' log, statuses and TODO list of ${addr}`;
+  const reason = `clear the agents' log and TODO list of ${addr}`;
   const keep = ARTIFACT_PARTS.map((part) => `! -name ${part}`).join(' ');
   await runIn(addr, 'sh', ['-c', `${DIR} && if [ -d "$d" ]; then find "$d" -mindepth 1 -maxdepth 1 ${keep} -exec rm -rf {} +; fi`], { reason, display: reason });
 }

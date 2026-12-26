@@ -512,12 +512,12 @@ export function buildTrayHtml(view: TrayView): string {
             + peerSetting(view.peer)
             + `<p class="settings-gap">Show and notify about:</p>`
             + DASH_EVENT_KINDS.map((kind) => kindSwitch(kind, view.kinds.includes(kind), view.query)).join('')
-            + `<p class="settings-gap">Coding agents:</p>`
+            + `<p class="settings-gap">What the dashboard installs. Turned off, it is taken out again:</p>`
             + agentSetupSetting(view.agentSetup, view.query)
             + historyKeysSwitch(view.historyKeys, view.query)
             + `<p class="settings-gap">TODO order, the first group on top:</p>`
             + todoOrderSetting(view.todoOrder, view.query)
-            + `<p class="settings-gap">Ignore checkouts whose path contains (comma-separated) — never listed or read, here or on the ssh hosts. Start a piece with a machine name to ignore it there only (<code>${escapeHtml(view.machine)}:~/scratch</code>):</p>`
+            + `<p class="settings-gap">Ignore checkouts whose path contains (comma-separated) — never listed or read, here or on the ssh hosts. A regex works too (<code>_old$</code>). Start a piece with a machine name to ignore it there only (<code>${escapeHtml(view.machine)}:~/scratch</code>):</p>`
             + `<input type="text" class="ignored-checkouts" data-testid="ignored-checkouts" placeholder="e.g. _control, _experiment" value="${attr(view.ignoredCheckouts.join(', '))}"`
               // href() ends in '?' or in the page query: the typed value goes after it.
               + ` data-on:change="@post('${attr(href('/api/ignored-checkouts', {}, view.query) + (view.query ? '&' : ''))}pieces=' + encodeURIComponent(el.value))"/>`

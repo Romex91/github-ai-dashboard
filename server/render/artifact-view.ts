@@ -10,14 +10,15 @@
 // in a frame are of its own origin, so they can copy text.
 import { escapeHtml } from '../lib/helpers.ts';
 import { markdown } from './markdown.ts';
-import { parseCheckoutId, type Artifact, type ArtifactRow, type DashItem, type QuestionThread, type TerminalArtifacts } from '../../shared/types.ts';
+import { CHAT_PICTURE, parseCheckoutId, type Artifact, type ArtifactRow, type DashItem, type QuestionThread, type TerminalArtifacts } from '../../shared/types.ts';
 import { attr, attrs, checkoutRow, closeCross, href, promptGear, rowSlot, toHomePath, type RowCtx } from './row-render.ts';
 
 const MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon',
   html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
   css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json',
-  woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', pdf: 'application/pdf', mp4: 'video/mp4', webm: 'video/webm',
+  woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', pdf: 'application/pdf', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+  avif: 'image/avif', zip: 'application/zip', gz: 'application/gzip',
 };
 
 /** What an artifact's file is served as. Anything it does not know goes out as plain text. */
@@ -36,9 +37,9 @@ export function artifactUrl(checkout: string, id: string, path: string): string 
   return `/${Buffer.from(checkout).toString('base64url')}/${encodeURIComponent(id)}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
-/** `v3` on the newest of several versions, `v1 of 3` on a superseded one, nothing on an only one. */
+/** `v3` on the newest of several versions, `v1 of 3` on a superseded one, nothing on an only one, or on a decision: only its newest is ever shown (drawnRows in github-service.ts). */
 function versionChip(artifact: Artifact): string {
-  if (artifact.versions === 1) return '';
+  if (artifact.versions === 1 || artifact.ask) return '';
   const superseded = artifact.version < artifact.versions;
   return (
     `<span class="art-version${attr(superseded ? ' superseded' : '')}" data-testid="art-version"`
@@ -100,6 +101,9 @@ function line(query: string, { checkout, artifact, pending }: ArtifactRow, gear:
   );
 }
 
+/** A question on one line of text: a file sent with it is its name, not its path on the agent's machine (withFiles in github-service.ts). */
+const questionWords = (question: string): string => question.replace(/!?\[((?:\\.|[^\]\\])*)\]\(<?[^()<>]*\/artifacts\/[A-Za-z0-9-]+\/files\/[^()<>]*>?\)/g, (_, name: string) => name.replace(/\\(.)/g, '$1'));
+
 /** An answer to the user's question (from the stop hook), not a file to look at: it has its own column and its own lines. */
 const isQuestion = (row: ArtifactRow): boolean => !!row.artifact.question;
 /** A question's line: its newest answer only. A click opens the whole thread, every answer and reply in it, so an older answer's line would open the same thread again. */
@@ -156,10 +160,10 @@ function questionLine(query: string, row: ArtifactRow): string {
   const { checkout, artifact, terminated } = row;
   const waiting = `<span class="qa-wait" data-testid="question-waiting"><span class="qa-spinner"></span> waiting for the agent…</span>`;
   if (artifact.task !== undefined) return taskLine(query, row);
-  // Just typed: there is no thread to open and nothing to hide yet.
+  // Just typed: its thread waits for the first answer, and there is nothing to hide yet.
   if (artifact.unanswered) {
-    return `<div class="q-row" data-testid="question-asked"><div class="q-open q-asked">`
-      + `<span class="q-text" data-testid="question-text" title="${escapeHtml(artifact.question)}"><span class="qa-mark">Q:</span> ${escapeHtml(artifact.question)}</span>${waiting}</div></div>`;
+    return `<div class="q-row" data-testid="question-asked"><div class="q-open q-asked" role="button" data-testid="question-open" data-on:click="${attr(`@get('${href('/api/question', { checkout, id: artifact.id }, query)}')`)}">`
+      + `<span class="q-text" data-testid="question-text" title="${escapeHtml(questionWords(artifact.question))}"><span class="qa-mark">Q:</span> ${escapeHtml(questionWords(artifact.question))}</span>${waiting}</div></div>`;
   }
   const when = `${artifact.created.replace('T', ' ').replace('Z', ' UTC')} · commit ${artifact.commit.slice(0, 8)} on ${artifact.branch}`;
   return (
@@ -167,7 +171,7 @@ function questionLine(query: string, row: ArtifactRow): string {
       // A div, not a link: the answer's Markdown may hold links of its own, and a link in a link breaks apart.
       + `<div class="q-open" role="button" data-testid="question-open" title="${escapeHtml(`Open the whole answer\n${when}`)}"`
         + ` data-on:click="${attr(`evt.target.closest('a') || @get('${href('/api/question', { checkout, id: artifact.id }, query)}')`)}">`
-        + `<span class="q-text" data-testid="question-text"><span class="qa-mark">Q:</span> ${escapeHtml(artifact.question)}</span>`
+        + `<span class="q-text" data-testid="question-text"><span class="qa-mark">Q:</span> ${escapeHtml(questionWords(artifact.question))}</span>`
         + `<span class="q-answer md-mini" data-testid="question-answer"><span class="qa-mark a-mark">A:</span> ${markdown(artifact.answerHead)}</span>`
         // The user replied to its newest answer: the agent's next answer is on its way. An older version's reply was answered.
         + (artifact.replied && !terminated && artifact.version === artifact.versions ? waiting : '')
@@ -253,13 +257,15 @@ function perTerminal(rows: ArtifactRow[]): ArtifactRow[][] {
   return [...groups.values()];
 }
 
-/** A group's heading: the terminal's name, and once it ended "(terminated)" with the one button that clears its artifacts and questions alike. */
+/** A group's heading: the terminal's name, and once it ended "(terminated)" with a button that resumes it and one that clears its artifacts and questions alike. */
 function groupHead(group: ArtifactRow[], query: string): string {
   const { group: name, terminated, checkout, artifact } = group[0]!;
+  const resume = ` <span class="inline-action" data-testid="art-resume" title="Open this terminal again and go on with its Claude session, where that is known. Its artifacts, questions and waiting decisions come along."`
+    + ` data-on:click="${attr(`@post('${href('/api/terminals/resume', { checkout, terminal: artifact.terminalId }, query)}')`)}">resume</span>`;
   // An ended terminal's artifacts go all at once: its work is over.
   const clear = ` <span class="inline-action art-clear" data-testid="art-clear-all" title="Clear every artifact and question of this ended terminal: they are listed no more"`
     + ` data-on:click="${attr(`@post('${href('/api/artifact-hide', { checkout, terminal: artifact.terminalId }, query)}')`)}">clear all</span>`;
-  return `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ` <span class="art-ended">(terminated)</span>${clear}` : ''}</div>`;
+  return `<div class="art-term" data-testid="art-term">${escapeHtml(name)}${terminated ? ` <span class="art-ended">(terminated)</span>${resume}${clear}` : ''}</div>`;
 }
 
 /** `rows` in one group per terminal, each headed by its name: the Artifacts and Questions cells. */
@@ -387,15 +393,19 @@ export function answerDialogHost(): string {
 export function answerDialog(thread: QuestionThread, query: string, live: boolean): string {
   const { row: { checkout, artifact }, posts } = thread;
   return (
-    `<div id="q-modal" class="q-modal" data-testid="q-modal">`
+    `<div id="q-modal" class="q-modal" data-testid="q-modal"${takesFiles('_qFiles')}>`
       + `<div class="q-modal-head">${versionChip(artifact)}${closeCross('question-close', CLOSE_ANSWER)}</div>`
-      + threadView(artifact.question, posts, thread.row.terminated ? null : {
-        send: `@post('${href('/api/question-reply', { checkout, id: artifact.id }, query)}', {filterSignals: {include: /^_qReply$/, exclude: /^$/}})`,
-        signal: '_qReply', hint: 'Reply: the agent that answered must answer it',
-      }, '', threadId(thread.row), live ? threadLive(thread, query) : '')
+      // A reply goes into an answer: there is no box before the first one.
+      + threadView(artifact.question, posts, checkout, thread.row.terminated || artifact.unanswered ? null : {
+        send: `@post('${href('/api/question-reply', { checkout, id: artifact.id }, query)}', {filterSignals: {include: /^_q(Reply|Files)$/, exclude: /^$/}})`,
+        signal: '_qReply', files: '_qFiles', hint: 'Reply: the agent that answered must answer it',
+      }, threadId(thread.row), live ? threadLive(thread, query) : '', false, false, firstAnswerDue(thread))
     + `</div>`
   );
 }
+
+/** Asked, and its agent has not answered at all yet. */
+const firstAnswerDue = ({ row }: QuestionThread): boolean => row.artifact.unanswered && !row.terminated;
 
 /** The stream a waiting thread holds open: it brings the thread with the agent's answer, on every page the dialog opens on. */
 const threadLive = ({ row: { checkout, artifact } }: QuestionThread, query: string): string =>
@@ -406,11 +416,59 @@ const threadId = ({ addr, artifact }: ArtifactRow): string => `qa-thread-${rowSl
 
 /** A question's thread without its reply box, for an open dialog of it: a new answer is in, and the spinner goes. */
 export function threadPatch(thread: QuestionThread, query: string): string {
-  return threadView(thread.row.artifact.question, thread.posts, null, '', threadId(thread.row), threadLive(thread, query));
+  return threadView(thread.row.artifact.question, thread.posts, thread.row.checkout, null, threadId(thread.row), threadLive(thread, query), false, false, firstAnswerDue(thread));
 }
 
-/** Where a thread's box sends what is typed: `send` is the request (it reads `signal`), run only when something was typed. */
-export interface ThreadReply { send: string; signal: string; hint: string }
+/** Where a thread's box sends what is typed: `send` is the request (it reads `signal`, and `files`, the ones put in), run only when there is something to send. */
+export interface ThreadReply { send: string; signal: string; files: string; hint: string }
+
+/** A file of a chat, by the path its message names (keepFile in artifacts.ts): where the page finds it. Any other path is no file of a chat. */
+const fileUrl = (checkout: string) => (path: string): string | null => {
+  const [, id, file] = /\/artifacts\/([A-Za-z0-9-]+)\/(files\/[\w-]+(?:\.\w+)?)$/.exec(path) ?? [];
+  return id && file ? artifactUrl(checkout, id, file) : null;
+};
+
+/** The largest file a chat takes: its bytes travel in the request, and to the agent's machine, in one piece. */
+const MAX_CHAT_FILE_MB = 100;
+
+/**
+ * What goes around a thread and its box, so a file pasted there, dropped anywhere on it or picked with "+ Attach" waits in the
+ * signal `files` (ChatFile) until the message is sent. A picture that comes along with copied text, as from a spreadsheet, is left
+ * out: the text is what was meant. A folder has no bytes to read, and the page says so.
+ */
+export function takesFiles(files: string): string {
+  const add = (from: string): string => `[...${from}.files].forEach((file, n) => (evt.preventDefault(), !el.querySelector('.qa-reply') ? null`
+    + ` : file.size > ${MAX_CHAT_FILE_MB}e6 ? console.error(file.name + ' is larger than ${MAX_CHAT_FILE_MB} MB. Give the agent its path instead.')`
+    + ` : ((reader, at) => (reader.onerror = () => console.error(file.name + ' cannot be read. A folder cannot be attached: zip it, or give the agent its path.'),`
+      + ` reader.onload = () => ($${files} = [...$${files}, { at, name: file.name, url: reader.result }].sort((a, b) => a.at - b.at)), reader.readAsDataURL(file)))`
+    + `(new FileReader(), Date.now() + n / 1000)))`;
+  // Marked while a file is held over it, for the style to say where it goes: at the pointer, as a long chat's top can be out of sight.
+  return ` data-signals__ifmissing="${attr(`{${files}: []}`)}"`
+    + ` data-on:paste="${attr(`!['text/plain', 'text/html'].every((type) => evt.clipboardData.types.includes(type)) && ${add('evt.clipboardData')}`)}"`
+    + ` data-on:dragover="${attr(`evt.dataTransfer.types.includes('Files') && (evt.preventDefault(), el.querySelector('.qa-reply') && (el.dataset.dragged = '', el.style.setProperty('--pointer', evt.clientY - el.getBoundingClientRect().top + 'px'), el.style.setProperty('--scrolled', el.scrollTop + 'px')))`)}"`
+    + ` data-on:dragleave="${attr(`el.contains(evt.relatedTarget) || delete el.dataset.dragged`)}"`
+    + ` data-on:drop="${attr(`delete el.dataset.dragged, ${add('evt.dataTransfer')}`)}"`
+    // "+ Attach": the same way in as a drop.
+    + ` data-on:change="${attr(`evt.target.type === 'file' && (${add('evt.target')}, evt.target.value = '', el.querySelector('textarea').focus())`)}"`;
+}
+
+/**
+ * A click on a picture of a message shows it over the whole window; with Ctrl, Cmd or Shift the link does what it does anywhere.
+ * A report's chat is a frame 360 pixels wide, so the dialog is the page's around it, and brings its own look: that page has none of
+ * these styles. Esc, the × and a click beside the picture close it. The key stays in it, or Esc would close the thread or leave the report too.
+ */
+const SHOWS_PICTURE = `((link) => link && !evt.metaKey && !evt.ctrlKey && !evt.shiftKey && (evt.preventDefault(), ((page) => ((dialog, image, close) => (`
+  + `dialog.dataset.testid = 'chat-picture', dialog.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:24px;border:0;box-sizing:border-box;display:grid;place-items:center;overflow:hidden;background:#010409e6',`
+  + ` image.src = link.href, image.alt = link.firstElementChild.alt, image.style.cssText = 'display:block;max-width:calc(100vw - 48px);max-height:calc(100vh - 48px);border-radius:6px',`
+  + ` close.textContent = '×', close.title = 'Close', close.style.cssText = 'position:fixed;top:12px;right:16px;width:36px;height:36px;border:0;border-radius:50%;background:#30363d;color:#fff;font-size:22px;line-height:1;cursor:pointer',`
+  + ` dialog.append(image, close), dialog.onclick = (e) => e.target !== image && dialog.close(), dialog.onkeydown = (e) => e.stopPropagation(), dialog.onclose = () => dialog.remove(),`
+  + ` page.body.append(dialog), dialog.showModal()))(page.createElement('dialog'), page.createElement('img'), page.createElement('button')))(window.parent.document)))(evt.target.closest('.qa-a a:has(> img)'))`;
+
+/** When a message was written: the time, and the day too when it was not today. */
+function clock(at: number): string {
+  const when = new Date(at), time = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return when.toDateString() === new Date().toDateString() ? time : `${when.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+}
 
 /**
  * A conversation with an agent: the question (when there is one), each post
@@ -418,33 +476,41 @@ export interface ThreadReply { send: string; signal: string; hint: string }
  * write in. The ONE view of it: a question's dialog, and a decision report's
  * "Chat about it" (reportChatPage). Keyed as Claude Code's prompt: Enter
  * sends; Shift+Enter, Alt+Enter, or Enter after a \ at the end (which it
- * replaces) is a new line. No box when nothing can be sent. `live` runs
+ * replaces) is a new line. A file is attached, pasted or dropped (takesFiles), and stands
+ * under the box until it is sent. `checkout`: whose chat it is. No box when nothing can be sent. `live` runs
  * for as long as the thread shows that it waits for the agent. `newestFirst`:
  * the box on top, the last thing said right under it. `soon`: the agent is
  * about to answer, a pick without words too: the thread waits, and says for how long.
+ * `asked`: the question itself waits for its first answer.
  */
-export function threadView(question: string | null, posts: QuestionThread['posts'], reply: ThreadReply | null, empty = '', id = '', live = '', newestFirst = false, soon = false): string {
-  const send = reply && `$${reply.signal}.trim() && ${reply.send}`;
+export function threadView(question: string | null, posts: QuestionThread['posts'], checkout: string, reply: ThreadReply | null, id = '', live = '', newestFirst = false, soon = false, asked = false): string {
+  const send = reply && `($${reply.signal}.trim() || $${reply.files}.length) && (${reply.send})`;
   const shown = newestFirst ? posts.toReversed() : posts;
-  const said = posts.length ? shown.map((post) =>
+  const said = shown.map((post) =>
       `<div class="qa-a qa-${post.who}" data-testid="question-post">`
-        + `<span class="qa-tag" title="${attr(new Date(post.at).toLocaleString())}">${post.who === 'agent' ? 'A:' : '↳ You:'}</span>`
-        + `<div>${post.version ? `<div class="qa-version">version ${post.version}</div>` : ''}${markdown(post.text)}</div>`
-      + `</div>`).join('') : empty && `<p class="qa-empty">${escapeHtml(empty)}</p>`;
+        + `<span class="qa-tag">${post.who === 'agent' ? 'Agent' : 'You'} <time title="${attr(new Date(post.written ?? post.at).toLocaleString())}">${escapeHtml(clock(post.written ?? post.at))}</time></span>`
+        + `<div>${markdown(post.text, fileUrl(checkout))}</div>`
+      + `</div>`).join('');
   // The user spoke last: the agent has not answered yet, and the thread says it is waiting.
-  const waiting = soon || posts.some(post => post.pending === true) ? `<div class="qa-wait" data-testid="question-waiting"${live ? ` data-init="${attr(live)}"` : ''}><span class="qa-spinner"></span> ${soon ? 'Waiting for the agent. It should take a few seconds.' : 'Waiting for the agent…'}</div>` : '';
-  const thread = `<article class="md qa" data-testid="question-whole"${id ? ` id="${id}"` : ''}>`
-    + (question ? `<div class="qa-q"><span class="qa-tag">Q:</span>${escapeHtml(question)}</div>` : '')
+  const waiting = soon || asked || posts.some(post => post.pending === true) ? `<div class="qa-wait" data-testid="question-waiting"${live ? ` data-init="${attr(live)}"` : ''}><span class="qa-spinner"></span> ${soon ? 'Waiting for the agent. It should take a few seconds.' : 'Waiting for the agent…'}</div>` : '';
+  const thread = `<article class="md qa" data-testid="question-whole"${id ? ` id="${id}"` : ''} data-on:click="${attr(SHOWS_PICTURE)}">`
+    + (question ? `<div class="qa-q"><span class="qa-tag">Q:</span>${escapeHtml(questionWords(question))}</div>` : '')
     + (newestFirst ? waiting + said : said + waiting)
     + `</article>`;
   const box = reply && send ? `<div class="qa-reply">`
-    + `<textarea data-testid="question-reply" rows="3" placeholder="${attr(reply.hint)}" data-bind:${reply.signal.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`
+    + `<textarea data-testid="question-reply" rows="3" placeholder="${attr(`${reply.hint}\nDrag&Drop or paste a file or image`)}" data-bind:${reply.signal.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`
       + ` data-on:keydown="${attr(`evt.key === 'Enter' && !evt.shiftKey && !evt.altKey && !evt.isComposing && (evt.preventDefault(), el.value[el.selectionStart - 1] === '\\\\'`
         + ` ? (el.setRangeText('\\n', el.selectionStart - 1, el.selectionStart, 'end'), el.dispatchEvent(new Event('input'))) : (${send}))`)}"></textarea>`
-    + `<button data-testid="question-send" title="Enter" data-on:click="${attr(send)}">Send ⏎</button>`
     + `</div>`
-    // The keys stay in sight while something is typed: a hint inside the box would go with the first letter.
-    + `<div class="qa-keys" data-testid="question-keys">⏎ send · Shift+⏎ new line</div>` : '';
+    // The files that go with the message, drawn from what the page holds: the server has them once it is sent.
+    + `<div class="qa-files" data-testid="question-files" data-ignore-morph`
+      + ` data-effect="${attr(`el.replaceChildren(...$${reply.files}.map(({ at, name, url }) => { const remove = document.createElement('button'), shown = document.createElement(${CHAT_PICTURE}.test(name) ? 'img' : 'span');`
+        + ` shown.tagName === 'IMG' ? (shown.src = url) : (shown.textContent = name); remove.append(shown, '×'); remove.title = 'Remove ' + name; remove.dataset.at = at; return remove }))`)}"`
+      + ` data-on:click="${attr(`((remove) => remove && ($${reply.files} = $${reply.files}.filter(({ at }) => String(at) !== remove.dataset.at)))(evt.target.closest('button'))`)}"></div>`
+    // Enter is on the Send button already, and what a file is for is said in the empty box (the user, 2026-12-26).
+    + `<div class="qa-keys" data-testid="question-keys"><button type="button" data-testid="question-attach" title="Any file, up to ${MAX_CHAT_FILE_MB} MB. Drag&amp;Drop or paste works too" data-on:click="el.nextElementSibling.click()">+ Attach</button><input type="file" multiple hidden/>`
+      + `<span>Shift+⏎ new line</span>`
+      + `<button type="button" class="qa-send" data-testid="question-send" title="Enter" data-on:click="${attr(send)}">Send ⏎</button></div>` : '';
   return newestFirst ? box + thread : thread + box;
 }
 
@@ -487,9 +553,8 @@ export const ARTIFACT_CSS = `
         /* A question in bold, the start of its answer under it in grey, cut to three lines: a click opens the whole answer in a dialog. */
         .q-row { margin-bottom:6px;display:flex;align-items:flex-start;gap:6px; }
         .q-open { flex:1;min-width:0;cursor:pointer;border-left:2px solid #a371f7;padding-left:6px; }
-        .q-open:not(.q-asked):hover .q-text { text-decoration:underline; }
+        .q-open:hover .q-text { text-decoration:underline; }
         /* The whole message until the model found the questions in it: a long paste is cut. */
-        .q-asked { cursor:default; }
         .q-asked .q-text { display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden; }
         .q-text { display:block;color:#d2a8ff;font-weight:600;overflow-wrap:anywhere; }
         .q-answer { display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:#8b949e;overflow-wrap:anywhere; }
@@ -510,29 +575,41 @@ export const ARTIFACT_CSS = `
         .q-modal .md h2::before { content:none; }
         .q-modal .md h1 { font-size:22px; } .q-modal .md h2 { font-size:18px; } .q-modal .md h3 { font-size:15px; }
         .q-modal .md th { font-size:inherit;color:#e6edf3;text-transform:none; }
-        .qa-q, .qa-a { display:flex;gap:12px; }
+        .qa-q { display:flex;gap:12px; }
         .qa-q { font-size:20px;font-weight:600;color:#d2a8ff;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid #30363d; }
         .qa-tag { flex:none;width:28px;font-weight:700;color:#d2a8ff; }
-        .qa-a > div { min-width:0; }
+        .qa-a .qa-tag { display:block;width:auto;font-size:12px; }
         .qa-a > div > :first-child { margin-top:0; }
         .qa-a + .qa-a { margin-top:14px;padding-top:14px;border-top:1px solid #21262d; }
-        .qa-user .qa-tag { width:auto;min-width:28px;color:#7ee787; }
+        .qa-user .qa-tag { color:#7ee787; }
         /* The user's reply, drawn as one: under the answer it replies to, set in, with a bar. */
-        .qa-a.qa-user { margin-left:40px;padding:8px 12px;border:0;border-left:3px solid #3fb950;border-radius:0 6px 6px 0;background:#0d1117; }
+        .qa-a.qa-user { padding:8px 12px;border:0;border-left:3px solid #3fb950;border-radius:0 6px 6px 0;background:#0d1117; }
         .qa-a.qa-user + .qa-a, .qa-a + .qa-a.qa-user { border-top:0; }
         .qa-a + .qa-a.qa-user { margin-top:10px; }
-        .qa-reply { display:flex;gap:8px;align-items:flex-end;margin-top:16px; }
-        .qa-version { color:#8b949e;font-size:12px; }
-        .qa-keys { margin-top:4px;color:#8b949e;font-size:12px; }
+        .qa-reply { display:flex;margin-top:16px; }
+        .qa-keys { display:flex;align-items:flex-start;gap:10px;margin-top:8px;color:#8b949e;font-size:12px; }
+        .qa-keys button { flex:none;padding:4px 10px;border:1px solid #30363d;border-radius:6px;background:#21262d;color:#e6edf3;font-size:12px;cursor:pointer; }
+        .qa-keys button:hover { border-color:#8b949e; }
+        .qa-keys span { flex:1;align-self:center; }
+        .qa-keys .qa-send { padding:7px 14px;border-color:#238636;background:#238636;color:#fff;font-size:13px; }
+        .qa-files { display:flex;flex-wrap:wrap;gap:8px; }
+        .qa-files:not(:empty) { margin:8px 0; }
+        .qa-files button { position:relative;padding:0;border:1px solid #30363d;border-radius:6px;background:#0d1117;color:#e6edf3;font-size:16px;line-height:1;cursor:pointer;overflow:hidden;text-shadow:0 0 4px #000,0 0 4px #000;display:flex;align-items:flex-start;padding-right:4px;gap:4px; }
+        .qa-files button:hover { border-color:#f85149;color:#f85149; }
+        .qa-files span { padding:8px 4px 8px 10px;font-size:13px;overflow-wrap:anywhere;text-align:left; }
+        .qa-files img { display:block;height:72px;max-width:180px;object-fit:cover; }
+        .qa-a p:has(> a > img) { display:inline-block;margin:0 6px 6px 0; }
+        .qa-tag time { margin-left:6px;color:#8b949e;font-weight:400; }
+        .qa-a img { display:block;box-sizing:border-box;width:108px;height:80px;object-fit:cover;border:1px solid #30363d;border-radius:6px;cursor:zoom-in; }
+        [data-dragged]::after { content:'Drop to attach';position:absolute;inset:var(--scrolled) 0 calc(-1 * var(--scrolled));z-index:1;box-sizing:border-box;padding-top:max(20px, calc(var(--pointer) - 60px));border:2px dashed #3fb950;border-radius:10px;background:#0d1117e0;color:#3fb950;font-size:18px;font-weight:600;text-align:center;pointer-events:none; }
         .qa-empty { color:#8b949e; }
-        .qa-wait { display:flex;align-items:center;gap:8px;margin-top:14px;padding-left:40px;color:#8b949e;font-size:13px; }
+        .qa-wait { display:flex;align-items:center;gap:8px;margin-top:14px;color:#8b949e;font-size:13px; }
         .qa-spinner { width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:qa-spin 0.7s linear infinite; }
         @keyframes qa-spin { to { transform: rotate(360deg); } }
-        .q-open .qa-wait { display:flex;padding-left:0;margin-top:3px;font-size:11px;gap:6px; }
+        .q-open .qa-wait { display:flex;margin-top:3px;font-size:11px;gap:6px; }
         .q-open .qa-spinner { width:9px;height:9px;border-width:1.5px; }
         /* Grows with what is typed, from three lines: no scroll bar inside, no resize handle (the user, 2026-12-16). */
         .qa-reply textarea { flex:1;box-sizing:border-box;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:8px;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;field-sizing:content;min-height:calc(3lh + 18px);resize:none;overflow:hidden; }
-        .qa-reply button { background:#238636;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer; }
         /* Stacked cells (the narrow page, the tray): the widths above come after ROW_CSS and would win over its own narrow rule. */
         @media (max-width: 900px) {
             .artifacts-col, #tab-checkouts .status-col { width:100%; }

@@ -6,9 +6,10 @@
 #
 # Read-only: it types nothing into another terminal and changes nothing in it.
 # A terminal belongs to the checkout the dashboard opened it in (its tmux
-# session's @ghs_checkout); outside the dashboard's terminals, the checkout this
+# session's @ghs_checkout); in a background claude session, the checkout this
 # shell stands in.
 set -eu
+sh "$(dirname "$0")/dashboard-only" terminals || exit 1
 
 usage() {
   sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2

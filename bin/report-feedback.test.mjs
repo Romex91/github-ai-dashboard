@@ -5,6 +5,15 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, sym
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
+/** The real `report`, in a copy of the skill that takes this process for a terminal the dashboard opened. */
+function reportScript(t) {
+  const skill = realpathSync(mkdtempSync(join(tmpdir(), 'skill-')));
+  t.after(() => rmSync(skill, { recursive: true, force: true }));
+  for (const path of ['scripts', 'assets']) cpSync(new URL(`../skills/github-ai-dashboard-superpowers/${path}`, import.meta.url), join(skill, path), { recursive: true });
+  writeFileSync(join(skill, 'scripts/dashboard-terminal'), 'echo %1\n');
+  return join(skill, 'scripts/report');
+}
+
 test('one AI verdict per report and agent session', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'report-review-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -47,6 +56,7 @@ test('one review uses the active thread and a reset excludes earlier discussions
   const env = { ...process.env, HOME: join(dir, 'home'), REPORT_TEST_STATE: join(dir, 'state'), TMUX: '', CLAUDE_CODE_SESSION_ID: 'one', CHROME: join(dir, 'chrome') };
   writeFileSync(env.CHROME, '#!/bin/sh\necho ok\n', { mode: 0o755 });
   writeFileSync(join(dir, 'scripts/checkout-dir'), 'echo "$REPORT_TEST_STATE"\n');
+  writeFileSync(join(dir, 'scripts/dashboard-terminal'), 'echo %1\n');
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), `
     import { appendFileSync } from 'node:fs';
     export async function askJson(prompt, system) {
@@ -128,13 +138,14 @@ test('one review uses the active thread and a reset excludes earlier discussions
 
 test('a report shows the change of a file in another repository, named by its full path', (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'other-repository-')));
+  const script = reportScript(t);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const own = join(dir, 'own'), other = join(dir, 'other');
   const git = (cwd, ...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd }).status, 0);
   for (const repo of [own, other]) { mkdirSync(join(repo, 'src'), { recursive: true }); git(repo, 'init', '-q'); writeFileSync(join(repo, 'src/a.js'), 'const a = 1;\n'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'one'); }
   writeFileSync(join(other, 'src/a.js'), 'const a = 2;\n');
   const report = (...args) => {
-    const run = spawnSync(process.execPath, [new URL('../skills/github-ai-dashboard-superpowers/scripts/report', import.meta.url).pathname, ...args], { cwd: own, encoding: 'utf8', env: { ...process.env, HOME: dir, TMUX: '' } });
+    const run = spawnSync(process.execPath, [script, ...args], { cwd: own, encoding: 'utf8', env: { ...process.env, HOME: dir, TMUX: '' } });
     return run.stdout + run.stderr;
   };
   report('new', '--report', 'fix', '--kind', 'change', '--title', 'Fix', '--what-problem', 'Broken');
@@ -146,6 +157,7 @@ test('a report shows the change of a file in another repository, named by its fu
 
 test('a decision has one side per option for all it shows: more sides remake it, and a shared change stands in the options that carry it', (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sides-')));
+  const script = reportScript(t);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const args of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'one']]) {
     writeFileSync(join(dir, 'a.js'), 'const food = "cat";\n');
@@ -153,7 +165,7 @@ test('a decision has one side per option for all it shows: more sides remake it,
   }
   writeFileSync(join(dir, 'a.js'), 'const food = "dog";\n');
   const report = (command, ...args) => {
-    const run = spawnSync(process.execPath, [new URL('../skills/github-ai-dashboard-superpowers/scripts/report', import.meta.url).pathname, command, '--report', 'food', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, TMUX: '' } });
+    const run = spawnSync(process.execPath, [script, command, '--report', 'food', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, TMUX: '' } });
     return run.stdout + run.stderr;
   };
   const option = (letter) => report('option', '--letter', letter, '--name', `Food ${letter}`, '--summary', 'Feeds the dog');

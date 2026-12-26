@@ -2,6 +2,7 @@
 // machine, like the models (models.ts), and synced with the other settings
 // (settings-sync.ts). Nothing an AI writes is cut to fit: it is asked again
 // (claude.ts, askWithin) until it keeps to the limit.
+import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import type { AnyPromptId } from '../../shared/types.ts';
 
@@ -40,4 +41,4 @@ class LimitStore {
   }
 }
 
-export const limits = new LimitStore(new URL('../../data/limits.json', import.meta.url).pathname);
+export const limits = new LimitStore(join(import.meta.dirname, '../../data/limits.json'));

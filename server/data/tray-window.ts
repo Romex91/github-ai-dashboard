@@ -7,7 +7,7 @@ import { TRAY_SHARE_MAX, TRAY_SHARE_MIN, type TrayWindowShare } from '../../shar
  * so it fits whichever display the tray icon is on. The default is
  * tray/window.json, which the `tray` A/B viewport is computed from as well.
  */
-const DEFAULT: TrayWindowShare = readJson(new URL('../../tray/window.json', import.meta.url).pathname, { width: 70, height: 70 });
+const DEFAULT: TrayWindowShare = readJson(join(import.meta.dirname, '../../tray/window.json'), { width: 70, height: 70 });
 const SIDES = ['width', 'height'] as const;
 
 export class TrayWindow {

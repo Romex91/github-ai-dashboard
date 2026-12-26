@@ -17,9 +17,10 @@
 //     dir               a link to the folder it was attached from (not for piped input)
 //     status            `git status --short` when it was attached
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { runIn, shq, spawnSsh } from '../lib/helpers.ts';
 import { DIR } from './checkout-dir.ts';
-import { cloneAddr, parseCloneAddr, type Artifact, type ArtifactKind, type ArtifactRow, type ReportAsk, type Writing } from '../../shared/types.ts';
+import { cloneAddr, parseCloneAddr, type Artifact, type ArtifactKind, type ArtifactRow, type ChatFile, type ReportAsk, type Writing } from '../../shared/types.ts';
 
 /** How much of an answer the listing carries: enough for the line that shows it, never the whole answer. */
 const ANSWER_HEAD = 600;
@@ -299,11 +300,13 @@ if [ -f "$d/ask" ] && [ ! -f "$d/answer" ] && [ ! -f "$d/stopped" ]; then printf
  * has): closed and still "waiting", it let its agent stop on a question nobody
  * saw and blocked that terminal's next `report ask` (2026-12-17).
  */
-export async function hide(addr: string, id: string): Promise<void> {
-  assertId(id);
-  await sh(addr, `${STORE}; d="$s/$1"; mark=hidden
-[ -d "$d" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
-${MARK_SH}`, [id], `hide artifact ${id}`);
+export async function hide(addr: string, ids: string[]): Promise<void> {
+  ids.forEach(assertId);
+  await sh(addr, `${STORE}; mark=hidden
+for id; do d="$s/$id"
+[ -d "$d" ] || { echo "no artifact $id in this checkout" >&2; exit 1; }
+${MARK_SH}
+done`, ids, `hide artifact ${ids.join(' ')}`);
 }
 
 /**
@@ -314,11 +317,38 @@ ${MARK_SH}`, [id], `hide artifact ${id}`);
  */
 export async function clearAll(addr: string, terminalId: string, ids: string[]): Promise<void> {
   ids.forEach(assertId);
-  await sh(addr, `${STORE}; mark=cleared; q="$s/../questions/$1.json"; shift
+  await sh(addr, `${STORE}; mark=cleared; q="$s/../questions/$1.json"; rm -f "$s/../claude/$1"; shift
 [ ! -f "$q" ] || mv "$q" "$q.cleared" || exit 1
 for id; do d="$s/$id"; [ -d "$d" ] || continue
 ${MARK_SH}
 done`, [terminalId.replace(/[^$@\w]/g, ''), ...ids], `clear ${ids.length} artifacts`);
+}
+
+/** The Claude Code session the ended terminal `terminalId` ran, and the name it had, as its hook wrote them (hooks/turn-state.ts). Without its transcript there is nothing to resume. */
+export interface ClaudeSession { id: string; transcript: boolean; name: string; auto: string; said: string }
+/** Null for a terminal that ended before its session was written down (2026-12-26), or never ran Claude. */
+export async function claudeSession(addr: string, terminalId: string): Promise<ClaudeSession | null> {
+  const [there = '', id = '', , name = '', auto = '', said = ''] = (await sh(addr, `${DIR} && f="$d/claude/$1"; [ -f "$f" ] || exit 0
+IFS="$(printf '\\t')" read -r _ t _ < "$f"; [ -f "$t" ] && printf 'there\\t' || printf 'gone\\t'; cat "$f"`, [terminalId], `the Claude session of an ended terminal in ${addr}`)).replace(/\n$/, '').split('\t');
+  return /^[\da-f-]{36}$/.test(id) ? { id, transcript: there === 'there', name, auto, said } : null;
+}
+
+/**
+ * What the ended terminal `from` left is the terminal `to`'s from now on: its artifacts, questions, waiting decisions and
+ * Claude session. So a resumed agent finds its own, and no ended terminal stays behind to resume a second time.
+ * What `to` has already stays: the two lists of questions become one.
+ */
+export async function moveTerminal(addr: string, from: string, to: string): Promise<void> {
+  const lists = (await sh(addr, `${DIR} && cd "$d" || exit 1; for t in "$1" "$2"; do [ ! -f questions/"$t".json ] || { cat questions/"$t".json; printf '${RECORD}'; }; done`, [from, to], `the questions of two terminals in ${addr}`))
+    .split(RECORD).filter(Boolean).map((list) => JSON.parse(list) as { questions: { id?: string; at: number }[]; tasks?: unknown[] });
+  // Without an id: from before 2026-12-19, on no page any more, and the agent would be sent back for each.
+  const joined = lists.length === 2 ? JSON.stringify({ ...lists[1], questions: lists.flatMap(({ questions }) => questions).filter(({ id }) => id).sort((a, b) => a.at - b.at), tasks: lists.flatMap(({ tasks = [] }) => tasks) }) : '';
+  await sh(addr, `${DIR} && cd "$d" || exit 1
+if [ -n "$3" ]; then printf %s "$3" > questions/"$1".json.new && mv questions/"$1".json.new questions/"$1".json || exit 1; fi
+for f in questions/"$1".json writing/"$1".jsonl demands/"$1".json claude/"$1"; do [ ! -f "$f" ] || mv "$f" "\${f%%/*}/$2\${f#*/"$1"}" || exit 1; done
+rm -f sessions/"$1"
+for f in coop-seen/_"\${1#?}".*; do [ ! -f "$f" ] || mv "$f" "coop-seen/_\${2#?}.\${f##*.}" || exit 1; done
+grep -lxF "terminal_id=$1" artifacts/*/meta 2>/dev/null | while read -r m; do sed "s/^terminal_id=.*/terminal_id=$2/" "$m" > "$m.new" && mv "$m.new" "$m" || exit 1; done`, [from, to, joined], `hand an ended terminal's work to the one that resumes it in ${addr}`);
 }
 
 /**
@@ -364,7 +394,26 @@ export async function reply(addr: string, id: string, text: string, at: number):
   assertId(id);
   await sh(addr, `${STORE}; d="$s/$1"
 [ -f "$d/meta" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
+# Tried again: the machine took it the first time, just before it went away.
+for f in "$d/followups/$3-"*.md; do [ -e "$f" ] && printf '%s' "$2" | cmp -s - "$f" && exit 0; done
 mkdir -p "$d/followups" && printf '%s' "$2" > "$d/followups/.$3-$$" && mv "$d/followups/.$3-$$" "$d/followups/$3-$$.md" && : > "$d/replied"`, [id, text, String(at)], `reply to the answer ${id}`);
+}
+
+/**
+ * A file the user put in a chat, kept in `files/` of the artifact the chat is about, on ITS machine: the agent there
+ * reads it by its path, which is the answer, and the chat shows it from there (fileUrl in artifact-view.ts).
+ */
+export async function keepFile(addr: string, id: string, { name, url }: ChatFile): Promise<string> {
+  assertId(id);
+  const [head, bytes] = url.split(';base64,');
+  if (!head!.startsWith('data:') || bytes === undefined) throw new Error(`Not the bytes of a file: ${name}`);
+  const [, stem = '', type = ''] = /^(.*?)(\.[A-Za-z0-9]{1,10})?$/s.exec(name) ?? [];
+  const safe = stem.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+/, '').slice(-60) || 'file';
+  const reason = `keep a file of a chat in ${addr}`;
+  // As base64 on stdin: the command runners carry text, and an ssh host is reached the same way.
+  return runIn(addr, 'sh', ['-c', `${STORE}; d="$s/$1"
+[ -f "$d/meta" ] || { echo "no artifact $1 in this checkout" >&2; exit 1; }
+mkdir -p "$d/files" && f="$d/files/$2" && base64 -d > "$f" && printf %s "$f"`, 'sh', id, `${safe}-${randomBytes(4).toString('hex')}${type}`], { reason, display: reason, stdin: bytes, timeout: 600_000 });
 }
 
 /** The replies in the folders of `ids`, each with its time in ms and its words, oldest first. */
@@ -417,12 +466,12 @@ base64 < "$f"`, [`${id}/${path}`], `read artifact ${id}`), 'base64');
 /**
  * A file of an artifact the dashboard was asked for: the kept copy (`file/…`), or
  * anything below the folder the artifact was attached
- * from (`dir/…`) — which is how a page finds what sits next to it. Never a
+ * from (`dir/…`) — which is how a page finds what sits next to it — or a file of its chat (`files/…`). Never a
  * path that climbs out of the artifact's directory.
  */
 export function file(addr: string, id: string, path: string): Promise<Buffer> {
   const parts = path.split('/');
-  const inside = (parts[0] === 'file' || parts[0] === 'dir') && parts.length > 1;
+  const inside = ['file', 'dir', 'files'].includes(parts[0]!) && parts.length > 1;
   if (!inside || parts.some((part) => !part || part === '.' || part === '..')) throw new Error(`Not a file of an artifact: ${JSON.stringify(path)}`);
   return bytesOf(addr, id, path);
 }

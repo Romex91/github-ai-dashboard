@@ -80,8 +80,9 @@ export function runCmd(
       child.stdin?.end();
     }
     let stdout = '', stderr = '';
-    child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk; });
+    // Decoded as one text: a letter of several bytes split between two chunks came out broken, and was saved so (2026-12-25).
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr?.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
     // A command given up on is done when its ssh exits: 'close' waits for its
     // output pipes, which the shared ssh connection (ControlMaster) holds open
     // until the REMOTE command ends — a hung `git fetch` held its click 70s.
@@ -190,6 +191,11 @@ export function spawnSsh(host: string, extra: string[], command: string | null, 
  */
 export function sshUnreachable(err: unknown): boolean {
   return (err as { exitCode?: unknown }).exitCode === 255;
+}
+
+/** ssh could not reach the host, or gave no answer in time (a laptop that just fell asleep): the command may have run there or not. */
+export function notReached(err: unknown): boolean {
+  return sshUnreachable(err) || (err as { exitCode?: unknown }).exitCode === null;
 }
 
 /** The pauses before each new try of a host ssh could not reach: about 20 s in all. */

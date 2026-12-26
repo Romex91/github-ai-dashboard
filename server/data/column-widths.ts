@@ -9,7 +9,7 @@ import type { ColumnWidthMap } from '../../shared/types.ts';
 /** A table is named by its sort key, a column by its class. Nothing else reaches the page's stylesheet. */
 const TABLE = /^[A-Za-z]{1,40}$/;
 const COLUMN = /^[a-z]{1,20}-col$/;
-const MIN = 1;
+const MIN = 0.1;
 const MAX = 95;
 
 const valid = (table: string, column: string, percent: number): boolean =>

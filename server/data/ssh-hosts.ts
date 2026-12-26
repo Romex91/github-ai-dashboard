@@ -26,7 +26,7 @@ export function configuredHosts(): string[] {
   for (const line of readFileSync(path, 'utf8').split('\n')) {
     const match = line.match(/^\s*Host\s+(.+)$/i);
     if (!match) continue;
-    for (const name of match[1]!.trim().split(/\s+/)) {
+    for (const name of match[1]!.replace(/\s#.*/, '').replaceAll('"', '').trim().split(/\s+/)) {
       if (!/[*?!]/.test(name) && !NOT_DEV_MACHINES.has(name.toLowerCase())) hosts.add(name);
     }
   }

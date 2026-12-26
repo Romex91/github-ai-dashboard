@@ -97,7 +97,7 @@
   #waitnext .reply { max-width: 800px; margin: 8px 0; white-space: pre-wrap; }
   /* The terminals as wide as the window but for 32px each side, on an ultra-wide one too; only shorter, under the spinner. */
   #waitnext iframe { margin-top: 18px; width: calc(100vw - 64px); height: 75vh; border: 1px solid var(--line); border-radius: 12px; }
-  /* Typed in: the terminals view, the whole window. Only its size changes: moved, a frame would load again. */
+  /* A terminal of it is focused: the terminals view, the whole window. Only its size changes: moved, a frame would load again. */
   #waitnext iframe.whole { position: fixed; inset: 0; z-index: 40; width: 100vw; height: 100vh; margin: 0; border: 0; border-radius: 0; }
   /* Chat about it: the first column, left of the options', from their cards to the bottom, there from the first paint.
      As tall as its conversation; its top, the newest words, stays in view as the page scrolls. */
@@ -106,6 +106,20 @@
   #chat .inner { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 12px; }
   #chat h3 { margin: 0; padding: 12px 14px; font-size: 17px; border: 1px solid var(--line); border-radius: 10px; }
   #chat iframe.thread { display: block; width: 100%; height: 240px; border: 0; }
+  /* The decisions that wait, a tab each, over the report: one line however many wait, scrolled sideways. */
+  #others button { font: 13px/1.3 system-ui, sans-serif; color: var(--ink); background: none; border: 0; cursor: pointer; text-align: left; }
+  #others button:hover, #others button:focus-visible { background: var(--panel-2); }
+  #others button:disabled { opacity: .5; cursor: default; }
+  #others b, #others small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #others b { font-weight: 600; } #others small { font-size: 12px; color: var(--muted); }
+  #others { display: flex; box-sizing: border-box; width: calc(100vw - 35px); height: 50px; margin: 0 0 4px; border-bottom: 1px solid var(--line); }
+  #others .list { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  /* Whole questions while the line has room for them; then all give way together, down to a width that still says something. */
+  #others .list button { flex: 0 1 auto; min-width: 120px; padding: 5px 14px; border-bottom: 3px solid transparent; border-right: 1px solid var(--line); }
+  /* The whole question and its problem, by the cursor: a box of the page's own, for the browser's tooltip did not show for the user (2026-12-25). */
+  #othertip { position: fixed; inset: auto; margin: 0; box-sizing: border-box; max-width: min(460px, calc(100vw - 16px)); padding: 10px 14px; color: var(--ink); background: var(--panel-2); border: 1px solid #58a6ff; border-radius: 8px; box-shadow: 0 8px 24px #000a; font: 14px/1.45 system-ui, sans-serif; pointer-events: none; }
+  #othertip b { white-space: normal; } #othertip p { margin: 6px 0 0; }
+  #others .list button.on { border-bottom-color: #58a6ff; background: var(--panel); }
+  #others .tool { flex: none; padding: 0 14px; color: #58a6ff; font-weight: 600; border-left: 1px solid var(--line); }
   /* What went wrong talking to the dashboard, one line on top of the page; gone once it answers again. */
   #trouble { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; margin: 0; box-shadow: 0 4px 14px #0002; }
   /* What became of the decision, in the Pick bar's place: over the page, so nothing moves when it is said. */
@@ -181,7 +195,11 @@
   /* screenshots */
   /* What is wider than the window widens the sections, all of them alike, and the window scrolls; the words beside it keep the window's width. */
   #sections { width: max-content; min-width: 100%; }
-  .section > :not(.hscroll):not(.cast):not(h2) { max-width: calc(100vw - 60px); }
+  .section > :not(.hscroll):not(.cast):not(h2):not(.repro):not(:has(> .repro)) { max-width: calc(100vw - 60px); }
+  /* Steps and a player's controls are as wide as the pictures over them (--cards), and never wider than the window; scrolled sideways, they stay at its left edge. A decision's outcomes stay under their columns. */
+  .section { --fits: min(100vw - 60px, var(--cards, 100vw)); }
+  .section:has(> .repro) > h2 { left: 10px; max-width: var(--fits); }
+  .repro > :not(.cols), .cast > .viewsteps, .cast > .cast-bar { position: sticky; left: 24px; box-sizing: border-box; max-width: calc(var(--fits) - 28px); }
   /* A diff keeps room for its two sides: below that it scrolls. */
   .hscroll > .file { min-width: 1100px; }
   .hscroll > .file.decision-code { min-width: 0; width: max-content; }
@@ -199,7 +217,7 @@
   /* A side's name over its column rides along while the column is scrolled past the top of the window (floatHeads()). */
   .floats.floating { position: relative; z-index: 6; background: rgba(255,255,255,.94); box-shadow: 0 1px 5px rgba(0,0,0,.22); border-radius: 0 0 8px 8px; padding: 4px 8px; }
   .shotstage .shotrow { display: flex; }
-  .shotstage .band { height: 92px; }
+  .shotstage .band, .cast > .band { height: 92px; }
   .shotstage .cap { text-align: center; font-weight: 700; }
   /* a side's head: its name (a link, if it has one) and the pieces of text a click copies */
   .sidehead { display: block; } .sidehead a { color: inherit; } .sidehead code[data-copy] { font-weight: 400; color: var(--ink); } .sidehead.muted { color: var(--muted); }
@@ -226,6 +244,12 @@
   .viewhead > button { height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--ink); font: 600 14px/1 system-ui, sans-serif; cursor: pointer; }
   .viewstage { grid-area: stage; min-width: 0; min-height: 0; display: grid; place-content: safe center; overflow: auto; border-radius: 8px; background: #0d1117; }
   .viewstage > * { display: block; border: 0; border-radius: 0; } .viewstage .term { width: 390px; }
+  /* What differs on this video, at its place on the last picture: beside the point, so the point itself stays in view. */
+  .viewheld { position: relative; width: fit-content; } .viewheld > video { display: block; border: 0; border-radius: 0; }
+  .viewmark { display: none; position: absolute; z-index: 2; width: 0; height: 0; } dialog.viewer:has(.cast-bar.ended) .viewmark { display: block; }
+  .viewmark::before { content: ""; position: absolute; left: -9px; top: -9px; width: 14px; height: 14px; border: 2px solid var(--aim); border-radius: 50%; box-shadow: 0 0 0 2px #0009; }
+  .viewmark span { position: absolute; top: 16px; left: -12px; width: max-content; padding: 5px 10px; border-radius: 6px; border: 2px solid var(--aim); background: #0d1117f0; color: #e6edf3; font: 700 15px/1.3 system-ui, sans-serif; }
+  .viewmark.up span { top: auto; bottom: 16px; } .viewmark.left span { left: auto; right: -12px; }
   .viewsteps { grid-area: steps; margin: 0; padding: 0; list-style: none; counter-reset: step; display: flex; gap: 8px; }
   .viewsteps li { counter-increment: step; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); cursor: pointer; }
   .viewsteps li::before { content: counter(step) ". "; font-weight: 700; } .viewsteps li.on { background: #1f6feb; border-color: #58a6ff; color: #fff; font-weight: 600; }
@@ -250,23 +274,37 @@
   /* reproduction steps, under their screenshots */
   .repro { padding: 0 14px; }
   /* A screencast: one video per side in the sides' columns, one clock under them. */
-  .cast { padding: 0 14px; }
-  /* As wide as its videos, so the section is too, and its zoom buttons stay in view over all of them; the player's bar is as wide as the window. */
-  .cast-bar { max-width: calc(100vw - 88px); }
+  .cast { padding: 0 14px; position: relative; }
+  /* What differs is marked on the last picture, once it is reached: over a moving one the marks would point at nothing. */
+  /* A transition, no animation: a drag draws the marks anew at every move, and an animation began again from nothing each time (2026-12-26). */
+  .cast svg.overlay { transition: opacity .35s; } .cast:not(.ended) svg.overlay { visibility: hidden; opacity: 0; }
+  /* As wide as its videos, so the section is too, and its zoom buttons stay in view over all of them; its controls are not (--fits). */
   .cast-row { display: flex; gap: var(--gap); width: max-content; margin-left: -14px; }
   .cast-side { width: var(--col); }
-  /* At ×1 a video is never taller than 90% of the window, so a whole step is in view; the resize handle still draws it bigger. */
+  /* At ×1 a video is never taller than 70% of the window, so a whole step is in view. */
   .cast-side video { width: min(100%, calc((70vh * var(--browser-zoom, 1) - 2px) * var(--zoom, 1) * var(--shape, 100))); margin: 0 auto; display: block; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; }
   .cast-name { font-weight: 600; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cast-cap { margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #f6f8fa; font-weight: 600; overflow-wrap: anywhere; }
   .cast-cap code { white-space: normal; word-break: break-all; }
   .cast-cap span { font-weight: normal; color: var(--muted); }
-  .cast-bar { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  /* The keys stand under the buttons, and on a phone the buttons under the time line: in one row they ran out of the window. */
+  .cast-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
   .cast-bar button { font: inherit; padding: 3px 10px; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; cursor: pointer; }
   .cast-bar button.on { font-weight: 700; background: #ddf4ff; }
   .cast-track { position: relative; flex: 1; min-width: 200px; height: 34px; }
-  .cast-track input { width: 100%; margin: 0; }
+  .cast-track input { width: 100%; margin: 0; position: relative; }
   .cast-tick { position: absolute; top: 20px; font-size: 11px; color: var(--muted); transform: translateX(-50%); white-space: nowrap; }
+  .cast-side video { cursor: pointer; }
+  .cast-start { display: none; position: absolute; inset: 0; place-items: center; pointer-events: none; } .fresh .cast-start { display: grid; }
+  .cast-start span { display: grid; place-items: center; width: 72px; height: 72px; padding-left: 6px; border-radius: 50%; background: #1f6feb; color: #fff; font-size: 30px; box-shadow: 0 4px 24px rgba(0,0,0,.45); }
+  .cast-bar .cast-play { min-width: 122px; padding: 7px 14px; border-color: #1f6feb; background: #1f6feb; color: #fff; font-weight: 600; } .cast-bar .cast-play:hover { background: #388bfd; }
+  .cast-keys { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: var(--muted); } @media (hover: none) { .cast-keys { display: none; } }
+  .cast-keys kbd, .cast-told kbd { display: inline-block; min-width: 20px; margin-right: 4px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-2); color: var(--ink); font: 600 11px/16px system-ui; text-align: center; }
+  .cast-told { position: fixed; left: 50%; translate: -50% 0; z-index: 50; max-width: 80vw; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: rgba(13,17,23,.94); color: #f0f6fc; font: 600 15px system-ui; pointer-events: none; }
+  .cast .viewsteps { margin-top: 12px; } @media (max-width: 760px) { .cast .viewsteps { flex-direction: column; } }
+  .cast-hurry { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; } .cast-hurry input { margin: 0; } .cast-hurry[hidden] { display: none; }
+  .cast-stills { position: absolute; inset: -3px 8px auto; height: 22px; pointer-events: none; } .cast-stills.off { opacity: .25; }
+  .cast-stills i { position: absolute; top: 0; height: 22px; border-radius: 3px; background: repeating-linear-gradient(135deg, #d29922 0 3px, rgba(210,153,34,.25) 3px 8px); }
   .cast-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .repro ol.steps.cast-steps li { cursor: pointer; border-radius: 6px; padding: 2px 6px; }
   .repro ol.steps.cast-steps li:hover { background: #f6f8fa; }
@@ -380,12 +418,32 @@
   <div id="sections"></div>
 </main>
 <script>
+  // One page, open for as long as the user decides (the user, 2026-12-26: "I want decision page to stop navigating. One updatable
+  // SSE page, no navigations"): the next decision and a new version of this one are drawn here in place (openNext), and the
+  // browser's Back leaves to where the user came from.
+  /** Ends what the report on the page listens to, when the next one takes its place; the checkout's row on top has its own, for it stays. */
+  let life = new AbortController(), rowLife = null;
+  /** The decisions the dashboard said last that wait: kept as one takes another's place here, so the list does not blink. */
+  let known = null;
+  /** The browser's Back opened the page. */
+  let cameBack = performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
+  /** Draws the report in #report, over the one before. `readAt`: where the version before it was scrolled to. */
+  function show(readAt = null) {
+  life.abort();
+  life = new AbortController();
+  const { signal } = life;
+  // As the window's own, for as long as this report is on the page.
+  const addEventListener = (type, heard, how) => window.addEventListener(type, heard, { ...(typeof how === 'object' ? how : { capture: !!how }), signal });
+  const setTimeout = (run, ms, ...args) => window.setTimeout((...given) => { if (!signal.aborted) run(...given); }, ms, ...args);
+  const requestAnimationFrame = (run) => window.requestAnimationFrame((now) => { if (!signal.aborted) run(now); });
   const R = JSON.parse(document.getElementById('report').textContent);
+  // The same checkout's row stays as it is: loaded again, it would blink. After a pick it is gone already (waitNext).
+  const rowStays = !!rowLife && !!document.getElementById('checkoutrow');
   // A copy the browser saved ("Save page as") holds all this script drew, and the script runs in it again: it starts from the
   // empty page, or everything is there twice, the first time with videos that are gone (2026-12-18).
-  for (const x of [...document.body.children]) if (x.tagName !== 'MAIN' && x.tagName !== 'SCRIPT') x.remove();
-  for (const x of [...document.querySelector('main').children]) if (!['head', 'choice', 'sections'].includes(x.id)) x.remove();
-  for (const id of ['head', 'choice', 'sections']) { const x = document.getElementById(id); x.textContent = ''; x.removeAttribute('style'); }
+  for (const x of [...document.body.children]) if (x.tagName !== 'MAIN' && x.tagName !== 'SCRIPT' && !(rowStays && x.classList.contains('closereport'))) x.remove();
+  for (const x of [...document.querySelector('main').children]) if (!['head', 'choice', 'sections', ...(rowStays ? ['checkoutrow'] : [])].includes(x.id)) x.remove();
+  for (const id of ['head', 'choice', 'sections']) { const x = document.getElementById(id); x.textContent = ''; x.removeAttribute('style'); x.hidden = false; }
   document.body.removeAttribute('class');
   document.getElementById('tab-icon')?.remove();
   // Ctrl+S or ⌘S on the dashboard downloads this one file as it was built. The browser's own save writes the page as drawn,
@@ -634,10 +692,12 @@
     return html + esc(text.slice(offset));
   }
   // Text in backticks is something to copy (a branch, a commit, a command): drawn as a chip a click copies. The rest is text.
-  const rich = (text) => String(text ?? '').split('`').map((part, i) => (i % 2 ? `<code data-copy="${esc(part)}" title="Click to copy">${esc(part)}</code>` : proseLinks(part))).join('');
+  const rich = (text) => String(text ?? '').split(/`([^`]*)`/).map((part, i) => (i % 2 ? `<code data-copy="${esc(part)}" title="Click to copy">${esc(part)}</code>` : proseLinks(part))).join('');
   /** An option's summary: rich text where `{green:words}`, `{orange:words}` and `{red:words}` are bold and in that color. */
-  const optionText = (text) => String(text ?? '').split(/(`[^`]*`)/).map((part) => (part.startsWith('`') ? rich(part)
-    : part.split(/\{(green|orange|red):([^{}]+)\}/).map((x, i, all) => (i % 3 === 0 ? proseLinks(x) : i % 3 === 1 ? `<strong class="${x}">${proseLinks(all[i + 1].trim())}</strong>` : '')).join(''))).join('');
+  const optionText = (text) => String(text ?? '').split(/(`[^`]*`|\{(?:green|orange|red):(?:`[^`]*`|[^{}`])+\})/).map((part) => {
+    const [, color, words] = /^\{(\w+):([^]*)\}$/.exec(part) ?? [];
+    return color ? `<strong class="${color}">${rich(words.trim())}</strong>` : rich(part);
+  }).join('');
   // A side's name where it labels something (an outcome, a bar): its text alone; the chips to copy are in its heads.
   const sideName = (side) => esc(side.name.split('`').filter((_, i) => i % 2 === 0).join(' ').replace(/\s+/g, ' ').trim()) || rich(side.name);
   /** A side's head: its name, linked when it has a link, and the pieces of text a click copies. */
@@ -649,7 +709,10 @@
   // take the whole tab. × closes the report: the tab returns to the checkout's terminals. Opened as a file, neither.
   {
     const [, checkout = ''] = location.protocol.startsWith('http') ? location.pathname.split('/') : [];
-    if (checkout) {
+    if (checkout && !rowStays) {
+      rowLife?.abort();
+      rowLife = new AbortController();
+      const addEventListener = (type, heard, how) => window.addEventListener(type, heard, { ...how, signal: rowLife.signal });
       const terminals = `/${checkout}/__terminals`;
       const row = document.createElement('iframe');
       row.id = 'checkoutrow';
@@ -846,7 +909,7 @@
   const takenIn = (svg) => { if (!TAKEN.has(svg)) TAKEN.set(svg, []); return TAKEN.get(svg); };
   /** The captions over the sides are page text, not the drawing's: a note keeps clear of their words too. */
   function captionsTaken(stage, svg, size) {
-    for (const cap of stage.querySelectorAll('.cap')) {
+    for (const cap of stage.querySelectorAll('.cap, .cast-name, .cast-cap')) {
       const range = document.createRange();
       range.selectNodeContents(cap);
       const r = range.getBoundingClientRect();
@@ -898,9 +961,11 @@
     return [p, s];
   }
   function marked(a, b) {
-    const [p, s] = changedSpan(a, b);
-    const cut = (x) => (p + s >= x.length ? esc(x) : `${esc(x.slice(0, p))}<mark>${esc(x.slice(p, x.length - s))}</mark>${esc(x.slice(x.length - s))}`);
-    return [cut(a), cut(b)];
+    // By whole characters: two emoji often share their first half, and a mark between the halves draws neither (Chrome printed no page at all).
+    const [was, now] = [[...a], [...b]], [p, s] = changedSpan(was, now);
+    const text = (x, from, to) => esc(x.slice(from, to).join(''));
+    const cut = (x) => (p + s >= x.length ? text(x) : `${text(x, 0, p)}<mark>${text(x, p, x.length - s)}</mark>${text(x, x.length - s)}`);
+    return [cut(was), cut(now)];
   }
   /**
    * Two versions of a Markdown line, each drawn as it reads, with the letters that changed marked, as in any other
@@ -1340,7 +1405,7 @@
     box.append(head, titles);
     const table = el('table', 'diff');
     if (decision) table.style.width = `calc(${cols} * var(--col) + ${cols - 1} * var(--gap))`;
-    const blocks = files.map((file, side) => blocksOf(file?.split('\n') ?? [], { refs: new Map(), picture: (src) => pictureOf(f, side, src) }));
+    const blocks = files.map((file, side) => blocksOf(file?.split(/\r?\n/) ?? [], { refs: new Map(), picture: (src) => pictureOf(f, side, src) }));
     const text = (c, i, formatted) => formatted ? mdLine(c.s, blocks[c.side ?? i], c.line) : esc(c.s);
     const content = (c, i) => {
       if (!c.replacement) return text(c, i, f.md);
@@ -1400,7 +1465,7 @@
       linkNumbers(table);
       showPictures(f, table, box);
     };
-    const redraw = () => { fill(); box.draw(); };
+    const redraw = () => { fill(); box.draw(); dispatchEvent(new Event('ghd-moved')); };
     viewSwitch(f, head, redraw);
     table.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-gap]');
@@ -1408,7 +1473,8 @@
       const gap = gaps[button.dataset.gap];
       if (button.dataset.all) gap.top = gap.rows.length;
       else {
-        if (gap.after) gap.top += gap.before ? 10 : 20;
+        // A moved file is one gap, with no code around it: it opens from its top.
+        if (gap.after || !gap.before) gap.top += gap.before ? 10 : 20;
         if (gap.before) gap.bottom += gap.after ? 10 : 20;
       }
       if (gap.annotations) {
@@ -1576,6 +1642,7 @@
   function viewer(parts, i, player) {
     const dialog = el('dialog', player ? 'viewer plays' : 'viewer'), head = el('div', 'viewhead'), stage = el('div', 'viewstage'), sizes = el('span', 'zoomer');
     const [before, name, after, less, now, more, shut] = ['←', '', '→', '−', '', '+', 'Close (Esc)'].map((text, k) => { const b = el(k === 1 ? 'b' : 'button', '', text); if (k !== 1) b.type = 'button'; return b; });
+    if (player) { before.title = 'The picture before (Shift ←)'; after.title = 'The next picture (Shift →)'; }
     sizes.append(less, now, more); head.append(before, name, after, sizes, shut); dialog.append(head, stage);
     let zoom = 1, shown = null;
     const putBack = () => { if (parts[i].home) { shown.style.width = ''; parts[i].home.prepend(shown); } };
@@ -1593,7 +1660,9 @@
       i = (to + parts.length) % parts.length;
       shown = parts[i].home ? parts[i].node : parts[i].node.cloneNode(true);
       if (!parts[i].home) shown.removeAttribute('style');
-      stage.replaceChildren(shown);
+      const held = el('div', 'viewheld');
+      held.append(shown, ...(parts[i].marks ?? []));
+      stage.replaceChildren(parts[i].marks ? held : shown);
       name.innerHTML = `${sideName(SIDES[i])} · ${i + 1} of ${parts.length}`;
       size();
     };
@@ -1611,16 +1680,20 @@
     dialog.onkeydown = (e) => {
       // The report's own keys wait: Esc there closes the report.
       e.stopPropagation();
-      if (e.target.matches('input')) return;
-      const act = { ArrowLeft: before, ArrowRight: after, '+': more, '=': more, '-': less }[e.key] ?? (e.key === ' ' ? player?.bar.querySelector('button') : null);
+      // A video takes the arrows for itself: Shift with them changes the picture.
+      if (played(player, e) || e.target.matches('input') || e.ctrlKey || e.metaKey) return;
+      const act = { ArrowLeft: before, ArrowRight: after, '+': more, '=': more, '-': less }[e.key];
       if (act) { e.preventDefault(); act.click(); }
     };
     const fit = () => size();
     addEventListener('resize', fit);
-    dialog.onclose = () => { putBack(); if (player) { barHome.append(player.bar); player.lit.splice(player.lit.indexOf(light), 1); } removeEventListener('resize', fit); dialog.remove(); };
+    dialog.onclose = () => { putBack(); if (player) { barHome.append(player.bar); player.marks(); player.lit.splice(player.lit.indexOf(light), 1); } removeEventListener('resize', fit); dialog.remove(); };
     dialog.tabIndex = -1; dialog.autofocus = true;
     document.body.append(dialog);
     dialog.showModal();
+    // The keyboard is the view's, not a button's, at first and after a click with the mouse: Space would press that button.
+    dialog.focus();
+    dialog.addEventListener('click', (e) => { if (e.detail) dialog.focus(); });
     show(i);
   }
   // Standard xterm colors 0-15, then the 6x6x6 cube and the gray ramp for 16-255.
@@ -1647,7 +1720,7 @@
       if (style.bg) part.style.background = style.bg;
       pre.append(part);
     };
-    const clean = output.replace(/\s+$/, '').replace(/\x1b\[[0-9;?]*[A-Za-ln-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Z0-9]/g, '');
+    const clean = output.replace(/\s+$/, '').replace(/\x1b\[[0-9;?]*[A-Za-ln-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]/g, '');
     const sgr = /\x1b\[([0-9;]*)m/g;
     let last = 0, m;
     while ((m = sgr.exec(clean))) {
@@ -1807,8 +1880,67 @@
   }
 
   // ---- screencast
+  /** The pictures of a .webm file: { codec, pictures: [{ at (µs), key, data }] }. Its boxes are walked, those that hold others stepped into. */
+  function webm(bytes) {
+    const view = new DataView(bytes.buffer), INTO = new Set([0x18538067, 0x1654AE6B, 0xAE, 0x1F43B675, 0xA0]), pictures = [];
+    let at = 0, cluster = 0, codec = '';
+    const number = (marked) => { const n = Math.clz32(bytes[at]) - 23; let v = marked ? bytes[at] : bytes[at] & (0xFF >> n); for (let i = 1; i < n; i++) v = v * 256 + bytes[at + i]; at += n; return v; };
+    while (at < bytes.length) {
+      const id = number(true), size = number(false);
+      if (INTO.has(id)) continue;
+      if (id === 0x86) codec = String.fromCharCode(...bytes.subarray(at, at + size));
+      if (id === 0xE7) { cluster = 0; for (let i = 0; i < size; i++) cluster = cluster * 256 + bytes[at + i]; }
+      if (id === 0xA3 || id === 0xA1) pictures.push({ at: (cluster + view.getInt16(at + 1)) * 1000, key: id === 0xA3 ? !!(bytes[at + 3] & 0x80) : !pictures.length, data: bytes.subarray(at + 4, at + size) });
+      at += size;
+    }
+    return { codec: { V_VP8: 'vp8', V_VP9: 'vp09.00.10.08', V_AV1: 'av01.0.08M.08' }[codec], pictures };
+  }
+  /**
+   * When something on screen changes in a video, as [from, to] in its seconds: ten pictures a second, each held against the one
+   * before. Decoded in order, none dropped: played fast, Chrome drops them. A blinking cursor and the video's own noise stay
+   * under the limit, 6 points of 640 across.
+   */
+  async function changes(bytes) {
+    const { codec, pictures } = webm(bytes), found = [], canvas = el('canvas'), pen = canvas.getContext('2d', { willReadFrequently: true });
+    let before, last = 0;
+    const decoder = new VideoDecoder({
+      output: (picture) => {
+        const at = picture.timestamp / 1e6;
+        if (!before || at - last >= 0.1) {
+          if (!before) { canvas.width = 640; canvas.height = Math.round(640 * picture.displayHeight / picture.displayWidth); }
+          pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
+          const now = pen.getImageData(0, 0, canvas.width, canvas.height).data;
+          let moved = 0;
+          if (before) for (let i = 1; i < now.length && moved < 6; i += 4) if (Math.abs(now[i] - before[i]) > 24) moved++;
+          if (moved >= 6) found.push([last, at]);
+          before = now; last = at;
+        }
+        picture.close();
+      },
+      error: (err) => { throw err; },
+    });
+    decoder.configure({ codec });
+    for (const { at, key, data } of pictures) decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: at, data }));
+    await decoder.flush();
+    decoder.close();
+    return found;
+  }
   /** Players by the id of the steps they follow: their list under them jumps and lights through these. */
   const PLAYERS = {};
+  /** What `key` does in `player`, done; false for a key that is not its own, or that the focused button or link takes itself. */
+  const played = (player, e) => {
+    if (!player || e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && e.key.startsWith('Arrow')) || !player.keys[e.key]) return false;
+    if (e.target.closest('textarea, select, [contenteditable], input:not([type=range], [type=checkbox])') || (e.key === ' ' && e.target.closest('button, a, summary, [type=checkbox]'))) return false;
+    e.preventDefault();
+    if (!e.repeat || e.key.startsWith('Arrow')) player.keys[e.key]();
+    return true;
+  };
+  // On the page the keys go to the screencast most in view, and to the page itself while less than half of one is.
+  addEventListener('keydown', (e) => {
+    const shown = (p) => { const r = p.row.getBoundingClientRect(); return (Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / Math.min(r.height || Infinity, innerHeight); };
+    const [first] = Object.values(PLAYERS).filter((p) => shown(p) >= 0.5).sort((a, b) => shown(b) - shown(a));
+    played(first, e);
+  });
   /**
    * One video per side, played together on one clock. The clock is cut into the steps: each step as long as
    * its longest side, and every side's step stretched or squeezed to that length, so a step starts and ends
@@ -1822,6 +1954,20 @@
       if (!x?.video) throw new Error(`${SIDES[i].name} has no video: report record-side --side ${i + 1}`);
       if (x.marks.map((m) => m.step).join('\n') !== steps.join('\n')) throw new Error(`${SIDES[i].name} was recorded with other steps than the report's: record it again`);
     });
+    const anns = s.annotations || [], marksAt = (place) => anns.filter((a) => a.at === place);
+    if (marksAt('above').length > 1 || marksAt('below').length > 1) throw new Error('a screencast takes one label above and one below');
+    anns.forEach((a, i) => {
+      limit(`label ${i + 1}`, a.label.replace(/\n/g, ' '), 23);
+      a.targets.forEach((t, j) => { if (!SIDES[t.shot]) throw new Error(`label ${i + 1}, target ${j + 1} names side ${t.shot + 1}; there are ${SIDES.length}`); limit(`label ${i + 1}, target ${j + 1}'s note`, t.note, 6); });
+    });
+    /** The marks of one side for the large view, placed by share of the picture, so they keep their place at any size. */
+    const marksOf = (p) => anns.flatMap((a) => a.targets.filter((t) => t.shot === sides.indexOf(p)).map((t) => {
+      const x = t.x / p.video.videoWidth, y = t.y / p.video.videoHeight, mark = el('div', `viewmark${y > 0.6 ? ' up' : ''}${x > 0.6 ? ' left' : ''}`), text = el('span');
+      text.textContent = `${a.label.replace(/\n/g, ' ')}: ${t.note}`;
+      mark.style.cssText = `left:${100 * x}%;top:${100 * y}%;--aim:${{ green: 'var(--good)', red: 'var(--bad)', grey: '#8a939d' }[t.arrow_color]}`;
+      mark.append(text);
+      return mark;
+    }));
     const n = steps.length;
     const box = el('div', 'cast');
     const row = el('div', 'cast-row');
@@ -1831,16 +1977,17 @@
       const video = el('video');
       // The video is in the page (a data: URL). Played from a blob of its bytes, which seeks; a file name (a report built before) plays as it is.
       const inlined = /^data:([^;,]+);base64,(.*)$/s.exec(x.video);
-      const src = inlined ? URL.createObjectURL(new Blob([Uint8Array.from(atob(inlined[2]), (c) => c.charCodeAt(0))], { type: inlined[1] })) : x.video;
+      const bytes = inlined && Uint8Array.from(atob(inlined[2]), (c) => c.charCodeAt(0));
+      const src = inlined ? URL.createObjectURL(new Blob([bytes], { type: inlined[1] })) : x.video;
       Object.assign(video, { muted: true, preload: 'auto', playsInline: true, src });
       video.onerror = () => fail(col, new Error(`${SIDES[i].name}'s video does not load`));
       const cap = el('div', 'cast-cap'), vidbox = el('div', 'vidbox');
-      vidbox.append(video, enlarge(() => sides.map((p) => ({ node: p.video, home: p.vidbox, wide: () => p.video.videoWidth, tall: () => p.video.videoHeight })), i, () => player));
+      vidbox.append(video, el('div', 'cast-start', '<span>▶</span>'), enlarge(() => sides.map((p) => ({ node: p.video, home: p.vidbox, wide: () => p.video.videoWidth, tall: () => p.video.videoHeight, marks: marksOf(p) })), i, () => player));
       col.append(el('div', `cast-name floats ${TONE[SIDES[i].color]}`, sideName(SIDES[i])), vidbox, cap);
       row.append(col);
       // How long each step really took: from its mark to the next one, the last to the video's end.
       const real = x.marks.map((m, k) => ((k + 1 < n ? x.marks[k + 1].at : x.ended) - m.at) / 1000);
-      return { x, video, vidbox, cap, real };
+      return { x, video, vidbox, cap, real, bytes: inlined?.[1] === 'video/webm' && bytes };
     });
     const len = steps.map((_, k) => Math.max(0.1, ...sides.map((p) => p.real[k])));
     const starts = len.reduce((acc, l) => [...acc, acc.at(-1) + l], [0]);
@@ -1851,8 +1998,33 @@
       const k = stepAt(T);
       return Math.max(0, (p.x.marks[k].at - p.x.begun) / 1000 + Math.min(T - starts[k], len[k]) * p.real[k] / len[k]);
     };
+
+    // Where every side stands still, in the clock's seconds: played HURRY times as fast while the box is ticked. The first moment of each keeps its speed, so that what just changed is seen, and so does the first of each step; the last 0.2 s too, for the videos to be put in step before anything moves.
+    const LINGER = 0.8, HURRY = 5;
+    // The slowest and the fastest a browser plays a video.
+    const SLOWEST = 0.0625, FASTEST = 16;
+    const SPEEDS = [0.1, 0.5, 1, 2, 5];
+    const stills = [];
+    const hurry = el('label', 'cast-hurry', `<input type="checkbox" checked><span>Still moments ${HURRY}× faster</span>`);
+    const hurries = hurry.querySelector('input');
+    const stillAt = (at) => (hurries.checked ? stills.find(([from, to]) => at >= from && at < to) : undefined);
+    const paceAt = (at) => (stillAt(at) ? Math.min(FASTEST, rate * HURRY) : rate);
+    const clockOf = (p, at) => {
+      const from = p.x.marks.map((m) => (m.at - p.x.begun) / 1000);
+      const k = Math.max(0, from.findLastIndex((x) => at >= x));
+      return starts[k] + Math.min(Math.max(at - from[k], 0), p.real[k]) * len[k] / Math.max(p.real[k], 0.001);
+    };
+    const findStills = async () => {
+      const seen = await Promise.all(sides.map(async (p) => (await changes(p.bytes)).map((pair) => pair.map((at) => clockOf(p, at)))));
+      let still = 0;
+      for (const [from, to] of [...seen.flat(), ...starts.map((at) => [at, at])].sort((a, b) => a[0] - b[0])) {
+        if (from - still > LINGER + 0.4) stills.push([still + LINGER, from - 0.2]);
+        still = Math.max(still, to);
+      }
+      stillsFound();
+    };
     const bar = el('div', 'cast-bar');
-    const play = el('button', '', '▶');
+    const play = el('button', 'cast-play', '▶ Play');
     const track = el('div', 'cast-track');
     const slider = el('input');
     Object.assign(slider, { type: 'range', min: 0, max: total, step: 0.01, value: 0 });
@@ -1860,29 +2032,41 @@
     starts.slice(1, n).forEach((at, k) => { const t = el('div', 'cast-tick', `step ${k + 2}`); t.style.left = `${100 * at / total}%`; track.append(t); });
     const time = el('span', 'cast-time');
     const back = el('button', '', '◀ step'), on = el('button', '', 'step ▶');
-    const speeds = [0.5, 1, 2].map((r) => el('button', r === 1 ? 'on' : '', `${r}×`));
+    const speeds = SPEEDS.map((r) => el('button', r === 1 ? 'on' : '', `${r}×`));
     [play, back, on, ...speeds].forEach((b) => { b.type = 'button'; });
-    back.title = 'Back to the step before'; on.title = 'On to the next step';
-    bar.append(play, track, time, back, on, ...speeds);
+    play.title = 'Play or pause (Space); ← → move a second'; back.title = 'Back to the step before ([)'; on.title = 'On to the next step (])';
+    bar.append(play, track, time, back, on, ...speeds, hurry);
     row.sizing = sizing(null);
-    box.append(row, bar);
-    let T = 0, playing = false, rate = 1, last = 0, litStep = -1;
-    const player = { bar, steps, lit: [], step: () => stepAt(T), jump: (k) => { T = starts[Math.max(0, Math.min(n - 1, k))]; draw(); } };
+    // The steps as cards over the time line, as the large view has them: the one that plays is blue, a click plays from it.
+    const cards = el('ol', 'viewsteps', steps.map((step) => `<li title="Play from this step">${rich(step)}</li>`).join(''));
+    // Room for the labels from the start, so nothing moves when they come.
+    box.append(...marksAt('above').map(() => el('div', 'band')), row, ...marksAt('below').map(() => el('div', 'band')), cards, bar);
+    let T = 0, playing = false, rate = 1, last = 0, litStep = -1, paced = 1;
+    const player = { bar, row, steps, lit: [], step: () => stepAt(T), marks: () => box.draw(), jump: (k) => { T = starts[Math.max(0, Math.min(n - 1, k))]; draw(); } };
     PLAYERS[s.follows] = player;
+    [...cards.children].forEach((card, k) => { card.onclick = () => player.jump(k); });
+    player.lit.push((k) => [...cards.children].forEach((card, i) => card.classList.toggle('on', i === k)));
     function draw() {
       slider.value = T;
       time.textContent = `${T.toFixed(1)} / ${total.toFixed(1)} s`;
-      play.textContent = playing ? '❚❚' : '▶';
-      const k = stepAt(T);
+      play.textContent = playing ? '❚❚ Pause' : T >= total ? '↻ Play again' : '▶ Play';
+      // The large ▶ stands on the pictures before the first play only: paused later, it would cover what is looked at (the user, 2026-12-25).
+      row.classList.toggle('fresh', !playing && T === 0);
+      // The bar goes along to the large view, and the marks there hear it from the bar.
+      for (const each of [box, bar]) each.classList.toggle('ended', !playing && T >= total);
+      const k = stepAt(T), pace = paceAt(T), drift = pace < paced ? 0.04 : 0.25 * Math.max(1, pace);
+      paced = pace;
       for (const p of sides) {
-        p.cap.innerHTML = `Step ${k + 1} of ${n}: ${rich(steps[k])} <span>· ${p.real[k].toFixed(1)} s</span>`;
+        p.cap.innerHTML = `<span>This step took</span> ${p.real[k].toFixed(1)} s`;
         if (p.video.readyState < 1) continue;
         const want = timeOf(p, T);
-        if (playing && T < total) {
-          // Played at the speed that fits its step into the step's length; set right when it drifts.
-          p.video.playbackRate = Math.min(16, Math.max(0.0625, rate * p.real[k] / len[k]));
+        // The speed that fits its step into the step's length. Slower than a video plays: drawn picture by picture, as when paused.
+        const speed = pace * p.real[k] / len[k];
+        if (playing && T < total && speed >= SLOWEST) {
+          // Played; set right when it drifts, and as a still part ends: at 5× it lags.
+          p.video.playbackRate = Math.min(FASTEST, speed);
           if (p.video.paused) p.video.play().catch(() => {});
-          if (Math.abs(p.video.currentTime - want) > 0.25) p.video.currentTime = want;
+          if (Math.abs(p.video.currentTime - want) > drift) p.video.currentTime = want;
         } else {
           if (!p.video.paused) p.video.pause();
           if (Math.abs(p.video.currentTime - want) > 0.04) p.video.currentTime = want;
@@ -1890,21 +2074,76 @@
       }
       if (k !== litStep) { litStep = k; player.lit.forEach((f) => f(k)); }
     }
+    // A still part is left at its very end: at 5× one slow frame would run past what moves next.
     function tick(now) {
-      if (playing) { T = Math.min(total, T + rate * (now - last) / 1000); if (T >= total) playing = false; }
+      if (playing) { T = Math.min(stillAt(T)?.[1] ?? total, T + paceAt(T) * (now - last) / 1000); if (T >= total) playing = false; }
       last = now;
       draw();
       if (playing) requestAnimationFrame(tick);
     }
     const start = () => { if (T >= total) T = 0; playing = true; last = performance.now(); requestAnimationFrame(tick); };
     play.onclick = () => { if (playing) { playing = false; draw(); } else start(); };
-    slider.oninput = () => { T = Number(slider.value); draw(); };
+    // A click on any side's picture plays or pauses every side, in the large view too.
+    for (const p of sides) { p.video.onclick = () => play.click(); p.video.title = 'Play or pause (Space)'; }
+    // Its steps stop short of the end, where the marks are: pulled all the way, it is the end.
+    slider.oninput = () => { T = Number(slider.value) + Number(slider.step) > total ? total : Number(slider.value); draw(); };
     back.onclick = () => { const k = stepAt(T); player.jump(T - starts[k] > 0.5 ? k : k - 1); };
     on.onclick = () => player.jump(stepAt(T) + 1);
-    speeds.forEach((b, i) => { b.onclick = () => { rate = [0.5, 1, 2][i]; speeds.forEach((x) => x.classList.toggle('on', x === b)); }; });
-    for (const p of sides) p.video.addEventListener('loadedmetadata', () => { p.video.style.setProperty('--shape', p.video.videoWidth / p.video.videoHeight); draw(); });
+    speeds.forEach((b, i) => { b.title = 'Slower (<), faster (>)'; b.onclick = () => { setRate(SPEEDS[i]); keep(); }; });
+    const setRate = (to) => { rate = to; speeds.forEach((x, i) => x.classList.toggle('on', SPEEDS[i] === to)); };
+    const move = (by) => { T = Math.max(0, Math.min(total, T + by)); draw(); };
+    const pace = (by) => speeds[Math.max(0, Math.min(speeds.length - 1, speeds.findIndex((b) => b.classList.contains('on')) + by))].click();
+    /** The player's keys, on the page and in the large view (the user, 2026-12-25). `,` and `.` are < and > without Shift. */
+    const says = { play: () => (playing ? 'Playing' : 'Paused'), time: (what) => () => `${what}: ${T.toFixed(1)} s`, step: () => `Step ${stepAt(T) + 1} of ${n}: ${rich(steps[stepAt(T)])}`, pace: () => `Speed ${rate}×` };
+    const keys = [[' ', 'Space', () => play.click(), says.play], ['ArrowLeft', '←', () => move(-1), says.time('A second back')], ['ArrowRight', '→', () => move(1), says.time('A second on')],
+      ['[', '[', () => back.click(), says.step], [']', ']', () => on.click(), says.step], ['<', '&lt;', () => pace(-1), says.pace], ['>', '&gt;', () => pace(1), says.pace]];
+    player.keys = Object.fromEntries(keys.map(([key, cap, act, said]) => [key, () => { act(); told(`<kbd>${cap}</kbd> ${said()}`); }]));
+    player.keys[','] = player.keys['<']; player.keys['.'] = player.keys['>'];
+    // The key just pressed and what it did, for a moment, over the pictures where the eyes are.
+    const note = el('div', 'cast-told');
+    const told = (words) => {
+      const box = sides.map((p) => p.video.getBoundingClientRect()).find((r) => r.width && r.right > 0 && r.left < innerWidth);
+      note.innerHTML = words;
+      note.style.top = `${Math.min(box.bottom, innerHeight) - 56}px`;
+      (bar.closest('dialog') ?? document.body).append(note);
+      note.getAnimations().forEach((one) => one.cancel());
+      note.animate([{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], 1400).onfinish = () => note.remove();
+    };
+    bar.append(el('div', 'cast-keys', '<span><kbd>Space</kbd> play, pause</span><span><kbd>←</kbd><kbd>→</kbd> a second</span><span><kbd>[</kbd><kbd>]</kbd> step</span><span><kbd>&lt;</kbd><kbd>&gt;</kbd> speed</span>'));
+    // A button clicked with the mouse gives the keyboard back: Space would press it again, not play. The large view does it for all of its buttons.
+    bar.addEventListener('click', (e) => { if (e.detail && !bar.closest('dialog')) document.activeElement.blur(); });
+    for (const p of sides) p.video.addEventListener('loadedmetadata', () => { p.video.style.setProperty('--shape', p.video.videoWidth / p.video.videoHeight); draw(); box.draw(); });
+    /** The marks, each at its place on the last picture of its side's video. */
+    box.draw = () => {
+      // Not loaded yet, or taken to the large view: drawn again once they are here.
+      if (!anns.length || !sides.every((p) => p.video.videoWidth && p.vidbox.contains(p.video))) return;
+      const size = box.getBoundingClientRect(), svg = overlay(box, size.width, size.height);
+      const low = Math.max(0, ...[...box.children].filter((x) => x === row || x.className === 'band').map((x) => x.getBoundingClientRect().bottom - size.top));
+      captionsTaken(box, svg, size);
+      bands(svg, row.getBoundingClientRect(), { left: size.left, top: size.top, width: size.width, height: low }, anns, (t) => {
+        const v = sides[t.shot].video, at = v.getBoundingClientRect(), k = at.width / v.videoWidth;
+        return { ...t, x: at.left - size.left + t.x * k, y: at.top - size.top + t.y * k };
+      }, 0.6, box.draw);
+    };
     // The page's own data for a test or a look: where the clock is.
     box.state = () => ({ T, step: stepAt(T) + 1, rate, times: sides.map((p) => p.video.currentTime) });
+    // The still stretches stand hatched on the time line, which keeps its real length (the user, 2026-12-25).
+    const marks = el('div', 'cast-stills');
+    track.prepend(marks);
+    const stillsFound = () => marks.replaceChildren(...stills.map(([from, to]) => { const i = el('i'); i.style.left = `${100 * from / total}%`; i.style.width = `${100 * (to - from) / total}%`; return i; }));
+    const hatched = () => marks.classList.toggle('off', !hurries.checked);
+    hurries.onchange = () => { hatched(); keep(); };
+    // The speed and the box as last set in any report's player: the dashboard keeps them for every checkout. A report opened from disk has none.
+    const served = location.protocol.startsWith('http');
+    let touched = false;
+    const keep = () => { touched = true; if (served) fetch('/api/player', { method: 'POST', body: JSON.stringify({ rate, hurry: hurries.checked }) }); };
+    if (served) fetch('/api/player').then((res) => (res.ok ? res.json() : null)).then((last) => {
+      if (!last || touched) return;
+      if (SPEEDS.includes(last.rate)) setRate(last.rate);
+      hurries.checked = last.hurry;
+      hatched();
+    });
+    if (sides.every((p) => p.bytes) && window.VideoDecoder) findStills(); else hurry.hidden = true;
     draw();
     return box;
   }
@@ -1935,7 +2174,7 @@
       let list = null;
       for (const line of String(s.text || '').split('\n')) {
         const item = /^(- |\d+\. )(.*)$/.exec(line);
-        if (item) { if (!list) { list = el(item[1] === '- ' ? 'ul' : 'ol'); body.append(list); } list.append(el('li', '', rich(item[2]))); }
+        if (item) { if (!list) { list = el(item[1] === '- ' ? 'ul' : 'ol'); body.append(list); } const li = el('li', '', rich(item[2])); if (item[1] !== '- ') li.value = parseInt(item[1]); list.append(li); }
         else { list = null; if (line.trim()) body.append(el('p', '', rich(line))); }
       }
       box.append(body);
@@ -1998,13 +2237,17 @@
         });
       }
       else if (s.type === 'steps') card.append(repro(s));
-      else if (s.type === 'screencast') card.append(screencast(s));
+      else if (s.type === 'screencast') { const cast = screencast(s); drawn.push(cast); card.append(cast); }
       else if (s.type === 'measure') card.append(measure(s));
       else if (s.type === 'custom') card.append(custom(s));
       else throw new Error(`unknown section type "${s.type}"`);
     } catch (err) { fail(card, err); }
     const rows = [...card.querySelectorAll('.shotrow, .cast-row')];
-    if (rows.length) head.append(zoomer(rows));
+    if (rows.length) {
+      head.append(zoomer(rows));
+      const wide = new ResizeObserver(() => { const w = Math.max(...rows.map((row) => row.offsetWidth)); if (w) card.style.setProperty('--cards', `${w}px`); });
+      rows.forEach((row) => wide.observe(row));
+    }
     under(s.id).forEach((child, k) => card.append(draw(child, k, s)));
     if (parent) return card;
     holder.append(card);
@@ -2025,6 +2268,7 @@
     fold.title = folded ? 'Unfold' : 'Fold';
     if (folded && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
     if (!folded) for (const box of drawn) if (card.contains(box)) { try { box.draw(); } catch (err) { fail(box, err); } }
+    dispatchEvent(new Event('ghd-moved'));
   }
   requestAnimationFrame(drawAll);
   let lastWidth = innerWidth;
@@ -2038,6 +2282,59 @@
   // this page that only it hands out.
   // The page holds none of it: a copy of this file, opened anywhere else, is the report alone, with no pick, no chat and no word of either.
   const [, askCheckout = '', askId = ''] = location.protocol.startsWith('http') ? location.pathname.split('/') : [];
+  /** The decisions that wait for a pick, this one among them, marked, so none changes its place as you go from one to the next. There from the first paint, with what the page knew last. */
+  const others = R.ask && askCheckout && askId ? el('nav') : null;
+  /** Opens a decision of the list: `ask` sets it. */
+  let openOther = () => {};
+  const listed = () => {
+    const here = (each) => Number(each.id === askId || each.here);
+    return [...(known?.others ?? []).filter((other) => other.id !== askId && (known.all || other.here)), { id: askId, here: true, question: R.title, problem: R.problem, terminal: 'open now' }]
+      .sort((a, b) => here(b) - here(a) || a.id.localeCompare(b.id));
+  };
+  const otherButton = (other) => {
+    const b = el('button', other.id === askId ? 'on' : '', `<b>${esc(other.question.replaceAll('`', ''))}</b><small>${esc(known?.all && other.where ? `${other.where} · ${other.terminal}` : other.terminal)}</small>`);
+    const tip = others.querySelector('#othertip');
+    b.onmouseenter = () => {
+      tip.innerHTML = `<b>${rich(other.question)}</b>${other.problem ? `<p>${rich(other.problem)}</p>` : ''}`;
+      tip.showPopover();
+    };
+    b.onmousemove = (e) => {
+      tip.style.left = `${Math.max(8, Math.min(e.clientX + 12, document.documentElement.clientWidth - tip.offsetWidth - 8))}px`;
+      tip.style.top = `${Math.min(e.clientY + 18, innerHeight - tip.offsetHeight - 8)}px`;
+    };
+    b.onmouseleave = () => tip.hidePopover();
+    b.onclick = () => { if (other.id !== askId) openOther(other, b); };
+    return b;
+  };
+  const toggleText = () => (known?.all ? 'Show decisions in this checkout' : `Show all decisions${known ? ` · ${known.others.length + 1}` : ''}`);
+  if (others) {
+    others.innerHTML = '<div class="list"></div><button class="tool"></button><div id="othertip" popover="manual"></div>';
+    // A mouse has one wheel: over the tabs it goes sideways, until their end; then the page scrolls again.
+    const list = others.firstElementChild;
+    list.addEventListener('wheel', (e) => {
+      const at = list.scrollLeft;
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      list.scrollLeft += e.deltaY;
+      if (list.scrollLeft !== at) e.preventDefault();
+    }, { passive: false });
+  }
+  const drawOthers = () => {
+    const [list, toggle, tip] = others.children, at = list.scrollLeft;
+    // The tab under the cursor is drawn anew, or is another one now.
+    tip.hidePopover();
+    list.replaceChildren(...listed().map(otherButton));
+    toggle.textContent = toggleText();
+    // It stays where it was scrolled to, but for the open one, which is always in view.
+    list.scrollLeft = at;
+    const on = list.querySelector('.on');
+    if (on.offsetLeft - list.offsetLeft < list.scrollLeft || on.offsetLeft - list.offsetLeft + on.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = on.offsetLeft - list.offsetLeft - 60;
+  };
+  if (others) { others.id = 'others'; document.querySelector('main').insertBefore(others, document.getElementById('head'));
+    // A page slid sideways to an option keeps it in view.
+    const follow = () => { others.style.transform = scrollX ? `translateX(${scrollX}px)` : ''; };
+    addEventListener('scroll', follow, { passive: true });
+    follow();
+    drawOthers(); }
   /** The report alone, as a copy of it is: the chat's column given back, nothing of the decision drawn. */
   let alone = false;
   const leaveAlone = () => {
@@ -2047,6 +2344,7 @@
     document.querySelector('main').style.paddingTop = '';
     document.body.classList.remove('asked');
     document.getElementById('chat')?.remove();
+    others?.remove();
     document.getElementById('colband')?.remove();
     const cards = document.querySelector('.options.cols');
     if (cards) cards.style.marginLeft = '';
@@ -2055,13 +2353,9 @@
   /** The option cards stand right above the sections' columns: shifted by the chat's room and what the section boxes add on their left. */
   const alignCards = () => {
     // No section with a column per option (a pair, a chart): above the sections' left edge, right of the chat.
-    const row = document.querySelector('.options.cols'), first = document.querySelector('#sections [data-side="0"]') || document.getElementById('sections');
+    const row = document.querySelector('.options.cols'), first = [...document.querySelectorAll('#sections [data-side="0"]')].find((side) => side.getClientRects().length) || document.getElementById('sections');
     row.style.marginLeft = `${(parseFloat(row.style.marginLeft) || 0) + first.getBoundingClientRect().left - row.firstElementChild.getBoundingClientRect().left}px`;
   };
-  /** Where the page was scrolled to when its next version opened over it: that one opens there too. */
-  const scrolledTo = `ghd-scroll:${askCheckout}:${R.slug}`;
-  const readAt = sessionStorage.getItem(scrolledTo)?.split(',').map(Number);
-  sessionStorage.removeItem(scrolledTo);
   const ask = (askKey) => {
     const who = { checkout: askCheckout, id: askId, key: askKey };
     // Everything that goes wrong talking to the dashboard ends here: one line on top of the page, and the console. The report
@@ -2075,7 +2369,7 @@
     let reached = false, leaving = false;
     addEventListener('beforeunload', () => { leaving = true; });
     const trouble = (text) => { if (text && (!reached || alone || leaving)) return; if (text) console.error(new Error(text)); troubleLine.textContent = text; troubleLine.hidden = !text; };
-    const answered = (res) => (res.ok ? res : res.text().then((why) => { throw new Error(why || `${res.status}`); }));
+    const answered = (res) => (signal.aborted ? new Promise(() => {}) : res.ok ? res : res.text().then((why) => { throw new Error(why || `${res.status}`); }));
     const send = (pick, note) => fetch('/api/pick', { method: 'POST', body: JSON.stringify({ ...who, pick, note }) })
       .then(answered, () => { throw Object.assign(new Error('the dashboard is offline'), { offline: true }); }).then((res) => res.json());
     /**
@@ -2114,6 +2408,7 @@
     const streams = location.hostname.endsWith('localhost') ? `${location.protocol}//${askId.toLowerCase()}.localhost:${location.port}` : '';
     const listen = (path, onMessage, more = {}) => {
       const stream = new EventSource(`${streams}${path}?${new URLSearchParams({ ...who, ...more })}`);
+      signal.addEventListener('abort', () => stream.close());
       stream.onopen = () => { reached = true; trouble(''); };
       // Never reached: no dashboard is there (a copy of the report on another web server). The report alone, and no more tries.
       stream.onerror = () => !reached ? (stream.close(), leaveAlone()) : trouble(stream.readyState === EventSource.CLOSED ? 'The dashboard did not answer this page: reload it.' : 'The dashboard is offline: reconnecting…');
@@ -2146,7 +2441,21 @@
     let typedAt = 0;
     // Nor over a question's thread open in a frame here (the row, the terminals under the spinner): its reply would be lost. It opens once the thread is closed.
     const threadOpen = () => [...document.querySelectorAll('iframe')].some((frame) => frame.contentDocument?.querySelector('#q-modal:not(:empty)'));
-    const openNext = (path) => { const wait = threadOpen() ? 1000 : typedAt + 1000 - Date.now(); if (wait > 0) { setTimeout(openNext, wait, path); return; } sessionStorage.setItem(scrolledTo, `${scrollX},${scrollY}`); location.href = path; };
+    /** The next decision, or a new version of this one, takes this one's place on the page, at its own address. */
+    const draw = (path) => fetch(path, { headers: { 'Ghd-Opens': '1' } }).then(answered).then((res) => res.text()).then((html) => {
+      const next = new DOMParser().parseFromString(html, 'text/html').getElementById('report').textContent;
+      const put = () => {
+        const wait = threadOpen() ? 1000 : typedAt + 1000 - Date.now();
+        if (wait > 0) { setTimeout(put, wait); return; }
+        const at = JSON.parse(next).slug === R.slug ? [scrollX, scrollY] : null;
+        history.replaceState(null, '', path);
+        document.getElementById('report').textContent = next;
+        if (!at) scrollTo(0, 0);
+        show(at);
+      };
+      put();
+    });
+    const openNext = (path) => draw(path).catch((err) => { trouble(`The next decision did not open: ${err.message}. Trying again…`); setTimeout(openNext, 2000, path); });
     addEventListener('input', () => { typedAt = Date.now(); });
     addEventListener('message', (e) => { if (e.source === thread.contentWindow && e.data?.ghd === 'chat-typing') typedAt = Date.now(); });
     // own: only a new version of this decision. The user wrote here, and reads the reply here: no other question takes the page
@@ -2168,6 +2477,29 @@
     const thread = chat.querySelector('iframe');
     thread.src = `/report-chat?${new URLSearchParams(who)}`;
     document.getElementById('choice').append(chat);
+    // One of this checkout is drawn here in place, one of another opens at its own address, as Next does. The list comes with every state the dashboard streams.
+    openOther = (other, b) => {
+      if (!other.here) { location.href = other.path; return; }
+      b.disabled = true;
+      draw(other.path).catch((err) => { b.disabled = false; trouble(`The decision did not open: ${err.message}`); });
+    };
+    others.querySelector('.tool').onclick = () => {
+      if (!known) return;
+      known.all = !known.all;
+      drawOthers();
+      fetch('/api/decisions-shown', { method: 'POST', body: JSON.stringify({ all: known.all }) }).then(answered).catch((err) => trouble(`Not remembered: ${err.message}`));
+    };
+    /** `st`: the state just streamed. Drawn again only when the list changed: a button under the pointer stays. */
+    const othersFrom = (st) => {
+      // Under a server from before this list: none.
+      if (!st.others) { others.hidden = true; return; }
+      if (JSON.stringify(st.others) === JSON.stringify(known?.others)) return;
+      // The first state brings what was last chosen; after it, this page's own button decides.
+      known = { others: st.others, all: known?.all ?? st.allDecisions };
+      drawOthers();
+    };
+    // A file dropped beside the chat opened in a tab of its own: nothing happens instead (the user, 2026-12-26).
+    for (const type of ['dragover', 'drop']) addEventListener(type, (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
     // As tall as the conversation (the page in it says, chat-height): the page's scroll bar moves it, it has none of its own.
     // Loaded again, it starts as tall as this tab saw it last.
     const threadSeen = `ghd-chat:${askCheckout}:${R.slug}`;
@@ -2231,41 +2563,48 @@
       nextStream?.close();
       document.body.classList.remove('asking', 'asked');
       // The report goes, and its checkout's row with it: the terminals page under the spinner has the row. Taken off the
-      // page, not hidden: a frame left loaded would hold one of the two views of the checkout the browser keeps working.
+      // page, not hidden: a frame left loaded would hold one of the two views of the checkout the browser keeps working, and
+      // one emptied is a step more for the browser's Back.
       for (const x of reportParts()) x.hidden = true;
       const row = document.getElementById('checkoutrow');
-      const rowSrc = row.src;
-      row.removeAttribute('src');
-      row.hidden = true;
       const wait = el('div', '', `<div class="spin"></div>${what ? `<p>Sent: <b>${esc(what)}</b></p>` : ''}<p class="reply"><b>Agent:</b> <span></span></p><p>Waiting for this checkout's next question…</p>`);
       wait.id = 'waitnext';
       showReply(wait, reply);
       const terminals = document.createElement('iframe');
-      terminals.src = rowSrc.replace('?row=1', '');
+      terminals.src = row.src.replace('?row=1', '');
       terminals.title = "This checkout's terminals";
       wait.append(terminals);
-      // Typing in its terminals: the frame takes the whole window, the terminals view, without loading again (the keys go on to
+      // A terminal of it is focused: the frame takes the whole window, the terminals view, without loading again (the keys go on to
       // the same tmux session). Its terminals page says so (public/terminal.ts); only that frame is listened to.
       // The wait for the next question stops first: no question opens over the terminals as they grow, or after.
       addEventListener('message', (e) => { if (e.source === terminals.contentWindow && e.data?.ghd === 'typing') { nextStream?.close(); terminals.classList.add('whole'); } });
-      document.getElementById('checkoutrow').after(wait);
+      row.replaceWith(wait);
       scrollTo(0, 0);
       awaitNext();
     };
     // The agent has not said yet whether its next decision stands: the answered report stays, and its chat says that it waits (reportChatThread). `afterHeld` runs once it said
     // that nothing more is queued; a decision that is shown opens here by itself (awaitNext).
     let held = false, afterHeld = null;
+    const waits = (st) => st.held || st.awaitsReply || !!document.getElementById('waitnext');
+    /** Its new version may follow the reply at once, and opens over it (awaitNext). Never in the middle of a word, nor once more words wait for a reply. */
+    const leaveSoon = (what, ms = 1500) => setTimeout(() => {
+      if (latest.state !== 'answered') return;
+      if (waits(latest)) afterHeld = () => leaveSoon(what);
+      else if (Date.now() < typedAt + 1000) leaveSoon(what, 1000);
+      else waitNext(what, latest.reply);
+    }, ms);
     const holdFor = (st) => {
       // The waiting message stands in the chat: a page slid sideways to an option comes back to it.
       if (st.held && !held && chat.getBoundingClientRect().left < 0) scrollTo({ left: 0, behavior: 'smooth' });
       held = st.held;
-      // The chat's spinner says that the page waits: "Answered: …" and its button come once the agent spoke (the user, 2026-12-25).
-      for (const line of document.querySelectorAll('.askstate.closed')) line.hidden = held;
-      if (!held && (talked(st) || !st.pendingHere)) { afterHeld?.(st.reply); afterHeld = null; }
+      // The chat's spinner, or the page's own once the report went, says that the page waits: no line over it (the user, 2026-12-25).
+      for (const line of document.querySelectorAll('.askstate.closed')) line.hidden = waits(st);
+      if (!waits(st) && (talked(st) || !st.pendingHere)) { afterHeld?.(st.reply); afterHeld = null; }
     };
     // The browser's Back opened it: the user reads what they left, and no other decision takes it away.
-    const back = performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
-    let built = false, sending = false, closed = false, latest, previousState, previousHeld, questionPending, reply, agentMessages;
+    const back = cameBack;
+    cameBack = false;
+    let built = false, sending = false, closed = false, latest, previousState, previousHeld, questionPending, reply, agentMessages, late;
     // The decision takes no pick any more: said on the page as it stands. Loaded again for it, the whole report jumped (the user, 2026-12-24).
     let close = () => {};
     listen('/api/pick-state', (st, stream) => {
@@ -2283,6 +2622,7 @@
       // This page is installed as it is saved, the server at its next restart: one that sends no project yet leaves the question alone (the tab read "undefined:", 2026-12-24).
       if (st.project) tabTitle(`${st.project}:`);
       pendingHere = st.pendingHere;
+      othersFrom(st);
       holdFor(st);
       tabIcon(st.status);
       for (const b of document.querySelectorAll('button.next')) b.hidden = !b.dataset.here && pendingHere > 0;
@@ -2290,26 +2630,32 @@
       if (!built) { built = true; build(st); }
       else if (previousState === 'pending' && st.state !== 'pending' && !sending) close(st);
       // The chat draws itself again in place. Not while it sends: its own answer brings the thread.
-      else if (!sending && (previousHeld !== st.held || questionPending !== st.questionPending || agentMessages !== st.agentMessages)) thread.contentWindow.postMessage({ ghd: 'chat-refresh' }, '*');
+      else if (!sending && (previousHeld !== st.held || questionPending !== st.questionPending || agentMessages !== st.agentMessages || late > st.late)) thread.contentWindow.postMessage({ ghd: 'chat-refresh' }, '*');
       previousState = st.state;
       previousHeld = st.held;
       questionPending = st.questionPending;
       reply = st.reply;
       agentMessages = st.agentMessages;
+      late = st.late;
+      if (st.lateTries) thread.contentWindow.postMessage({ ghd: 'chat-late', tries: st.lateTries }, '*');
       const wait = document.getElementById('waitnext');
       if (wait) showReply(wait, reply);
     });
     const build = (st) => {
       // Read-only: answered, replaced, its terminal ended, or its agent stopped waiting.
       const closeUp = (now) => {
-        const why = now.state === 'answered' ? `Answered: ${now.answer}` : now.state === 'replaced' ? `Replaced by version ${now.newest}: open it from the dashboard`
-          : now.state === 'stopped' ? 'The agent stopped waiting: this decision is read-only' : 'Its terminal ended: nobody waits for this answer';
-        const line = el('div', 'askstate closed', esc(why));
-        line.append(' ', nextButton(talked(now)));
-        line.hidden = held;
-        document.body.append(line);
-        // A pick alone: once the agent has nothing more to ask, the report goes. Words stay with their reply until the user moves on.
-        if (held && !talked(now)) afterHeld = (reply) => waitNext(now.answer, reply);
+        // Answered: the chat has the words already, and × closes the report. No popup, no button (the user, 2026-12-25).
+        if (now.state !== 'answered') {
+          const why = now.state === 'replaced' ? `Replaced by version ${now.newest}: open it from the dashboard`
+            : now.state === 'stopped' ? 'The agent stopped waiting: this decision is read-only' : 'Its terminal ended: nobody waits for this answer';
+          const line = el('div', 'askstate closed', esc(why));
+          line.append(' ', nextButton(talked(now)));
+          line.hidden = waits(now);
+          document.body.append(line);
+        }
+        // Once the agent resolved it, the report goes and the page waits for the next question, after words too: their reply
+        // stands on the page that waits (the user, 2026-12-25). One opened again after that stays, to be read.
+        if (waits(now)) afterHeld = (reply) => (talked(now) ? leaveSoon(now.answer) : waitNext(now.answer, reply));
         if (now.state === 'answered' && !back) awaitNext(talked(now));
         requestAnimationFrame(place);
       };
@@ -2340,9 +2686,10 @@
       document.addEventListener('click', (e) => {
         const part = e.target.closest('[data-side]');
         // A click on an option's card or anywhere in its column chooses it; a link, a button or the resize handle does its own thing.
-        if (closed || !part || e.target.closest('a, button, code[data-copy], input, textarea')) return;
+        // Nor does the end of a drag over text: copying from the other column changed what Pick sends.
+        if (closed || !part || !getSelection().isCollapsed || e.target.closest('a, button, code[data-copy], input, textarea')) return;
         choose(Number(part.dataset.side));
-      });
+      }, { signal });
       const mark = (side) => {
         picked = side;
         bar.hidden = false;
@@ -2415,9 +2762,9 @@
     setCols();
     alignCards();
     // Asked again in this tab: it opens where the version before it was read, now and once its pictures are laid out.
-    if (readAt) { scrollTo(...readAt); requestAnimationFrame(() => drawAll().then(() => { if (scrollY < readAt[1]) scrollTo(...readAt); })); }
+    if (readAt) { scrollTo(...readAt); requestAnimationFrame(() => drawAll().then(() => { if (!signal.aborted && scrollY < readAt[1]) scrollTo(...readAt); })); }
     // The key, from the file next to this page. No such file (a copy on another web server): the report alone.
-    fetch('key').then((res) => (res.ok ? res.text() : ''), () => '').then((key) => (/^[0-9a-f]{48}\s*$/.test(key) ? ask(key.trim()) : leaveAlone()));
+    fetch('key').then((res) => (res.ok ? res.text() : ''), () => '').then((key) => { if (signal.aborted) return; if (/^[0-9a-f]{48}\s*$/.test(key)) ask(key.trim()); else leaveAlone(); });
   }
 
   // ---- text in backticks: a click copies it
@@ -2427,7 +2774,9 @@
       await navigator.clipboard.writeText(chip.dataset.copy);
       chip.classList.add('copied'); setTimeout(() => chip.classList.remove('copied'), 1200);
     }
-  });
+  }, { signal });
+  }
+  show();
 </script>
 </body>
 </html>

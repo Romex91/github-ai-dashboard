@@ -78,6 +78,12 @@ function linkedWorktree(home: string, parts: string[]): string | null {
   return worktreeOf(join(home, ...parts.slice(0, git + 3)));
 }
 
+/** The folders of the linked worktrees of the checkout at `main`. */
+function linkedTo(main: string): string[] {
+  const dir = join(main, '.git', 'worktrees');
+  return existsSync(dir) ? readdirSync(dir).map((name) => worktreeOf(join(dir, name))).filter((path): path is string => !!path && existsSync(path)) : [];
+}
+
 /** The checkouts' folders (checkout-dir.ts), from the home directory, split. */
 const CHECKOUT_DIRS = ALL_DIRS.split('/');
 
@@ -107,19 +113,32 @@ function settledWith(ms: number, act: (values: string[]) => void): (value: strin
  * Returns false — and watches nothing — where a whole home directory cannot be
  * watched.
  */
-export function watchHome(onSkills: () => void, onRepos: (dirs: string[]) => void, onArtifacts: () => void): boolean {
+export function watchHome(onSkills: () => void, onRepos: (dirs: string[]) => void, onArtifacts: () => void, known: (path: string) => string[]): boolean {
   if (process.platform !== 'darwin' && process.platform !== 'win32') return false;
   const home = homedir();
   let roots = skillRoots(home);
   const skills = settled(SKILLS_SETTLE_MS, () => { roots = skillRoots(home); onSkills(); });
   const repos = settledWith(REPOS_SETTLE_MS, onRepos);
   const artifacts = settled(ARTIFACTS_SETTLE_MS, onArtifacts);
-  watch(home, { recursive: true }, (_event, file) => {
+  watch(home, { recursive: true }, (event, file) => {
     if (!file) return;
     if (roots.some((root) => file === root || file.startsWith(root + sep))) skills();
     else if (isArtifactChange(file.split(sep))) artifacts();
-    else if (!file.includes('.git')) return;
-    else if (isCheckoutChange(file.split(sep))) repos(join(home, ...file.split(sep).slice(0, file.split(sep).indexOf('.git'))));
+    else if (!file.split(sep).includes('.git')) {
+      // A folder moved or renamed (the Trash too) says only its own name, nothing about the `.git` in it.
+      if (event !== 'rename' || file.split(sep).some((part) => part.startsWith('.') || SKIP_HOME_DIRS.has(part))) return;
+      const path = join(home, file);
+      known(path).forEach(repos);
+      if (existsSync(join(path, '.git'))) repos(path);
+    }
+    else if (isCheckoutChange(file.split(sep))) {
+      const parts = file.split(sep);
+      const git = parts.indexOf('.git');
+      const main = join(home, ...parts.slice(0, git));
+      repos(main);
+      // A pushed branch may be a linked worktree's: its ref is in the main one's .git.
+      if (parts[git + 1] === 'refs') linkedTo(main).forEach(repos);
+    }
     else {
       const linked = linkedWorktree(home, file.split(sep));
       if (linked) repos(linked);

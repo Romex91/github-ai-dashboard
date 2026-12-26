@@ -1,14 +1,14 @@
-Agents' names, behind the cooperation log and the statuses. Internal: no agent
+Agents' names, behind the cooperation log. Internal: no agent
 is told of it, and SKILL.md does not mention it.
 
 An agent IS its terminal, and is called what its terminal is called. Its lines
-(cooperation.md, status.md) hold its terminal's id, `{agent:<tmux session id>@<created>}`,
+(cooperation.md) hold its terminal's id, `{agent:<tmux session id>@<created>}`,
 never a name; everything that shows them puts in the name the id has NOW
 (names.awk, and the server and the hooks, which read the same file). So a
 terminal renamed renames its agent in every line it ever wrote.
 
 agents.tsv, in the checkout's folder: `<id> TAB <name>`, one line per name a
-terminal took, the last one of an id winning. name.sh writes it, from coop and
-status here and from the dashboard when it renames a terminal or sees one
+terminal took, the last one of an id winning. name.sh writes it, from coop
+here and from the dashboard when it renames a terminal or sees one
 renamed; it also logs `[dashboard] <old> is now <new>.` when the renamed
 terminal's agent has written in the log, so the agents follow who is who.

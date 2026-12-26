@@ -22,7 +22,15 @@ cd github-ai-dashboard
 ./enable.sh
 ```
 
-Open http://localhost:7777. For another port: `PORT=9999 ./enable.sh`
+It says what it changes on your computer and asks first. Then open http://localhost:7777. For another port: `PORT=9999 ./enable.sh`
+
+The first page says what the dashboard does, and nothing starts until you press **Start the dashboard**. Three ticks there are optional, and stay in the tray's Settings:
+
+- skills and hooks for Claude Code
+- dashboard terminals in VS Code
+- the same on the SSH hosts you connect to the dashboard
+
+Untick one later and what it installed is taken out again. A host you disconnect loses it too.
 
 ## Stop and logs
 
@@ -30,3 +38,5 @@ Open http://localhost:7777. For another port: `PORT=9999 ./enable.sh`
 ./disable.sh
 pm2 logs github-ai-dashboard
 ```
+
+`disable.sh` leaves what was installed for Claude Code and VS Code. To take that out, untick it in Settings first.

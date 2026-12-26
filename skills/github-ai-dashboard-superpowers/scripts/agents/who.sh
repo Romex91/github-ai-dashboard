@@ -1,4 +1,4 @@
-# Sourced by coop and status: `who <the name the agent gave>` sets $who, what its line is written under (README).
+# Sourced by coop: `who <the name the agent gave>` sets $who, what its line is written under (README).
 # Outside a tmux terminal, the name itself. In one, the terminal's id; and the terminal takes the agent's name
 # when the agent first gives one (unless the user typed the terminal's name), and whenever it gives a new one.
 who() {

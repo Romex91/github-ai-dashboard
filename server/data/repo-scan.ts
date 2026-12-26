@@ -9,9 +9,11 @@ import { cloneAddr, parseCloneAddr, shownPath, type Clone, type CloneIndex, type
 /** A checkout on one of these has no PR to summarise, and nothing to diff against. */
 export const DEFAULT_BRANCHES = ['main', 'master', 'develop', 'development'];
 
-// Handles https://github.com/org/repo.git, git@github.com:org/repo.git, etc.
+// Handles https://github.com/org/repo.git, git@github.com:org/repo.git, and the same through an ssh alias (git@work:org/repo).
+// A folder, or a host with a full name that is not GitHub's, is no GitHub repo: a clone of ~/slow/shakaperf was looked for there as "slow/shakaperf" (2026-12-25).
 function extractRepoFromRemote(remote: string): string | null {
-  return remote.match(/[:\/]([^/]+\/[^/]+?)(?:\.git)?$/)?.[1] ?? null;
+  const [, host = '', repo = null] = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+(?=\/))?[:/]([^/~]+\/[^/]+?)(?:\.git)?\/?$/.exec(remote) ?? [];
+  return !host.includes('.') || /github/i.test(host) ? repo : null;
 }
 
 /**
@@ -42,7 +44,7 @@ function readCurrentBranch(gitDir: string): string | null {
 function readRef(gitDir: string, ref: string): string | null {
   const loose = readGitFile(gitDir, ref);
   if (loose !== null) return loose.trim();
-  const packed = new RegExp(`^([0-9a-f]{40})\\s+${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'm');
+  const packed = new RegExp(`^([0-9a-f]{40})\\s+${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm');
   return readGitFile(gitDir, 'packed-refs')?.match(packed)?.[1] ?? null;
 }
 
@@ -131,36 +133,32 @@ const IGNORED_MARK = 'ignored-by-dashboard';
  * One piece of a path to ignore. Written `name:piece` it is that machine's only
  * (`mac:~/scratch`, `linux-fast:/srv/tmp`): the machine as every dashboard
  * names it (machine-name.ts), and a leading `~` stands for any home. Without a
- * name it is every machine's, as it always was.
+ * name it is every machine's. One with a character that means something in a
+ * regex is a regex, which a checkout's path or a folder above it matches.
  */
-interface Piece { machine: string | null; piece: string }
+interface Piece { machine: string | null; piece: string; regex: RegExp | null }
+/** What makes a piece a regex, and the quote a host's search could not carry. */
+const REGEX_PIECE = /['\\^$.*+?()[\]{}|]/;
 const MACHINE_PIECE = /^([A-Za-z0-9._-]+):(.+)$/;
 const pieceOf = (typed: string): Piece => {
   const named = typed.match(MACHINE_PIECE);
-  return named ? { machine: named[1]!, piece: named[2]!.replace(/^~/, '') } : { machine: null, piece: typed };
+  const piece = named ? named[2]!.replace(/^~/, '') : typed;
+  return { machine: named?.[1] ?? null, piece, regex: REGEX_PIECE.test(piece) ? new RegExp(piece) : null };
 };
 /** The mark, and what the user typed in the tray's Settings (ignored-checkouts.ts): the same rule for both. */
 let ignoredPieces: readonly Piece[] = [pieceOf(IGNORED_MARK)];
 /** Whether `path`, a path ON `machine`, is ignored there. */
 const ignored = (path: string, machine: string): boolean =>
-  ignoredPieces.some(({ machine: only, piece }) => (!only || only === machine) && path.includes(piece));
-
-
-/**
- * A character that means something to `find -path` or to the shell's single
- * quotes the host walk puts a piece in. A piece holding one is refused rather
- * than escaped: a path piece a person types has no use for them.
- */
-const UNSAFE_PIECE = /['*?[\]\\]/;
+  ignoredPieces.some(({ machine: only, piece, regex }) => (!only || only === machine) && (regex ? withFoldersAbove(path).some((at) => regex.test(at)) : path.includes(piece)));
+/** `/a/b/c`, `/a/b` and `/a`: a folder that `_old$` ignores takes the checkouts in it along, on a host too, where a search finds those first. */
+const withFoldersAbove = (path: string): string[] => path.split('/').slice(1).map((_, n, parts) => `/${parts.slice(0, n + 1).join('/')}`);
 
 /**
  * From now on, also never walk into, list or read a checkout whose path holds
  * one of `pieces` — here and on every ssh host. Takes effect at the next walk;
- * the caller walks again. Throws on a piece the host walk cannot carry.
+ * the caller walks again. Throws on a regex that is not one, naming it.
  */
 export function ignoreCheckouts(pieces: readonly string[]): void {
-  const unsafe = pieces.find((piece) => UNSAFE_PIECE.test(piece));
-  if (unsafe) throw new Error(`Ignored checkouts: "${unsafe}" holds one of ' * ? [ ] \\ — leave those out.`);
   ignoredPieces = [IGNORED_MARK, ...pieces].map(pieceOf);
 }
 
@@ -170,6 +168,7 @@ export const SKIP_HOME_DIRS = new Set(['Downloads', 'Documents', 'Desktop', 'Lib
 
 // Keyed by the "org/repo" remote lowercased (a folder's name for a checkout with no GitHub remote), so lookups must lowercase too.
 function addClone(index: CloneIndex, remoteRepo: string, clone: Clone, machine: string): void {
+  unread.delete(clone.path);
   if (ignored(parseCloneAddr(clone.path).path, machine)) return;
   const key = remoteRepo.toLowerCase();
   index.set(key, [...(index.get(key) || []), clone]);
@@ -185,7 +184,8 @@ async function readClone({ dir, own, common }: GitDirs & { dir: string }): Promi
   const currentBranch = readCurrentBranch(own);
   // `--no-optional-locks`: a plain `git status` may write .git/index, which the home watch (home-watch.ts) answers by reading the checkout again — for ever.
   const status = await runCmd('git', ['--no-optional-locks', 'status', '--porcelain'], { cwd: dir, reason: `dirty check: ${remoteRepo}` });
-  const changedFiles = status ? status.split('\n') : [];
+  // runCmd trims: a first line ` M name` has lost its space, and its name would be read one letter short.
+  const changedFiles = status ? status.split('\n').map((line) => (/^\S \S/.test(line) ? ` ${line}` : line)) : [];
   // The newest commit on any local branch. `--branches` and not HEAD: a clone with no commit yet then answers nothing instead of failing.
   const committed = Number(await runCmd('git', ['log', '-1', '--format=%ct', '--branches'], { cwd: dir, reason: `last commit: ${remoteRepo}` })) * 1000;
   // A renamed file reads `old -> new`; one whose name git had to quote is not found, and does not count.
@@ -213,6 +213,14 @@ async function readClone({ dir, own, common }: GitDirs & { dir: string }): Promi
 /** readClone() for each of `dirs` that is a checkout. A linked worktree whose main one was deleted is none: git refuses every command there. */
 const readClones = (dirs: string[]): Promise<{ remoteRepo: string; clone: Clone }[]> =>
   Promise.all(dirs.flatMap((dir) => { const git = gitDirs(dir); return git ? [readClone({ dir, ...git })] : []; }));
+
+/** A checkout git cannot read (a damaged index) is said in the console and left out: it took the whole dashboard with it (2026-12-25). */
+const leftOut = (path: string, why: string): void => {
+  unread.add(path);
+  console.error(`checkout ${path}: git cannot read it, so it is not listed — ${why}`);
+};
+/** The checkouts left out at their last read: there, though no list has them. */
+export const unread = new Set<string>();
 
 /** The paths of the clones of `repo` that `index` lists. */
 export const clonePaths = (index: CloneIndex, repo: string): string[] => (index.get(repo.toLowerCase()) ?? []).map((clone) => clone.path);
@@ -260,7 +268,7 @@ export async function buildCloneIndex(): Promise<CloneIndex> {
   findGitRepos(home, SKIP_HOME_DIRS, dirs);
 
   // Awaited in walk order, so the index lists a repo's clones in that order.
-  const found = await readClones(dirs);
+  const found = (await Promise.all(dirs.map((dir) => readClones([dir]).catch((err: Error) => { leftOut(dir, err.message); return []; })))).flat();
   for (const repo of found) addClone(index, repo.remoteRepo, repo.clone, machineName());
 
   console.log(`Clone index: ${dirs.length} repos scanned, ${index.size} unique remotes`);
@@ -286,19 +294,29 @@ export interface HostWalk {
  * READ-ONLY, deliberately: `--no-optional-locks` keeps even `git status` from
  * refreshing the index of a machine that only asked to be looked at.
  */
+/** Prints the `.git` paths it is given, all but those whose checkout, or a folder above it, one of its arguments matches: `ignored()`, on a host. */
+const DROP_IGNORED = 'my @ignored = map { eval { qr/$_/ } // () } splice @ARGV; '
+  + 'LINE: while (my $git = <STDIN>) { (my $at = $git) =~ s{/\\.git\\n?\\z}{}; while ($at ne "") { for my $re (@ignored) { next LINE if $at =~ $re } $at =~ s{/[^/]*\\z}{} or last } print $git }';
 /**
  * Lists the `.git` of every checkout under $HOME, one per line, as the
- * ignored pieces stand now. Exported for host-watch.ts, which runs it on the
- * host to notice a checkout appear or go.
+ * ignored pieces stand now: a plain one is not walked into, and what a regex
+ * ignores is dropped from the list before anything in it is read. Exported for
+ * host-watch.ts, which runs it on the host to notice a checkout appear or go.
  */
 export const hostFindGits = (): string => {
-  const prune = (pieces: readonly Piece[]) => pieces.map(({ piece }) => `-o -path '*${piece}*'`).join(' ');
+  // perl: its regexes are JavaScript's, while `find` and `grep` differ in theirs from host to host.
+  const drop = (pieces: readonly Piece[]) => { const regexes = pieces.filter(({ regex }) => regex).map(({ piece }) => shq(piece)); return regexes.length ? ` | perl -e ${shq(DROP_IGNORED)} -- ${regexes.join(' ')}` : ''; };
+  const everyMachines = ignoredPieces.filter(({ machine }) => !machine);
+  const prune = (pieces: readonly Piece[]) => pieces.filter(({ regex }) => !regex).map(({ piece }) => `-o -path '*${piece}*'`).join(' ');
   const machines = [...new Set(ignoredPieces.flatMap(({ machine }) => (machine ? [machine] : [])))];
   // The pieces of every machine, plus the ones naming THIS host: which that is, the host says itself.
-  const find = (extra: string) => `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} ${prune(ignoredPieces.filter(({ machine }) => !machine))} ${extra} \\) -prune \\) 2>/dev/null`;
-  if (!machines.length) return find('');
-  return `case "$(${MACHINE_NAME_SH})" in ${machines.map((name) => `'${name}') ${find(prune(ignoredPieces.filter(({ machine }) => machine === name)))} ;;`).join(' ')} *) ${find('')} ;; esac`;
+  const find = (own: readonly Piece[]) => `find "$HOME" -mindepth 1 \\( -name .git -print -prune \\) -o \\( \\( -name '.*' ${[...SKIP_HOME_DIRS].map((dir) => `-o -name '${dir}'`).join(' ')} ${prune([...everyMachines, ...own])} \\) -prune \\) 2>/dev/null${drop([...everyMachines, ...own])}`;
+  if (!machines.length) return find([]);
+  return `case "$(${MACHINE_NAME_SH})" in ${machines.map((name) => `'${name}') ${find(ignoredPieces.filter(({ machine }) => machine === name))} ;;`).join(' ')} *) ${find([])} ;; esac`;
 };
+
+/** The rest of the record of a checkout git cannot read: empty fields, and a status no `git status` prints. */
+const BROKEN = `${'\\037'.repeat(8)}!`;
 
 /** Reads checkout directories, one per line, and prints one record for each: with no origin, an empty url. */
 const HOST_RECORDS = `while IFS= read -r d; do
@@ -317,9 +335,9 @@ const HOST_RECORDS = `while IFS= read -r d; do
         tracking=$(git -C "$d" rev-parse -q --verify "refs/remotes/origin/$branch" 2>/dev/null)
       fi
       if [ -n "$head" ] && [ -n "$tracking" ] && [ "$head" != "$tracking" ]; then
-        unpushed=$(git -C "$d" rev-list -n 1 "$tracking..$head") || exit 1
+        unpushed=$(git -C "$d" rev-list -n 1 "$tracking..$head") || { printf '\\036%s${BROKEN}' "$d"; continue; }
       fi
-      status=$(git -C "$d" --no-optional-locks status --porcelain) || exit 1
+      status=$(git -C "$d" --no-optional-locks status --porcelain) || { printf '\\036%s${BROKEN}' "$d"; continue; }
       edited=$({ git -C "$d" log -1 --format=%ct --branches 2>/dev/null; printf '%s\\n' "$status" | cut -c4- | head -n ${EDITED_FILES} | while IFS= read -r f; do date -r "$d/\${f##* -> }" +%s 2>/dev/null; done; } | sort -n | tail -n 1)
       printf '\\036%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s\\037%s' "$d" "$url" "$linked" "$branch" "$head" "$tracking" "$unpushed" "$edited" "$status"
     done`;
@@ -345,6 +363,7 @@ function parseHostRecords(host: string, out: string): { home: string; name: stri
   const index: CloneIndex = new Map();
   for (const record of records) {
     const [dir = '', originUrl = '', linked = '', branch = '', head = '', tracking = '', unpushed = '', edited = '', status = ''] = record.split('\x1f');
+    if (status === '!') { leftOut(cloneAddr(host, dir), 'git status failed there'); continue; }
     const remoteRepo = listedUnder(originUrl, dir);
     const changedFiles = status.split('\n').filter(Boolean);
     addClone(index, remoteRepo, {
@@ -482,7 +501,7 @@ export async function scanForClones(
 export async function cloneRepo(repo: string, addr: string, branch: string, originUrl?: string): Promise<void> {
   const { host, path } = parseCloneAddr(addr);
   if (!host) {
-    await runCmd('gh', ['repo', 'clone', repo, path]);
+    await runCmd('gh', ['repo', 'clone', repo, path], { timeout: 600000 });
   } else if (originUrl) {
     // An address that machine already cloned this repo from is one its
     // credentials are known to work for; `gh` may not even be installed there.
@@ -491,5 +510,5 @@ export async function cloneRepo(repo: string, addr: string, branch: string, orig
     // A LOGIN shell: a plain ssh command gets a bare PATH, and gh rarely lives on it.
     await ssh(host, `exec "$SHELL" -lc ${shq(`gh repo clone ${shq(repo)} ${shq(path)}`)}`, { timeout: 600000 });
   }
-  await runIn(addr, 'git', ['checkout', branch]);
+  await runIn(addr, 'git', ['switch', branch]);
 }

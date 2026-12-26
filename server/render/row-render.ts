@@ -261,7 +261,7 @@ export function rowAttrs(ctx: RowCtx, kind: RowKind): Record<string, string | nu
   // The TV page asks for nothing and is dragged by nobody: it shows what the server already has.
   if (ctx.view === 'tv') return { 'data-idx': ctx.i };
   return {
-    'data-idx': ctx.i, 'data-on-intersect__once': `@get('${href('/api/ai-row', { key: ctx.key }, ctx.query)}')`,
+    'data-idx': ctx.i, 'data-on-intersect__once': `@get('${href('/api/ai-row', { key: ctx.key, ...(ctx.stack && { view: 'tray' }) }, ctx.query)}')`,
     ...(ctx.view && viewResize(`${ctx.view}${kind}`, ctx.query)),
   };
 }
@@ -292,7 +292,7 @@ function viewResize(table: string, query: string): Record<string, string> {
     // a cell that scrolls (the terminals dialog's row) draws its divider on a border, which takes no cursor.
     + ` else { const c = evt.target; el.style.cursor = c.parentElement === el && c.nextElementSibling && evt.clientX > c.getBoundingClientRect().right - 7 ? 'col-resize' : '' }`;
   const up = `if (el.hasPointerCapture(evt.pointerId)) { const t = el.offsetWidth / 100, w = {};`
-    + ` [...el.children].forEach((c) => { const k = [...c.classList].find((n) => n.endsWith('-col')); if (k) w[k] = Math.round(c.offsetWidth / t * 10) / 10 });`
+    + ` [...el.children].forEach((c) => { const k = [...c.classList].find((n) => n.endsWith('-col')); if (k && c.offsetWidth) w[k] = Math.round(c.offsetWidth / t * 10) / 10 });`
     + ` @post('${href('/api/column-widths', { table }, query)}', {payload: {widths: w}}) }`;
   return { 'data-cw': table, 'data-on:pointerdown': down, 'data-on:pointermove': move, 'data-on:pointerup': up };
 }
@@ -315,7 +315,7 @@ const DIVERGE_LABELS: Record<string, [string, ChipTone]> = {
   ahead: ['ahead of remote', 'blue'],
   behind: ['behind remote', 'yellow'],
   diverged: ['diverged', 'red'],
-  'no-remote': ['no remote', 'muted'],
+  'no-remote': ['no remote', 'red'],
 };
 
 /**
@@ -422,7 +422,7 @@ export function shownAt(item: DashItem): number | undefined {
 /** What a row's Days column shows: whole days since `shownAt`. */
 export function shownDays(item: DashItem): number | undefined {
   const at = shownAt(item);
-  return at === undefined ? undefined : Math.floor((Date.now() - at) / 86_400_000);
+  return at === undefined ? undefined : Math.max(0, Math.floor((Date.now() - at) / 86_400_000));
 }
 
 /**
@@ -830,7 +830,8 @@ export const ROW_CSS = `
         /* The divider itself: a line down the middle of the grip, so a column's edge can be found without hunting for it. */
         .col-grip::after { content: ''; position: absolute; top: 20%; bottom: 20%; left: 3px; width: 1px; background: #484f58; }
         .col-grip:hover::after, .col-grip:active::after { background: #58a6ff; }
-        th:last-child .col-grip { display: none; }
+        /* The last column shown trades width with none; a hidden one may follow it. */
+        th:not(:has(~ th:not([hidden]))) .col-grip { display: none; }
         /* Rows without headings (a dialog, the tray: viewResize). Each row lays out by itself, so rows of
            different kinds do not share columns; until a width is dragged, the columns share the row by weight.
            On a narrow window the rows stack (below), and there is nothing to resize. */
@@ -848,6 +849,8 @@ export const ROW_CSS = `
         th.sortable:hover { color: #e6edf3; }
         /* A connected column (arrangeRow): its cells one under the other, in one cell of the row. A column not shown keeps its cells, hidden. */
         td.cell-group > div + div { margin-top: 4px; }
+        /* A connected column fills their shared cell: its own share is of the table. */
+        td.cell-group > div { width: auto; }
         td[hidden], th[hidden] { display: none !important; }
         .sort-mark { color: #58a6ff; }
         .inline-action:hover { color: #56d364; border-color: #56d364; background: #223d22; }
@@ -1090,12 +1093,12 @@ export function plainHeading(table: SortKey, column: string, inner: string, quer
  */
 function columnGrip(table: SortKey, query: string): string {
   const down = `evt.stopPropagation(); el.setPointerCapture(evt.pointerId); const h = el.parentElement;`
-    + ` el.dataset.x = evt.clientX; el.dataset.a = h.offsetWidth; el.dataset.b = h.nextElementSibling.offsetWidth`;
-  const move = `if (el.hasPointerCapture(evt.pointerId)) { const h = el.parentElement, n = h.nextElementSibling, t = h.closest('tr').offsetWidth / 100,`
+    + ` el.dataset.x = evt.clientX; el.dataset.a = h.offsetWidth; el.dataset.b = h.parentElement.querySelector('th.' + h.classList[0] + ' ~ th:not([hidden])').offsetWidth`;
+  const move = `if (el.hasPointerCapture(evt.pointerId)) { const h = el.parentElement, n = h.parentElement.querySelector('th.' + h.classList[0] + ' ~ th:not([hidden])'), t = h.closest('tr').offsetWidth / 100,`
     + ` a = +el.dataset.a, b = +el.dataset.b, d = Math.max(24 - a, Math.min(b - 24, evt.clientX - el.dataset.x));`
     + ` h.style.boxSizing = n.style.boxSizing = 'border-box'; h.style.width = (a + d) / t + '%'; n.style.width = (b - d) / t + '%' }`;
   const up = `if (el.hasPointerCapture(evt.pointerId)) { const r = el.closest('tr'), t = r.offsetWidth / 100, w = {};`
-    + ` [...r.children].forEach((h) => { const c = [...h.classList].find((k) => k.endsWith('-col')); if (c) w[c] = Math.round(h.offsetWidth / t * 10) / 10 });`
+    + ` [...r.children].forEach((h) => { const c = [...h.classList].find((k) => k.endsWith('-col')); if (c && h.offsetWidth) w[c] = Math.round(h.offsetWidth / t * 10) / 10 });`
     + ` @post('${href('/api/column-widths', { table }, query)}', {payload: {widths: w}}) }`;
   return (
     `<span class="col-grip" title="Drag to resize" data-on:click="evt.stopPropagation()"`
@@ -1115,7 +1118,7 @@ export function columnWidthStyle(widths: ColumnWidthMap): string {
     .map(([column, percent]) => `table.cw-${table} th.${column} { width: ${percent}%; box-sizing: border-box; }`));
   // The same widths for rows drawn without headings (viewResize): `table` names a view and a kind of row there.
   const rows = Object.entries(widths).flatMap(([table, columns]) => Object.entries(columns)
-    .map(([column, percent]) => `tr[data-cw=${table}] > td.${column} { flex: 0 0 ${percent}%; }`));
+    .map(([column, percent]) => `tr[data-cw=${table}] > td.${column} { flex: 0 1 ${percent}%; }`));
   return `<style id="column-widths">${rules.join(' ')}${rows.length ? ` @media (min-width: 901px) { ${rows.join(' ')} }` : ''}</style>`;
 }
 
@@ -1213,7 +1216,7 @@ export function infoLine(prefix: 'archive' | 'unimportant', count: number, endpo
 export function scanTrigger({ i, key, query }: RowCtx): string {
   return (
     `<div id="scan-${i}" data-testid="scan-trigger" hidden`
-      + ` data-init="if (!el.ghdAsked) { el.ghdAsked = true; $_scans = $_scans + 1; $_scanning = true; window.ghdScanQueue = (window.ghdScanQueue ?? Promise.resolve()).then(() => @post('${href('/api/repo-scan', { key }, query)}'))`
+      + ` data-init="if (!el.ghdAsked) { el.ghdAsked = true; document.querySelectorAll('#' + el.id).forEach((old) => { if (old !== el) old.remove() }); $_scans = $_scans + 1; $_scanning = true; window.ghdScanQueue = (window.ghdScanQueue ?? Promise.resolve()).then(() => @post('${href('/api/repo-scan', { key }, query)}'))`
       + `.finally(() => { $_scans = $_scans - 1; $_scanning = $_scans > 0 }) }"></div>`
   );
 }

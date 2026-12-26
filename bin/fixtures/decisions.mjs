@@ -13,6 +13,7 @@ export function decisions(t) {
   const env = { ...process.env, HOME: dir, REPORT_TEST_STATE: join(dir, 'state'), TMUX: '', CLAUDE_CODE_SESSION_ID: 'one', CHROME: join(dir, 'chrome') };
   writeFileSync(env.CHROME, '#!/bin/sh\necho ok\n', { mode: 0o755 });
   writeFileSync(join(dir, 'scripts/checkout-dir'), 'echo "$REPORT_TEST_STATE"\n');
+  writeFileSync(join(dir, 'scripts/dashboard-terminal'), 'echo %1\n');
   writeFileSync(join(dir, 'scripts/hooks/claude.ts'), 'export async function askJson() { return { found: [] }; }');
   const store = join(dir, 'state/artifacts');
   const run = (cmd, args, status = 0) => {

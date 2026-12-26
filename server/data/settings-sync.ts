@@ -72,6 +72,8 @@ export class SettingsSync {
   private readonly dir: string;
   private readonly me: string;
   private running: Promise<Role> | null = null;
+  /** The account a token in the environment belongs to. */
+  private login = '';
 
   constructor(dir: string, me: string) { this.dir = dir; this.me = me; }
 
@@ -99,9 +101,22 @@ export class SettingsSync {
     return (await runCmd('gh', [...args, '--input', '-', '--jq', '.id'], { stdin: body, reason: 'write the settings gist' })).trim();
   }
 
+  /**
+   * The active `gh` account, from gh's own file: every round asked GitHub, and that was a quarter of all its calls (7,211 in 75 hours).
+   * Without a file (a token in the environment), GitHub says it, once.
+   */
+  private async account(): Promise<string> {
+    const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+    if (!token) {
+      const known = await runCmd('gh', ['config', 'get', '-h', 'github.com', 'user'], { reason: 'whose settings gist' }).then((said) => said.trim(), () => '');
+      if (known) return known;
+    }
+    return this.login ||= (await runCmd('gh', ['api', 'user', '--jq', '.login'], { reason: 'whose settings gist' })).trim();
+  }
+
   /** The gist of the active account and its document (empty when there is none yet). */
   private async remote(): Promise<{ state: LocalState; doc: RemoteDoc }> {
-    const login = (await runCmd('gh', ['api', 'user', '--jq', '.login'], { reason: 'whose settings gist' })).trim();
+    const login = await this.account();
     const known = readJson<LocalState>(this.stateFile, { login: '', gistId: '' });
     const gistId = known.login === login && known.gistId ? known.gistId : await this.findGist();
     const doc: RemoteDoc = gistId ? await this.readGist(gistId) : { version: 1, files: {} };
@@ -204,9 +219,9 @@ export class SettingsSync {
   }
 
   /** A round every SYNC_MS; `met` hears of another main host, the two now waiting for the user. A round that fails is reported. */
-  start(met: (other: string) => void): void {
+  start(met: (other: string) => void, displayOf: (main: string) => void): void {
     setInterval(() => {
-      this.round().then((role) => { if ('pickWith' in role) met(role.pickWith); }, (err: Error) => { console.error('settings sync failed —', err.message); });
+      this.round().then((role) => { if ('pickWith' in role) met(role.pickWith); else if ('displayOf' in role) displayOf(role.displayOf); }, (err: Error) => { console.error('settings sync failed —', err.message); });
     }, SYNC_MS).unref();
   }
 

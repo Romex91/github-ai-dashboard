@@ -140,7 +140,7 @@ export function promptDialog(doc: PromptDoc, at: PromptAt, query: string): strin
           + `<div class="prompt-edit">`
             + `<textarea spellcheck="false" data-testid="prompt-text" data-bind="_prompt.${attr(doc.id)}"`
               + ` data-on:scroll="${attr(scrollAlong('el.nextElementSibling.firstElementChild'))}"`
-              + ` data-on:input__debounce.300ms="@post('${href('/api/prompt-preview', { id: doc.id }, query)}', ${attr(only)})">${escapeHtml(doc.versions.at(-1)!.text)}</textarea>`
+              + ` data-on:input__debounce.300ms="@post('${href('/api/prompt-preview', { id: doc.id }, query)}', ${attr(only)})">\n${escapeHtml(doc.versions.at(-1)!.text)}</textarea>`
             + `<div class="prompt-preview-box" title="The draft, as markdown renders it">${promptPreview(doc.id, doc.versions.at(-1)!.text)}</div>`
           + `</div>`
           + fixed(doc.after, 'after', paint)

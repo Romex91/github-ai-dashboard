@@ -176,6 +176,66 @@ BAD:
 GOOD:
 {"found": []}
 
+## Show a bug of a branch next to master
+
+A decision to keep or drop a fix for something users lose or see break needs a side that is master. Videos of the branch without and with the fix do not show it.
+
+The report: “A guest reloads and the cat’s name is gone. A: Leave the branch as it is. The name is lost on reload. B: Keep the fix. The name is saved a second later. Screencast: A: Name gone ✗. B: Name still there ✓”
+BAD:
+{"found": []}
+GOOD:
+{"found": ["Neither side is master, so I can’t see what add-dogs broke. Compare the code, not your fix: `report option --letter A --name \"master, keeps the name\" --summary \"Should a fix be applied to `add-dogs` to restore `master`'s behavior?\"` and `--letter B --name \"add-dogs, loses the name\" --summary \"Keep the PR as-is with no fix.\"`. Record the same steps on both."]}
+
+The report: “A: master, keeps the name. Should a fix be applied to `add-dogs` to restore `master`'s behavior? B: add-dogs, loses the name. Keep the PR as-is with no fix. Screencast: A: Name still there ✓. B: Name gone ✗”
+BAD:
+{"found": ["Neither side is master, so I can’t see what add-dogs broke. Compare the code, not your fix: `report option --letter A --name \"master, keeps the name\" --summary \"Should a fix be applied to `add-dogs` to restore `master`'s behavior?\"` and `--letter B --name \"add-dogs, loses the name\" --summary \"Keep the PR as-is with no fix.\"`. Record the same steps on both."]}
+GOOD:
+{"found": []}
+
+## Show a bug that can be screencasted in a screencast section
+
+It can be when its steps are done in a browser or an app. A bug of a command, a script or a build shows as its output instead. A report that is not about a bug needs no screencast.
+
+The report: “A: master, keeps the cat's name. B: add-dogs, loses the name. One screenshot per side. Steps: open the cat's page, type a name, reload.”
+BAD:
+{"found": []}
+GOOD:
+{"found": ["The bug shows in the browser, but the report has no screencast of it. Film the same steps on both sides with `report film`. Screenshots do not replace it."]}
+
+The report: “A: master, keeps the cat's name. B: add-dogs, loses the name. Screencast: a video per side. Steps: open the cat's page, type a name, reload.”
+BAD:
+{"found": ["The bug shows in the browser, but the report has no screencast of it. Film the same steps on both sides with `report film`. Screenshots do not replace it."]}
+GOOD:
+{"found": []}
+
+The report: “A: master, the feed script exits 0. B: add-dogs, it exits 1. Console: the output on both. Steps: run `feed cat`.”
+BAD:
+{"found": ["The bug shows in the browser, but the report has no screencast of it. Film the same steps on both sides with `report film`. Screenshots do not replace it."]}
+GOOD:
+{"found": []}
+
+## Color the arrows of a side that is broken or right
+
+The report names each arrow's color. Red goes where the problem shows, green where it is right, whichever option that is. Grey is right where neither side is wrong: a layout, a name, a matter of taste.
+
+The report: “A: PR before the fix, the cat's name is lost. B: PR, the name is saved. After a reload: A: name gone (grey arrow); B: name still there (grey arrow)”
+BAD:
+{"found": []}
+GOOD:
+{"found": ["Color the arrows of this bug: red on “name gone”, green on “name still there”. Mark it again with `--target-color red` and `--target-color green`."]}
+
+The report: “A: master, keeps the cat's name. B: add-dogs, loses the name. After a reload: A: name still there (red arrow); B: name gone (green arrow)”
+BAD:
+{"found": []}
+GOOD:
+{"found": ["The colors are swapped: green goes on “name still there”, red on “name gone”. Mark it again with `--target-color green` and `--target-color red`."]}
+
+The report: “A: Dogs above the cats. B: Cats above the dogs. The list: A: dogs come first (grey arrow); B: cats come first (grey arrow)”
+BAD:
+{"found": ["Color the arrows: red on “dogs come first”, green on “cats come first”."]}
+GOOD:
+{"found": []}
+
 ## Name each side after the code it shows
 
 The report: “A: Keep Current. A refused section stays blank. B: Retry after 1, 4, 12 s. Step: open port 7110 on master, or port 7112 on this PR.”

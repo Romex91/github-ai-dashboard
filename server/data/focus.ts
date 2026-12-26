@@ -2,9 +2,10 @@
 // its count and the voice leave out a project the user unchecked. Every project is
 // watched until unchecked, a new one too, so what is kept is the unchecked
 // ones, in `data/focus.json`; "watch all" empties it.
+import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
 
-const PATH = new URL('../../data/focus.json', import.meta.url).pathname;
+const PATH = join(import.meta.dirname, '../../data/focus.json');
 
 export class Focus {
   private ignored = new Set(readJson<{ ignored: string[] }>(PATH, { ignored: [] }).ignored.map((repo) => repo.toLowerCase()));

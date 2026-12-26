@@ -39,7 +39,7 @@ const ssh = (host, command, input) => run('ssh', ['-o', 'BatchMode=yes', '-o', '
 // line 1 the tree of all its files (the record's unit), line 2 its HEAD's tree,
 // line 3 the record, then `git ls-files -s -z` (mode, blob, path) of every file.
 // A copy of the index takes the files in (`add -A`), so the real one is never touched.
-const STATE = 'set -e; t=$(mktemp); cp "$(git rev-parse --git-path index)" "$t" 2>/dev/null || true;'
+const STATE = 'set -e; t=$(mktemp); cp -p "$(git rev-parse --git-path index)" "$t" 2>/dev/null || true;'
   + ' GIT_INDEX_FILE=$t git add -A; GIT_INDEX_FILE=$t git write-tree; git rev-parse "HEAD^{tree}";'
   + ' cat "$(git rev-parse --git-path dev-sync-last)" 2>/dev/null || echo; GIT_INDEX_FILE=$t git ls-files -s -z; rm -f "$t"';
 const RECORD = (tree) => `echo ${tree} > "$(git rev-parse --git-path dev-sync-last)"`;
@@ -67,15 +67,20 @@ function checkouts() {
 }
 
 let failed = false;
-for (const host of hosts) {
+function sync(host) {
   let restart = false;
   let lockChanged = false;
   for (const { dir, at } of checkouts()) {
     const there = `cd "$HOME"/${quote(at)} &&`;
+    if (dir !== APP && !String(ssh(host, `[ ! -d "$HOME"/${quote(at)} ] || echo there`)).trim()) {
+      console.log(`dev-sync: ${host} has no ~/${at}: not sent`);
+      continue;
+    }
     const here = parse(run('sh', ['-c', STATE], { cwd: dir }));
     const peer = parse(ssh(host, `${there} ${STATE}`));
     if (peer.tree === here.tree) {
       ssh(host, `${there} ${RECORD(here.tree)}`);
+      run('sh', ['-c', RECORD(here.tree)], { cwd: dir });
       continue;
     }
     if (peer.record ? peer.tree !== peer.record : peer.tree !== peer.head) {
@@ -103,5 +108,9 @@ for (const host of hosts) {
     ssh(host, `exec "$SHELL" -lic ${quote(`cd "$HOME"/${app} && ${lockChanged ? 'npm ci --silent && ' : ''}GHD_DEV_SYNC= bash restart.sh`)} </dev/null`);
     console.log(`dev-sync: ${host} restarted`);
   }
+}
+// One machine that is asleep does not keep the others from their update.
+for (const host of hosts) {
+  try { sync(host); } catch (err) { console.error(`dev-sync: ${host} was not synced: ${err.message}`); failed = true; }
 }
 if (failed) process.exit(1);

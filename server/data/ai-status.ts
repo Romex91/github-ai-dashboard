@@ -5,7 +5,7 @@ import { readCacheEntry, writeCacheEntry, hashPrompt, type CacheEntry } from './
 import { fetchIssueDetails, fetchPRSummary, fetchPRPromptData } from './github-api.ts';
 import { checkDivergence } from './repo-scan.ts';
 import { guarded, prompts } from './prompts.ts';
-import { happeningsOf, type DatedDetails, type Me } from './happenings.ts';
+import { FAILED, happeningsOf, namesMe, standing, type DatedDetails, type Me } from './happenings.ts';
 import { models } from './models.ts';
 import { rememberSent, sentSubject } from './sent-prompts.ts';
 import { rowKey, type AiVerdict, type CiState, type CommentStamp, type DashItem, type DivergeStatus, type FailingCheck, type PromptId, type Section } from '../../shared/types.ts';
@@ -68,7 +68,7 @@ function buildTimeline(d: Details): string[] {
   });
 }
 
-/** How the prompt names the list a row came from. */
+/** How the prompt names the list a row came from; what I opened is mine in every list. */
 const SECTION_TYPE: Partial<Record<Section, string>> = {
   mine: 'My PR', review: 'Review requested from me', mentioned: 'Mentioned in this PR', 'commented-pr': 'I commented on this PR',
   'assigned-issue': 'Assigned to me', 'mentioned-issue': 'Mentioned in this issue', 'created-issue': 'Created by me', 'commented-issue': 'I commented on this issue',
@@ -168,7 +168,8 @@ function buildContextForPR(pr: DashItem, d: Details, me: Me): string {
 
   // Reviewers whose every comment sits in an outdated thread, and who have not approved.
   const reviewComments: any[] = d.reviewComments || [];
-  const commenters = new Set<string>(reviewComments.map((rc) => rc.user?.login).filter(Boolean));
+  // Its author answers there and reviews nothing: 9 of 16 judgements asked them for a review (2026-12-25).
+  const commenters = new Set<string>(reviewComments.map((rc) => rc.user?.login).filter((login) => login && login !== (d.author?.login || pr.author)));
   const withLiveComment = new Set<string>(reviewComments.filter((rc) => !rc.isOutdated).map((rc) => rc.user?.login));
   const needReReview = [...commenters].filter((login) => !withLiveComment.has(login) && reviewState.get(login) !== 'APPROVED');
 
@@ -177,7 +178,7 @@ function buildContextForPR(pr: DashItem, d: Details, me: Me): string {
     `Repo: ${pr.repo}`,
     `Author: @${d.author?.login || pr.author || 'unknown'}`,
     myTeams(pr, d, me),
-    `Type: ${SECTION_TYPE[pr.section] || 'Unknown'}`,
+    `Type: ${pr.answered ? SECTION_TYPE.mine : SECTION_TYPE[pr.section] || 'Unknown'}`,
     pr.state ? `PR State: ${pr.state}` : null,
     `Draft: ${d.isDraft || false}`,
     `Review decision: ${d.reviewDecision || 'NONE'} (reflects branch protection rules — REVIEW_REQUIRED means approval requirements are NOT yet met)`,
@@ -207,7 +208,7 @@ function buildContextForIssue(issue: DashItem, d: Details): string {
   return [
     `Title: ${issue.title}`,
     `Repo: ${issue.repo}`,
-    `Type: ${SECTION_TYPE[issue.section] || 'Unknown'}`,
+    `Type: ${issue.answered ? SECTION_TYPE['created-issue'] : SECTION_TYPE[issue.section] || 'Unknown'}`,
     `Labels: ${labelsOf(d)}`,
     `Assignees: ${(d.assignees || []).map((a: any) => a.login).join(', ') || 'none'}`,
     `Days since last update: ${issue.days}`,
@@ -310,7 +311,7 @@ export function haikuFrame(id: PromptId, slot: string, of?: HaikuData): string {
  * 404)`, and that one has to be reported. The two differ only in that string.
  */
 async function checkoutDivergence(item: DashItem): Promise<DivergeStatus | null> {
-  const remoteHead = await gh(['api', `repos/${item.repo}/branches/${item._checkoutBranch}`, '--jq', '.commit.sha'],
+  const remoteHead = await gh(['api', `repos/${item.repo}/branches/${encodeURIComponent(item._checkoutBranch!)}`, '--jq', '.commit.sha'],
     { reason: `remote HEAD: ${item.repo}#${item._checkoutBranch}` })
     .then((s) => s.trim() || null, (err: Error) => { if (!/Branch not found/.test(err.message)) throw err; return null; });
   if (!remoteHead) return item._checkoutDivergeStatus ?? null;
@@ -344,6 +345,20 @@ function ciState(rollup: any[], failing: number): CiState {
     ? ['PENDING', 'EXPECTED'].includes((c.state || '').toUpperCase())
     : (c.status || '').toUpperCase() !== 'COMPLETED'));
   return running ? 'pending' : 'passing';
+}
+
+/** What GitHub said about an item in the last minute: a thread listed in two tabs is two rows, and one read (CLAUDE.md, "GitHub calls"). */
+const heard = new Map<string, { at: number; section: Section; said: Promise<any> }>();
+function readOnce<T>(item: DashItem, read: () => Promise<T>): Promise<T> {
+  const key = `${item.html_url} ${item.updated_at}`, now = Date.now();
+  for (const [each, { at }] of heard) if (now - at > 60_000) heard.delete(each);
+  const had = heard.get(key);
+  // The same row again wants news: a push, a refresh pressed.
+  if (had && had.section !== item.section) return had.said;
+  // A read that failed is no answer: the next row asks again.
+  const said = read().then((found) => found, (err: Error) => { heard.delete(key); throw err; });
+  heard.set(key, { at: now, section: item.section, said });
+  return said;
 }
 
 /** The questions being asked now, by cache key: two rows with the same question share one answer. */
@@ -381,26 +396,19 @@ export async function judgeItem(item: DashItem, me: Me, listed: (url: string) =>
   let headRefOid: string | null = null;
   let failing: FailingCheck[] = [];
   let ci: CiState = 'none';
-  let iResponded = false;
   if (item.isIssue) {
-    details = await fetchIssueDetails(item.repo, item.number);
+    details = await readOnce(item, () => fetchIssueDetails(item.repo, item.number));
   } else {
-    const [summary, promptData] = await Promise.all([
+    const [summary, promptData] = await readOnce(item, () => Promise.all([
       fetchPRSummary(item.repo, item.number),
       fetchPRPromptData(item.repo, item.number),
-    ]);
+    ]));
     details = { ...summary, ...promptData };
     branch = summary.headRefName || '';
     headRefOid = summary.headRefOid || null;
-    const rollup: any[] = summary.statusCheckRollup || [];
-    failing = rollup.filter((c) => ['FAILURE', 'ERROR', 'TIMED_OUT'].includes((c.conclusion || c.state || c.status || '').toUpperCase()));
+    const rollup: any[] = standing(summary.statusCheckRollup || []);
+    failing = rollup.filter((c) => FAILED.includes((c.conclusion || c.state || c.status || '').toUpperCase()));
     ci = ciState(rollup, failing.length);
-    if (item.section === 'mentioned') {
-      const mine = (xs: any[], pick: (x: any) => string | undefined) => xs.some((x) => pick(x) === ghUsername);
-      iResponded = mine(summary.comments || [], (c) => c.author?.login)
-        || mine(summary.reviews || [], (r) => r.author?.login)
-        || mine(promptData.reviewComments || [], (rc) => rc.user?.login);
-    }
   }
 
   // Who, where and what ride along with when: the notifications list each
@@ -439,7 +447,8 @@ export async function judgeItem(item: DashItem, me: Me, listed: (url: string) =>
   };
   const entry = readCacheEntry(cacheKey) ?? await coalesce(asking, cacheKey, ask);
 
-  // `RESPONDED.` wins over whatever claude said, once I have replied.
+  // `RESPONDED.` wins over whatever claude said once I have replied, until someone names me again.
+  const iResponded = item.section === 'mentioned' && !item.isIssue && commentStamps.findLast((stamp) => stamp.by === ghUsername || namesMe(stamp.body, me))?.by === ghUsername;
   const responded = iResponded && !entry.statusText.startsWith('RESPONDED.');
   const statusText = responded ? 'RESPONDED. ' + entry.statusText : entry.statusText;
   const statusClass = responded ? 'good' : entry.statusClass;

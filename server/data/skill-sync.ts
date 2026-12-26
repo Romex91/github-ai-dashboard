@@ -130,10 +130,12 @@ function holds(text: string[], run: string[]): boolean {
 async function gitHunks(left: string, right: string): Promise<{ at: number; size: number; to: number; toSize: number }[]> {
   const dir = join(tmpdir(), `skill-hunks-${randomBytes(6).toString('hex')}`);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'left'), left);
-  writeFileSync(join(dir, 'right'), right);
+  // Each ends its last line: without that newline git calls the line changed, and "both" wrote it twice.
+  const ended = (text: string): string => (!text || text.endsWith('\n') ? text : `${text}\n`);
+  writeFileSync(join(dir, 'left'), ended(left));
+  writeFileSync(join(dir, 'right'), ended(right));
   // Exit 1 is "they differ", which is the point; above that, it failed.
-  const out = await runOn(HERE, `cd ${shq(dir)} && { git diff --no-index --no-color --patience -U0 left right; code=$?; [ $code -le 1 ] || exit $code; }`, { reason: 'split two copies of a skill file into hunks' });
+  const out = await runOn(HERE, `cd ${shq(dir)} && { git diff --no-index --no-ext-diff --no-color --patience -U0 left right; code=$?; [ $code -le 1 ] || exit $code; }`, { reason: 'split two copies of a skill file into hunks' });
   rmSync(dir, { recursive: true });
   return [...out.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map(([, a, b, c, d]) => {
     const size = b === undefined ? 1 : Number(b);
@@ -370,8 +372,9 @@ export class SkillSync {
     const out = await runOn(machine, script, { reason: 'read skill files' });
     const contents = new Map<string, Buffer>();
     for (const part of out.split('@@FILE ').slice(1)) {
-      const end = part.indexOf('\n');
-      contents.set(paths[Number(part.slice(0, end))]!, Buffer.from(part.slice(end + 1), 'base64'));
+      // No line after the last mark: that file is empty (runCmd trims). Read as file 0, it emptied another file of the skill.
+      const [at = '', ...body] = part.split('\n');
+      contents.set(paths[Number(at)]!, Buffer.from(body.join(''), 'base64'));
     }
     return contents;
   }
@@ -641,8 +644,8 @@ GHD_PACKED`;
       const there = this.scans.get(host)!.get(skill)!;
       merges.set(skill, difference.files.map((file, k) => {
         const text = resolved(parts[k]!, picks[k]!);
-        // Emptied, where one side never had it: the file goes, rather than stays as an empty one.
-        const gone = text === '' && (!here.has(file.path) || !there.has(file.path));
+        // Emptied by a pick, where one side never had it: the file goes, rather than stays as an empty one. One that is empty itself stays.
+        const gone = text === '' && counts[k]! > 0 && (!here.has(file.path) || !there.has(file.path));
         return { path: file.path, bytes: gone ? null : Buffer.from(text), mode: (here.get(file.path) ?? there.get(file.path))!.mode, mtime: Math.floor(Date.now() / 1000) };
       }));
     }

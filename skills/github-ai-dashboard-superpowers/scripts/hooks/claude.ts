@@ -29,6 +29,8 @@ function run(prompt: string, system: string, what: string, schema?: object): Pro
       env: { ...process.env, PATH: `${process.env.HOME}/.local/bin:${process.env.PATH ?? ''}`, GHD_STOP_HOOK: what, DISABLE_AUTOUPDATER: '1' },
       timeout: 200_000,
     }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+    // claude gone before it read all of a long prompt: its exit, above, says why. Unheard, this error ends the hook.
+    child.stdin!.on('error', () => {});
     child.stdin!.end(prompt);
   });
 }

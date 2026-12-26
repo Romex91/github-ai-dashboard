@@ -74,7 +74,7 @@ export function badDialog(id: AnyPromptId, title: string, guesser: ModelPick, qu
 export const BAD_CSS = `
         .prompt-bad { cursor:pointer;color:#8b949e;font-size:10px;border:1px solid #30363d;border-radius:4px;padding:0 4px;user-select:none; }
         .prompt-bad:hover { color:#f85149;border-color:#f85149; }
-        .bad-modal { width:min(760px,96vw); }
+        .bad-modal { box-sizing:border-box;width:min(760px,90vw); }
         .bad-modal .prompt-draft { flex:none; }
         .bad-modal .prompt-draft textarea { min-height:140px; }
         .bad-answer { white-space:pre-wrap;max-height:30vh;overflow:auto;margin:4px 0 8px;padding:8px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:12px; }

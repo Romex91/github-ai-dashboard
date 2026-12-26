@@ -10,33 +10,44 @@
 // this module says whether to ask, and does what the answer says. Only when VS
 // Code is installed, and only where the user has not set the key themselves —
 // their own value is never replaced.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser';
-import { readJson, writeJson } from '../lib/json-file.ts';
+import { readJson, writeJson, writeText } from '../lib/json-file.ts';
 
 const KEY = 'terminal.integrated.tabs.title';
 const VALUE = '${sequence}';
 
 
 /** "No thanks" is remembered here, so the dialog asks once. */
-const ANSWER = new URL('../../data/vscode-tab-title.json', import.meta.url).pathname;
+const ANSWER = join(import.meta.dirname, '../../data/vscode-tab-title.json');
 
 /** VS Code's user settings. */
 const SETTINGS = join(process.platform === 'darwin' ? join(homedir(), 'Library', 'Application Support') : join(homedir(), '.config'), 'Code', 'User', 'settings.json');
 
-/** VS Code is installed, and its settings lack the key. */
+/** VS Code is installed, and its settings lack the key. Settings that do not parse (empty, or in the middle of an edit) are left alone: nothing is offered, the terminals open, and `settingsMistake` tells the user. */
 function missing(vscode: boolean): boolean {
-  return vscode && (!existsSync(SETTINGS) || !(KEY in (read(SETTINGS) as object)));
+  if (!vscode) return false;
+  if (!existsSync(SETTINGS)) return true;
+  const settings = read(SETTINGS);
+  return settings !== null && !(KEY in settings);
 }
 
-/** The settings, comments and all. A file that does not parse throws: writing into it could only make it worse. */
-function read(file: string): unknown {
+/** The settings, comments and all. Null for a file that does not parse: writing into it could only make it worse. */
+function read(file: string): object | null {
   const errors: ParseError[] = [];
   const data = parse(readFileSync(file, 'utf8'), errors, { allowTrailingComma: true });
-  if (errors.length) throw new Error(`${file} does not parse (error ${errors[0]!.error} at offset ${errors[0]!.offset}); not touching it.`);
-  return data ?? {};
+  return errors.length ? null : (data as object | undefined) ?? {};
+}
+
+/** What is wrong with VS Code's settings file, in words for the user; null when it can be read, or need not be. */
+export function settingsMistake(vscode: boolean): string | null {
+  if (!vscode || !existsSync(SETTINGS) || readJson<{ declined?: boolean }>(ANSWER, {}).declined) return null;
+  const text = readFileSync(SETTINGS, 'utf8');
+  const errors: ParseError[] = [];
+  parse(text, errors, { allowTrailingComma: true });
+  return errors.length ? `VS Code's settings file has a mistake near line ${text.slice(0, errors[0]!.offset).split('\n').length}: ${SETTINGS}` : null;
 }
 
 /** Whether the dialog offers to set the tab title; false once answered either way. */
@@ -50,9 +61,8 @@ export function setTabTitle(vscode: boolean): void {
   const text = existsSync(SETTINGS) ? readFileSync(SETTINGS, 'utf8') : '{}';
   // First in the object: appended last, the formatter reflows the value before it.
   const edits = modify(text, [KEY], VALUE, { getInsertionIndex: () => 0, formattingOptions: { insertSpaces: true, tabSize: 4 } });
-  // In place, not renamed over: a settings file is often a link into a dotfiles repository.
-  mkdirSync(dirname(SETTINGS), { recursive: true });
-  writeFileSync(SETTINGS, applyEdits(text, edits));
+  // Through its real path: a settings file is often a link into a dotfiles repository.
+  writeText(existsSync(SETTINGS) ? realpathSync(SETTINGS) : SETTINGS, applyEdits(text, edits));
 }
 
 /** The user said no thanks. */

@@ -7,18 +7,21 @@
 //   node bin/install-skills.mjs
 //
 // Exits 1 when any machine failed; each failure is printed with its reason.
+import { join } from 'node:path';
 import { AgentSetup } from '../server/data/agent-setup.ts';
 import { SshHosts } from '../server/data/ssh-hosts.ts';
 import { SkillInstaller } from '../server/data/skill-install.ts';
 
-const dir = new URL('../data/', import.meta.url).pathname;
-const setup = new AgentSetup(dir);
-if (setup.wanted() !== true) {
-  console.error('The agent skills are not switched on for this dashboard (data/agent-setup.json): nothing to install.');
+const dir = join(import.meta.dirname, '../data/');
+const hosts = new SshHosts(dir).connected();
+const setup = new AgentSetup(dir, hosts);
+const choice = setup.choice();
+if (!choice?.skills && !choice?.vscode) {
+  console.error('Nothing is ticked to be installed by this dashboard (data/agent-setup.json).');
   process.exit(1);
 }
-const skills = new SkillInstaller(() => setup.wanted());
-const machines = [null, ...new SshHosts(dir).connected()];
+const skills = new SkillInstaller((host) => setup.wantedOn(host, true), (host, on) => setup.placed(host, on));
+const machines = [null, ...(choice.hosts ? hosts : [])];
 await Promise.all(machines.map((host) => skills.ensure(host)));
-for (const host of machines) console.log(`${host ?? 'this machine'}: ${skills.state(host)}`);
-process.exit(machines.every((host) => skills.state(host) === 'installed') ? 0 : 1);
+for (const host of machines) console.log(`${host ?? 'this machine'}: ${skills.state(host) === 'done' ? 'installed' : skills.state(host)}`);
+process.exit(machines.every((host) => skills.state(host) === 'done') ? 0 : 1);

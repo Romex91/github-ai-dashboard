@@ -3,7 +3,7 @@
 // `report help` prints how; HELP below is that text.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
 import { createHash, randomBytes } from 'node:crypto';
@@ -66,12 +66,34 @@ SCREENSHOTS — one per side, in the sides' order, for every kind of report
          Best --under the screenshots it leads to.
 
 SCREENCASTS — a video per side, played side by side, lined up by the reproduction steps
+  report film --report r --steps film.mjs --url http://localhost:4101 --url http://localhost:4102 --outcomes "Old name, New name"
+         films every side at once in headless Chrome, one --url per side, and adds the steps and the videos.
+         film.mjs holds the steps, each in the words the user reads, with what does it:
+           export default {
+             'Open Profile settings': (page) => page.click('text=Settings'),
+             'Rename the cat to Mina': async (page) => { await page.click('#name'); await page.type('Mina'); await page.press('Enter'); },
+           };
+         page: goto(path) reload() click(target) hover(target) drag(target, dx, dy) type(text) press('Control+a')
+         wait(target or ms) evaluate(fn, ...args), and page.side, counted from 1. A target is a CSS selector or
+         'text=words on it'; every call waits until it can be clicked. Each side opens its --url before the first step.
+         The file is Node: a step may run a command or change a file too.
+         [--size 1400x800] [--title "…"]; film one side again: --side 2 --url …
+         A step that fails names itself and the picture of what the page showed, and the report stays as it was.
+  Not a web page (a desktop app, a phone)? Record it yourself, side by side with the steps:
   report steps --report r --step "Open Profile settings" --step "Click Save" --outcomes "…"   first: the steps every side follows
-  report record-side --report r --side 1          then start the video in your browser
+  report record-side --report r --side 1          then start the video in your recorder
   report step --report r --side 1 --step "Click Save"     BEFORE each step, then do it: the next step, word for word
-  report record-side --report r --side 1 --video <the file browser_stop_video saved>
+  report record-side --report r --side 1 --video <the file it saved>
          then side 2, the same way. A step out of order or in other words is refused
          [--title "…"] on the first record-side names the section (default Screencast)
+  Then mark what differs, as on screenshots. Required: an arrow on every side, on the last picture of its video.
+  The page shows the marks once that picture is reached, so end the steps where the difference shows.
+  report mark --report r --section s1 --label "The cat's name"
+         --target-side 1 --target-x 320 --target-y 88 --target-note "still Tom" --target-color red
+         --target-side 2 --target-x 320 --target-y 88 --target-note "now Mina" --target-color green
+         red where the problem shows, green where it is right
+         x and y are pixels of that last picture, saved as a .png by film and record-side --video, which name the file.
+         One label --position above and one below. Filmed again, a screencast is marked again
 
 UNDER ANOTHER SECTION
   --under s1 on any command that adds a section (screenshots, console, code, move,
@@ -178,7 +200,8 @@ class Refused extends Error {}
 const refuse = (msg) => { throw new Refused(msg); };
 const cannot = (msg) => { process.stderr.write(`report: ${msg}\n`); process.exit(2); };
 
-const git = (args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
+if (spawnSync('sh', [join(HERE, 'dashboard-only'), 'report'], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) process.exit(1);
+const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 1 << 28 });
 const gitOk = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
 if (gitOk.status !== 0) cannot('not inside a git checkout');
 const TOP = gitOk.stdout.trim();
@@ -361,8 +384,9 @@ const FLAGS = {
   option: { one: ['report', 'letter', 'name', 'summary', 'color'], bool: ['recommended'] },
   screenshots: { one: ['report', 'under', 'title', 'crop-top', 'crop-height'], many: ['image'] },
   console: { one: ['report', 'under', 'title', 'command'], many: ['output-file'] },
-  mark: { one: ['report', 'section', 'label', 'color', 'position', 'ring-radius'], many: ['target-screenshot', 'target-option', 'target-x', 'target-y', 'target-note', 'target-color', 'target-line-containing'] },
+  mark: { one: ['report', 'section', 'label', 'color', 'position', 'ring-radius'], many: ['target-screenshot', 'target-side', 'target-option', 'target-x', 'target-y', 'target-note', 'target-color', 'target-line-containing'] },
   steps: { one: ['report', 'under', 'title', 'outcomes'], many: ['step'] },
+  film: { one: ['report', 'steps', 'outcomes', 'title', 'size', 'side'], many: ['url'] },
   'record-side': { one: ['report', 'side', 'video', 'title'] },
   step: { one: ['report', 'side', 'step'] },
   code: { one: ['report', 'under', 'file', 'old-file', 'old-version', 'new-version', 'add-to-section', 'title', 'algorithm'], many: ['option-version', 'changed-in'] },
@@ -477,7 +501,29 @@ function load(slug) {
   }
   return r;
 }
-function save(slug, r) { writeFileSync(join(dirOf(slug), 'report.json'), JSON.stringify(r, null, 1) + '\n'); }
+/** Holds `slug` for this process until it ends: two commands at once read one report, and the later one dropped the other's section. A dead holder's lock is taken over. */
+function hold(slug) {
+  const lock = join(dirOf(slug), 'lock'), mine = `${lock}.${process.pid}`;
+  const holder = () => { try { return readFileSync(lock, 'utf8'); } catch (err) { if (err.code !== 'ENOENT') throw err; return ''; } };
+  // Written aside and linked into place: a lock is never seen without its holder's pid.
+  writeFileSync(mine, String(process.pid));
+  for (;;) {
+    try { linkSync(mine, lock); break; }
+    catch (err) { if (err.code !== 'EEXIST') throw err; }
+    const pid = holder();
+    // Looked at again before it goes: meanwhile another command may have taken the dead one's place.
+    if (pid && spawnSync('kill', ['-0', pid]).status !== 0 && holder() === pid) rmSync(lock, { force: true });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+  rmSync(mine);
+  process.on('exit', () => rmSync(lock, { force: true }));
+}
+/** In one step: a command that reads the report meanwhile finds the one before or this one, never half of it. */
+function save(slug, r) {
+  const file = join(dirOf(slug), 'report.json'), next = `${file}.${process.pid}`;
+  writeFileSync(next, JSON.stringify(r, null, 1) + '\n');
+  renameSync(next, file);
+}
 function section(r, id, type) {
   if (!id) refuse(`--section is missing: one of ${r.sections.map((x) => `${x.id} (${x.type})`).join(', ') || 'none yet'}`);
   const s = r.sections.find((x) => x.id === id);
@@ -635,7 +681,7 @@ function diffOf(oldText, newText, align = {}) {
   writeFileSync(join(dir, 'a'), oldText); writeFileSync(join(dir, 'b'), newText);
   const how = [...(align.algorithm ? [`--diff-algorithm=${align.algorithm}`] : []), ...(align.anchors || []).map((a) => `--anchored=${a}`)];
   // --no-index exits 1 when the files differ: that is the answer, not a failure.
-  const r = spawnSync('git', ['diff', '--no-index', '--no-color', '-U3', ...how, join(dir, 'a'), join(dir, 'b')], { encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnSync('git', ['diff', '--no-index', '--no-ext-diff', '--no-color', '-U3', ...how, join(dir, 'a'), join(dir, 'b')], { encoding: 'utf8', maxBuffer: 1 << 30 });
   rmSync(dir, { recursive: true, force: true });
   if (r.status !== 0 && r.status !== 1) cannot(`git diff failed: ${r.stderr}`);
   const at = r.stdout.indexOf('\n@@');
@@ -776,7 +822,7 @@ function optionsFile(f) {
 function codeFile(f) {
   f.hides ||= [];
   const [oldText, newText] = texts(f);
-  if (!oldText && !newText) refuse(`${f.path}: no such file in ${f.from} or ${f.to}`);
+  if (!oldText && !newText && !existsSyncAt(f.oldPath || f.path, f.from) && !existsSyncAt(f.path, f.to)) refuse(`${f.path}: no such file in ${f.from} or ${f.to}`);
   const all = hunks(diffOf(oldText, newText, f.align));
   // A moved file with the same content is shown folded; any other file with no difference is a mistake.
   if (!all.length && !f.oldPath) refuse(`${f.path}: no difference between ${f.from} and ${f.to}; remove it (report remove --part …) or pick other versions`);
@@ -855,9 +901,9 @@ function markdownOf(r) {
   const names = sideNames(r);
   const colors = r.kind === 'decision' ? r.options.map((o) => o.color) : r.sides.map((x) => x.color);
   const tick = (i) => (colors[i] === 'green' ? ' ✓' : colors[i] === 'red' ? ' ✗' : '');
-  /** One mark or note: its label, then what each side shows there. */
-  const mark = (label, bySide) => `- **${label}:** ${bySide.filter(([, note]) => note).map(([i, note]) => `${names[i]}: ${note}`).join('; ')}`;
-  const marks = (s) => (s.annotations || []).map((m) => mark(m.label, m.targets.map((t) => [t.shot, t.note])));
+  /** One mark or note: its label, then what each side shows there and its arrow's color, as the page draws it. */
+  const mark = (m, bySide) => `- **${m.label}:** ${bySide.filter(([, end]) => end?.note).map(([i, end]) => `${names[i]}: ${end.note} (${end.color ?? m.color ?? colors[i]} arrow)`).join('; ')}`;
+  const marks = (s) => (s.annotations || []).map((m) => mark(m, m.targets.map((t) => [t.shot, t])));
   const fence = (text) => `\`\`\`\n${String(text).trimEnd()}\n\`\`\``;
   const delta = (v, first, unit) => {
     const decimals = Math.max(...[v, first].map((n) => (String(n).split('.')[1] || '').length));
@@ -883,14 +929,14 @@ function markdownOf(r) {
       const list = r.sections.find((x) => x.id === s.follows)?.steps || [];
       const secs = (x, k) => (((k + 1 < x.marks.length ? x.marks[k + 1].at : x.ended) - x.marks[k].at) / 1000).toFixed(1);
       return ['_A video per side, played side by side, each step stretched to the same length. How long each step really took:_',
-        list.map((step, k) => `- ${step}: ${s.sides.map((x, i) => `${names[i]} ${x?.video ? `${secs(x, k)} s` : 'not recorded'}`).join('; ')}`).join('\n')];
+        list.map((step, k) => `- ${step}: ${s.sides.map((x, i) => `${names[i]} ${x?.video ? `${secs(x, k)} s` : 'not recorded'}`).join('; ')}`).join('\n'), ...marks(s)];
     }
     if (s.type === 'steps') return [s.steps.map((step, i) => `${i + 1}. ${step}`).join('\n'), s.outcomes.map((o, i) => `- **${names[i]}:** ${o}${tick(i)}`).join('\n')];
     if (s.type === 'custom') return [`_You asked: “${s.asked}”_`, s.text ?? '_(see the report)_'];
     if (s.type === 'measure') return [`Measured: ${s.how}`, s.rows.map((row) => `- ${row.label}: ${row.values.map((v, i) => `${names[i]} ${v}${s.unit ? ` ${s.unit}` : ''}${i ? `, ${delta(v, row.values[0], s.unit)}` : ''}`).join('; ')}`).join('\n')];
     // The lines themselves, as the page shows them: a judge given only the file name calls the section empty.
-    if (s.type === 'code') return s.files.map((f) => [`- \`${f.path}\``, ...codeText(f), ...(f.annotations || []).map((n) => `  ${mark(n.label,
-      n.targets ? n.targets.map((t) => [t.side, t.note]) : [[0, n.left?.note], [1, n.right?.note]])}`)].join('\n'));
+    if (s.type === 'code') return s.files.map((f) => [`- \`${f.path}\``, ...codeText(f), ...(f.annotations || []).map((n) => `  ${mark(n,
+      n.targets ? n.targets.map((t) => [t.side, t]) : [[0, n.left], [1, n.right]])}`)].join('\n'));
     return [];
   };
   const out = [`## ${r.title}`, `**Problem:** ${r.problem}`];
@@ -917,7 +963,7 @@ function build(slug, r) {
   if (at < 0) cannot('assets/report.html has no report data block');
   const start = template.indexOf('>', at) + 1, end = template.indexOf('</script>', start);
   const draft = join(dirOf(slug), 'draft.html');
-  writeFileSync(draft, template.slice(0, start) + '\n' + JSON.stringify(data).replace(/<\//g, '<\\/') + '\n' + template.slice(end));
+  writeFileSync(draft, template.slice(0, start) + '\n' + JSON.stringify(data).replace(/</g, '\\u003c') + '\n' + template.slice(end));
   return { draft, data };
 }
 
@@ -973,9 +1019,12 @@ function rules(r) {
     if (s.type === 'screencast') {
       const list = r.sections.find((x) => x.id === s.follows)?.steps || [];
       s.sides.forEach((x, i) => {
-        if (!x?.video) out.push(`${s.id}: side ${i + 1} (${sideNames(r)[i]}) has no video: report record-side --report ${r.slug} --side ${i + 1}, the steps, then --video`);
-        else if (x.marks.map((m) => m.step).join('\n') !== list.join('\n')) out.push(`${s.id}: side ${i + 1} was recorded with other steps than the report's now: record it again (report record-side --report ${r.slug} --side ${i + 1})`);
+        if (!x?.video) out.push(`${s.id}: side ${i + 1} (${sideNames(r)[i]}) has no video: report film --report ${r.slug} (report help)`);
+        else if (x.marks.map((m) => m.step).join('\n') !== list.join('\n')) out.push(`${s.id}: side ${i + 1} was recorded with other steps than the report's now: film it again (report film --report ${r.slug} --side ${i + 1} --url … --steps …)`);
       });
+      // The user, 2026-12-26: "I don't see the difference, screencast tool should require a mandatory diff annotation".
+      const bare = s.sides.map((_, i) => i).filter((i) => !(s.annotations || []).some((x) => x.targets.some((t) => t.shot === i)));
+      if (bare.length && s.sides.every((x) => x?.video)) out.push(`${s.id} "${s.title}": nothing marks the difference on ${bare.map((i) => `side ${i + 1} (${sideNames(r)[i]})`).join(', ')}: report mark --report ${r.slug} --section ${s.id} --label "…" with a --target-side for every side, on the last picture of its video (${bare.map((i) => join(dirOf(r.slug), lastPicture(r.slug, s.sides[i].video))).join(', ')})`);
     }
     if (s.type === 'steps' && s.outcomes.length !== n) out.push(`${s.id} has ${s.outcomes.length} outcomes and the report ${n} sides: remove it (report remove --report ${r.slug} --part ${s.id}) and add it again with one outcome per side`);
     if (s.type === 'code') s.files.forEach((f, i) => {
@@ -994,6 +1043,8 @@ function point(what, x, y, note) {
 function inside(slug, s, shotIndex, p, what) {
   // A terminal drawn in text is 390 px wide and as tall as its lines take in the page: only its width is known here.
   const shot = s.shots[shotIndex], size = shot.image ? pngSize(slug, shot.image) : { w: 390, h: Infinity };
+  const top = shot.crop?.top ?? 0, bottom = shot.crop ? top + shot.crop.height : Infinity;
+  if (p.x < 0 || p.y < top || p.y > bottom) refuse(`${what} at ${p.x},${p.y} is outside what screenshot ${shotIndex + 1} shows${shot.crop ? `: rows ${top} to ${bottom} of the whole picture` : ''}`);
   if (size && (p.x > size.w || p.y > size.h)) refuse(`${what} at ${p.x},${p.y} is outside screenshot ${shotIndex + 1}, which is ${shot.image ? `${size.w}x${size.h}` : `${size.w} px wide`}`);
 }
 
@@ -1045,43 +1096,58 @@ const COMMANDS = {
     return made;
   },
   mark(a, r, slug) {
-    const s = section(r, a.one('section'));
-    if (s.type !== 'shots') refuse(`${s.id} is a ${s.type} section: marks go on screenshots (on code: report note)`);
+    const s = section(r, a.one('section')), cast = s.type === 'screencast';
+    if (s.type !== 'shots' && !cast) refuse(`${s.id} is a ${s.type} section: marks go on screenshots and screencasts (on code: report note)`);
+    if (cast && !s.sides.every((x) => x?.video)) refuse(`${s.id}: record every side first; marks go on the last picture of each`);
+    // Where the marks are measured: the screenshots, or the last picture of each side's video.
+    const pictures = cast ? s.sides.map((x) => ({ image: lastPicture(slug, x.video) })) : s.shots, end = cast ? 'target-side' : 'target-screenshot', most = cast ? 1 : 2;
+    if (a.has(cast ? 'target-screenshot' : 'target-side')) refuse(`${s.id} is a ${cast ? 'screencast: --target-side' : 'screenshots section: --target-screenshot'} says which side an arrow ends on`);
     s.annotations ||= [];
     const label = drawn('--label', need('--label', a.one('label')), 23);
-    if (a.has('target-line-containing') || a.has('target-option')) refuse(`${s.id} is a screenshots section: --target-option and --target-line-containing are for code (report note); a screenshot takes --target-screenshot, --target-x and --target-y`);
+    if (a.has('target-line-containing') || a.has('target-option')) refuse(`${s.id} is a screenshots section: --target-option and --target-line-containing are for code (report note); a screenshot takes --target-screenshot, --target-x and --target-y (a screencast --target-side)`);
     // A pair is a triage of two: every row of screenshots takes its labels the same way.
     const count = (where) => s.annotations.filter((x) => x.at === where).length;
-    const ends = groups(a, ['target-screenshot', 'target-x', 'target-y', 'target-note'], ['target-color']);
+    const ends = groups(a, [end, 'target-x', 'target-y', 'target-note'], ['target-color']);
     // No --position: on the side its arrows are nearer to (the upper half of a screenshot: over the row), so they stay short;
     // that side full, on the other.
-    const low = ends.filter((t) => { const size = s.shots[Number(t['target-screenshot']) - 1]?.image && pngSize(slug, s.shots[Number(t['target-screenshot']) - 1].image); return size && Number(t['target-y']) > size.h / 2; }).length;
+    const low = ends.filter((t) => { const image = pictures[Number(t[end]) - 1]?.image, size = image && pngSize(slug, image); return size && Number(t['target-y']) > size.h / 2; }).length;
     const nearer = low * 2 > ends.length ? 'below' : 'above';
-    const at = a.has('position') ? a.one('position') : count(nearer) < 2 ? nearer : nearer === 'above' ? 'below' : 'above';
-    if (!['above', 'below'].includes(at)) refuse(`--position is above or below: where the label sits, over or under the ${s.shots.length} screenshots`);
-    if (count(at) >= 2) refuse(`${s.id} has two labels ${at} already, the most it takes: remove one first (report remove --report ${slug} --part ${s.id}.m…), or put it ${at === 'above' ? 'below' : 'above'}`);
+    const at = a.has('position') ? a.one('position') : count(nearer) < most ? nearer : nearer === 'above' ? 'below' : 'above';
+    if (!['above', 'below'].includes(at)) refuse(`--position is above or below: where the label sits, over or under the ${pictures.length} ${cast ? 'videos' : 'screenshots'}`);
+    if (count(at) >= most) refuse(`${s.id} has ${cast ? 'a label' : 'two labels'} ${at} already, the most it takes: remove one first (report remove --report ${slug} --part ${s.id}.m…), or put it ${at === 'above' ? 'below' : 'above'}`);
     const ring = a.has('ring-radius') ? { ring: number('--ring-radius', a.one('ring-radius')) } : {};
     const targets = ends.map((t, i) => {
-      const shot = number(`--target-screenshot ${i + 1}`, t['target-screenshot']) - 1;
-      if (!Number.isInteger(shot) || shot < 0 || shot >= s.shots.length) refuse(`arrow ${i + 1}: --target-screenshot is 1 to ${s.shots.length}, not ${t['target-screenshot']}`);
+      const shot = number(`--${end} ${i + 1}`, t[end]) - 1;
+      if (!Number.isInteger(shot) || shot < 0 || shot >= pictures.length) refuse(`arrow ${i + 1}: --${end} is 1 to ${pictures.length}, not ${t[end]}`);
       const p = point('--target', t['target-x'], t['target-y'], t['target-note']);
-      inside(slug, s, shot, p, `--target ${i + 1}`);
+      inside(slug, { shots: pictures }, shot, p, `--target ${i + 1}`);
+      // The user, 2026-12-26: "You were supposed to mark the problematic part with red arrow and good part with green".
+      const side = (r.kind === 'decision' ? r.options : r.sides)[shot].color;
+      if (cast && t['target-color'] === undefined && !a.has('color') && side !== 'red' && side !== 'green') refuse(`arrow ${i + 1} has no color: --target-color red where the problem shows, green where it is right (grey: neither is wrong)`);
       return { shot, ...p, ...ring, ...ownColor(`--target-color ${i + 1}`, t['target-color']) };
     });
-    if (!targets.length) refuse('a label needs at least one arrow: --target-screenshot, --target-x, --target-y, --target-note');
+    if (!targets.length) refuse(`a label needs at least one arrow: --${end}, --target-x, --target-y, --target-note`);
     s.annotations.push({ at, label, ...ownColor('--color', a.one('color')), targets });
   },
   /** How to see it yourself, then what each side shows: a section like any other, best put --under what it leads to. */
   steps(a, r) {
     const steps = a.all('step').map((x, i) => limit(`--step ${i + 1}`, x, 38));
     if (!steps.length) refuse('give the steps, one --step each: what to open, what to click, what to type');
-    const names = sideNames(r);
-    const outcomes = need(`--outcomes: what each side shows after the last step, comma-separated: "${names.map((x) => `what ${x} shows`).join(', ')}"`, a.one('outcomes'))
-      .split(',').map((x) => x.trim());
-    onePerSide(r, outcomes.length, 'one of --outcomes per side, comma-separated, in that order (an outcome holds no comma)');
-    outcomes.forEach((x, i) => { if (!x) refuse(`--outcomes: the outcome for ${names[i]} is empty`); limit(`--outcomes, ${names[i]}`, x, 23); });
-    return addSection(r, { type: 'steps', title: a.one('title') || 'Reproduction steps', steps, outcomes });
+    return stepsSection(r, steps, a.one('outcomes'), a.one('title'));
   },
+  /** The videos `filmed` made: the steps they follow, when the report has none yet, and one per side. */
+  film(a, r, slug, { steps, sides, takes }) {
+    if (!r.sections.some((x) => x.type === 'steps')) stepsSection(r, steps, a.one('outcomes'));
+    const cast = castOf(r, a.one('title'));
+    takes.forEach(({ video, begun, ended, marks }, i) => {
+      const file = videoName('.webm');
+      writeFileSync(join(dirOf(slug), file), video);
+      cast.sides[sides[i] - 1] = { started: begun, marks, video: file, begun, ended };
+    });
+    cast.annotations = [];
+    return { ...cast.created ? cast : {}, say: `filmed side ${sides.join(' and ')}: ${takes.map((take) => `${((take.ended - take.begun) / 1000).toFixed(1)} s`).join(', ')}. Look at them in ${dirOf(slug)}.${toMark(slug, cast)}` };
+  },
+
   /**
    * A side's video: started (its steps are marked from then on), then finished with the file the browser saved.
    * The steps are the report's reproduction steps, drawn under the player; every side marks the same ones in order.
@@ -1090,7 +1156,7 @@ const COMMANDS = {
     const { cast, n, list } = castSide(a, r, true);
     if (!a.has('video')) {
       cast.sides[n - 1] = { started: Date.now(), marks: [] };
-      return { ...cast.created ? cast : {}, say: `side ${n} (${sideNames(r)[n - 1]}): recording. Start the video in your browser now (browser_start_video, then browser_video_show_actions).
+      return { ...cast.created ? cast : {}, say: `side ${n} (${sideNames(r)[n - 1]}): recording. Start the video in your recorder now (a web page: use report film instead).
 `
         + `Before each step: report step --report ${slug} --side ${n} --step "<the step>". First: "${list[0]}"` };
     }
@@ -1098,18 +1164,19 @@ const COMMANDS = {
     if (!side) refuse(`side ${n} was not started: report record-side --report ${slug} --side ${n}, then start the video`);
     if (side.marks.length < list.length) refuse(`side ${n} has ${side.marks.length} of ${list.length} steps marked; next: report step --report ${slug} --side ${n} --step "${list[side.marks.length]}"`);
     const from = resolve(a.one('video'));
-    if (!existsSync(from)) refuse(`no video at ${from}: give the file browser_stop_video saved`);
+    if (!existsSync(from)) refuse(`no video at ${from}: give the file your recorder saved`);
     if (!['.webm', '.mp4'].includes(extname(from).toLowerCase())) refuse(`${from} is not a .webm or .mp4 video`);
     // When the video began, to the millisecond: the marks are placed on it from there. Its file is saved when it stops.
     const begun = videoBegun(from);
     const ended = statSync(from).mtimeMs;
-    if (ended < side.marks.at(-1).at) refuse(`${from} was saved before the last step was marked: give the video browser_stop_video saved after these steps`);
+    if (ended < side.marks.at(-1).at) refuse(`${from} was saved before the last step was marked: give the video saved after these steps`);
     if (begun > side.marks[0].at) refuse(`side ${n}'s first step was marked before its video started: record the side again (report record-side --report ${slug} --side ${n}), start the video, then mark the steps`);
-    const video = `vid-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}${extname(from).toLowerCase()}`;
+    const video = videoName(extname(from).toLowerCase());
     copyFileSync(from, join(dirOf(slug), video));
     cast.sides[n - 1] = { ...side, video, begun, ended };
+    cast.annotations = [];
     const left = cast.sides.map((x, i) => (x?.video ? null : i + 1)).filter(Boolean);
-    return { say: `side ${n} recorded.${left.length ? ` Next: side ${left[0]}, the same steps: report record-side --report ${slug} --side ${left[0]}` : ' Every side is recorded.'}` };
+    return { say: `side ${n} recorded.${left.length ? ` Next: side ${left[0]}, the same steps: report record-side --report ${slug} --side ${left[0]}` : ` Every side is recorded.${toMark(slug, cast)}`}` };
   },
   step(a, r, slug) {
     const { cast, n, list } = castSide(a, r, false);
@@ -1321,27 +1388,88 @@ function videoBegun(file) {
   for (let i = 0; i < head.length - 11; i++) {
     if (head[i] === 0x44 && head[i + 1] === 0x61 && head[i + 2] === 0x88) return Number(head.readBigInt64BE(i + 3) / 1000000n) + Date.UTC(2001, 0, 1);
   }
-  return refuse(`${file} does not say when it began: start the video without a file name (browser_start_video), and give the file it saves`);
+  return refuse(`${file} does not say when it began: keep the name your recorder gave it, or give a .webm`);
 }
 
+/** The reproduction steps, with what each side shows after the last. */
+function stepsSection(r, steps, said, title) {
+  const names = sideNames(r);
+  const outcomes = need(`--outcomes: what each side shows after the last step, comma-separated: "${names.map((x) => `what ${x} shows`).join(', ')}"`, said)
+    .split(',').map((x) => x.trim());
+  onePerSide(r, outcomes.length, 'one of --outcomes per side, comma-separated, in that order (an outcome holds no comma)');
+  outcomes.forEach((x, i) => { if (!x) refuse(`--outcomes: the outcome for ${names[i]} is empty`); limit(`--outcomes, ${names[i]}`, x, 23); });
+  return addSection(r, { type: 'steps', title: title || 'Reproduction steps', steps, outcomes });
+}
+
+function castSideNumber(a, names) {
+  const n = number('--side', need(`--side: which side, counted from 1 (${names.map((x, i) => `${i + 1} ${x}`).join(', ')})`, a.one('side')));
+  if (!Number.isInteger(n) || n < 1 || n > names.length) refuse(`--side is 1 to ${names.length} (${names.map((x, i) => `${i + 1} ${x}`).join(', ')}), not ${n}`);
+  return n;
+}
 /** --side of a screencast: the section (made by the first record-side, with the report's steps moved under it), the side, the steps. */
 function castSide(a, r, make) {
   const names = sideNames(r);
-  const n = number('--side', need(`--side: which side, counted from 1 (${names.map((x, i) => `${i + 1} ${x}`).join(', ')})`, a.one('side')));
-  if (!Number.isInteger(n) || n < 1 || n > names.length) refuse(`--side is 1 to ${names.length} (${names.map((x, i) => `${i + 1} ${x}`).join(', ')}), not ${n}`);
-  let cast = r.sections.find((x) => x.type === 'screencast');
-  if (!cast) {
-    if (!make) refuse(`nothing is recording: report record-side --report ${r.slug} --side ${n} first`);
-    const steps = r.sections.filter((x) => x.type === 'steps');
-    if (!steps.length) refuse(`write the reproduction steps first: report steps --report ${r.slug} --step "…" --step "…" --outcomes "…". Every side follows them, and the player lines the sides up by them`);
-    if (steps.length > 1) refuse(`the report has ${steps.length} steps sections (${steps.map((x) => x.id).join(', ')}): a screencast follows one; remove the others`);
-    cast = addSection(r, { type: 'screencast', title: a.one('title') || 'Screencast', follows: steps[0].id, sides: names.map(() => null) });
-    // The steps are drawn under the player: they are its list, and a click on one goes there.
-    steps[0].parent = cast.id;
-    cast.created = true;
-  }
-  const list = section(r, cast.follows, 'steps').steps;
-  return { cast, n, list };
+  const n = castSideNumber(a, names);
+  if (!make && !r.sections.some((x) => x.type === 'screencast')) refuse(`nothing is recording: report record-side --report ${r.slug} --side ${n} first`);
+  const cast = castOf(r, a.one('title'));
+  return { cast, n, list: section(r, cast.follows, 'steps').steps };
+}
+/** The report's screencast; its first video makes it, with the report's steps moved under it. */
+function castOf(r, title) {
+  const held = r.sections.find((x) => x.type === 'screencast');
+  if (held) return held;
+  const steps = castSteps(r);
+  if (!steps) refuse(`write the reproduction steps first: report steps --report ${r.slug} --step "…" --step "…" --outcomes "…". Every side follows them, and the player lines the sides up by them`);
+  const cast = addSection(r, { type: 'screencast', title: title || 'Screencast', follows: steps.id, sides: sideNames(r).map(() => null) });
+  // The steps are drawn under the player: they are its list, and a click on one goes there.
+  steps.parent = cast.id;
+  cast.created = true;
+  return cast;
+}
+/** The steps a screencast follows, or would. */
+function castSteps(r) {
+  const steps = r.sections.filter((x) => x.type === 'steps'), cast = r.sections.find((x) => x.type === 'screencast');
+  if (cast) return section(r, cast.follows, 'steps');
+  if (steps.length > 1) refuse(`the report has ${steps.length} steps sections (${steps.map((x) => x.id).join(', ')}): a screencast follows one; remove the others`);
+  return steps[0];
+}
+/** What to do once every side has its video. */
+const toMark = (slug, cast) => (cast.sides.every((x) => x?.video)
+  ? `\nNow mark what differs on their last pictures (${cast.sides.map((x) => join(dirOf(slug), lastPicture(slug, x.video))).join(', ')}): report mark --report ${slug} --section ${cast.id} --label "…" --target-side 1 --target-x … --target-y … --target-note "…" --target-side 2 …` : '');
+/** The last picture of a video, as a .png next to it: where the page shows its marks. */
+function lastPicture(slug, video) {
+  const png = video.replace(/\.\w+$/, '-last.png');
+  if (existsSync(join(dirOf(slug), png))) return png;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', `await (await import(${JSON.stringify(new URL('./film.ts', import.meta.url).href)})).lastPicture(...${JSON.stringify([chrome(), join(dirOf(slug), video), join(dirOf(slug), png)])})`],
+    { encoding: 'utf8', timeout: 60_000 });
+  if (run.status !== 0) cannot(`the last picture of ${video} could not be taken: ${run.stderr.trim().slice(-600) || 'Chrome took over a minute'}`);
+  return png;
+}
+const videoName = (ext) => `vid-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}${ext}`;
+/** Everything that can be wrong is said before the minute of filming; then every side films at once. */
+async function filmSides(a, r) {
+  const names = sideNames(r), urls = a.all('url').map((url) => (URL.canParse(url) ? url : refuse(`--url ${url} is not an address: http://localhost:4101`)));
+  if (!names.length) refuse(`name the options first: report option --report ${r.slug} --letter A …`);
+  const sides = a.has('side') ? [castSideNumber(a, names)] : names.map((_, i) => i + 1);
+  if (urls.length !== sides.length) refuse(`${urls.length} --url for ${sides.length === 1 ? `side ${sides[0]}` : `${sides.length} sides (${names.join(', ')})`}: one each, in their order`);
+  const [, width, height] = (/^(\d+)x(\d+)$/.exec(a.one('size') || '1400x800') || refuse('--size is <width>x<height>: 1400x800')).map(Number);
+  if (width % 2 || height % 2) refuse('--size takes even numbers: a video has no odd ones');
+  const file = resolve(need('--steps: the file with the steps (report help shows one)', a.one('steps')));
+  if (!existsSync(file)) refuse(`no steps file at ${file}`);
+  const acts = (await import(pathToFileURL(file).href)).default, steps = Object.keys(acts || {});
+  if (!steps.length || steps.some((step) => typeof acts[step] !== 'function')) refuse(`${file}: export default { 'Click Save': (page) => page.click('text=Save') }, one function per step, in order`);
+  steps.forEach((step, i) => limit(`step ${i + 1}`, step, 38));
+  const held = castSteps(r);
+  if (held && held.steps.join('\n') !== steps.join('\n')) refuse(`the report's steps are other ones (${held.id}): ${held.steps.map((x) => `"${x}"`).join(', ')}. Use their words, or report remove --report ${r.slug} --part ${held.id}`);
+  if (held && a.has('outcomes')) refuse(`the report has its steps and outcomes (${held.id}): leave --outcomes out`);
+  // Written into a copy: what is wrong with the outcomes is refused now.
+  if (!held) stepsSection(structuredClone(r), steps, a.one('outcomes'));
+  const program = chrome();
+  const { film } = await import('./film.ts');
+  const done = await Promise.allSettled(sides.map((side, i) => film({ chrome: program, url: urls[i], side, steps: acts, width, height })));
+  const failed = done.filter((x) => x.status === 'rejected');
+  if (failed.length) refuse(failed.map((x) => x.reason.message).join('\n'));
+  return { steps, sides, takes: done.map((x) => x.value) };
 }
 
 /** `got` of something a section needs one of per side. In a decision the sides are the options: with more to show, it gets more options, and never a page beside it (the user, 2026-12-24). */
@@ -1410,7 +1538,13 @@ function coverage(from, to) {
   for (const r of allReports()) for (const s of r.sections) if (s.type === 'code' && r.kind !== 'decision') s.files.forEach((f, i) => {
     if (f.from !== from || f.to !== to) { other.push(`${r.slug} ${s.id}.f${i + 1} ${f.path} (${f.from}..${f.to})`); return; }
     if (f.oldPath) renamed.set(f.path, f.oldPath);
-    const { cover } = codeFile(f);
+    let cover;
+    // Another report's file, committed or changed back since: it counts for nothing here, and holds nothing up.
+    try { ({ cover } = codeFile(f)); } catch (err) {
+      if (!(err instanceof Refused)) throw err;
+      other.push(`${r.slug} ${s.id}.f${i + 1} ${f.path} (${err.message})`);
+      return;
+    }
     const at = byPath.get(f.path) || { explained: { old: new Set(), new: new Set() } };
     for (const sd of ['old', 'new']) for (const n of cover.explained[sd]) at.explained[sd].add(n);
     byPath.set(f.path, at);
@@ -1448,7 +1582,7 @@ function shownIn(r, f) {
   return '';
 }
 /** Whether the file is still there in that version: a renamed file's old path is gone. */
-const existsSyncAt = (path, where) => side(path, where) !== '';
+const existsSyncAt = (path, where) => !!fileOf(path, where);
 /** `path` itself if it is a file in that version, else every file under it. */
 function filesAt(path, where) {
   const run = (args) => git(['-C', TOP, ...args]).split('\n').filter(Boolean);
@@ -1526,7 +1660,7 @@ async function checkedAsk(slug, a) {
     // While its agent is on a decision, that one's new version is the next the user sees, and every other waits behind it.
     const redone = promised?.report === slug, first = shown ?? (redone ? null : promised);
     const queued = !first || first === older ? '' : String(older ? placeOf(older) : Date.now());
-    const ask = { key, thread: history ? history.thread : randomBytes(12).toString('hex'), question: r.title, options: (r.options || []).map((o) => ({ key: o.key, name: o.name })) };
+    const ask = { key, thread: history ? history.thread : randomBytes(12).toString('hex'), question: r.title, problem: r.problem, options: (r.options || []).map((o) => ({ key: o.key, name: o.name })) };
     // Said before the new version opens: it stands in its chat from the first look.
     if (redone) sayDone(promised, answers ? reply : 'the new version is open.');
     else if (answers) sayIn(answers, reply);
@@ -1591,7 +1725,7 @@ async function main() {
   // Before load: a report too old to load is still removed whole.
   if (command === 'remove' && a.has('whole-report')) { COMMANDS.remove(a, null, slug); return; }
   if (command === 'ask') { await askAll(a.all('report'), a); return; }
-  const r = load(slug);
+  let r = load(slug);
   if (command === 'text') { process.stdout.write(markdownOf(built(slug, r))); return; }
   if (command === 'show') {
     say(outline(slug, r));
@@ -1630,10 +1764,14 @@ async function main() {
     if (pairs.size === 1) printCoverage(...[...pairs][0].split('\t'), true);
     return;
   }
+  // Before the report is held: filming takes a minute, and other commands may write to it meanwhile.
+  const filmed = command === 'film' ? await filmSides(a, r) : undefined;
+  hold(slug);
+  r = load(slug);
   // Any section can go under another: drawn inside it, after what it holds.
   if (a.has('under') && a.has('add-to-section')) refuse('--under or --add-to-section, not both: a file added to a section is under it already');
   const parent = a.has('under') ? section(r, a.one('under')) : null;
-  const made = COMMANDS[command](a, r, slug);
+  const made = COMMANDS[command](a, r, slug, filmed);
   if (parent) made.parent = parent.id;
   for (const s of r.sections) delete s.created;
   save(slug, r);

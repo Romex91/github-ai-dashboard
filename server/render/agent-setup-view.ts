@@ -1,84 +1,101 @@
-// The dashboard's skills and hooks for coding agents: the offer a fresh
-// dashboard makes once, on top of the page, until the user says yes or no; and
-// the switch in the tray's Settings, with what each machine's agent files are
-// at. A failure also reaches the error popup, from the page's stream.
+// What the dashboard installs, and the user's say in it: the setup page, all a
+// fresh dashboard shows until Start is pressed; and the same three ticks in the
+// tray's Settings, with what each machine has. A failure also reaches the error
+// popup, from the page's stream.
 import { escapeHtml } from '../lib/helpers.ts';
-import type { AgentSetupView } from '../../shared/types.ts';
+import type { AgentSetupView, SetupPart } from '../../shared/types.ts';
 import { attr, attrs, href } from './row-render.ts';
 
-/** What the install writes, the same words in the offer and in Settings. */
-const WHAT = 'three skills in <code>~/.claude/skills</code> (artifacts, the cooperation log, statuses, decision reports), hooks in <code>~/.claude/settings.json</code>,'
-  + ' one line in <code>~/.claude/CLAUDE.md</code> and in the instructions file of each other agent you have (Codex, Gemini, opencode, amp, Copilot),'
-  + ' and one line at the top of <code>~/.bashrc</code> / <code>~/.zshrc</code> so a VS Code terminal reopens its checkout\'s tmux session';
+/** Each choice: what it is, what it writes, and what the user loses without it. */
+const PARTS: { part: SetupPart; title: string; writes: string; without: string }[] = [
+  {
+    part: 'skills', title: 'Give Claude Code the dashboard skills and hooks',
+    writes: '3 folders in ~/.claude/skills, hooks in ~/.claude/settings.json. They work only in dashboard terminals, and check each turn with Claude, on your Claude plan.',
+    without: 'You will miss out on most power tools',
+  },
+  {
+    part: 'vscode', title: 'Use dashboard terminals in VS Code',
+    writes: 'One line at the top of ~/.bashrc and ~/.zshrc.',
+    without: 'VS Code will have its own terminals, not shared with the dashboard',
+  },
+  {
+    part: 'hosts', title: 'Do the same on SSH hosts I connect to the dashboard',
+    writes: 'What you ticked above is also installed on those computers, and taken out when you disconnect one. Other SSH hosts are never touched.',
+    without: 'You will miss out on most power tools',
+  },
+];
 
-const set = (on: boolean, query: string): string => `@post('${href('/api/agent-setup', { on: on ? 1 : 0, from: 'offer' }, query)}')`;
+/** One choice. Its green or red words follow the tick (CSS), so they are right before the server answers. */
+const tick = ({ part, title, writes, without }: (typeof PARTS)[number], checked: boolean, change: string): string =>
+  `<label class="setup-row">`
+    + `<input type="checkbox" data-testid="setup-${part}"${attrs({ checked })} ${change}/>`
+    + `<span class="setup-text"><b>${title}</b> <em class="setup-on">(recommended)</em><em class="setup-off">${without}</em>`
+      + `<span class="setup-writes">${writes}</span></span>`
+  + `</label>`;
 
-/** The offer, until the user answered it; an empty placeholder after, which the stream patches. */
-export function agentSetupOffer(view: AgentSetupView, query: string): string {
-  if (!view.offer) return '<div id="agent-setup-offer"></div>';
-  return (
-    // One line; Details opens the whole of what it writes, and where.
-    `<div id="agent-setup-offer" class="agent-offer" data-testid="agent-setup-offer" data-signals__ifmissing="{_setupDetails: false}">`
-      + `<div class="agent-offer-line">`
-        + `<b>Set up your coding agents?</b> `
-        + `<span class="agent-offer-short">Installs 3 skills, hooks and a shell line to unlock all Dashboard features. Nothing is written until you confirm.</span>`
-        + `<span class="agent-offer-buttons">`
-          + `<button class="dlg-btn agent-offer-quiet" data-testid="agent-setup-details" data-on:click="$_setupDetails = !$_setupDetails"`
-            + ` data-text="$_setupDetails ? 'Less' : 'Details'">Details</button>`
-          + `<button class="dlg-btn agent-offer-quiet" data-testid="agent-setup-no" data-on:click="${attr(set(false, query))}">No thanks</button>`
-          + `<button class="dlg-btn dlg-btn-primary" data-testid="agent-setup-yes" data-on:click="${attr(set(true, query))}">Install</button>`
-        + `</span>`
-      + `</div>`
-      + `<div class="agent-offer-details" data-testid="agent-setup-more" data-show="$_setupDetails" style="display:none">`
-        + `It installs ${WHAT}: on ${escapeHtml(view.machines[0]?.machine ?? 'the dashboard\'s machine')} and on every ssh host you connect, kept up to date. `
-        + `Nothing is written until you say yes. You can turn it off in the tray's Settings, which takes all of it out again.`
-      + `</div>`
-    + `</div>`
-  );
+/** The one page of a dashboard that was not started yet. Its stream reloads it once Start is pressed, here or in another tab. */
+export function setupPage({ query, title }: { query: string; title: string }): string {
+  const start = `@post('${href('/api/setup-start', {}, query)}${query ? '&' : ''}${PARTS.map(({ part }) => `${part}=' + ($_${part} ? 1 : 0) + '`).join('&')}')`;
+  return '<!DOCTYPE html>\n'
+    + `<html lang="en"><head><script src="/public/error-banner.ts"></script><meta charset="UTF-8"/><title>${escapeHtml(title)}</title><style>`
+      + `body { background: #0d1117; color: #c9d1d9; margin: 0; padding: 18px; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }`
+      + AGENT_SETUP_CSS
+    + `</style></head>`
+    + `<body data-signals="{_reload: false, _streamError: '', ${PARTS.map(({ part }) => `_${part}: true`).join(', ')}}">`
+      + `<div hidden data-effect="$_reload && location.reload()"></div>`
+      + `<div hidden data-effect="$_streamError && console.error($_streamError)"></div>`
+      + `<div hidden data-init="@get('${href('/api/setup-live', {}, query)}', {retryMaxCount: Infinity})"></div>`
+      + `<main class="setup-card" data-testid="setup-page">`
+        + `<h1>Before the dashboard starts</h1>`
+        + `<p class="setup-core">The dashboard lists your PRs and checkouts, lets Claude judge them on your Claude plan, and keeps a copy of its settings in a secret gist on your GitHub. Start means yes to this.</p>`
+        + `<p>Optional. Untick what you don't want. You can change it later in Settings:</p>`
+        + PARTS.map((each) => tick(each, true, `data-bind="_${each.part}"`)).join('')
+        + `<button class="setup-start" data-testid="setup-start" data-on:click="${attr(start)}">Start the dashboard</button>`
+      + `</main>`
+      + `<script type="module" src="/public/vendor/datastar-1.0.3.js"></script>`
+    + `</body></html>`;
 }
 
-const STATE: Record<NonNullable<AgentSetupView['machines'][number]['state']>, (on: boolean) => string> = {
-  working: (on) => (on ? 'installing…' : 'taking out…'),
-  installed: () => 'installed',
-  removed: () => 'taken out',
-  failed: (on) => (on ? 'could not install' : 'could not take out'),
-};
+/** What a machine has, in words: what is there once nothing runs and nothing failed. */
+function has({ state, has: { skills, vscode } }: AgentSetupView['machines'][number]): string {
+  if (state === 'working') return 'changing…';
+  if (state === 'failed') return 'could not be changed';
+  return [skills && 'skills and hooks', vscode && 'VS Code terminals'].filter(Boolean).join(', ') || 'nothing installed';
+}
 
-/** The tray's switch, and each machine's agent files as this run left them. */
+/** The three ticks in the tray's Settings, and each machine under them. */
 export function agentSetupSetting(view: AgentSetupView, query: string): string {
-  const on = view.on === true;
+  const set = (part: SetupPart): string => `data-on:change="@post(el.checked ? '${attr(href('/api/agent-setup', { part, on: 1 }, query))}' : '${attr(href('/api/agent-setup', { part, on: 0 }, query))}')"`;
   return (
     `<div id="agent-setup" data-testid="agent-setup">`
-      + `<label class="switch">`
-        + `<input type="checkbox" data-testid="agent-setup-switch"${attrs({ checked: on })}`
-          + ` data-on:change="@post(el.checked ? '${attr(href('/api/agent-setup', { on: 1 }, query))}' : '${attr(href('/api/agent-setup', { on: 0 }, query))}')"/>`
-        + ` Set up coding agents: ${WHAT}. Off takes it all out.`
-      + `</label>`
-      + (view.on === null ? '' : `<ul class="agent-machines" data-testid="agent-machines">`
-        + view.machines.map(({ machine, state, error }) => `<li>${escapeHtml(machine)}: `
-          + (state ? `<span class="agent-state agent-${state}">${escapeHtml(STATE[state](on))}</span>` : '<span class="agent-state">up to date</span>')
-          + (error ? `: <span class="agent-error" data-testid="agent-setup-error">${escapeHtml(error)}</span>` : '')
+      + PARTS.map((each) => tick(each, view.choice?.[each.part] ?? false, set(each.part))).join('')
+      + (view.choice ? `<ul class="agent-machines" data-testid="agent-machines">`
+        + view.machines.map((each) => `<li>${escapeHtml(each.machine)}: <span class="agent-state agent-${each.state ?? 'done'}">${has(each)}</span>`
+          + (each.error ? `: <span class="agent-error" data-testid="agent-setup-error">${escapeHtml(each.error)}</span>` : '')
           + `</li>`).join('')
-        + `</ul>`)
+        + `</ul>` : '')
     + `</div>`
   );
 }
 
 export const AGENT_SETUP_CSS = `
-        .agent-offer { margin: 14px 0 6px; padding: 8px 10px 8px 14px; border: 1px solid #1f3a5f; border-radius: 10px; background: #0f1c2e; color: #c9d1d9; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
-        .agent-offer b { color: #e6edf3; }
-        .agent-offer-line { display: flex; align-items: center; gap: 12px; }
-        .agent-offer-short { flex: 1; min-width: 0; }
-        .agent-offer-details { margin-top: 6px; color: #8b949e; }
-        @media (max-width: 900px) { .agent-offer-line { flex-wrap: wrap; } .agent-offer-short { flex-basis: 100%; order: 1; } .agent-offer-buttons { order: 2; } }
-        .agent-offer code, #agent-setup code { font-size: 12px; }
-        .agent-offer-buttons { display: flex; gap: 6px; flex-shrink: 0; }
-        .agent-offer .dlg-btn { font: 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; padding: 7px 12px; border-radius: 7px; }
-        .agent-offer .agent-offer-quiet { background: none; border-color: transparent; color: #8b949e; }
-        .agent-offer .agent-offer-quiet:hover { color: #e6edf3; }
+        .setup-card { max-width: 760px; box-sizing: border-box; padding: 14px 16px; border: 1px solid #1f3a5f; border-radius: 10px; background: #0f1c2e; }
+        .setup-card h1 { margin: 0 0 4px; font-size: 16px; color: #e6edf3; }
+        .setup-card p { margin: 0 0 6px; color: #e6edf3; }
+        .setup-card .setup-core { margin-bottom: 12px; color: #8b949e; }
+        .setup-row { display: flex; gap: 12px; padding: 7px 0; border-top: 1px solid #30363d; cursor: pointer; }
+        .setup-row input { flex-shrink: 0; margin: 4px 3px 0 4px; align-self: flex-start; }
+        .setup-row b { color: #e6edf3; }
+        .setup-row em { font-style: normal; font-size: 12px; }
+        .setup-on { color: #3fb950; }
+        .setup-off { color: #f85149; }
+        .setup-row input:not(:checked) ~ .setup-text .setup-on, .setup-row input:checked ~ .setup-text .setup-off { display: none; }
+        .setup-writes { display: block; font-size: 12px; color: #8b949e; }
+        .setup-start { margin-top: 8px; padding: 8px 13px; border: 0; border-radius: 6px; background: #1f6feb; color: #fff; font: inherit; cursor: pointer; }
+        .setup-start:hover { background: #388bfd; }
         .agent-machines { margin: 4px 0 8px 22px; padding: 0; font-size: 12px; }
         .agent-working { color: #d29922; }
-        .agent-installed, .agent-removed { color: #3fb950; }
+        .agent-done { color: #3fb950; }
         .agent-failed, .agent-error { color: #f85149; }
         .agent-error { white-space: pre-wrap; }
 `;

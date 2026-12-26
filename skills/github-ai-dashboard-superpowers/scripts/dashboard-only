@@ -1,0 +1,11 @@
+#!/bin/sh
+# dashboard-only <script> — the first thing every script here does that shows or keeps something on the GitHub AI
+# Dashboard: succeeds in a terminal the dashboard opened (dashboard-terminal), else says so and fails, before
+# anything is written. Every other terminal stays as it is without the dashboard (the user, 2026-12-25).
+# Not in checkout-dir, tmux and dashboard-terminal: the picker, the hooks and this file use them anywhere.
+set -eu
+# In a background claude session a command has no TMUX_PANE: Claude Code's session id finds its pane.
+sh "$(dirname "$0")/dashboard-terminal" "${CLAUDE_CODE_SESSION_ID:-}" >/dev/null || {
+  echo "$1: only for agents of the GitHub AI Dashboard, in a terminal it opened. Its features are off here. Carry on without them." >&2
+  exit 1
+}

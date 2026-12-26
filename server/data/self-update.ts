@@ -27,6 +27,8 @@ interface Part { name: string | null; dir: string }
 function parts(): Part[] {
   const plugins: Part[] = [];
   for (const { name, dir } of pluginFolders()) {
+    // A link whose folder is gone.
+    if (!existsSync(dir)) continue;
     // The top of a checkout has .git in it (a folder, or a file in a worktree).
     const real = realpathSync(dir);
     if (existsSync(join(real, '.git'))) plugins.push({ name, dir: real });
@@ -101,10 +103,14 @@ export async function checkForUpdates(): Promise<UpdateInfo | null> {
  */
 export async function installUpdates(): Promise<void> {
   const reason = 'install the update';
-  for (const part of parts()) {
-    const branch = (await compare(part.dir))?.commits.length ? await followed(part.dir) : null;
-    if (branch) await git(part.dir, ['pull', '--ff-only', '--quiet', 'origin', branch], reason);
-  }
+  const [app, ...plugins] = parts();
+  const pull = async ({ dir }: Part): Promise<void> => {
+    const branch = (await compare(dir))?.commits.length ? await followed(dir) : null;
+    if (branch) await git(dir, ['pull', '--ff-only', '--quiet', 'origin', branch], reason);
+  };
+  await pull(app!);
+  // One plugin that refuses holds back neither the dashboard nor the others: its update is offered again after the restart.
+  for (const plugin of plugins) await pull(plugin).catch((err: Error) => console.error(`plugin ${plugin.name} was not updated:`, err.message));
   console.log('update installed: restarting');
   setTimeout(() => process.exit(0), 300).unref();
 }

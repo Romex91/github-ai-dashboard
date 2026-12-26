@@ -102,7 +102,10 @@ async function judgeLog(): Promise<{ name: CheckName; found: string[] }[]> {
 }
 
 // 'Cooperation log written' judges what the agent did since it last logged: with nothing done, no call.
-const found = (await Promise.all([judgeTurn(), ...(context.unlogged.length > 0 ? [judgeLog()] : [])])).flat();
+// A judge that cannot be asked (a usage limit, no network) says so to the user; the links and the terminal's state do not wait for it.
+const unasked: string[] = [];
+const found = (await Promise.all([judgeTurn(), ...(context.unlogged.length > 0 ? [judgeLog()] : [])]
+  .map((judging) => judging.catch((err: Error) => { unasked.push(`A stop check could not be asked: ${err.message.slice(0, 300)}`); return []; })))).flat();
 const demands: Demand[] = found.filter(({ found: what }) => what.length)
   .map(({ name, found: what }) => ({ check: name, text: refusal(readCheck(name), fill[name]?.(what) ?? { found: what.join('; ') }) }));
 // Checked in code, no judge: the message ends with a link to everything attached since the user last spoke and to every
@@ -117,5 +120,10 @@ if (links.some((link) => !context.lastMessage.includes(link.url))) {
 const { made: reasons, dropped } = capped(context, !!input.stop_hook_active && !transcript.heard, demands);
 // The status line hears it: a turn sent back goes on, one let through is over (turn-state.ts).
 writeTurnState(input, reasons.length ? 'working' : 'ended');
-if (reasons.length) process.stdout.write(JSON.stringify({ decision: 'block', reason: reasons.map(({ text }) => text).join('\n\n') }));
-else if (dropped.length) process.stdout.write(JSON.stringify({ systemMessage: `The stop hook let go of what it asked 3 times: ${dropped.map(({ text }) => text).join('\n\n')}` }));
+const notes = [...unasked, ...(!reasons.length && dropped.length ? [`The stop hook let go of what it asked 3 times: ${dropped.map(({ text }) => text).join('\n\n')}`] : [])];
+if (reasons.length || notes.length) {
+  process.stdout.write(JSON.stringify({
+    ...(reasons.length && { decision: 'block', reason: reasons.map(({ text }) => text).join('\n\n') }),
+    ...(notes.length && { systemMessage: notes.join('\n\n') }),
+  }));
+}

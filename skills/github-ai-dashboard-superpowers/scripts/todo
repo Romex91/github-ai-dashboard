@@ -24,6 +24,7 @@
 # one per line: <seconds since 1970> TAB <verb> TAB <who> TAB <item> TAB <new wording,
 # or the item an add goes before> TAB <"user" with --user, else empty>.
 set -eu
+sh "$(dirname "$0")/dashboard-only" todo || exit 1
 
 usage() {
   sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2

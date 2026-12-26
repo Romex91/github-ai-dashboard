@@ -5,6 +5,7 @@
 // the word a person would call it by, never two alike: `github-ai-dashboard`
 // next to `github-status` is `dashboard`; `popmenu` is `pop`, and once
 // `pophotels` joins it, the two become `popmenu` and `pophotels`.
+import { join } from 'node:path';
 import { readJson, writeJson } from '../lib/json-file.ts';
 import { askJson } from './claude.ts';
 import { models } from './models.ts';
@@ -12,7 +13,7 @@ import { models } from './models.ts';
 /** Naming every repo at once is one long answer: more than the 60 seconds a short question gets. */
 const NAMING_MS = 180_000;
 
-const PATH = new URL('../../data/repo-nicknames.json', import.meta.url).pathname;
+const PATH = join(import.meta.dirname, '../../data/repo-nicknames.json');
 
 /** Repo short-name, lowercased (`FizzBuzz` and `fizzbuzz` are one repo to a reader) -> nickname. */
 export type RepoNicknames = Record<string, string>;

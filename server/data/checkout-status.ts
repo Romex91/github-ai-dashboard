@@ -1,63 +1,26 @@
-// The status line of a checkout, as the agents there write it.
+// What the agents of a checkout leave for the dashboard, in its folder for the
+// checkout (checkout-dir.ts): where each one's session stands, and the TODO
+// list. The checkout's status itself is the dashboard's own to write
+// (github-service.ts restate): no agent sets it.
 //
-// `status.md` in the dashboard's folder for the checkout (checkout-dir.ts)
-// holds one status per line, written by the
-// agents working there (`scripts/status` of the github-ai-dashboard-superpowers
-// skill — the line's format is a contract with it).
-//
-// The newest line is what the checkout's row shows, until a newer in-depth
-// judgement lands. The lines are the history the judge is shown, so a status
-// is corrected and not reinvented.
-//
-// Next to it, the checkout's TODO list (`scripts/todo` of the same skill):
+// The TODO list (`scripts/todo` of the github-ai-dashboard-superpowers skill):
 // todo-changes.md, the changes agents ask for, taken in here; and todo.md, the
 // list as it stands, written here for `todo show`.
 import { runIn, shOn, shq } from '../lib/helpers.ts';
 import { DIR, dirOf } from './checkout-dir.ts';
 import { TODO_VERBS, type TodoChange, type TodoVerb } from '../../shared/types.ts';
 
-/** How many statuses of a checkout are read: the one shown, and the history a writer sees. */
-const HISTORY = 8;
 /** How much of the terminals' new lines is read to learn whether there is news (tmux.ts newLines), in characters. */
 export const NEW_LINES_SHOWN = 6000;
 
-/** One line of status.md. */
-export interface StatusLine {
-  /** When it was written, in ms, by the clock of the machine the checkout is on. */
-  at: number;
-  /** The writer needs me: the row shows it as such. */
-  ask: boolean;
-  /** An agent's name, or `dashboard`. */
-  by: string;
-  text: string;
-}
-
-/** Puts in each status the name its agent's terminal has now (the skill's scripts/agents/README). */
-const AGENTS = '"$HOME/.claude/skills/github-ai-dashboard-superpowers/scripts/agents/names.awk"';
-
-/** A status is one line of status.md: no line breaks or tabs in it. */
+/** A TODO item is one line: no line breaks or tabs in it. */
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** In a loop over checkouts' top folders in `$p`: `d`, the dashboard's folder of each, or skip it when it is gone. */
 const EACH = `${dirOf('"$p"')} || continue`;
 
-/**
- * The last statuses of each of `paths` — checkouts on one machine — oldest
- * first, by path. Only the checkouts that have any are in it. One command,
- * whatever their number.
- */
-export async function statusLines(host: string | null, paths: string[]): Promise<Map<string, StatusLine[]>> {
-  const found = new Map<string, StatusLine[]>();
-  if (!paths.length) return found;
-  const script = `for p in ${paths.map(shq).join(' ')}; do ${EACH}; [ -f "$d/status.md" ] && tail -n ${HISTORY} "$d/status.md" | awk -v map="$d/agents.tsv" -f ${AGENTS} | sed "s|^|$p\t|"; done; true`;
-  const reason = `statuses${host ? ` on ${host}` : ''}`;
-  for (const line of (await shOn(host, script, { reason, display: reason })).split('\n')) {
-    const [path = '', at = '', kind = '', by = '', ...text] = line.split('\t');
-    if (!text.length || !Number(at)) continue;
-    found.set(path, [...found.get(path) ?? [], { at: Number(at) * 1000, ask: kind === 'ask', by, text: oneLine(text.join(' ')) }]);
-  }
-  return found;
-}
+/** Each line with `$p`, its checkout's folder, before it: as it is, whatever is in its name. */
+const NAMED = `P="$p" awk '{ print ENVIRON["P"] "\\t" $0 }'`;
 
 /** Where an agent's Claude Code session stands, as its hooks write it: a turn under way, or over. */
 export interface SessionState {
@@ -100,7 +63,7 @@ export interface AskedChange extends TodoChange { by: string; user: boolean }
 export async function takeTodoChanges(host: string | null, paths: string[]): Promise<Map<string, AskedChange[]>> {
   const found = new Map<string, AskedChange[]>();
   if (!paths.length) return found;
-  const script = `for p in ${paths.map(shq).join(' ')}; do ${EACH}; f="$d/todo-changes.md"; [ -f "$f" ] || continue; mv "$f" "$f.taking" && sed "s|^|$p\t|" "$f.taking" && rm -f "$f.taking" || printf '!\t%s\n' "$p"; done`;
+  const script = `for p in ${paths.map(shq).join(' ')}; do ${EACH}; f="$d/todo-changes.md"; [ -f "$f" ] || continue; mv "$f" "$f.taking" && ${NAMED} "$f.taking" && rm -f "$f.taking" || printf '!\t%s\n' "$p"; done`;
   const reason = `TODO changes${host ? ` on ${host}` : ''}`;
   for (const line of (await shOn(host, script, { reason, display: reason })).split('\n')) {
     const [path = '', , verb = '', by = '', item = '', to = '', user = ''] = line.split('\t');

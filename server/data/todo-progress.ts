@@ -9,9 +9,6 @@
 import { readJson, writeJson } from '../lib/json-file.ts';
 import type { DoneStep } from '../../shared/types.ts';
 
-/** How many finished steps are remembered per subject: enough to tell the judge what not to offer again. */
-const KEPT = 12;
-
 /** An item added to a subject's checklist, after the default ones. */
 interface Added {
   title: string;
@@ -57,7 +54,7 @@ export class TodoProgress {
     // I unticked it: the AI does not tick it again, only I do.
     if (auto && reopened.includes(title)) return;
     this.saved.reopened[subject] = reopened.filter((each) => each !== title);
-    this.saved.done[subject] = [{ title, at: Date.now(), auto }, ...this.done(subject)].slice(0, KEPT);
+    this.saved.done[subject] = [{ title, at: Date.now(), auto }, ...this.done(subject)];
     writeJson(this.file, this.saved);
   }
 
@@ -71,7 +68,8 @@ export class TodoProgress {
 
   /** The items added to `subject`'s checklist, in the order they were added. */
   addedBy(subject: string, title: string): 'me' | 'judge' | null {
-    const item = (this.saved.added[subject] ?? []).find((each) => each.title === title);
+    // Renamed before an added item took its new title itself: found by the title it came with.
+    const item = (this.saved.added[subject] ?? []).find((each) => (this.renamed(subject)[each.title] ?? each.title) === title);
     return item ? (item.auto ? 'judge' : 'me') : null;
   }
 
@@ -105,6 +103,16 @@ export class TodoProgress {
 
   /** The item now titled `from` on `subject`'s checklist is titled `to`: a second rename follows the first. */
   rename(subject: string, from: string, to: string, auto = false): void {
+    // An added item takes the new title itself: it stays its owner's, and its old title is free again.
+    const added = this.saved.added[subject]?.find((item) => item.title === from);
+    for (const item of this.saved.added[subject] ?? []) if (item.before === from) item.before = to;
+    // Unticked by me stays so under its new title.
+    if (this.saved.reopened[subject]) this.saved.reopened[subject] = this.saved.reopened[subject].map((title) => (title === from ? to : title));
+    if (added) {
+      Object.assign(added, { title: to, auto: added.auto && auto });
+      writeJson(this.file, this.saved);
+      return;
+    }
     const map = this.renamed(subject);
     const origin = Object.keys(map).find((key) => map[key] === from) ?? from;
     this.saved.renamed[subject] = { ...map, [origin]: to };
@@ -158,6 +166,11 @@ export class TodoProgress {
   /** Every kind of change, by subject. */
   private maps(): Record<string, unknown>[] {
     return [this.saved.done, this.saved.asked, this.saved.added, this.saved.removed, this.saved.renamed, this.saved.judged, this.saved.reopened];
+  }
+
+  /** Whether anything is saved about `subject`'s checklist. */
+  knows(subject: string): boolean {
+    return this.maps().some((map) => subject in map);
   }
 
   /** Forget everything about one subject: its checklist starts again from the default items. */

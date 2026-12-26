@@ -33,6 +33,7 @@
 # It lives outside the project, so it is never committed and never shows up as
 # a change. A switch to another branch from the dashboard deletes it.
 set -eu
+sh "$(dirname "$0")/dashboard-only" artifact || exit 1
 
 usage() {
   sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -205,6 +206,10 @@ case "$cmd" in
     [ $# -eq 1 ] || usage
     case "$1" in *[!A-Za-z0-9-]* | '') echo "artifact: not an artifact id: $1" >&2; exit 2 ;; esac
     [ -d "$store/$1" ] || { echo "artifact: no artifact $1 in this checkout" >&2; exit 1; }
+    # The user has it open, or it waits its turn: gone from under them, the next one was never shown.
+    if [ -f "$store/$1/ask" ] && [ ! -f "$store/$1/answer" ] && [ ! -f "$store/$1/stopped" ]; then
+      echo "artifact: $1 is a decision waiting for the user; take it back with: report withdraw --report <name>" >&2; exit 1
+    fi
     rm -rf "${store:?}/$1"
     echo "removed $1"
     ;;

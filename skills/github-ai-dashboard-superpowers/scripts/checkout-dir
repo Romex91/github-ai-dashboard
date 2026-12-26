@@ -1,7 +1,8 @@
 #!/bin/sh
 # checkout-dir — the folder where the GitHub AI Dashboard and its agents keep
-# what they write about the git checkout you are in: the cooperation log, the
-# statuses, the TODO list, artifacts and reports. It is the dashboard's own,
+# what they write about a git checkout, the one this terminal belongs to
+# (its tmux session's @ghs_checkout) or, outside such a terminal, the one you are in: the cooperation log, the
+# the TODO list, artifacts and reports. It is the dashboard's own,
 # outside the project, never committed:
 #
 #   ~/.local/state/github-ai-dashboard/checkouts/<the checkout's top folder, every / written as %>
@@ -10,5 +11,9 @@
 # another branch (after you agreed in its dialog), it deletes the folder.
 # server/data/checkout-dir.ts reads the same path: change the two together.
 set -eu
-top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ] || { echo "checkout-dir: not inside a git checkout" >&2; exit 1; }
+# Not where the shell stands: an agent that went to another checkout to build asked its decision here, and its log, status and answers went there.
+checkout=''
+[ -z "${TMUX:-}" ] || checkout=$(sh "$(dirname "$0")/tmux" display-message -p -t "${TMUX_PANE:-}" '#{@ghs_checkout}' 2>/dev/null) || checkout=''
+[ -d "$checkout" ] || checkout=.
+top=$(cd "$checkout" && git rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ] || { echo "checkout-dir: not inside a git checkout" >&2; exit 1; }
 printf '%s/.local/state/github-ai-dashboard/checkouts/%s\n' "$HOME" "$(printf %s "$top" | sed 's|/|%|g')"

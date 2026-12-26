@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { readJson, writeJson } from './json-file.ts';
 
 const REPO_COLORS = [
@@ -6,7 +7,7 @@ const REPO_COLORS = [
   '#b392f0', '#85e89d', '#79e2f2', '#ffab70', '#db61a2',
 ];
 
-const REPO_COLORS_PATH = new URL('../../data/repo-colors.json', import.meta.url).pathname;
+const REPO_COLORS_PATH = join(import.meta.dirname, '../../data/repo-colors.json');
 
 /** Repo short-name -> hex colour. */
 export type RepoColorMap = Record<string, string>;

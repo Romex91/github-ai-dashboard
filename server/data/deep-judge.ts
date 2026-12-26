@@ -323,6 +323,9 @@ export function defaultChecklist(text: string): string[] {
   return [...text.matchAll(/^- \[ \] (.+)$/gm)].map((match) => match[1]!.trim());
 }
 
+/** What checklistText puts behind a title. */
+const NOTES = / \((?:(?:I added it|an AI added it|I ticked it|you found it done)(?:, )?)+\)$/;
+
 /** The checklist as the judge reads it: one line per item, ticked or not and by whom, and who added it. */
 function checklistText(items: ChecklistItem[]): string {
   if (!items.length) return '(empty)';
@@ -352,7 +355,7 @@ done`;
 }
 
 /** Read it off the checkout as it is NOW: its terminals and artifacts are looked at here. */
-export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, history: string, review: boolean, activity: string, since: number): Promise<DeepData> {
+export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, review: boolean, activity: string, since: number): Promise<DeepData> {
   const { host, path } = parseCloneAddr(clone.path);
   const [logs, artifacts, said] = [await terminalLogs(clone.path), await artifactsForJudge(clone.path), await logLines(clone.path)];
   const cooperation = newSince(said, since).join('\n') || '(nothing new)';
@@ -360,11 +363,7 @@ export async function deepData(ai: AiVerdict, clone: Clone, progress: Progress, 
   const terminals = logs && `${activity}\n\n${logs}`;
   const skills = review && ai.prContext ? (await skillsAt(clone.path)) || '(none)' : '';
   const where = `${host ? ` on the machine ${host}` : ''}: ${path}`;
-  // The statuses its row has shown, the agents' own among them: the new one continues them and does not start over.
-  const dirty = `Uncommitted changes: ${clone.dirty ? clone.changedFiles.join(', ') : 'none'}
-
-Statuses shown for this checkout before, oldest first (a name other than "dashboard" is an agent working there):
-${history || '(none)'}`;
+  const dirty = `Uncommitted changes: ${clone.dirty ? clone.changedFiles.join(', ') : 'none'}`;
   const todo = { checklist: checklistText(progress.checklist) };
   // No pull request: the haiku judge was shown nothing, so the checkout is the whole subject.
   if (!ai.prContext) {
@@ -432,11 +431,11 @@ const PLACEHOLDERS: DeepData = {
 };
 
 /** Ask opus, from inside `clone`, about `subject` (deepSubject). Answers from the cache when this exact question was asked before. */
-export async function deepJudge(subject: string, key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, history: string, review: boolean, activity: string, since: number): Promise<DeepVerdict> {
+export async function deepJudge(subject: string, key: string, ai: AiVerdict, clone: Clone, username: string, progress: Progress, review: boolean, activity: string, since: number): Promise<DeepVerdict> {
   const cached = readDeepVerdict(subject, clone.path, key) ?? readCacheEntry(key);
   if (cached?.checklist) return { statusText: cached.statusText, statusClass: cached.statusClass, ...cached.checklist, at: Date.parse(cached.timestamp ?? '') || 0 };
   const parts: Parts = {
-    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill(review ? 'reviewSteps' : 'nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, history, review, activity, since),
+    judge: prompts.fill('deepJudge', { username }), steps: prompts.fill(review ? 'reviewSteps' : 'nextSteps', { username }), me: `@${username}`, ...await deepData(ai, clone, progress, review, activity, since),
   };
   const live = Object.fromEntries((Object.keys(LIVE_PARTS) as LivePart[]).map((part) => [part, parts[part]])) as Record<LivePart, string>;
   const frame = assemble({ ...parts, ...Object.fromEntries(Object.keys(LIVE_PARTS).map((part) => [part, ''])) });
@@ -475,7 +474,9 @@ export async function deepJudge(subject: string, key: string, ai: AiVerdict, clo
   if (SESSIONS) sessions.set(clone.path, { id: session, frame, parts: live });
   // The whole picture, even when only patches to it went: a `bad` reads it without the session.
   rememberSent(sentSubject.deep(subject), assemble(parts), [`[${answer.statusClass}] ${answer.statusText}`, ...answer.todo.map((change) => `${change.verb} ${change.item}${change.to ? ` → ${change.to}` : ''}`), answer.detail].join('\n'));
-  const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, todo: answer.todo, detail: answer.detail, at: Date.now() };
+  // The list it read has notes behind the titles, and it copies them: the title alone names the item (202 changes were lost, 2026-12-25).
+  const todo = answer.todo.map((change) => ({ ...change, item: change.item.replace(NOTES, '') }));
+  const verdict: DeepVerdict = { statusText: answer.statusText, statusClass: answer.statusClass, todo, detail: answer.detail, at: Date.now() };
   writeDeepVerdict(subject, clone.path, key, { statusText: verdict.statusText, statusClass: verdict.statusClass, checklist: { todo: verdict.todo, detail: verdict.detail }, timestamp: new Date(verdict.at).toISOString() });
   return verdict;
 }
@@ -504,8 +505,8 @@ const STALL_FENCES = [
  * (github-service.ts checkEndedTurns). The
  * same fences as the judge: read-only, and the answer held to its shape.
  */
-export async function stallCheck(subject: string, ai: AiVerdict, clone: Clone, progress: Progress, history: string, activity: string, since: number): Promise<StallVerdict> {
-  const data = await deepData(ai, clone, progress, history, false, activity, since);
+export async function stallCheck(subject: string, ai: AiVerdict, clone: Clone, progress: Progress, activity: string, since: number): Promise<StallVerdict> {
+  const data = await deepData(ai, clone, progress, false, activity, since);
   const limit = limits.of('deepJudge');
   const prompt = `You are inside a checkout of ${data.subject}${data.where}
 You can read any file in it. You cannot change anything and cannot run commands.

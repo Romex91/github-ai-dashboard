@@ -5,19 +5,27 @@
 import { Marked } from 'marked';
 import { escapeHtml } from '../lib/helpers.ts';
 
-const marked = new Marked({
+/** `fileUrl`: where the page finds a file the text names, or null for one it does not know: that one is its words. An image is drawn, a link to one saves it. */
+const parser = (fileUrl: (path: string) => string | null): Marked => new Marked({
   gfm: true,
   breaks: false,
   renderer: {
     html: ({ text }) => escapeHtml(text),
-    link({ href, tokens }) {
+    link({ href, tokens, text }) {
       const label = this.parser.parseInline(tokens);
-      return /^https?:\/\//i.test(href) ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${label}</a>` : label;
+      if (/^https?:\/\//i.test(href)) return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${label}</a>`;
+      const url = fileUrl(href);
+      return url ? `<a href="${escapeHtml(url)}" download="${escapeHtml(text)}">${label}</a>` : label;
     },
-    image: ({ text }) => escapeHtml(text),
+    image({ href, text }) {
+      const url = fileUrl(href);
+      return url ? `<a href="${escapeHtml(url)}" target="_blank"><img src="${escapeHtml(url)}" alt="${escapeHtml(text)}"/></a>` : escapeHtml(text);
+    },
   },
 });
 
-export function markdown(text: string): string {
-  return marked.parse(text, { async: false });
+const withoutFiles = parser(() => null);
+
+export function markdown(text: string, fileUrl?: (path: string) => string | null): string {
+  return (fileUrl ? parser(fileUrl) : withoutFiles).parse(text, { async: false });
 }

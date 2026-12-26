@@ -67,7 +67,7 @@ export function notificationsJson(events: DashEvent[]): string {
       // operating system draws a notification, so this is as much of the row as
       // it can carry. A comment is too long for a title: the title says who, the
       // body starts with what.
-      title: event.what === 'comment' ? `Comment from ${who(event)}` : saysWho(event) ? `Mentioned by ${who(event)}` : headline(event),
+      title: event.what === 'comment' ? (event.review && REVIEWED[event.review] ? whoDid(event) : `Comment from ${who(event)}`) : saysWho(event) ? `Mentioned by ${who(event)}` : headline(event),
       body: [saysWho(event) ? commentText(event) : '', `${event.repo.split('/').pop()} #${event.number} ${event.title}`].filter(Boolean).join('\n'),
       url: event.url,
     })),

@@ -12,10 +12,10 @@ export function newProjectButton(): string {
   return `<button class="period-select" data-testid="new-project-open" title="Make a new git repository in a home folder" data-on:click="$_projectOpen = true">+ new project</button>`;
 }
 
-/** The machines a project can be made on: this one ('' in the select), then each connected ssh host whose walk went well. */
+/** The machines a project can be made on: this one ('' in the select), then each connected ssh host. One that is away now may be back by the time the dialog is used; if not, ssh says so. */
 function machineOptions(hosts: SshHost[]): string {
   const here = hosts.find((entry) => entry.kind === 'dashboard');
-  const there = hosts.filter((entry) => entry.kind === 'ssh' && entry.connected && entry.state === 'ok');
+  const there = hosts.filter((entry) => entry.kind === 'ssh' && entry.connected);
   return `<option value="">${escapeHtml(here?.machine || here?.host || '')}</option>`
     + there.map((entry) => `<option value="${attr(entry.host)}">${escapeHtml(entry.machine || entry.host)}</option>`).join('');
 }

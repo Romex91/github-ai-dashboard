@@ -3,10 +3,11 @@
 // on. Nothing is exchanged and nothing is decided here: which machine is the
 // main host is one line of the settings gist (settings-sync.ts), and a
 // display does whatever its main says (peer-link.ts).
+import { PORT } from '../lib/ports.ts';
 import { ssh } from '../lib/helpers.ts';
 
 /** The port the dashboard on a host listens on: the same as this one's, unless a test says otherwise. */
-export const PEER_PORT = process.env.GHD_PEER_PORT || process.env.PORT || '7777';
+export const PEER_PORT = process.env.GHD_PEER_PORT || String(PORT);
 
 /** What a dashboard says about itself at `/api/peer`. */
 export interface PeerInfo {
@@ -29,9 +30,12 @@ export interface PeerInfo {
 /** A port a main opens: the URL it opens at there, and the name of the machine it comes from. */
 export interface MainPort { url: string; machine: string }
 
-/** The main host another dashboard is part of, when that is not `me`: itself if it is a main, its main if it is a display. Null for a paused one. */
+/**
+ * The name of another dashboard that is a main host itself, or null. What a display says of its main is hearsay: with the main off and
+ * this machine made the main, a display still named the old one, and this one paused to ask about it again after every pick.
+ */
 export function mainOf(info: PeerInfo, me: string): string | null {
-  return info.paused || info.main === me ? null : info.main;
+  return info.paused || info.main !== info.name || info.main === me ? null : info.name;
 }
 
 /** One other dashboard, and the ssh alias this one reaches it by. */

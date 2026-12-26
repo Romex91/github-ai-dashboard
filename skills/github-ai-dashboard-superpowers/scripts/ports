@@ -18,6 +18,7 @@
 # <port> TAB <URL on the user's machine, or -> TAB <state>: open, opening, or failed: <why>.
 # Change the two sides together.
 set -eu
+sh "$(dirname "$0")/dashboard-only" ports || exit 1
 dir="$HOME/.local/state/github-ai-dashboard"
 asked="$dir/ports.md"
 opened="$dir/ports-open.md"
@@ -34,6 +35,11 @@ case "${1:-}" in
     if [ -f "$asked" ] && cut -f1 "$asked" | grep -qx "$port"; then
       echo "port $port is already asked for"
     else
+      # The refusal of an earlier request is no answer to this one.
+      if [ -f "$opened" ]; then
+        grep -v "^$port	[^	]*	failed" "$opened" > "$opened.$$" || true
+        mv "$opened.$$" "$opened"
+      fi
       printf '%s\t%s\t%s\n' "$port" "${3:-agent}" "$(date +%s)" >> "$asked"
       echo "port $port asked for: waiting for the dashboard to open it on every machine (up to a minute)"
     fi

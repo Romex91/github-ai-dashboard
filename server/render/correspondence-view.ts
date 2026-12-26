@@ -80,9 +80,9 @@ export interface CorrespondenceView {
 /** The four sections, in page order: where its rows come from, its fold key, and its heading. */
 const SECTIONS: { section: Section; key: string; label: (user: string, shown: number) => string }[] = [
   { section: 'mentioned', key: 'mentionedPrs', label: (user, shown) => `@${user} mentioned in PRs (${shown})` },
-  { section: 'commented-pr', key: 'commentedPrs', label: (user, shown) => `@${user}'s comments in PRs (${shown})` },
+  { section: 'commented-pr', key: 'commentedPrs', label: (_user, shown) => `Comments in PRs (${shown})` },
   { section: 'mentioned-issue', key: 'mentionedIssues', label: (user, shown) => `@${user} mentioned in Issues (${shown})` },
-  { section: 'commented-issue', key: 'commentedIssues', label: (user, shown) => `@${user}'s comments in Issues (${shown})` },
+  { section: 'commented-issue', key: 'commentedIssues', label: (_user, shown) => `Comments in Issues (${shown})` },
 ];
 export const CORRESPONDENCE_FOLD_KEYS = SECTIONS.map(({ key }) => key);
 /** A PR row names its author and state; an issue row does not. */

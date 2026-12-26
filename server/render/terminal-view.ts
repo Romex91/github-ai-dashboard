@@ -70,7 +70,7 @@ export interface TerminalDialog {
    * `checkoutRow`: the row is the checkout itself (its "change branch"
    * dialog), not a PR checked out in it.
    */
-  confirm?: { key: string; branch: string; artifacts: number; log: boolean; checkoutRow?: boolean };
+  confirm?: { key: string; branch: string; artifacts: number; changes: number; log: boolean; checkoutRow?: boolean };
 }
 
 /** `$3` → `3`: tmux's session id as something an element id can hold. */
@@ -310,27 +310,35 @@ export function terminalRowLoading(addr: string): string {
 /**
  * The answer to the question, at the bottom right: a tick per part of the
  * stretch of work that would end with the branch, and one button that says in
- * words what the ticks do. A part that holds nothing has no tick.
+ * words what the ticks do. A part that holds nothing has no tick. The reset of
+ * changed files starts unticked: nothing brings them back.
  */
 function confirmButton(addr: string, confirm: NonNullable<TerminalDialog['confirm']>, sessions: number, query: string): string {
   const parts = [
-    { signal: '_leaveTerminals', param: 'terminals', testid: 'leave-terminals', held: sessions > 0 || confirm.log,
+    { signal: '_leaveTerminals', param: 'terminals', testid: 'leave-terminals', verb: 'delete', ticked: true, held: sessions > 0 || confirm.log,
       name: [sessions ? `${sessions} terminal${sessions === 1 ? '' : 's'}` : '', confirm.log ? `agents' log` : ''].filter(Boolean).join(' + ') },
-    { signal: '_leaveArtifacts', param: 'artifacts', testid: 'leave-artifacts', held: confirm.artifacts > 0,
+    { signal: '_leaveArtifacts', param: 'artifacts', testid: 'leave-artifacts', verb: 'delete', ticked: true, held: confirm.artifacts > 0,
       name: `${confirm.artifacts} artifact${confirm.artifacts === 1 ? '' : 's'}` },
+    { signal: '_leaveChanges', param: 'changes', testid: 'leave-changes', verb: 'reset', ticked: false, held: confirm.changes > 0,
+      name: `${confirm.changes} git change${confirm.changes === 1 ? '' : 's'}` },
   ];
   const held = parts.filter((part) => part.held);
   const url = confirm.checkoutRow
     ? href('/api/checkout-branch', { key: confirm.key, branch: confirm.branch }, query)
     : href('/api/repo-sync', { key: confirm.key, action: 'checkout', clone: addr, branch: confirm.branch }, query);
   const answers = parts.map((part) => `'&${part.param}=' + ($${part.signal} ? 'end' : 'keep')`).join(' + ');
-  const ended = `[${held.map((part) => `$${part.signal} && ${jsString(part.name)}`).join(', ')}].filter(Boolean).join(' and ')`;
+  // "delete 1 terminal and 1 artifact, reset 1 git change": one verb for its parts.
+  const verbs = [...new Set(held.map((part) => part.verb))].map((verb) => {
+    const own = held.filter((part) => part.verb === verb);
+    return `(${own.map((part) => `$${part.signal}`).join(' || ')}) && '${verb} ' + [${own.map((part) => `$${part.signal} && ${jsString(part.name)}`).join(', ')}].filter(Boolean).join(' and ')`;
+  });
+  const ended = `[${verbs.join(', ')}].filter(Boolean).join(', ').replace(/^./, (first) => first.toUpperCase())`;
   const any = held.map((part) => `$${part.signal}`).join(' || ');
-  return `<span class="term-leave" data-signals="{${parts.map((part) => `${part.signal}: ${part.held}`).join(', ')}}">`
-    + held.map((part) => `<label data-testid="${part.testid}"><input type="checkbox" data-bind="${part.signal}"/> delete ${escapeHtml(part.name)}</label>`).join('')
+  return `<span class="term-leave" data-signals="{${parts.map((part) => `${part.signal}: ${part.held && part.ticked}`).join(', ')}}">`
+    + held.map((part) => `<label data-testid="${part.testid}"><input type="checkbox" data-bind="${part.signal}"/> ${part.verb} ${escapeHtml(part.name)}</label>`).join('')
     + `<button class="term-keep" data-testid="term-confirm" data-class:term-confirm="${any}" data-indicator="_termBusy" data-attr:disabled="$_termBusy"`
       + ` data-on:click="${attr(`$_termBusy || @post('${url}' + ${answers})`)}"`
-      + ` data-text="${attr(`$_termBusy ? 'switching…' : (${any}) ? 'Delete ' + ${ended} + ', checkout branch' : 'Keep everything, checkout branch'`)}">Checkout branch</button></span>`;
+      + ` data-text="${attr(`$_termBusy ? 'switching…' : (${any}) ? ${ended} + ', checkout branch' : 'Keep everything, checkout branch'`)}">Checkout branch</button></span>`;
 }
 
 /**
@@ -370,6 +378,13 @@ export const tooManyViews = (most: number): string =>
     + `<p class="term-refused" data-testid="term-too-many-views"><b>Too many views of this checkout.</b> `
     + `A newer view of it opened: this browser keeps ${most} of them working, the newest, and this one let go of its terminals. `
     + `Reload this page to take them back: the oldest view then lets go instead.</p>`
+    + `<button class="term-reload" data-testid="term-reload" data-on:click="location.reload()">Reload</button>`
+  + `</div>`;
+
+/** The same in a report's top row: one line, as tall as the row, for a dialog has no room there. */
+export const tooManyRows = (most: number): string =>
+  `<div id="term-modal" class="term-row-only term-row-refused" data-testid="term-row-refused">`
+    + `<b>Too many views of this checkout.</b> <span>This browser keeps the newest ${most} up to date; this one stopped.</span>`
     + `<button class="term-reload" data-testid="term-reload" data-on:click="location.reload()">Reload</button>`
   + `</div>`;
 
@@ -624,6 +639,8 @@ export const TERMINAL_CSS = `
         .term-empty { margin:auto;color:#8b949e;text-align:center; }
         .term-refused { margin:20px;color:#f85149;font-size:15px;line-height:1.5; }
         .term-reload { margin:0 20px 20px;align-self:flex-start;padding:6px 18px;color:#e6edf3;background:#238636;border:0;border-radius:6px;font:inherit;cursor:pointer; }
+        .term-row-refused { display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:68px;color:#f85149;font-size:14px; }
+        .term-row-refused .term-reload { margin:0;align-self:center; }
         .term-question { color:#e6edf3;font-weight:600; }
         .term-foot { display:flex;align-items:flex-end;gap:12px; }
         .term-row-box { flex:1;min-width:0;height:100px;display:flex;flex-direction:column;overflow:hidden; }

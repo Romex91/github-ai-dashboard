@@ -1,6 +1,6 @@
 // Internal question registration, exact response parsing and answer publication.
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { askJson } from './claude.ts';
@@ -177,8 +177,11 @@ export function pendingQuestions(where: Where): Question[] {
   return registeredQuestions(where, artifacts).filter(q => !answered.has(q.id));
 }
 
+/** What each question was answered with, and when, by its id. */
+type Published = Map<string | undefined, { source: string | undefined; at: number }>;
+
 /** Match complete Q lines against registered bytes, including multiline questions. */
-export function responses(text: string, questions: Question[], published = new Map<string | undefined, string | undefined>()): { question: Question; answer: string }[] {
+export function responses(text: string, questions: Question[], published: Published = new Map()): { question: Question; answer: string }[] {
   const remaining = [...questions];
   const starts = breaks(text);
   const parsed: { question: Question; answer: string }[] = [];
@@ -191,8 +194,11 @@ export function responses(text: string, questions: Question[], published = new M
     const end = starts.find(next => next >= body) ?? text.length;
     const answer = text.slice(body, end).trim();
     usedThrough = end;
+    const open = asked.find(q => !published.has(q.id));
     // A message read again, line by line and then from the transcript: its answer belongs to the question it answered before.
-    const question = asked.find(q => published.get(q.id) === digest(answer)) ?? asked.find(q => !published.has(q.id));
+    // One answered before the open one was asked is another message's: the same question asked twice, with the same answer, was refused for ever.
+    const before = asked.find(q => { const was = published.get(q.id); return was?.source === digest(answer) && (!open || was.at >= open.at); });
+    const question = before ?? open;
     if (question && answer && answer !== '<your answer>') {
       remaining.splice(remaining.indexOf(question), 1);
       parsed.push({ question, answer });
@@ -213,7 +219,7 @@ export function publishTranscriptAnswers(where: Terminal, cwd: string, transcrip
   if (!pending().length && !openTasks(where).length) return [];
   const message = (text: string, at: number, fresh = false) => {
     takeStatuses(where, text, at, fresh);
-    for (const [id, source] of publishAnswers(where, cwd, text, questions.filter(q => q.at <= at), at, published)) published.set(id, source);
+    for (const [id, source] of publishAnswers(where, cwd, text, questions.filter(q => q.at <= at), at, published)) published.set(id, { source, at });
   };
   for (const line of read(transcript).split('\n')) {
     if (!new RegExp(LINE_START).test(line)) continue;
@@ -228,7 +234,7 @@ export function publishTranscriptAnswers(where: Terminal, cwd: string, transcrip
   return pending();
 }
 
-function publishAnswers(where: Terminal, cwd: string, text: string, questions: Question[], at: number, published: ReturnType<typeof sources>): Map<string, string> {
+function publishAnswers(where: Terminal, cwd: string, text: string, questions: Question[], at: number, published: Published): Map<string, string> {
   const done = new Map<string, string>();
   for (const { question, answer } of responses(text, questions, published)) {
     done.set(question.id, digest(answer));
@@ -237,8 +243,7 @@ function publishAnswers(where: Terminal, cwd: string, text: string, questions: Q
   return done;
 }
 
-/** What each question was answered with. */
-const sources = (artifacts: ReturnType<typeof terminalArtifacts>) => new Map(artifacts.map(a => [a.meta.question_id, a.meta.answer_source]));
+const sources = (artifacts: ReturnType<typeof terminalArtifacts>): Published => new Map(artifacts.map(a => [a.meta.question_id, { source: a.meta.answer_source, at: Date.parse(a.meta.created ?? '') }]));
 
 /** The complete answers and statuses of a message still being written (message.ts). */
 export function publishMessage(where: Terminal, cwd: string, text: string, at: number): void {
@@ -255,7 +260,8 @@ export function publishAnswer(where: Terminal, cwd: string, question: Question, 
   const id = asked.replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + asked.slice(20, 23) + key;
   const title = question.thread?.title ?? question.text.replace(/[\r\n]/g, ' ');
   const file = question.thread?.file ?? terminalArtifacts(where).find(a => a.meta.question === title)?.meta.file ?? `q-${digest(title)}.md`;
-  const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  // A new project has no commit yet: `none`, as scripts/artifact writes it.
+  const git = (args: string[]) => { const { status, stdout } = spawnSync('git', args, { cwd, encoding: 'utf8' }); return status === 0 ? stdout.trim() : 'none'; };
   const meta = { title, file, open: `file/${file}`, source: file, created, commit: git(['rev-parse', 'HEAD']),
     branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), terminal: where.name, terminal_id: where.terminalId, question: title, question_id: question.id, answer_source: source };
   const draft = mkdtempSync(join(where.dir, 'answer-'));

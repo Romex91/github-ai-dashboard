@@ -1,6 +1,7 @@
 ---
 name: github-ai-dashboard-suggest-improvements
 description: Use when the user asks something general about the project or a PR — "what can be improved", "analyze the code base", "any ideas?" — and when they ask you to implement something without settling its details. Collects ideas first, proves each one with real evidence in a report, and walks the user through them one question at a time, today's behavior always the first option.
+disable-model-invocation: true
 argument-hint: <pairs|triages|quartets> <max queue depth>
 ---
 
@@ -8,7 +9,7 @@ argument-hint: <pairs|triages|quartets> <max queue depth>
 
 The user hears your ideas as decision reports, one idea each, and nothing changes unless they pick it. They see one at a time; how many wait behind it is their choice (Arguments). Every question's first option is **today's code**, named after it: `main, no retry`, or `PR before this idea, no retry`.
 
-This skill builds on **github-ai-dashboard-superpowers** (its cooperation log, `status`, `artifact` and `report` scripts) and on **github-ai-dashboard-explain-diff**, whose "Rules that hold everywhere" hold here word for word, all but its chain (decisions not numbers, no walls of text, show then ask), as do superpowers' Report rules (real not staged, measure rather than draw). Read both if you have not this session.
+This skill builds on **github-ai-dashboard-superpowers** (its cooperation log, `artifact` and `report` scripts) and on **github-ai-dashboard-explain-diff**, whose "Rules that hold everywhere" hold here word for word, all but its chain (decisions not numbers, no walls of text, show then ask), as do superpowers' Report rules (real not staged, measure rather than draw). Read both if you have not this session.
 
 ## When to use it
 
@@ -105,10 +106,10 @@ Build and ask ideas in order until as many wait as the max queue depth, then sto
 
 For each idea:
 
-1. **Attach ONE report**, titled by the idea: `report attach --report <name> --artifact-title "Idea: <the idea in a few words>"`. Set the pending status with `status ask <name> "Idea: <a few words> — answer in terminal <tmux session>"`.
+1. **Attach ONE report**, titled by the idea: `report attach --report <name> --artifact-title "Idea: <the idea in a few words>"`.
 2. **Ask ONE question** with `report ask`. Start it with the report's file name (`Report <name>.html.`), then the idea in plain words, word for word the report's title. Options in the report's order, with the same letters and names: **today's code** first, then the implementations. Use `report option --recommended` for the option you recommend — today's code too, when the evidence says so. Each option reads alone, without the report.
 3. **Today's code picked:** log it and go to the next idea. Delete nothing: the report stays as history.
 4. **An implementation picked:** apply its patch (`git apply <letter>.patch`), finish it, check it, and log it. If it changes what another idea's report shows, rebuild that report before the user sees it, a queued one too.
 5. **A typed answer or a change to an option:** a new round. Rebuild the report with their change, attach it again under the same name, ask again.
 
-The user may say "keep the rest", "skip" or stop: take them at their word and name the ideas left. When the last one is answered, `status set` with what was picked.
+The user may say "keep the rest", "skip" or stop: take them at their word and name the ideas left. When the last one is answered, `coop log` what was picked.

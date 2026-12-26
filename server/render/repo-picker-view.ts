@@ -5,7 +5,7 @@
 // `[data-action="cancel"]`. They are kept byte-identical to the old markup so
 // the suite still describes this dialog.
 import { escapeHtml } from '../lib/helpers.ts';
-import { attr, CARET_AT_END, chip, cloneChips, closeCross, href, inlineActions, jsString } from './row-render.ts';
+import { attr, CARET_AT_END, chip, cloneChips, closeCross, href, inlineActions, jsString, rowSlot } from './row-render.ts';
 import { hostClass, hostLoadLine, hostName } from './host-view.ts';
 import { parseCheckoutId, parseCloneAddr, type ScannedClone } from '../../shared/types.ts';
 
@@ -15,7 +15,9 @@ function shownPath(shown: string): string {
   return `<span class="${hostClass(name)}">${escapeHtml(name)}</span>:${escapeHtml(path)}`;
 }
 
-function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, vscode: boolean, n: number, worktreeAt: string | undefined): string {
+function cloneRow(clone: ScannedClone, branch: string, key: string, query: string, vscode: boolean, worktreeAt: string | undefined): string {
+  // Its own, not its place in the list: a redraw that moves the row keeps its press in flight and the focus.
+  const n = rowSlot(clone.path);
   // The dialog spells the dirty chip out; the row version is terser.
   const chips = cloneChips(clone, (count) => `dirty: ${count} file${count !== 1 ? 's' : ''}`);
 
@@ -58,7 +60,7 @@ function cloneRow(clone: ScannedClone, branch: string, key: string, query: strin
   }
 
   return (
-    `<li class="dlg-clone-row" style="flex-wrap:wrap" data-testid="dlg-clone-row">`
+    `<li class="dlg-clone-row" id="dlg-clone-row-${n}" style="flex-wrap:wrap" data-testid="dlg-clone-row">`
         + `<span class="dlg-clone-path" title="${escapeHtml(clone.path)}">${shownPath(clone.shown)}</span>`
         + `<span class="dlg-clone-branch">(${escapeHtml(clone.currentBranch ?? '')})</span>`
         + (clone.onPRBranch ? chip('on branch', 'blue') : '')
@@ -90,10 +92,13 @@ interface PickerData {
   vscode: boolean;
   /** Drawn from memory, and each clone is being looked at now (Scan.quick): the next patch replaces this one. */
   checking?: boolean;
+  /** The dialog follows its checkouts over a stream. */
+  live?: boolean;
 }
 
 const SCANNING = (
-  `<div class="dlg-title">Scanning local repositories…</div>`
+  closeCross('dlg-cancel-scanning', '$_dialogOpen = false', { corner: true })
+    + `<div class="dlg-title">Scanning local repositories…</div>`
     + `<div style="padding:12px 0"><span class="dlg-spinner"></span> Looking for matching clones</div>`
 );
 
@@ -102,6 +107,11 @@ const PC_ICON = '<svg class="dlg-host-icon" viewBox="0 0 16 16" width="16" heigh
   + '<rect x="1.5" y="2" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/>'
   + '<path d="M5.5 14h5M8 11v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
+/** The stream an open dialog holds (followPicker in github-service.ts). Closing the dialog, by whichever way, takes this element off the page, which ends the request. */
+const pickerLive = (key: string, query: string): string =>
+  `<div hidden id="dlg-live" data-testid="dlg-live" data-effect="$_dialogOpen || el.remove()"`
+    + ` data-init="${attr(`@get('${href('/api/repo-picker-live', { key }, query)}', {requestCancellation: 'cleanup', retryMaxCount: Infinity, openWhenHidden: true})`)}"></div>`;
+
 /** The whole dialog, for patching into #dialog-host. */
 export function repoPicker(data: PickerData): string {
   const type = data.isIssue ? 'Issue' : 'PR';
@@ -109,9 +119,9 @@ export function repoPicker(data: PickerData): string {
   const onHost = (addr: string) => parseCloneAddr(addr).host;
   // With more than one machine, a new clone is started from the machine it goes on.
   const several = data.cloneTargets.length > 1;
-  // Grouped by machine: its name and load, then its clones. `n` stays the clone's place in the whole list: the sync buttons' busy flags are numbered by it.
+  // Grouped by machine: its name and load, then its clones.
   const group = ({ host, name }: { host: string | null; name: string }): string => {
-    const mine = data.clones.map((clone, n) => ({ clone, n })).filter(({ clone }) => onHost(clone.path) === host);
+    const mine = data.clones.filter((clone) => onHost(clone.path) === host);
     const target = data.cloneTargets.find((addr) => onHost(addr) === host);
     const here = branch && several && target
       ? ` <button class="dlg-btn" data-testid="dlg-clone-here" data-on:click="${attr(`$clonePath = ${jsString(target)}; $_treeFrom = ''; $_newClone = true`)}">New clone here…</button>`
@@ -121,7 +131,7 @@ export function repoPicker(data: PickerData): string {
       `<div class="dlg-host ${hostClass(name)}" data-testid="dlg-host">`
         + `<div class="dlg-host-head"><span class="dlg-host-label">${PC_ICON}${hostName(name)}</span> ${hostLoadLine(host)}${here}</div>`
         + (mine.length
-          ? `<ul class="dlg-clone-list">${mine.map(({ clone, n }) => cloneRow(clone, branch, data.key, data.query, data.vscode, n, branch && !mine.some((each) => each.clone.onPRBranch) ? target : undefined)).join('')}</ul>`
+          ? `<ul class="dlg-clone-list">${mine.map((clone) => cloneRow(clone, branch, data.key, data.query, data.vscode, branch && !mine.some((each) => each.onPRBranch) ? target : undefined)).join('')}</ul>`
           : `<div class="dlg-empty">No clone of ${escapeHtml(data.repo)} here.</div>`)
       + `</div>`
     );
@@ -144,7 +154,8 @@ export function repoPicker(data: PickerData): string {
     `<div id="dlg-new-clone-area" data-show="$_newClone">`
       + `<div class="dlg-clone-input-row">`
         + `<input class="dlg-clone-input" id="dlg-clone-path" data-testid="dlg-clone-path"`
-          + ` data-indicator="_cloning" data-bind="clonePath" value="${escapeHtml(data.cloneTargets[0] ?? '')}"`
+          // Another free folder in a redraw is no reason to throw away what is typed here.
+          + ` data-indicator="_cloning" data-bind="clonePath" data-preserve-attr="value" value="${escapeHtml(data.cloneTargets[0] ?? '')}"`
           + ` data-effect="$_newClone && queueMicrotask(() => { el.focus(); el.select(); })"`
           + ` data-on:keydown="evt.key === 'Enter' && $clonePath.trim() && !$_cloning && ${attr(clone)}"/>`
         + `<button class="dlg-btn dlg-btn-primary" id="dlg-clone-confirm" data-testid="dlg-clone-confirm"`
@@ -175,6 +186,7 @@ export function repoPicker(data: PickerData): string {
           + closeCross('dlg-cancel', '$_dialogOpen = false', { corner: true, extra: { 'data-action': 'cancel' } })
           + `<div class="dlg-title">${escapeHtml(`${type} #${data.number} — ${data.title}`)}</div>`
           + (data.aiStatus ? `<div class="dlg-subtitle">${escapeHtml(data.aiStatus)}</div>` : '')
+          + (data.live ? pickerLive(data.key, data.query) : '')
           + (data.checking ? `<div class="dlg-subtitle" data-testid="dlg-checking"><span class="dlg-spinner"></span> Checking each clone…</div>` : '')
           + clones
           + newCloneArea

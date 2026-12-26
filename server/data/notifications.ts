@@ -20,6 +20,8 @@ import { KIND_OF, type DashEvent, type DashItem, type EventJudgement, type Happe
 const PUSHES: HappeningKind[] = ['force-pushed', 'commits'];
 /** How far back the notifications go. */
 const WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** How long after the AI failed on a notification it may be asked about it again. */
+const FAILURE_RETRY_MS = 5 * 60 * 1000;
 
 /** What is kept of one notification: when it happened (so it is let go with it), and what I and the AI made of it. */
 interface Kept { at: number; read?: true; judged?: EventJudgement }
@@ -69,10 +71,8 @@ export class Notifications {
           read: kept?.read === true,
         };
         if (event.what === 'review-requested') { found.push(event); continue; }
-        if (!kept?.judged) {
-          if (!this.asked.has(key)) questions.push({ key, at, what: `${row.repo}#${row.number}`, data: dataOf(event, row, me) });
-          continue;
-        }
+        if ((!kept?.judged || kept.judged.failed) && !this.asked.has(key)) questions.push({ key, at, what: `${row.repo}#${row.number}`, data: dataOf(event, row, me) });
+        if (!kept?.judged) continue;
         found.push({ ...event, judged: kept.judged });
       }
     }
@@ -120,6 +120,8 @@ export class Notifications {
       return { important: true, text: '', thread: [], failed: true };
     });
     this.keep(question.key, question.at, { judged });
+    // A usage limit passes: asked again, or every notification of those hours stays important for good.
+    if (judged.failed) setTimeout(() => this.asked.delete(question.key), FAILURE_RETRY_MS).unref();
     this.save();
     void this.next();
   }
@@ -160,7 +162,9 @@ function othersOn(row: DashItem, mine: boolean): Dated[] {
 
 /** What the AI is shown about `event`: its row as the status judge read it, and what happened. */
 export function dataOf(event: DashEvent, row: DashItem, me: Me): EventData {
-  const whose = row.section === 'mine' ? 'On my PR' : `On @${row.author}'s ${row.html_url.includes('/pull/') ? 'PR' : 'issue'}, not mine`;
+  // The row of some lists names no author: whose it is, is said only where the row or its list tells.
+  const whose = row.section === 'mine' || row.section === 'created-issue' || row.author === me.login ? `On my ${row.html_url.includes('/pull/') ? 'PR' : 'issue'}`
+    : row.author ? `On @${row.author}'s ${row.html_url.includes('/pull/') ? 'PR' : 'issue'}, not mine` : 'On an issue';
   return { username: me.login, context: withoutDiff(row.ai!.prContext), happened: `${whose}:\n${happened(event)}` };
 }
 

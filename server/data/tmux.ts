@@ -1,9 +1,9 @@
 // tmux, for the terminals page and for the in-depth judge.
 //
-// A terminal here is a tmux SESSION that belongs to a checkout. A session
-// tagged `@ghs_checkout` — one this file created — belongs to the checkout its tag names and
-// to no other, wherever its shell has `cd`-ed since. An untagged one, started by
-// hand, belongs to the checkout its active pane sits in. They live in the user's ordinary tmux server, on this
+// A terminal here is a tmux SESSION tagged `@ghs_checkout`: one this file or the
+// VS Code picker (scripts/tmux-picker.sh) created. It belongs to the checkout its tag names and
+// to no other, wherever its shell has `cd`-ed since. Any other session, started by hand or by a script,
+// is not the dashboard's: never listed, read, named or ended (the user, 2026-12-25). They live in the user's ordinary tmux server, on this
 // machine or on the checkout's ssh host, and outlive the dashboard.
 //
 // The page talks to a session through tmux's CONTROL MODE (`tmux -C attach`):
@@ -24,6 +24,7 @@ import { holds, readBox, type Box } from './claude-box.ts';
 import { parseCloneAddr, type DraftAside, type TmuxSession } from '../../shared/types.ts';
 import type { Look } from './terminal-activity.ts';
 import type { Agent } from './cooperation.ts';
+import type { ClaudeSession } from './artifacts.ts';
 
 /** Claude Code's classic renderer, in the main screen: tmux keeps what it printed (scripts/tmux-picker.sh says the same). */
 const CLASSIC_SCREEN = 'CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1';
@@ -167,9 +168,8 @@ async function panes(host: string | null): Promise<Pane[]> {
     ({ id, name, created, pane, cwd, checkout, auto, cursorY: Number(cursorY) || 0, size, typed: Math.max(Number(input) || 0, clientTyped.get(id) ?? 0) }));
 }
 
-/** Does this session belong to the checkout at `path`? Its tag decides; only an untagged one goes by where it is. */
-const belongs = (pane: Pane, path: string): boolean =>
-  pane.checkout ? pane.checkout === path : pane.cwd === path || pane.cwd.startsWith(`${path}/`);
+/** Does this session belong to the checkout at `path`? Its tag decides; one without a tag belongs to none. */
+const belongs = (pane: Pane, path: string): boolean => pane.checkout === path;
 
 /** The terminals of the checkout at `addr` (a clone address), oldest first. */
 export async function sessions(addr: string): Promise<TmuxSession[]> {
@@ -289,13 +289,16 @@ async function requireSession(addr: string, id: string): Promise<TmuxSession> {
   return session;
 }
 
-/** A new terminal in the checkout: the user's login shell, under a placeholder name until there is something to name it after. */
-export async function createSession(addr: string): Promise<void> {
+/** A new terminal in the checkout: the user's login shell, under a placeholder name until there is something to name it after. Its key (`<session id>@<created>`). */
+export async function createSession(addr: string): Promise<string> {
   const { host, path } = parseCloneAddr(addr);
   const name = `new-terminal-${randomBytes(2).toString('hex')}`;
   // Claude Code in it keeps to the main screen, so tmux keeps its scrollback: its fullscreen renderer (alternate screen)
   // left a few lines to scroll back through (2026-12-16, romex-ubuntu). The picker starts its sessions the same way.
-  const id = await tmux(host, ['new-session', '-d', '-P', '-F', '#{session_id}', '-s', name, '-c', path, '-x', '120', '-y', '32', '-e', CLASSIC_SCREEN], `new terminal in ${addr}`);
+  const key = (await tmux(host, ['new-session', '-d', '-P', '-F', '#{session_id}@#{session_created}', '-s', name, '-c', path, '-x', '120', '-y', '32', '-e', CLASSIC_SCREEN,
+    // The tag in the same command: the session's shell reads it as it starts (the picker's `code`).
+    ';', 'set-option', '-t', `=${name}:`, '@ghs_checkout', path], `new terminal in ${addr}`)).trim();
+  const [id = ''] = key.split('@');
   // set-titles: tmux passes the pane's title (Claude Code's status, spinner and
   // task) on to the terminal around it, for a VS Code tab set to show it
   // (terminal.integrated.tabs.title: ${sequence}). A pane nothing titled
@@ -307,9 +310,23 @@ export async function createSession(addr: string): Promise<void> {
   // Mac, pbcopy puts it on the clipboard. A server option, so only when the
   // user set none; never on an ssh host, where pbcopy fills that machine's.
   const clipboard = host === null && process.platform === 'darwin' ? [';', 'if-shell', '-F', '#{==:#{copy-command},}', 'set-option -s copy-command pbcopy'] : [];
-  await tmux(host, ['set-option', '-t', id, '@ghs_checkout', path, ';', 'set-option', '-t', id, '@ghs_autoname', '1',
+  await tmux(host, ['set-option', '-t', id, '@ghs_autoname', '1',
     ';', 'set-option', '-t', id, 'set-titles', 'on', ';', 'set-option', '-t', id, 'set-titles-string', '#{?#{==:#{pane_title},#{host}},#S,#T}',
-    ';', 'set-option', '-t', id, 'mouse', 'on', ...clipboard], 'tag the terminal with its checkout');
+    ';', 'set-option', '-t', id, 'mouse', 'on', ...clipboard], 'set up the terminal');
+  return key;
+}
+
+/**
+ * The new terminal `key` takes the name an ended one had, and goes on with its Claude Code session, where there is one to resume.
+ * Typed into the shell, as the user would: their own `claude` (an alias too) runs, its hooks know the terminal
+ * (scripts/dashboard-terminal), and the shell stays after it.
+ */
+export async function reopenAs(addr: string, key: string, wanted: string, claude: ClaudeSession | null): Promise<void> {
+  const { host } = parseCloneAddr(addr);
+  const session = await requireSession(addr, key.split('@')[0]!);
+  const name = await freeName(host, session, wanted);
+  await tmux(host, ['rename-session', '-t', session.id, name, ';', 'set-option', '-t', session.id, '@ghs_autoname', claude?.auto || '0', ...(claude?.said ? [';', 'set-option', '-t', session.id, '@ghs_said', claude.said] : []),
+    ...(claude?.transcript ? [';', 'send-keys', '-t', session.pane, '-l', `claude --resume ${claude.id}`, ';', 'send-keys', '-t', session.pane, 'Enter'] : [])], `open terminal ${name} again`);
 }
 
 export async function killSession(addr: string, id: string): Promise<void> {
@@ -321,6 +338,8 @@ export async function killSession(addr: string, id: string): Promise<void> {
 const DRAWN_MS = 3000;
 const LOOK_MS = 100;
 const PIECES = /.{1,300}/gu;
+/** How many of them go in one tmux command: 10 of 300 letters are at most 12 KB, whatever the alphabet. */
+const KEYS_AT_ONCE = 10;
 
 /**
  * Types `text` to the Claude Code of terminal `key` (`<session id>@<created>`) and sends it, as the user would (the
@@ -408,7 +427,7 @@ export async function settleDraft(addr: string, id: string, drop: boolean): Prom
     const step = async (keys: string, seen: BoxLook, ready: (box: Box) => boolean): Promise<BoxLook> => {
       await press(keys, seen);
       const next = await until(ready);
-      if (!next) throw new Error('The input box changed meanwhile. BoxLook at the terminal, and try again.');
+      if (!next) throw new Error('The input box changed meanwhile. Look at the terminal, and try again.');
       return next;
     };
     const now = await look();
@@ -477,7 +496,11 @@ async function typeInBox(host: string | null, pane: string, text: string): Promi
   // In pieces with a pause between: Claude Code takes a long burst for a paste, which is text from elsewhere and not the user's words. Ctrl+J is a new line.
   const send = ['send-keys', '-t', pane];
   const keys = text.split('\n').flatMap((line, n) => [...(n ? [[...send, 'C-j']] : []), ...(line.match(PIECES) ?? []).map((piece) => [...send, '-l', '--', piece.replace(/;$/, '\\;')])]);
-  await tmux(host, keys.flatMap((command, n) => [...(n ? [';', 'run-shell', 'sleep 0.03', ';'] : []), ...command]), 'type the user\'s answer to an agent');
+  // tmux refuses a command of more than 16 KB: a long answer goes in several.
+  for (let at = 0; at < keys.length; at += KEYS_AT_ONCE) {
+    const some = keys.slice(at, at + KEYS_AT_ONCE);
+    await tmux(host, some.flatMap((command, n) => [...(n ? [';', 'run-shell', 'sleep 0.03', ';'] : []), ...command]), 'type the user\'s answer to an agent');
+  }
   const typed = await until((box) => holds(box, text));
   if (!typed) return giveUp();
   await press('Enter', typed);
@@ -582,8 +605,9 @@ export async function nameSession(addr: string, id: string): Promise<void> {
   if (!wanted) throw new Error(`claude gave no usable name for terminal ${session.name}: ${raw.slice(0, 200)}`);
   rememberSent(sentSubject.terminal(addr, id), prompt, wanted);
   if (wanted === session.name && !session.placeholder && !session.typed) return;
-  // Naming takes seconds: a terminal ended meanwhile (its × pressed) has nothing left to name.
-  if (!(await sessions(addr)).some((entry) => entry.id === id)) return;
+  // Naming takes seconds: a terminal ended meanwhile (its × pressed) has nothing left to name, and one the user or its agent named meanwhile keeps that name.
+  const now = (await sessions(addr)).find((entry) => entry.id === id);
+  if (!now || now.name !== session.name || now.typed !== session.typed || now.agentNamed !== session.agentNamed) return;
   const name = await freeName(host, session, wanted);
   await tmux(host, ['rename-session', '-t', session.id, name, ';', 'set-option', '-t', session.id, '@ghs_autoname', '0'], `rename terminal to ${name}`);
 }
@@ -700,6 +724,8 @@ class Attached {
   private readonly replies: ((lines: string[], ok: boolean) => void)[] = [];
   private pending = Buffer.alloc(0);
   private block: string[] | null = null;
+  /** What its %begin carried, which its %end repeats. */
+  private blockMark = '';
   /** False until the screen as it stood has been sent: output from before that is already in it. */
   private primed = false;
   private stderr = '';
@@ -767,9 +793,12 @@ class Attached {
     this.command(`capture-pane -p -e -S -${SCROLLBACK_LINES} -t ${this.pane}`, (lines) => {
       this.onData(Buffer.from(`\x1b[H\x1b[2J\x1b[3J${lines.join('\r\n')}`));
     });
-    this.command(`display-message -p -t ${this.pane} '#{cursor_x} #{cursor_y}'`, (lines) => {
-      const [x = 0, y = 0] = (lines[0] ?? '').split(' ').map(Number);
-      this.onData(Buffer.from(`\x1b[${y + 1};${x + 1}H`));
+    // The two modes that change what the page sends, which the screen's text does not say: whether a paste is marked as one
+    // (without it a shell runs every pasted line at once) and what the arrow keys send. A tmux too old to know a flag leaves it empty.
+    this.command(`display-message -p -t ${this.pane} '#{cursor_x},#{cursor_y},#{bracket_paste_flag},#{keypad_cursor_flag}'`, (lines) => {
+      const [x = 0, y = 0, paste = '', arrows = ''] = (lines[0] ?? '').split(',');
+      const mode = (code: string, flag: string): string => (flag === '1' ? `\x1b[?${code}h` : flag === '0' ? `\x1b[?${code}l` : '');
+      this.onData(Buffer.from(`\x1b[${Number(y) + 1};${Number(x) + 1}H${mode('2004', paste)}${mode('1', arrows)}`));
       this.primed = true;
     });
     this.lookAtBox();
@@ -802,13 +831,15 @@ class Attached {
   private line(line: Buffer): void {
     const text = line.toString('latin1');
     if (this.block) {
-      const closing = /^%(end|error) /.exec(text);
-      if (!closing) { this.block.push(line.toString('utf8')); return; }
+      // With the numbers its %begin had: a screen may show a line that starts with "%end " itself.
+      const closing = /^%(end|error) (.*)$/.exec(text);
+      if (!closing || closing[2] !== this.blockMark) { this.block.push(line.toString('utf8')); return; }
       const lines = this.block;
       this.block = null;
       this.replies.shift()?.(lines, closing[1] === 'end');
     } else if (text.startsWith('%begin ')) {
       this.block = [];
+      this.blockMark = text.slice('%begin '.length);
     } else if (text.startsWith(`%output ${this.pane} `)) {
       if (this.primed) this.onData(unescape(line.subarray(`%output ${this.pane} `.length)));
       this.lookAtBox();

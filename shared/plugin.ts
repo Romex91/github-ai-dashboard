@@ -50,15 +50,12 @@ export interface ActiveEvent {
 /**
  * Something that happened in a checkout without the user: never their activity.
  * - `attached`: an agent attached an artifact;
- * - `status`: an agent (or the dashboard) wrote the checkout's status;
  * - `terminal-ended`: one of its tmux terminals ended.
  */
 export interface SystemEvent {
-  kind: 'attached' | 'status' | 'terminal-ended';
+  kind: 'attached' | 'terminal-ended';
   /** `attached` only: which one. */
   artifact?: { id: string; title: string };
-  /** `status` only: what was said. */
-  status?: StatusEntry;
   /** `attached` and `terminal-ended`: the terminal's name. */
   terminal?: string;
   checkout: string;
@@ -69,19 +66,8 @@ export interface SystemEvent {
   at: number;
 }
 
-/** One line of a checkout's status: what an agent there, or the dashboard, said about the work. */
-export interface StatusEntry {
-  at: number;
-  /** An agent's name, or `dashboard`. */
-  by: string;
-  text: string;
-  /** The writer was waiting for the user. */
-  ask: boolean;
-}
-
-/** What is known about the work in a checkout right now: the statuses of this stretch of work, and the agents' cooperation log. */
+/** What is known about the work in a checkout right now: the agents' cooperation log. */
 export interface CheckoutContext {
-  statuses: StatusEntry[];
   /** The cooperation log's lines, oldest first, as `YYYY-MM-DD HH:MM [agent] text` in that machine's local time. Empty when there is none. */
   log: string[];
 }
@@ -198,7 +184,7 @@ export interface PluginTab {
 export interface PluginApi {
   /** A folder of the plugin's own, for whatever it keeps between restarts. Exists when start() is called. */
   dataDir: string;
-  /** The statuses and the cooperation log of a checkout. */
+  /** The cooperation log of a checkout. */
   context(checkout: string): Promise<CheckoutContext>;
   /** Ask claude for an answer in the shape of a JSON schema, with no tools: everything it needs goes in the prompt. */
   askJson<T>(question: { model: ModelName; prompt: string; schema: object; reason: string }): Promise<T>;

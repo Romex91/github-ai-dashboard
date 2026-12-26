@@ -1,13 +1,14 @@
 ---
 name: github-ai-dashboard-explain-diff
 description: Use whenever the user wants to review something — a diff, a branch, a PR, staged changes, "what you did" — and when a code-level discussion turns into the user dictating details. Splits the change into functional chunks, gives each a visual report (annotated diff, screenshots, repro steps, measurements), and walks the user through every decision in it with `report ask`.
+disable-model-invocation: true
 ---
 
 # Explain diff
 
 The user reviews a change chunk by chunk, as a chain of decisions: ask every chunk's decision, each with its annotated diff, in the order to review them. The user sees one at a time, and the next opens after each pick. Name each side after the code it shows, then its behavior in a few words: A is `master, no retry` or `PR before the retry fix`, B is `PR, retries once`. Never a bare “Keep Current”: the user cannot tell master from the PR before its last fix. Explain what the user will see in each summary. Keep Git operations in the review notes and commands.
 
-This skill builds on **github-ai-dashboard-superpowers**: its cooperation log, `status` and `artifact` scripts are used here. Read that skill first if you have not this session.
+This skill builds on **github-ai-dashboard-superpowers**: its cooperation log and `artifact` script are used here. Read that skill first if you have not this session.
 
 ## Rules that hold everywhere
 
@@ -157,4 +158,4 @@ The user may say "approve the rest" or "skip": take them at their word and move 
 - **A — Commit to the reviewed branch.** Apply the accumulated changes to that branch, verify the resulting diff against the accepted hunks, then commit.
 - **B — Express as a PR review.** Offer this only when reviewing a PR. Attach an editable list of comments anchored to changed lines in the PR. Seed the bodies with the user's exact feedback from this review. The agent selects the source replies and their line anchors. The tool preserves the wording and the user can edit every comment before choosing B. The script posts only those approved comment bodies to the PR.
 
-The final report needs tooling for the editable PR comment section, capturing the edited comments with the pick, and posting them through the script. A branch-only delivery report also needs support for presenting just option A. Until these exist, hold the accumulated changes and record the pending delivery. Once delivery is complete, use `status set` to record the outcome.
+The final report needs tooling for the editable PR comment section, capturing the edited comments with the pick, and posting them through the script. A branch-only delivery report also needs support for presenting just option A. Until these exist, hold the accumulated changes and record the pending delivery. Once delivery is complete, record the outcome with `coop log`.
